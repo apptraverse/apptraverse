@@ -1,4 +1,5 @@
 #include <cassert>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -13,12 +14,20 @@
 #include "apptraverse/event_for.h"
 #include "apptraverse/node_for.h"
 #include "apptraverse/replica_id.h"
+#include "apptraverse/replication_clock.h"
 #include "apptraverse/replication_engine.h"
 #include "apptraverse/replication_message.h"
 #include "apptraverse/replication_state.h"
 #include "apptraverse/replication_transport.h"
 
 namespace apptraverse::test {
+
+class ManualReplicationClock final : public apptraverse::IReplicationClock {
+ public:
+  std::uint64_t value{1};
+  void Set(std::uint64_t next) { value = next; }
+  std::uint64_t NowMicroseconds() override { return value; }
+};
 
 class SharedDocument;
 class AppendItemEvent;
@@ -68,6 +77,7 @@ struct ReplicaBundle {
   ae::Domain message_domain;
   SharedDocument::ptr root;
   apptraverse::ReplicationState::ptr state;
+  ManualReplicationClock clock;
   std::unique_ptr<apptraverse::ReplicationEngine> engine;
 
   ReplicaBundle(apptraverse::ReplicaId replica_id, std::string title)
@@ -100,11 +110,8 @@ class MeshTransport final : public apptraverse::IReplicationTransport {
     assert(message.is_valid());
     assert(message.is_loaded());
     ++send_count;
-    if (engines.count(recipient) == 0) {
-      return;
-    }
 
-    message.Save();
+    // Message must already be serialized by the engine before Send.
     ae::RamDomainStorage* source = nullptr;
     for (auto const& [_, message_storage] : message_storages) {
       if (message_storage->state.find(message.id()) !=
@@ -114,10 +121,18 @@ class MeshTransport final : public apptraverse::IReplicationTransport {
       }
     }
     assert(source != nullptr);
-    for (auto const& entry : source->state) {
+
+    ae::RamDomainStorage transfer;
+    transfer.state = source->state;
+    source->state.clear();
+
+    if (engines.count(recipient) == 0) {
+      return;
+    }
+
+    for (auto const& entry : transfer.state) {
       storages.at(recipient)->state[entry.first] = entry.second;
     }
-    source->state.clear();
 
     apptraverse::ReplicationMessage::ptr incoming =
         apptraverse::ReplicationMessage::ptr::Declare(
@@ -129,7 +144,7 @@ class MeshTransport final : public apptraverse::IReplicationTransport {
 
 void BindReplica(MeshTransport& mesh, ReplicaBundle& replica) {
   replica.engine = std::make_unique<apptraverse::ReplicationEngine>(
-      replica.root, replica.state, replica.message_domain, mesh);
+      replica.root, replica.state, replica.message_domain, mesh, replica.clock);
   mesh.engines[replica.id] = replica.engine.get();
   mesh.storages[replica.id] = &replica.storage;
   mesh.domains[replica.id] = &replica.domain;
@@ -166,6 +181,7 @@ int main() {
   ReplicaBundle a{id_a, "Doc"};
   ReplicaBundle b{id_b, "Doc"};
   ReplicaBundle c{id_c, "Doc"};
+  a.clock.Set(42);
   BindReplica(mesh, a);
   BindReplica(mesh, b);
   BindReplica(mesh, c);
@@ -187,11 +203,11 @@ int main() {
   CHECK(a.root->items[0] == "once");
   CHECK(b.root->items[0] == "once");
   CHECK(c.root->items[0] == "once");
-  CHECK(a.root->journal.empty());
-  CHECK(b.root->journal.empty());
-  CHECK(c.root->journal.empty());
+  CHECK(a.root->journal.size() == 1);
+  CHECK(b.root->journal.size() == 1);
+  CHECK(c.root->journal.size() == 1);
   CHECK(a.state->outgoing.empty());
-  CHECK(a.state->confirmation_outgoing.empty());
+  CHECK(a.state->origin_events.empty());
   CHECK(b.state->outgoing.empty());
   CHECK(c.state->outgoing.empty());
 
