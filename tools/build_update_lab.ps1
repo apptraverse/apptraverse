@@ -5,7 +5,7 @@ param(
     [string]$TelemetrySource = "",
     [string]$LinuxBinaries = "",
     [ValidateRange(0, 3)][int]$Through = 3,
-    [string]$Store = "artifacts/update-lab/device-releases",
+    [string]$Store = "artifacts/update-lab/lzma1-releases",
     [string]$Cache = "C:/cpm"
 )
 $ErrorActionPreference = "Stop"
