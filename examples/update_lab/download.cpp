@@ -37,8 +37,9 @@ bool AppendDurable(fs::path const& path, Bytes const& bytes) {
   return ok;
 #endif
 }
-TransferWorker::TransferWorker(fs::path profile, fs::path source, std::string provider, Report report, Ready ready)
-    : profile_{std::move(profile)}, local_source_{std::move(source)}, provider_{std::move(provider)},
+TransferWorker::TransferWorker(fs::path profile, fs::path source, std::string provider, std::string app,
+                               Report report, Ready ready)
+    : profile_{std::move(profile)}, local_source_{std::move(source)}, provider_{std::move(provider)}, app_{std::move(app)},
       report_{std::move(report)}, ready_{std::move(ready)}, thread_{[this] { Run(); }} {}
 TransferWorker::~TransferWorker() { Stop(); }
 void TransferWorker::Stop() {
@@ -73,7 +74,7 @@ void TransferWorker::Transfer(TransferRequest request) {
   std::unique_ptr<AetherPeer> peer;
   std::unique_ptr<Frame> incoming;
   std::uint64_t expected_request = 0;
-  auto const local_store = local_source_;
+  auto const local_store = AppStore(local_source_, app_);
   std::optional<Catalog> local_catalog;
   auto open_catalog = [&] {
     if (local_catalog) return true;
@@ -95,6 +96,8 @@ void TransferWorker::Transfer(TransferRequest request) {
     return bool(input);
   };
   auto fetch = [&](Frame request_frame, Frame& response) -> bool {
+    if (!app_.empty()) request_frame.id = "apps/" + app_ + "/" + request_frame.id;
+    response = {};
     request_frame.request = static_cast<std::uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
     expected_request = request_frame.request;
     incoming.reset();
@@ -113,7 +116,9 @@ void TransferWorker::Transfer(TransferRequest request) {
       if (incoming) {
         auto frame = std::move(incoming);
         if (frame->request == request_frame.request) {
-          response = std::move(*frame); return response.protocol == kDeliveryProtocol && response.kind != ServiceError;
+          response = std::move(*frame);
+          return response.protocol == kDeliveryProtocol && response.id == request_frame.id &&
+              response.chunk == request_frame.chunk && response.kind != ServiceError;
         }
       }
       if (!peer->Endpoint().empty() && Clock::now() >= resend) {
@@ -160,20 +165,31 @@ void TransferWorker::Transfer(TransferRequest request) {
     }
     if (ec) { error("Cannot read component cache"); return; }
     if (!request.preview) { state.phase = "catalog"; state.message.clear(); if (!report()) return; }
+    bool preview_offer = request.preview && !app_.empty();
+    UpdateOffer offer;
     std::string message;
     bool ok;
     if (!local_source_.empty()) {
       message = open_catalog() ? Resolve(*local_catalog, query, plan) : "Local update catalog unavailable";
       ok = message.empty();
+      if (ok && preview_offer) {
+        query.target = plan.intent;
+        query.target.mode = InstallMode::DataOnly;
+        UpdatePlan data_only;
+        if (Resolve(*local_catalog, query, data_only).empty()) offer.data_only_remaining = data_only.remaining;
+      }
     } else {
-      ok = fetch({kDeliveryProtocol, ResolveUpdate, "resolve-update", 0, Encode(query)}, response)
-          && response.kind == UpdateResolved && Decode(response.payload, plan);
+      auto kind = preview_offer ? PreviewUpdate : ResolveUpdate;
+      ok = fetch({kDeliveryProtocol, kind, "resolve-update", 0, Encode(query)}, response) &&
+          (preview_offer ? response.kind == UpdateOffered && Decode(response.payload, offer)
+                         : response.kind == UpdateResolved && Decode(response.payload, plan));
+      if (ok && preview_offer) plan = std::move(offer.preferred);
       if (!ok) message = response.kind == ServiceError && !response.payload.empty()
           ? std::string(response.payload.begin(), response.payload.end())
           : "Update service unavailable" + (peer ? peer->Diagnostics() : "");
     }
     if (request.preview) {
-      if (!canceled()) ready_({state.epoch, state.intent, std::move(plan), {}, 0, true, message});
+      if (!canceled()) ready_({state.epoch, state.intent, std::move(plan), {}, 0, true, message, offer.data_only_remaining});
       return;
     }
     if (!ok) { error(message); return; }
@@ -203,6 +219,12 @@ void TransferWorker::Transfer(TransferRequest request) {
     if (fs::exists(partial)) fs::resize_file(partial, file.received, ec);
     else if (file.received) { error("Partial component file is missing"); return; }
     if (ec) { error("Cannot truncate uncommitted tail"); return; }
+    bool simulate_delay = !app_.empty() && id.starts_with("language/");
+    auto rate = app_.empty() || simulate_delay ? request.bytes_per_second : 0;
+    auto wait_for_rate = [&](Clock::time_point start, std::size_t size) {
+      auto until = start + std::chrono::microseconds{size * 1000000 / rate};
+      while (!canceled() && Clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    };
     while (file.received < file.size && !canceled()) {
       auto started = Clock::now();
       Bytes payload;
@@ -212,15 +234,18 @@ void TransferWorker::Transfer(TransferRequest request) {
         }
       } else {
         if (!fetch({kDeliveryProtocol, RequestChunk, id, file.received / kChunkSize, {}}, response)) { error("Component download failed: " + id + (peer ? peer->Diagnostics() : "")); return; }
+        if (response.kind != Chunk || response.payload.size() != std::min(kChunkSize, file.size - file.received)) {
+          error("Invalid component block: " + id);
+          return;
+        }
         payload = std::move(response.payload);
       }
+      if (simulate_delay && rate) wait_for_rate(Clock::now(), payload.size());
+      if (canceled()) return;
       if (!AppendDurable(partial, payload)) { error("Partial component write failed"); return; }
       file.received += payload.size();
       if (!report()) return;
-      if (request.bytes_per_second) {
-        auto until = started + std::chrono::microseconds{payload.size() * 1000000 / request.bytes_per_second};
-        while (!canceled() && Clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds{10});
-      }
+      if (!simulate_delay && rate) wait_for_rate(started, payload.size());
     }
     if (canceled()) return;
     fs::rename(partial, final, ec);

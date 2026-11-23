@@ -67,7 +67,7 @@ struct AetherPeer::Impl {
     peer.read_subscription = peer.stream->out_data_event().Subscribe([this, &peer](ae::DataBuffer const& chunk) {
       peer.received += chunk.size();
       FramePiece piece;
-      if (!Decode(chunk, piece)) { failed = true; error = "native FramePiece decode"; return; }
+      if (!Decode(chunk, piece)) return;
       auto frame = peer.incoming.Receive(piece);
       if (frame && receiver) receiver(ae::Format("{}", peer.uid), std::move(*frame));
     });
@@ -77,7 +77,13 @@ struct AetherPeer::Impl {
     if (peer.terminal) {
       bool success = *peer.terminal == ae::WriteAction::Status::kSuccess;
       peer.write_subscription.Reset(); peer.terminal.reset(); peer.writing = false;
-      if (!success) { failed = true; error = "SDK write completion"; return; }
+      if (!success) {
+        // A disconnected device must not stop service for other devices.
+        error = "SDK write completion";
+        peer.outgoing.pop_front();
+        peer.offset = 0;
+        return;
+      }
       peer.offset += peer.submitted;
       peer.sent += peer.submitted;
       if (peer.offset == peer.outgoing.front().bytes.size()) { peer.outgoing.pop_front(); peer.offset = 0; }
@@ -96,7 +102,10 @@ struct AetherPeer::Impl {
     auto part = Encode(piece);
     peer.writing = true;
     auto& action = peer.stream->Write(std::move(part));
-    if (action.is_finished()) { failed = true; error = "SDK synchronous write failure"; return; }
+    if (action.is_finished()) {
+      peer.terminal = ae::WriteAction::Status::kFail;
+      return;
+    }
     peer.write_subscription = action.status_event().Subscribe([&peer](ae::WriteAction::Status status) { peer.terminal = status; });
   }
 };
