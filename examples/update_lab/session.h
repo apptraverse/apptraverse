@@ -41,6 +41,7 @@ class Session {
   DownloadNode::ptr download_;
   LabView::ptr view_;
   LanguagePack language_;
+  std::string bitmap_, localized_bitmap_;
   bool content_ready_{false}, imported_{false}, restart_{false}, initial_done_{false};
   InstalledImage installed_;
   std::vector<unsigned> available_;

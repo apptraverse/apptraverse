@@ -1,7 +1,9 @@
 #include "model.h"
+#include "install.h"
 #include "apptraverse/distill.h"
 #include "apptraverse/overlay_domain_storage.h"
 #include <iostream>
+#include <chrono>
 using namespace update_lab;
 struct LegacyIntent {
   std::uint32_t release;
@@ -12,6 +14,29 @@ struct LegacyIntent {
 void Require(bool value, char const* message) { if(!value)Fail(message); }
 int main() {
   RegisterModel();
+  {
+    auto directory = fs::temp_directory_path() / "apptraverse-update-lab-install-test" /
+        std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count());
+    Bytes old_app{1, 2}, new_app{3, 4}, new_helper{5, 6}, actual;
+    auto old_package = PackageRaw(old_app, 2, 1, 1);
+    auto new_package = PackageRaw(Encode(ExecutableBundle{new_app, new_helper}), 3, 1, 1);
+    Require(InstallExecutableFiles(directory, old_package, 1) && InstallExecutableFiles(directory, new_package, 1) &&
+            ReadFile(directory / BinaryName(), actual) && actual == new_app &&
+            ReadFile(directory / BitmapHelperName(), actual) && actual == new_helper,
+            "inactive same-E local files are atomically replaced by a complete application/helper pair");
+    Require(!InstallExecutableFiles(ExecutableDirectory(), new_package, 1), "the executing directory cannot be replaced");
+#ifndef _WIN32
+    std::error_code ec;
+    for (auto const& file : {directory / BinaryName(), directory / BitmapHelperName()}) {
+      fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
+      Require(!ec, "clear interrupted candidate execute permission");
+    }
+    Require(InstallExecutableFiles(directory, new_package, 1), "identical inactive files finish interrupted chmod");
+    for (auto const& file : {directory / BinaryName(), directory / BitmapHelperName()})
+      Require((fs::status(file).permissions() & fs::perms::owner_exec) != fs::perms::none,
+              "both inactive files recover executable permission");
+#endif
+  }
   Require(Encode(Intent{4, "ru", InstallMode::Preferred}) == Encode(LegacyIntent{4, "ru", false}) &&
           Encode(Intent{4, "ru", InstallMode::BrokenFixture}) == Encode(LegacyIntent{4, "ru", true}),
           "existing persisted DownloadNode intents keep their wire representation");
@@ -92,11 +117,75 @@ int main() {
     Require(app.definition.languages.size() == 2 && english && english->full.empty() &&
             russian && !russian->full.empty() && app.downloads.size() == 1,
             "named demo ships only English and downloads Russian");
+    Require(app.definition.supply == "supply/3" && app.install_file.state.empty() &&
+            !app.embedded.state.contains(kBootstrapId) && !app.embedded.state.contains(kImageControlId),
+            "legacy named graph and component IDs remain unchanged without placement opt-in");
     Require(ReadLanguage(app.embedded, *english, pack) && pack.text.size() == LifecycleTextCount &&
             pack.text[Title].find("sample-app") != std::string::npos &&
             !app.embedded.state.contains(ae::ObjId{russian->root}) &&
             !app.embedded.state.at(kPrefabId)->at(TextObject::kClassId).contains(1),
             "named app localization is namespaced and portable across E0 and E1");
+  }
+  {
+    auto before = DistillRelease(0, "placement-test", true);
+    auto r1 = DistillRelease(1, "placement-test", true);
+    auto r2 = DistillRelease(2, "placement-test", true);
+    auto r3 = DistillRelease(3, "placement-test", true);
+    auto compiled = DistillRelease(0, "native-bootstrap", true);
+    auto english = FindLanguage(before.definition, "en"), russian = FindLanguage(before.definition, "ru");
+    LanguagePack pack;
+    Require(before.definition.supply == "supply-cache/0" && before.embedded.state.size() == 1 &&
+            before.embedded.state.contains(kBootstrapId) && before.embedded.state == r3.embedded.state &&
+            before.embedded.object_scopes == r3.embedded.object_scopes &&
+            before.embedded.state == compiled.embedded.state &&
+            before.embedded.object_scopes == compiled.embedded.object_scopes,
+            "named placement compiles only an invariant bootstrap with distinct supply IDs");
+    Require(english && russian && ReadLanguage(before.install_file, *english, pack) &&
+            !before.install_file.state.contains(ae::ObjId{russian->root}) &&
+            before.downloads.at("ru").state.contains(kLocalizedImageControlId),
+            "installed English and optional Russian ownership are disjoint");
+    auto complete = BuildCompleteSupply(0, "placement-test", true);
+    ae::RamDomainStorage merged;
+    auto merge = [&](ae::RamDomainStorage const& source) {
+      for (auto const& [id, layers] : source.state)
+        Require(merged.state.emplace(id, layers).second, "every object belongs to exactly one partition");
+      for (auto const& [id, scope] : source.object_scopes) merged.object_scopes.emplace(id, scope);
+    };
+    merge(before.embedded); merge(before.install_file);
+    for (auto const& [name, download] : before.downloads) merge(download);
+    Require(merged.state == complete.state && merged.object_scopes == complete.object_scopes,
+            "partition union reproduces the complete native graph");
+    PlacementManifest manifest;
+    Require(RootDeclaration{kImageControlId}.placement == RootPlacement::InstallFile &&
+            Decode(Encode(before.placement), manifest) && manifest.roots.size() == 6,
+            "placement declarations persist independently of native objects");
+    for (auto const& root : manifest.roots) {
+      auto const& partition = root.placement == RootPlacement::Embedded ? before.embedded :
+          root.placement == RootPlacement::InstallFile ? before.install_file : before.downloads.at(root.download);
+      Require(partition.state.contains(root.root), "declared ownership root selects its partition");
+      Require(root.root != kLocalizedImageControlId, "optional child is not a separate download root");
+    }
+    ImageData initial, same, revised, optional, optional_same, optional_revised;
+    Require(ReadImage(before.install_file, kImageControlId, initial) &&
+            ReadImage(r1.install_file, kImageControlId, same) &&
+            ReadImage(r2.install_file, kImageControlId, revised) &&
+            initial.id == same.id && same.id == revised.id && initial.revision == same.revision &&
+            initial.jpeg == same.jpeg && revised.revision == initial.revision + 1 && revised.jpeg != initial.jpeg,
+            "direct ImageControl link keeps identity and advances installed artwork only at R2");
+    Require(ReadImage(before.downloads.at("ru"), kLocalizedImageControlId, optional) &&
+            ReadImage(r2.downloads.at("ru"), kLocalizedImageControlId, optional_same) &&
+            ReadImage(r3.downloads.at("ru"), kLocalizedImageControlId, optional_revised) &&
+            optional.id == optional_same.id && optional.id == optional_revised.id &&
+            optional.jpeg == optional_same.jpeg && optional.revision == optional_same.revision &&
+            optional_revised.revision == optional.revision + 1 && optional_revised.jpeg != optional.jpeg,
+            "optional localized Image revision changes only at R3 inside Russian download");
+    Require(initial.jpeg.size() > 2 && initial.jpeg[0] == 0xff && initial.jpeg[1] == 0xd8,
+            "canonical image stores encoded JPEG bytes");
+    unsigned revision = 0;
+    Require(ApplyStatePackage(DeltaState(before.install_file, r1.install_file, 0, 1), before.install_file, revision) &&
+            ApplyStatePackage(DeltaState(before.install_file, r2.install_file, 1, 2), before.install_file, revision) &&
+            before.install_file.state == r2.install_file.state,
+            "install-file adjacent deltas carry native image revisions exactly");
   }
   ae::RamDomainStorage state;unsigned version=0;
   Require(ApplyStatePackage(FullState(r0,0),state,version),"full load");

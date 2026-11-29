@@ -1,5 +1,6 @@
 #pragma once
 #include "state_package.h"
+#include "placement.h"
 #include <functional>
 #include "apptraverse/client_local_state.h"
 #include "apptraverse/event_for.h"
@@ -11,7 +12,40 @@
 namespace update_lab {
 inline constexpr ae::ObjId kUserId{0x7b100001}, kLocalId{0x7b100002},
     kViewId{0x7b100003}, kDownloadId{0x7b100004}, kPrefabId{0x7b100010},
-    kSupplyId{0x7b100011};
+    kSupplyId{0x7b100011}, kBootstrapId{0x7b100012},
+    kImageControlId{0x7b400001}, kLocalizedImageControlId{0x7b400002};
+class Image : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT("update_lab::Image", Image, ae::Obj, 0)
+ protected:
+  Image() = default;
+ public:
+  explicit Image(ae::ObjProp p) : Obj{p} {}
+  unsigned revision{};
+  Bytes jpeg;
+  AE_OBJECT_REFLECT(AE_MMBR(revision), AE_MMBR(jpeg))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, revision, jpeg); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, revision, jpeg); }
+};
+class ImageControl : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT("update_lab::ImageControl", ImageControl, ae::Obj, 0)
+ protected:
+  ImageControl() = default;
+ public:
+  explicit ImageControl(ae::ObjProp p) : Obj{p} {}
+  Image::ptr image;
+  AE_OBJECT_REFLECT(AE_MMBR(image))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, image); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, image); }
+};
+struct ImageData {
+  std::uint32_t id{};
+  unsigned revision{};
+  Bytes jpeg;
+};
+struct ImageIdentity {
+  std::uint32_t id;
+  unsigned revision;
+};
 class LocalizedString : public ae::Obj {
   APPTRAVERSE_NAMED_OBJECT("update_lab::LocalizedString", LocalizedString, ae::Obj, 0)
  protected:
@@ -178,6 +212,10 @@ struct DistributionView {
   LifecycleOffer lifecycle;
   AE_REFLECT_MEMBERS(releases, offer, installed, lifecycle)
 };
+struct BitmapView {
+  std::string bitmap, localized_bitmap;
+  AE_REFLECT_MEMBERS(bitmap, localized_bitmap)
+};
 struct ViewData {
   std::vector<std::string> text, languages, clones;
   std::vector<std::uint32_t> clone_ids;
@@ -187,8 +225,9 @@ struct ViewData {
   unsigned rate;
   bool ready, restarting, commands_done;
   DistributionView distribution;
+  BitmapView artwork;
   AE_REFLECT_MEMBERS(text, languages, clones, clone_ids, language, note, device, detail,
-      release, executable, x, y, width, height, rate, ready, restarting, commands_done, distribution)
+      release, executable, x, y, width, height, rate, ready, restarting, commands_done, distribution, artwork)
 };
 struct Command {
   std::string action, text;
@@ -212,14 +251,19 @@ class LabView : public apptraverse::NodeFor<LabView> {
 };
 void RegisterModel();
 ae::RamDomainStorage BuildSupply(unsigned, bool lifecycle = false); // Publisher only; not linked into consumers.
-ae::RamDomainStorage BuildCompleteSupply(unsigned, std::string_view app = {});
+ae::RamDomainStorage BuildCompleteSupply(unsigned, std::string_view app = {}, bool install_files = false);
 LanguagePack BuildLanguage(unsigned, std::string const&, std::string_view app = {});
 struct DistilledRelease {
   Release definition;
   ae::RamDomainStorage embedded;
+  ae::RamDomainStorage install_file;
   std::map<std::string, ae::RamDomainStorage> downloads;
+  PlacementManifest placement;
 };
-DistilledRelease DistillRelease(unsigned, std::string_view app = {});
+DistilledRelease DistillRelease(unsigned, std::string_view app = {}, bool install_files = false);
+ae::RamDomainStorage BuildInstalledBootstrap();
 bool ReadLanguage(ae::RamDomainStorage&, Resource const&, LanguagePack&);
+bool ReadImage(ae::RamDomainStorage&, ae::ObjId control, ImageData&);
+bool ReadImageIdentity(ae::RamDomainStorage&, ae::ObjId control, ImageIdentity&);
 TextObject::ptr ClonePrefab(ae::Domain&);
 }

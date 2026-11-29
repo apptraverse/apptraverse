@@ -1,3 +1,7 @@
+## UpdateLab placement and Bitmap cache — 2026-11-28
+
+UpdateLab distills ownership roots into compiled state, an installation file or a downloadable component. A separate tool prepares versioned BMPs from direct Image references before activation. Windows and Linux each passed 15 process cases, including offline regeneration and rollback. The native Windows check observed one or two HBITMAPs as the selected language and installed resources changed. [Evidence and scoped Canon audit](../validation/update-lab-bitmap-2026-11-28.md)
+
 ## UpdateLab download pause — 2026-11-23
 
 The Windows lifecycle demo keeps language, version and update controls available while downloading. Catalog checks run independently. The persisted pause survives a restart and resumes at the last committed block. Native Windows and real Æther tests passed against the separately published demo catalog. [Evidence](../validation/update-lab-lifecycle-2026-11-23.md#пауза-и-работа-с-окном-во-время-загрузки).

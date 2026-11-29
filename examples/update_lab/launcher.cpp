@@ -110,7 +110,13 @@ int main(int argc, char** argv) {
       if (!ReadFile(image / "release.bin", bytes) || !Decode(bytes, installed.release)) Fail("missing image description");
       seed = image / Platform() / BinaryName();
       version = installed.release.executable;
-      if (!fs::is_regular_file(seed) || !CopyAtomic(image / "full.ats", Cache(profile) / FileId(installed.release.supply)))
+      if (installed.release.supply.starts_with("supply-cache/") &&
+          !fs::is_regular_file(seed.parent_path() / BitmapHelperName()))
+        Fail("installation image is missing its required bitmap helper");
+      auto base = image / (app.empty() ? "full.ats" : "supply.bin");
+      // Preserve historical named installation images that predate placement.
+      if (!installed.release.supply.starts_with("supply-cache/") && !fs::exists(base)) base = image / "full.ats";
+      if (!fs::is_regular_file(seed) || !CopyAtomic(base, Cache(profile) / FileId(installed.release.supply)))
         Fail("incomplete installation image");
       if (!WriteInstalled(profile, installed)) Fail("cannot install image state");
     }
@@ -119,9 +125,16 @@ int main(int argc, char** argv) {
     auto slot = "E" + std::to_string(version);
     auto path = install / "slots" / slot / BinaryName();
     if (!CopyAtomic(seed, path)) Fail("seed installation failed");
+    auto helper = seed.parent_path() / BitmapHelperName();
+    if (fs::is_regular_file(helper) && !CopyAtomic(helper, path.parent_path() / BitmapHelperName()))
+      Fail("bitmap helper installation failed");
 #ifndef _WIN32
     std::error_code ec; fs::permissions(path, fs::perms::owner_exec, fs::perm_options::add, ec);
     if (ec) Fail("seed chmod failed");
+    if (fs::is_regular_file(path.parent_path() / BitmapHelperName())) {
+      fs::permissions(path.parent_path() / BitmapHelperName(), fs::perms::owner_exec, fs::perm_options::add, ec);
+      if (ec) Fail("bitmap helper chmod failed");
+    }
 #endif
     state = {"stable", slot, "", "", version, 0};
     if (!SaveInstallation(install, state)) Fail("installation write failed");

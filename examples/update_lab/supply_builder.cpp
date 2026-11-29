@@ -1,6 +1,7 @@
 #include "model.h"
 #include "apptraverse/distill.h"
 #include <array>
+#include "image_fixtures.h"
 namespace update_lab {
 ae::RamDomainStorage BuildSupply(unsigned release, bool lifecycle) {
   ae::RamDomainStorage storage;
@@ -71,31 +72,72 @@ void AddLocalization(ae::RamDomainStorage& storage, unsigned release, std::strin
   state.Save();
 }
 }
-ae::RamDomainStorage BuildCompleteSupply(unsigned release, std::string_view app) {
+ae::RamDomainStorage BuildInstalledBootstrap() {
+  ae::RamDomainStorage storage;
+  ae::Domain domain{storage};
+  auto bootstrap = LocalizedString::ptr::Create(ae::CreateWith{domain}.with_id(kBootstrapId));
+  bootstrap->value = "UpdateLab native install bootstrap 1";
+  bootstrap->SetObjectScope({kBootstrapId, {}, true}); bootstrap.Save();
+  return storage;
+}
+namespace {
+void AddImage(ae::RamDomainStorage& storage, ae::ObjId control_id, ae::ObjId image_id,
+              ae::ObjId owner, unsigned revision, Bytes jpeg) {
+  ae::Domain domain{storage};
+  auto image = Image::ptr::Create(ae::CreateWith{domain}.with_id(image_id));
+  image->revision = revision; image->jpeg = std::move(jpeg);
+  image->SetObjectScope({owner, {}, true}); image.Save();
+  auto control = ImageControl::ptr::Create(ae::CreateWith{domain}.with_id(control_id));
+  control->image = image;
+  control->SetObjectScope({owner, {}, true}); control.Save();
+}
+template<std::size_t N> Bytes Jpeg(unsigned char const (&data)[N]) { return {data, data + N}; }
+}
+ae::RamDomainStorage BuildCompleteSupply(unsigned release, std::string_view app, bool install_files) {
   auto storage = BuildSupply(release, !app.empty());
   AddLocalization(storage, release, "en", app);
   AddLocalization(storage, release, "ru", app);
   if (app.empty() && release >= 2) AddLocalization(storage, release, "de", app);
+  if (install_files) {
+    auto bootstrap = BuildInstalledBootstrap();
+    storage.state.merge(bootstrap.state); storage.object_scopes.merge(bootstrap.object_scopes);
+    // Installed artwork changes in R2; optional Russian artwork changes in R3.
+    AddImage(storage, kImageControlId, ae::ObjId{0x7b500001}, kImageControlId, release >= 2 ? 1U : 0U,
+             release >= 2 ? Jpeg(fixtures::kInstalled1) : Jpeg(fixtures::kInstalled0));
+    AddImage(storage, kLocalizedImageControlId, ae::ObjId{0x7b500002}, LanguageRoot("ru"), release >= 3 ? 1U : 0U,
+             release >= 3 ? Jpeg(fixtures::kRussian1) : Jpeg(fixtures::kRussian0));
+  }
   return storage;
 }
-DistilledRelease DistillRelease(unsigned release, std::string_view app) {
+DistilledRelease DistillRelease(unsigned release, std::string_view app, bool install_files) {
   DistilledRelease result;
-  auto graph = BuildCompleteSupply(release, app);
+  if (install_files && app.empty()) Fail("install-file placement requires a named application");
+  auto graph = BuildCompleteSupply(release, app, install_files);
   ae::Domain domain{graph};
   auto supply = SupplyDefinition::ptr::Declare(ae::CreateWith{domain}.with_id(kSupplyId)).Load();
-  result.definition = {release, release >= 3 ? 1U : 0U, "supply/" + std::to_string(release), {}};
-  // Explicit distillation policy. Unmarked ownership roots stay in the complete base.
-  std::map<ae::ObjId, std::string> optional;
+  result.definition = {release, release >= 3 ? 1U : 0U, (install_files ? "supply-cache/" : "supply/") + std::to_string(release), {}};
+  // Policy addresses ownership roots, never individual child IDs or file paths.
+  // InstallFile is the default for named applications.
+  std::map<ae::ObjId, RootDeclaration> declarations;
+  for (auto const& [id, layers] : graph.state) {
+    auto scope = graph.object_scopes.find(id);
+    auto owner = scope == graph.object_scopes.end() ? id : scope->second.root_id;
+    declarations.try_emplace(owner, RootDeclaration{owner, install_files ? RootPlacement::InstallFile : RootPlacement::Embedded, {}});
+  }
+  if (install_files) declarations.at(kBootstrapId).placement = RootPlacement::Embedded;
   for (auto const& locale : supply->languages) {
     auto root = LanguageRoot(locale);
-    if (locale == "ru" || locale == "de") optional[root] = locale;
+    if (locale == "ru" || locale == "de") declarations[root] = {root, RootPlacement::Download, locale};
     result.definition.languages.push_back({locale, {}, root.id(), release});
   }
+  result.placement.release = release;
+  for (auto const& [root, declaration] : declarations) result.placement.roots.push_back(declaration);
   for (auto& [id, layers] : graph.state) {
     auto scope = graph.object_scopes.find(id);
     auto owner = scope == graph.object_scopes.end() ? id : scope->second.root_id;
-    auto found = optional.find(owner);
-    auto& partition = found == optional.end() ? result.embedded : result.downloads[found->second];
+    auto const& declaration = declarations.at(owner);
+    auto& partition = declaration.placement == RootPlacement::Embedded ? result.embedded :
+        declaration.placement == RootPlacement::InstallFile ? result.install_file : result.downloads[declaration.download];
     partition.state[id] = std::move(layers);
     if (scope != graph.object_scopes.end()) partition.object_scopes[id] = scope->second;
   }
