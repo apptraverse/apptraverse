@@ -12,6 +12,8 @@ struct Window {
   int result{1};
   GtkWidget *window, *greeting, *language_label, *release_label, *languages, *releases, *note_label, *note, *save, *clones, *add, *slow, *progress, *status, *bad, *export_button, *import_button;
   bool rendering{false}, initialized{false}, closing{false}, smoke_started{false};
+  GtkWidget *artwork{}, *localized_artwork{}, *pictures{};
+  std::string artwork_path, localized_artwork_path;
   explicit Window(Options const& value) : options{value} {}
   void Send(Command c) { proxy.Invoke(kViewId, &LabView::Submit, std::move(c)); }
   static void Clear(GtkWidget* list) { GList* items = gtk_container_get_children(GTK_CONTAINER(list)); for (auto i=items;i;i=i->next) gtk_widget_destroy(GTK_WIDGET(i->data)); g_list_free(items); }
@@ -27,6 +29,20 @@ struct Window {
     auto title = d.text[Title] + " · E" + std::to_string(d.executable) + " / R" + std::to_string(d.release);
     gtk_window_set_title(GTK_WINDOW(window), title.c_str());
     gtk_label_set_text(GTK_LABEL(greeting), d.ready ? d.text[Greeting].c_str() : d.text[Downloading].c_str());
+    auto picture = [&](GtkWidget* widget, std::string const& path, std::string& previous) {
+      if (path == previous) return;
+      if (path.empty()) gtk_image_clear(GTK_IMAGE(widget));
+      else {
+        GError* error = nullptr;
+        auto pixels = gdk_pixbuf_new_from_file_at_scale(path.c_str(), 240, 88, TRUE, &error);
+        if (!pixels) { if (error) g_error_free(error); Fail("prepared native bitmap could not be loaded"); }
+        gtk_image_set_from_pixbuf(GTK_IMAGE(widget), pixels); g_object_unref(pixels);
+      }
+      previous = path;
+    };
+    picture(artwork, d.artwork.bitmap, artwork_path); picture(localized_artwork, d.artwork.localized_bitmap, localized_artwork_path);
+    gtk_widget_set_visible(pictures, !artwork_path.empty() || !localized_artwork_path.empty());
+    gtk_widget_set_visible(artwork, !artwork_path.empty()); gtk_widget_set_visible(localized_artwork, !localized_artwork_path.empty());
     gtk_label_set_text(GTK_LABEL(language_label),d.text[Language].c_str()); gtk_label_set_text(GTK_LABEL(release_label),d.text[Version].c_str());
     gtk_label_set_text(GTK_LABEL(note_label),d.text[Note].c_str());
     if (!gtk_widget_has_focus(note)) gtk_entry_set_text(GTK_ENTRY(note),d.note.c_str());
@@ -83,6 +99,9 @@ struct Window {
     auto outer=gtk_box_new(GTK_ORIENTATION_VERTICAL,12);gtk_container_set_border_width(GTK_CONTAINER(outer),20);gtk_container_add(GTK_CONTAINER(window),outer);
     auto put=[&](GtkWidget* widget,bool expand=false){gtk_box_pack_start(GTK_BOX(outer),widget,expand,expand,0);};
     greeting=gtk_label_new("Loading");put(greeting);
+    pictures=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,12);put(pictures);gtk_widget_set_no_show_all(pictures,TRUE);
+    artwork=gtk_image_new();localized_artwork=gtk_image_new();
+    gtk_box_pack_start(GTK_BOX(pictures),artwork,TRUE,TRUE,0);gtk_box_pack_start(GTK_BOX(pictures),localized_artwork,TRUE,TRUE,0);
     auto columns=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,20);put(columns);
     auto column=[&](GtkWidget*& label,GtkWidget*& list) { auto box=gtk_box_new(GTK_ORIENTATION_VERTICAL,8);gtk_box_pack_start(GTK_BOX(columns),box,TRUE,TRUE,0);label=gtk_label_new("");gtk_box_pack_start(GTK_BOX(box),label,FALSE,FALSE,0);list=gtk_list_box_new();gtk_box_pack_start(GTK_BOX(box),list,TRUE,TRUE,0); };
     column(language_label,languages);column(release_label,releases);

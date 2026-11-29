@@ -6,6 +6,17 @@ struct Installation {
   unsigned active_version, candidate_version;
   AE_REFLECT_MEMBERS(phase, active, previous, candidate, active_version, candidate_version)
 };
+// One compressed executable component delivers the matching application/tool pair.
+// Historical kind=2 executable-only components remain readable.
+struct ExecutableBundle {
+  Bytes application, bitmap_helper;
+  AE_REFLECT_MEMBERS(application, bitmap_helper)
+};
+std::string BitmapHelperName();
+fs::path ExecutableDirectory();
+// Replaces inactive local E slots atomically; the running directory is protected.
+bool InstallExecutableFiles(fs::path const& directory, Bytes const&, unsigned version);
+bool PrepareBitmapCache(fs::path const& profile, InstalledImage const&, fs::path const& helper);
 bool BindApplication(fs::path const&, std::string const& app);
 fs::path Cache(fs::path const& profile);
 bool HasCachedComponent(fs::path const& cache, std::string const& id);

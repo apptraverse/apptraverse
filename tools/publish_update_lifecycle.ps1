@@ -4,15 +4,19 @@ param(
     [ValidateRange(0, 3)][int]$Through = 3,
     [string]$BuildDirectory = "build/win-lifecycle",
     [string]$IdentityFile = "",
+    [switch]$BitmapCache,
     [switch]$NoBuild
 )
 $ErrorActionPreference = "Stop"
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
+    if ($BitmapCache -and !$PSBoundParameters.ContainsKey('App')) { $App = 'lifecycle-artwork' }
     if (!$NoBuild) { & "$PSScriptRoot/build_update_lab.ps1" -BuildDirectory $BuildDirectory -BuildOnly }
     $bin = (Resolve-Path -LiteralPath "$BuildDirectory/examples/update_lab/Debug").Path
     $files = @("update_lab_launcher.exe", "update_lab_e0.exe")
+    if ($BitmapCache) { $files += "update_lab_bitmap_cache_e0.exe" }
     if ($Through -ge 3) { $files += "update_lab_e1.exe" }
+    if ($BitmapCache -and $Through -ge 3) { $files += "update_lab_bitmap_cache_e1.exe" }
     $paths = @($files | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $bin $_)).Path })
     $options = @("-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10")
     if ($IdentityFile) { $options += @("-o", "IdentitiesOnly=yes", "-i", (Resolve-Path -LiteralPath $IdentityFile).Path) }
@@ -27,9 +31,13 @@ try {
         if ($LASTEXITCODE) { throw "Upload to the test server failed" }
         $prefix = "/opt/apptraverse-lifecycle"
         $publish = "set -eu; sudo -n chgrp -- apptraverse-lifecycle $stage $stagedFiles; chmod 0750 -- $stage; chmod 0640 -- $stagedFiles; "
-        $publish += "sudo -n -u apptraverse-lifecycle -- $prefix/runtime/ld-linux-x86-64.so.2 --library-path $prefix/runtime $prefix/update_lab_provider publish --out /var/lib/apptraverse-lifecycle-store --app $App --through $Through"
+        $publisher = if ($BitmapCache) { "update_lab_bitmap_pack" } else { "update_lab_provider" }
+        $store = if ($BitmapCache) { "/var/lib/apptraverse-artwork-store" } else { "/var/lib/apptraverse-lifecycle-store" }
+        $publish += "sudo -n -u apptraverse-lifecycle -- $prefix/runtime/ld-linux-x86-64.so.2 --library-path $prefix/runtime $prefix/$publisher publish --out $store --app $App --through $Through"
         $publish += " --windows-x64-launcher $stage/update_lab_launcher.exe --windows-x64-e0 $stage/update_lab_e0.exe"
+        if ($BitmapCache) { $publish += " --windows-x64-e0-bitmap-cache $stage/update_lab_bitmap_cache_e0.exe" }
         if ($Through -ge 3) { $publish += " --windows-x64-e1 $stage/update_lab_e1.exe" }
+        if ($BitmapCache -and $Through -ge 3) { $publish += " --windows-x64-e1-bitmap-cache $stage/update_lab_bitmap_cache_e1.exe" }
         & ssh @options $Remote $publish
         if ($LASTEXITCODE) { throw "Service-side publication failed" }
     } finally {

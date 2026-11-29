@@ -1,5 +1,6 @@
 #include "publish.h"
 #include "model.h"
+#include "install.h"
 #include "apptraverse/directory_domain_storage.h"
 #include <algorithm>
 #include <iostream>
@@ -52,12 +53,18 @@ int PublishStore(int argc, char** argv) {
     app = name->second;
   }
   auto store = AppStore(options.at("--out"), app);
+  bool install_files = false;
+  for (auto const& [key, value] : options) if (key.ends_with("-bitmap-cache")) install_files = true;
+  if (install_files && app.empty()) Fail("bitmap-cache images require --app");
   FileLock lock{store / "publisher.lock"};
   if (!lock.acquired()) Fail("publisher already running");
   Catalog catalog{kCatalogFormat, 0, {}, {}, {}, {}};
   Catalog published{};
   if (fs::exists(store / "catalog.bin")) {
     if (!ReadCatalog(ReadInput(store / "catalog.bin"), published)) Fail("incompatible store; choose a new output directory");
+    for (auto const& release : published.releases)
+      if (release.supply.starts_with("supply-cache/") != install_files)
+        Fail("published application uses a different placement policy; choose a new application ID");
     catalog.components = published.components;
     catalog.platforms = published.platforms;
   }
@@ -73,17 +80,26 @@ int PublishStore(int argc, char** argv) {
   if (through > 3) Fail("fixture supplies R0 through R3");
   if (!published.releases.empty() && through < published.generation) Fail("cannot remove published releases");
   std::vector<DistilledRelease> releases;
+  // This prototype permits only an invariant compiled subset across its compatible
+  // E0/E1 and data-only releases. This is exactly the input used by `pack seed`.
+  ae::RamDomainStorage compiled;
+  if (install_files) compiled = DistillRelease(0, "native-bootstrap", true).embedded;
   // A single E may appear in multiple complete release images.
   std::map<std::string, Bytes> encoded_executables;
   for (unsigned n = 0; n <= through; ++n) {
     auto dir = fs::path{"images"} / ("R" + std::to_string(n));
-    auto current = DistillRelease(n, app);
+    auto current = DistillRelease(n, app, install_files);
+    if (install_files && (current.embedded.state != compiled.state ||
+        current.embedded.object_scopes != compiled.object_scopes))
+      Fail("Embedded placement differs from the invariant compiled seed; rebuild with a compatible placement policy");
     // Named demo releases have one compatible object schema across E0 and E1.
     if (!app.empty()) catalog.compatible_executables[n] = {0, 1};
     auto& r = current.definition;
     auto previous = releases.empty() ? nullptr : &releases.back();
-    record(r.supply, dir / "full.ats", FullState(current.embedded, n));
-    Layers(store / dir / "full", current.embedded);
+    auto const& base = install_files ? current.install_file : current.embedded;
+    record(r.supply, dir / (install_files ? "supply.bin" : "full.ats"), FullState(base, n));
+    Layers(store / dir / "full", base);
+    if (install_files) immutable(store / dir / "placement.bin", Encode(current.placement));
     for (auto& lang : r.languages) {
       if (lang.full.empty()) continue;
       auto const& graph = current.downloads.at(lang.locale);
@@ -105,12 +121,24 @@ int PublishStore(int argc, char** argv) {
       auto elf = std::string{platform} == "linux-x64";
       auto path = store / dir / platform / (elf ? "update_lab" : "update_lab.exe");
       immutable(path, exe);
+      Bytes helper;
+      auto helper_option = options.find(key + "-bitmap-cache");
+      if (install_files && helper_option == options.end()) Fail("bitmap-cache image requires " + key + "-bitmap-cache");
+      if (helper_option != options.end()) {
+        helper = ReadInput(helper_option->second);
+        auto helper_path = path.parent_path() / (elf ? "update_lab_bitmap_cache" : "update_lab_bitmap_cache.exe");
+        immutable(helper_path, helper);
+#ifndef _WIN32
+        if (elf) fs::permissions(helper_path, fs::perms::owner_exec, fs::perm_options::add);
+#endif
+      }
 #ifndef _WIN32
       if (elf) fs::permissions(path, fs::perms::owner_exec, fs::perm_options::add);
 #endif
       auto id = ExeId(platform, r.executable);
       auto [packed, inserted] = encoded_executables.try_emplace(id);
-      if (inserted) packed->second = PackageRaw(exe, 2, r.executable, r.executable);
+      if (inserted) packed->second = helper.empty() ? PackageRaw(exe, 2, r.executable, r.executable) :
+          PackageRaw(Encode(ExecutableBundle{exe, helper}), 3, r.executable, r.executable);
       record(id, dir / platform / "update.ats", packed->second);
       auto launcher = options.find("--" + std::string{platform} + "-launcher");
       if (launcher != options.end()) {
@@ -138,7 +166,8 @@ int PublishStore(int argc, char** argv) {
     auto from = src.definition.id, to = dst.definition.id;
     if (from + 1 != to && to + 1 != from) continue;
     auto dir = fs::path{"images"} / ("R" + std::to_string(to)) / "deltas" / ("from-R" + std::to_string(from));
-    auto base = DeltaState(src.embedded, dst.embedded, from, to);
+    auto base = DeltaState(install_files ? src.install_file : src.embedded,
+                           install_files ? dst.install_file : dst.embedded, from, to);
     record(DeltaId(from, to), dir / "state.ats", base);
     DeltaLayers(store / dir / "state", base);
     for (auto const& lang : dst.definition.languages) {

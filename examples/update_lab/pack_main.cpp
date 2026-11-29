@@ -22,6 +22,9 @@ int main(int argc, char** argv) {
     auto seed = DistillRelease(0);
     Emit(out, "kSeedSupply", FullState(seed.embedded, 0));
     Emit(out, "kSeedRelease", Encode(seed.definition));
+    // The same root placement pass supplies bytes for all three destinations.
+    auto installed_seed = DistillRelease(0, "native-bootstrap", true);
+    Emit(out, "kInstalledBootstrap", FullState(installed_seed.embedded, 0));
     out << "}\n";
     return out ? 0 : 1;
   }
