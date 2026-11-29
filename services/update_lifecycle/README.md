@@ -44,7 +44,7 @@
 sudo install -m 0755 ./update_lab_pack /opt/apptraverse-lifecycle/update_lab_bitmap_pack
 ```
 
-Тестовый экземпляр для картинок работает в отдельном unit `apptraverse-artwork-demo.service` на `aether-test-server`. Его UID — `c7e2d26a-69b6-4c64-b162-f2c11a5eb0a6`. Сервис записывает его в `/var/lib/apptraverse-artwork-device/endpoint.txt`. Профиль сохраняется между запусками systemd.
+Тестовый экземпляр для картинок работает в отдельном unit `apptraverse-artwork-demo.service` на `aether-test-server`. Из этой же сборки установлен Linux `update_lab_provider` под именем `/opt/apptraverse-lifecycle/artwork-provider`. Сервис запускается с `StateDirectory=apptraverse-artwork-device`, каталогом `--store /var/lib/apptraverse-artwork-store` и постоянным профилем в этой StateDirectory. Его UID — `c7e2d26a-69b6-4c64-b162-f2c11a5eb0a6`. Сервис записывает его в `/var/lib/apptraverse-artwork-device/endpoint.txt`.
 
 Издатель использует уже установленный загрузчик и библиотеки `runtime/`. Новый файл должен быть собран для той же Linux x64 среды. Права `sudo -n` для аккаунта издателя должны разрешать этот отдельный путь.
 
