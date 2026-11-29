@@ -25,10 +25,12 @@ try {
     if ($TelemetrySource) { $configure += "-DCPM_aether-tele_SOURCE=$TelemetrySource" }
     & cmake @configure
     if ($LASTEXITCODE) { throw "CMake configure failed" }
-    & cmake --build $BuildDirectory --config Debug --target update_lab_pack update_lab_provider update_lab_launcher update_lab_e0 update_lab_e1 update_lab_e2 update_lab_state_test -j 8
+    & cmake --build $BuildDirectory --config Debug --target update_lab_pack update_lab_provider update_lab_launcher update_lab_e0 update_lab_e1 update_lab_e2 update_lab_bitmap_cache_e0 update_lab_bitmap_cache_e1 update_lab_state_test update_lab_bitmap_cache_test -j 8
     if ($LASTEXITCODE) { throw "Build failed" }
     & "$BuildDirectory/examples/update_lab/Debug/update_lab_state_test.exe"
     if ($LASTEXITCODE) { throw "State tests failed" }
+    & "$BuildDirectory/examples/update_lab/Debug/update_lab_bitmap_cache_test.exe" "$BuildDirectory/examples/update_lab/test-artifacts"
+    if ($LASTEXITCODE) { throw "Bitmap cache tests failed" }
     if ($BuildOnly) { return }
     $binaries = (Resolve-Path "$BuildDirectory/examples/update_lab/Debug").Path
     $publish = @('publish', '--out', $Store, '--through', $Through,

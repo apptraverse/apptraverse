@@ -31,10 +31,14 @@ class Window {
   HWND window{}, greeting{}, language_label{}, release_label{}, note_label{}, note{}, languages{}, releases{}, clones{}, progress{}, status{}, slow{}, save{}, add{}, bad{}, export_button{}, import_button{};
   HWND installed{}, offer{}, refresh{}, update_data{}, update_exe{}, pause_download{};
   HFONT font{}, heading_font{};
+  HWND artwork{}, localized_artwork{};
+  HBITMAP artwork_bitmap{}, localized_artwork_bitmap{};
+  std::string artwork_path, localized_artwork_path;
   bool initialized{false}, rendering{false}, smoke_started{false}, saw_language_progress{false};
   unsigned dpi{96};
   explicit Window(Options const& value) : options{value} {}
   bool Lifecycle() const { return !options.app.empty(); }
+  bool HasArtwork() const { return !artwork_path.empty() || !localized_artwork_path.empty(); }
   int Scale(int value) const { return MulDiv(value, static_cast<int>(dpi), 96); }
   void Send(Command c) { proxy.Invoke(kViewId, &LabView::Submit, std::move(c)); }
   HWND Control(wchar_t const* type, unsigned style, int id) {
@@ -50,14 +54,17 @@ class Window {
     int w = MulDiv(rect.right, 96, static_cast<int>(dpi)), h = MulDiv(rect.bottom, 96, static_cast<int>(dpi));
     auto pos = [&](HWND c, int x, int y, int width, int height) { MoveWindow(c, Scale(x), Scale(y), Scale(std::max(1, width)), Scale(std::max(1, height)), TRUE); };
     if (Lifecycle()) {
-      pos(greeting, 20, 18, w-40, 46);
-      pos(installed, 20, 67, w-40, 22);
-      pos(language_label, 20, 102, w/2-28, 22); pos(release_label, w/2+8, 102, w/2-28, 22);
-      pos(languages, 20, 128, w/2-28, 75); pos(releases, w/2+8, 128, w/2-28, 75);
-      pos(refresh, 20, 221, 180, 29); pos(offer, 215, 228, w-235, 24);
-      pos(update_data, 20, 262, w/2-28, 33); pos(update_exe, w/2+8, 262, w/2-28, 33);
-      pos(progress, 20, 316, w-193, 16); pos(pause_download, w-158, 310, 138, 29);
-      pos(status, 20, 348, w-40, 40);
+      int offset = HasArtwork() ? 105 : 0;
+      pos(greeting, 20, 18, w-40, 46); pos(installed, 20, 67, w-40, 22);
+      pos(artwork, 20, 97, 240, 88); pos(localized_artwork, w/2+8, 97, 240, 88);
+      ShowWindow(artwork, artwork_path.empty() ? SW_HIDE : SW_SHOW);
+      ShowWindow(localized_artwork, localized_artwork_path.empty() ? SW_HIDE : SW_SHOW);
+      pos(language_label, 20, 102+offset, w/2-28, 22); pos(release_label, w/2+8, 102+offset, w/2-28, 22);
+      pos(languages, 20, 128+offset, w/2-28, 75); pos(releases, w/2+8, 128+offset, w/2-28, 75);
+      pos(refresh, 20, 221+offset, 180, 29); pos(offer, 215, 228+offset, w-235, 24);
+      pos(update_data, 20, 262+offset, w/2-28, 33); pos(update_exe, w/2+8, 262+offset, w/2-28, 33);
+      pos(progress, 20, 316+offset, w-193, 16); pos(pause_download, w-158, 310+offset, 138, 29);
+      pos(status, 20, 348+offset, w-40, 40);
       return;
     }
     pos(greeting, 20, 16, w-40, 44);
@@ -82,6 +89,8 @@ class Window {
           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
       if (heading_font) SendMessageW(greeting, WM_SETFONT, reinterpret_cast<WPARAM>(heading_font), TRUE);
       installed = Control(WC_STATICW, 0, 0);
+      artwork = Control(WC_STATICW, SS_BITMAP | SS_CENTERIMAGE, 0);
+      localized_artwork = Control(WC_STATICW, SS_BITMAP | SS_CENTERIMAGE, 0);
       offer = Control(WC_STATICW, 0, 0);
       refresh = Control(WC_BUTTONW, BS_PUSHBUTTON | WS_TABSTOP, CheckUpdateButton);
       update_data = Control(WC_BUTTONW, BS_PUSHBUTTON | WS_TABSTOP, DataUpdateButton);
@@ -165,6 +174,23 @@ class Window {
     }
     Text(window, d.text[Title] + " · E" + std::to_string(d.executable) + " / R" + std::to_string(d.release));
     Text(greeting, d.ready ? d.text[Greeting] : d.text[Downloading]);
+    auto picture = [&](HWND control, std::string const& path, std::string& previous, HBITMAP& bitmap) {
+      if (path == previous) return;
+      HBITMAP replacement{};
+      if (!path.empty()) {
+        replacement = static_cast<HBITMAP>(LoadImageW(nullptr, fs::u8path(path).c_str(), IMAGE_BITMAP,
+            Scale(240), Scale(88), LR_LOADFROMFILE | LR_CREATEDIBSECTION));
+        if (!replacement) Fail("prepared native bitmap could not be loaded");
+      }
+      SendMessageW(control, STM_SETIMAGE, IMAGE_BITMAP, reinterpret_cast<LPARAM>(replacement));
+      if (bitmap) DeleteObject(bitmap);
+      bitmap = replacement; previous = path;
+    };
+    if (Lifecycle()) {
+      picture(artwork, d.artwork.bitmap, artwork_path, artwork_bitmap);
+      picture(localized_artwork, d.artwork.localized_bitmap, localized_artwork_path, localized_artwork_bitmap);
+      Layout();
+    }
     Text(language_label, d.text[Language]); Text(release_label, d.text[Version]);
     if (!Lifecycle()) {
       Text(note_label, d.text[Note]);
@@ -260,7 +286,7 @@ class Window {
     if (!self) return DefWindowProcW(hwnd, msg, w, l);
     if (msg == WM_CREATE) { self->Create(); return 0; }
     if (msg == WM_SIZE) { self->Layout(); return 0; }
-    if (msg == WM_GETMINMAXINFO) { auto m = reinterpret_cast<MINMAXINFO*>(l); m->ptMinTrackSize = self->Lifecycle() ? POINT{self->Scale(580), self->Scale(425)} : POINT{self->Scale(650), self->Scale(570)}; return 0; }
+    if (msg == WM_GETMINMAXINFO) { auto m = reinterpret_cast<MINMAXINFO*>(l); m->ptMinTrackSize = self->Lifecycle() ? POINT{self->Scale(580), self->Scale(self->HasArtwork() ? 535 : 425)} : POINT{self->Scale(650), self->Scale(570)}; return 0; }
     if (msg == WM_APP + 1) { self->Render(); return 0; }
     if (msg == WM_COMMAND) { self->CommandMessage(w); return 0; }
     if (msg == WM_TIMER) {
@@ -301,6 +327,8 @@ int RunNative(Options const& options) {
   app.runtime.RequestStop(); app.runtime.AbandonUnconsumedPublicationsForTeardown(); app.model.join();
   if (app.heading_font) DeleteObject(app.heading_font);
   if (app.font) DeleteObject(app.font);
+  if (app.artwork_bitmap) DeleteObject(app.artwork_bitmap);
+  if (app.localized_artwork_bitmap) DeleteObject(app.localized_artwork_bitmap);
   return app.result;
 }
 }

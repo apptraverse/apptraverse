@@ -3,6 +3,8 @@
 #include "apptraverse/distill.h"
 namespace update_lab {
 APPTRAVERSE_REGISTER(TextObject);
+APPTRAVERSE_REGISTER(Image);
+APPTRAVERSE_REGISTER(ImageControl);
 APPTRAVERSE_REGISTER(LocalizationState);
 APPTRAVERSE_REGISTER(LocalizedString);
 APPTRAVERSE_REGISTER(SupplyDefinition);
@@ -14,6 +16,22 @@ APPTRAVERSE_REGISTER(DownloadNode);
 APPTRAVERSE_REGISTER(DownloadChanged);
 APPTRAVERSE_REGISTER(LabView);
 void RegisterModel() { apptraverse::EnsureCoreObjectRegistration(); apptraverse::EnsureClientLocalStateRegistration(); }
+bool ReadImageIdentity(ae::RamDomainStorage& storage, ae::ObjId control, ImageIdentity& data) {
+  if (!storage.state.contains(control)) return false;
+  ae::Domain domain{storage};
+  auto object = ImageControl::ptr::Declare(ae::CreateWith{domain}.with_id(control)).Load();
+  auto image = object->image.Load();
+  data = {object->image.id().id(), image->revision};
+  return true;
+}
+bool ReadImage(ae::RamDomainStorage& storage, ae::ObjId control, ImageData& data) {
+  if (!storage.state.contains(control)) return false;
+  ae::Domain domain{storage};
+  auto object = ImageControl::ptr::Declare(ae::CreateWith{domain}.with_id(control)).Load();
+  auto image = object->image.Load();
+  data = {object->image.id().id(), image->revision, image->jpeg};
+  return true;
+}
 bool ReadLanguage(ae::RamDomainStorage& storage, Resource const& resource, LanguagePack& language) {
   ae::ObjId root{resource.root};
   if (!storage.state.contains(root)) return false;

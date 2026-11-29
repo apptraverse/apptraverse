@@ -20,9 +20,33 @@
 ```powershell
 ./tools/publish_update_lifecycle.ps1 -Remote USER@HOST -App lifecycle-demo -Through 3
 ./tools/publish_update_lifecycle.ps1 -Remote USER@HOST -App lifecycle-demo-alt -Through 1 -NoBuild
+./tools/publish_update_lifecycle.ps1 -Remote USER@HOST -App lifecycle-artwork -Through 3 -BitmapCache -NoBuild
 ```
 
 Для первого запуска нужен SSH-доступ к тестовой VM и разрешение выполнять команду издателя через `sudo -n`. Сценарий использует известный ключ хоста. Параметр `-IdentityFile` задаёт путь к SSH-ключу, если ключ отличается от используемого OpenSSH по умолчанию. `-NoBuild` берёт уже собранные EXE, что удобно при публикации нескольких приложений из одной демосборки. Сценарий дистилляции выпускает R0–R3 для любого валидного ID. Переводы и заголовок хранятся в отдельном состоянии каждого приложения.
+
+С опцией `-BitmapCache` издатель записывает в `placement.bin` размещение каждого корня по ObjId. В демоприложении один небольшой объект встроен в EXE, основные корни входят в `images/Rn/supply.bin`, а русский перевод и его изображение образуют один загружаемый пакет. JPEG хранится в объекте `Image`, на который ссылается `ImageControl.image`. Файл `update_lab_bitmap_cache.exe` поставляется рядом с приложением и обновляется вместе с ним одним сжатым компонентом. Для публикации примера выбран отдельный ID `lifecycle-artwork`, поскольку файлы опубликованных выпусков неизменяемы.
+
+Режим `-BitmapCache` по умолчанию выбирает `lifecycle-artwork` и публикует в отдельное хранилище `/var/lib/apptraverse-artwork-store`. Обычный режим сохраняет прежнее хранилище `/var/lib/apptraverse-lifecycle-store`. Для примера с изображениями нужен отдельный процесс `update_lab_provider` с `--store /var/lib/apptraverse-artwork-store`, собственным постоянным профилем Æther и отдельным сервисом systemd на той же тестовой VM. Используйте UID именно этого процесса при запуске клиента. Его каталог и идентичность не должны смешиваться с общим сервисом или другим тестовым rollout.
+
+```text
+/var/lib/apptraverse-artwork-store/
+  apps/app-lifecycle-artwork/
+    catalog.bin
+    images/R0…R3/
+```
+
+При ручной публикации укажите обработчик для каждой версии EXE аргументами `--windows-x64-e0-bitmap-cache PATH` и `--windows-x64-e1-bitmap-cache PATH`. Для Linux используется префикс `--linux-x64-`.
+
+Скрипт загружает сборки `update_lab_bitmap_cache_e0.exe` и `update_lab_bitmap_cache_e1.exe`. В установленном образе обработчик имеет имя `update_lab_bitmap_cache.exe`. Перед первой публикацией с опцией `-BitmapCache` установите актуальный Linux `update_lab_pack` под именем, которое использует скрипт.
+
+```sh
+sudo install -m 0755 ./update_lab_pack /opt/apptraverse-lifecycle/update_lab_bitmap_pack
+```
+
+Тестовый экземпляр для картинок работает в отдельном unit `apptraverse-artwork-demo.service` на `aether-test-server`. Его UID — `c7e2d26a-69b6-4c64-b162-f2c11a5eb0a6`. Сервис записывает его в `/var/lib/apptraverse-artwork-device/endpoint.txt`. Профиль сохраняется между запусками systemd.
+
+Издатель использует уже установленный загрузчик и библиотеки `runtime/`. Новый файл должен быть собран для той же Linux x64 среды. Права `sudo -n` для аккаунта издателя должны разрешать этот отдельный путь.
 
 ## Развёртывание на Linux x64
 
@@ -51,4 +75,4 @@ sudo cat /var/lib/apptraverse-lifecycle/endpoint.txt
 
 `StateDirectory` хранит постоянную идентичность Æther. Системный аккаунт `apptraverse-lifecycle` владеет каталогом поставок для команды публикации. Запущенный сетевой процесс читает каталог из systemd с `ProtectSystem=strict`. Для связи используется исходящий канал Æther. SSH нужен издателю и администратору.
 
-На тестовой VM `aether-test-server` (Google Cloud, `us-central1-a`) работает сервис `apptraverse-lifecycle`. Его тестовый UID Æther `a1ea11f9-68b5-4524-adbb-34ff05e595cb`.
+На тестовой VM `aether-test-server` (Google Cloud, `us-central1-a`) UID получают из файла endpoint текущего нужного поставщика. Ранее записанный UID общего сервиса не является адресом отдельного поставщика изображений.

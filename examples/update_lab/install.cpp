@@ -1,5 +1,103 @@
 #include "install.h"
+#include <cerrno>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 namespace update_lab {
+std::string BitmapHelperName() {
+#ifdef _WIN32
+  return "update_lab_bitmap_cache.exe";
+#else
+  return "update_lab_bitmap_cache";
+#endif
+}
+fs::path ExecutableDirectory() {
+#ifdef _WIN32
+  std::wstring value(32768, 0);
+  auto size = GetModuleFileNameW(nullptr, value.data(), static_cast<DWORD>(value.size()));
+  if (!size || size == value.size()) return {};
+  value.resize(size); return fs::path{value}.parent_path();
+#else
+  std::string value(32768, 0);
+  auto size = readlink("/proc/self/exe", value.data(), value.size());
+  if (size <= 0 || static_cast<std::size_t>(size) == value.size()) return {};
+  value.resize(static_cast<std::size_t>(size)); return fs::path{value}.parent_path();
+#endif
+}
+namespace {
+bool InstallFile(fs::path const& path, Bytes const& bytes) {
+  Bytes existing;
+  if (fs::exists(path) && !ReadFile(path, existing)) return false;
+  // An inactive slot may contain an older local build of the same E. Replace
+  // each file atomically; the slot is not staged until the whole pair is ready.
+  if ((!fs::exists(path) || existing != bytes) && !AtomicWrite(path, bytes)) return false;
+#ifndef _WIN32
+  std::error_code ec;
+  fs::permissions(path, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
+      fs::perm_options::add, ec);
+  if (ec) return false;
+#endif
+  return true;
+}
+}
+bool InstallExecutableFiles(fs::path const& directory, Bytes const& bytes, unsigned version) {
+  std::error_code ec;
+  auto target = fs::weakly_canonical(directory, ec);
+  if (ec) return false;
+  auto current = ExecutableDirectory();
+  if (current.empty()) return false;
+  auto executing = fs::weakly_canonical(current, ec);
+  if (ec || target == executing) return false;
+  if (fs::exists(target, ec)) {
+    bool same = fs::equivalent(target, executing, ec);
+    if (ec || same) return false;
+  } else if (ec) return false;
+  StatePackage package; Bytes raw;
+  if (!UnpackRaw(bytes, package, raw) || package.from != version || package.to != version) return false;
+  if (package.kind == 2) return InstallFile(directory / BinaryName(), raw);
+  ExecutableBundle bundle;
+  return package.kind == 3 && Decode(raw, bundle) && !bundle.application.empty() && !bundle.bitmap_helper.empty() &&
+      InstallFile(directory / BitmapHelperName(), bundle.bitmap_helper) &&
+      InstallFile(directory / BinaryName(), bundle.application);
+}
+bool PrepareBitmapCache(fs::path const& profile, InstalledImage const& image, fs::path const& helper) {
+  auto descriptor = profile / "local" / "bitmap-input.bin";
+  if (!fs::is_regular_file(helper) || !AtomicWrite(descriptor, Encode(image))) return false;
+#ifdef _WIN32
+  auto quote = [](std::wstring const& value) {
+    std::wstring out{L"\""}; unsigned slashes = 0;
+    for (auto c : value) {
+      if (c == L'\\') { ++slashes; continue; }
+      if (c == L'"') { out.append(slashes * 2 + 1, L'\\'); out += c; }
+      else { out.append(slashes, L'\\'); out += c; }
+      slashes = 0;
+    }
+    out.append(slashes * 2, L'\\'); return out + L'"';
+  };
+  auto command = quote(helper.wstring()) + L" --profile " + quote(profile.wstring()) +
+      L" --descriptor " + quote(descriptor.wstring());
+  STARTUPINFOW startup{}; startup.cb = sizeof startup; PROCESS_INFORMATION child{};
+  if (!CreateProcessW(helper.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+      nullptr, helper.parent_path().c_str(), &startup, &child)) return false;
+  CloseHandle(child.hThread);
+  auto wait = WaitForSingleObject(child.hProcess, INFINITE);
+  DWORD code = 1; bool ok = wait == WAIT_OBJECT_0 && GetExitCodeProcess(child.hProcess, &code) && code == 0;
+  CloseHandle(child.hProcess); return ok;
+#else
+  auto child = fork();
+  if (child == 0) {
+    execl(helper.c_str(), helper.c_str(), "--profile", profile.c_str(), "--descriptor", descriptor.c_str(), static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  if (child < 0) return false;
+  int status = 0;
+  while (waitpid(child, &status, 0) < 0) { if (errno != EINTR) return false; }
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#endif
+}
 bool BindApplication(fs::path const& directory, std::string const& app) {
   auto marker = directory / "application-id";
   Bytes expected{app.begin(), app.end()};
@@ -65,18 +163,10 @@ bool RestoreProfile(fs::path const& install, fs::path const& profile) {
   return AtomicWrite(profile / "local" / "rolled-back", Bytes{'1'});
 }
 bool StageExecutable(fs::path const& install, fs::path const& profile, Bytes const& bytes, unsigned version) {
-  Installation i; StatePackage package; Bytes executable;
-  if (!LoadInstallation(install, i) || !UnpackRaw(bytes, package, executable) ||
-      package.kind != 2 || package.from != version || package.to != version) return false;
+  Installation i;
+  if (!LoadInstallation(install, i)) return false;
   auto slot = "E" + std::to_string(version);
-  auto path = install / "slots" / slot / BinaryName();
-  if (!AtomicWrite(path, executable)) return false;
-#ifndef _WIN32
-  std::error_code ec;
-  fs::permissions(path, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
-      fs::perm_options::add, ec);
-  if (ec) return false;
-#endif
+  if (!InstallExecutableFiles(install / "slots" / slot, bytes, version)) return false;
   if (!SnapshotProfile(install, profile)) return false;
   i.previous = i.active; i.candidate = slot; i.candidate_version = version; i.phase = "staged";
   return SaveInstallation(install, i);

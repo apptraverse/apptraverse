@@ -1,5 +1,6 @@
 #include "session.h"
 #include "install.h"
+#include "bitmap_cache.h"
 #include "seed.h"
 #include "apptraverse/distill.h"
 #include "apptraverse/runtime_node.h"
@@ -7,6 +8,12 @@
 #include <iostream>
 namespace update_lab {
 namespace {
+void MergeInstalledBootstrap(ae::RamDomainStorage& storage) {
+  ae::RamDomainStorage embedded; unsigned revision = 0;
+  if (!ApplyStatePackage(Bytes{std::begin(kInstalledBootstrap), std::end(kInstalledBootstrap)}, embedded, revision))
+    Fail("installed bootstrap read failed");
+  storage.state.merge(embedded.state); storage.object_scopes.merge(embedded.object_scopes);
+}
 void SaveNative(ae::RamDomainStorage const& storage, fs::path const& profile) {
   if (!apptraverse::SaveUserStorageFile(storage, profile)) Fail("native state save failed");
 }
@@ -32,10 +39,13 @@ Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
       local_domain_{local_store_}, transfer_domain_{transfer_store_}, scene_domain_{scene_store_} {
   scene_domain_.set_parent_domain(&transfer_domain_);
   unsigned version = 0;
-  if (!ApplyStatePackage(Bytes{std::begin(kSeedSupply), std::end(kSeedSupply)}, backing_, version)) Fail("embedded supply load failed");
+  bool installed_files = !options_.app.empty() && ReadInstalled(options_.profile, installed_) &&
+      installed_.release.supply.starts_with("supply-cache/");
+  auto embedded = installed_files ? Bytes{std::begin(kInstalledBootstrap), std::end(kInstalledBootstrap)} :
+      Bytes{std::begin(kSeedSupply), std::end(kSeedSupply)};
+  if (!ApplyStatePackage(embedded, backing_, version)) Fail("embedded supply load failed");
   Release seed;
-  if (!Decode(Bytes{std::begin(kSeedRelease), std::end(kSeedRelease)}, seed) ||
-      !ReadLanguage(backing_, *FindLanguage(seed, "en"), language_)) Fail("embedded language load failed");
+  if (!Decode(Bytes{std::begin(kSeedRelease), std::end(kSeedRelease)}, seed)) Fail("embedded release load failed");
   auto cache = Cache(options_.profile);
   if (options_.app.empty() && !fs::exists(cache / FileId(seed.supply)) &&
       !AtomicWrite(cache / FileId(seed.supply), Bytes{std::begin(kSeedSupply), std::end(kSeedSupply)})) Fail("seed cache write failed");
@@ -44,11 +54,16 @@ Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
     installed_ = {seed, {}};
     if (!WriteInstalled(options_.profile, installed_)) Fail("cannot initialize installed image");
   }
-  if (!options_.app.empty() &&
-      LoadCachedState(cache, installed_.release.supply, backing_, version) &&
-      version == installed_.release.id) {
-    auto english = FindLanguage(installed_.release, "en");
-    if (!english || !ReadLanguage(backing_, *english, language_)) Fail("application image has no English localization");
+  if (!installed_files && !ReadLanguage(backing_, *FindLanguage(seed, "en"), language_))
+    Fail("embedded language load failed");
+  if (!options_.app.empty()) {
+    bool loaded = LoadCachedState(cache, installed_.release.supply, backing_, version) && version == installed_.release.id;
+    if (!loaded && installed_files) Fail("installed application base is unavailable");
+    if (loaded) {
+      if (installed_files) MergeInstalledBootstrap(backing_);
+      auto english = FindLanguage(installed_.release, "en");
+      if (!english || !ReadLanguage(backing_, *english, language_)) Fail("application image has no English localization");
+    }
   }
   available_ = {installed_.release.id};
   if (!apptraverse::LoadUserStorageFile(user_store_, options_.profile) ||
@@ -66,7 +81,7 @@ Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
     local_->device = options_.device.empty() ? Platform() : options_.device;
     local_->x = 160; local_->y = 120;
     local_->width = options_.app.empty() ? 820 : 610;
-    local_->height = options_.app.empty() ? 720 : 455;
+    local_->height = options_.app.empty() ? 720 : installed_files ? 565 : 455;
     local_->bytes_per_second = options_.app.empty() ? 0 : 64 * 1024;
     apptraverse::InitializeRuntimeNode(*local_);
   } else local_ = apptraverse::LoadApplication<DeviceState>(local_domain_, kLocalId);
@@ -98,6 +113,9 @@ Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
         prepared.intent.release == transfer.intent.release && prepared.intent.language == transfer.intent.language &&
         prepared.intent.mode == transfer.intent.mode) {
       TransferResult recovered{transfer.epoch, prepared.intent, std::move(prepared), {}, 0, false, {}};
+      if (recovered.plan.image.release.supply.starts_with("supply-cache/") &&
+          !PrepareBitmapCache(options_.profile, recovered.plan.image, ExecutableDirectory() / BitmapHelperName()))
+        Fail("prepared bitmap cache repair failed");
       recovered.resumed_bytes = recovered.plan.bytes;
       Complete(std::move(recovered));
       return;
@@ -115,21 +133,44 @@ void Session::Save(bool save_user) {
 void Session::LoadContent() {
   auto const& image = installed_.release;
   content_ready_ = false;
+  bitmap_.clear(); localized_bitmap_.clear();
   if (image.id != user_->release || image.executable != UPDATE_LAB_EXECUTABLE) return;
   auto resource = FindLanguage(image, user_->language);
   if (!resource) return;
   auto cache = Cache(options_.profile);
   unsigned version = 0;
   if (!LoadCachedState(cache, image.supply, backing_, version) || version != image.id) return;
-  ae::RamDomainStorage downloaded;
-  if (!resource->full.empty()) {
+  if (image.supply.starts_with("supply-cache/")) MergeInstalledBootstrap(backing_);
+  // Resolve direct links after composing every installed ownership partition.
+  // A control and its image may belong to different declared placements.
+  for (auto const& [locale, installed_revision] : installed_.resources) {
+    auto part = FindLanguage(image, locale);
+    if (!part || part->revision != installed_revision) return;
+    if (part->full.empty()) continue;
+    ae::RamDomainStorage downloaded;
     unsigned revision = 0;
-    if (!installed_.resources.contains(resource->locale) ||
-        !LoadCachedState(cache, resource->full, downloaded, revision) ||
-        revision != resource->revision) return;
+    if (!LoadCachedState(cache, part->full, downloaded, revision) || revision != part->revision) return;
+    for (auto const& [id, classes] : downloaded.state) {
+      if (backing_.state.contains(id) && backing_.state.at(id) != classes) return;
+      backing_.state[id] = classes;
+    }
+    backing_.object_scopes.insert(downloaded.object_scopes.begin(), downloaded.object_scopes.end());
   }
-  if (!ReadLanguage(resource->full.empty() ? backing_ : downloaded, *resource, language_)) return;
+  if (!resource->full.empty() && !installed_.resources.contains(resource->locale)) return;
+  if (!ReadLanguage(backing_, *resource, language_)) return;
   if (!options_.app.empty() && language_.text.size() != LifecycleTextCount) return;
+  auto bitmap = [&](ae::RamDomainStorage& storage, ae::ObjId control, std::string& path) {
+    ImageIdentity image;
+    if (!ReadImageIdentity(storage, control, image)) return true; // Historical images have no artwork roots.
+    if (!HasCachedBitmap(options_.profile, image.id, image.revision)) return false;
+    auto utf8 = BitmapCachePath(options_.profile, image.id, image.revision).u8string();
+    path.assign(utf8.begin(), utf8.end());
+    return true;
+  };
+  if (!bitmap(backing_, kImageControlId, bitmap_)) return;
+  auto localized_scope = backing_.object_scopes.find(kLocalizedImageControlId);
+  if (localized_scope != backing_.object_scopes.end() && localized_scope->second.root_id == ae::ObjId{resource->root} &&
+      !bitmap(backing_, kLocalizedImageControlId, localized_bitmap_)) return;
 #if UPDATE_LAB_SCHEMA
   for (auto const& c : user_->clones) {
     auto clone = c.Load();
@@ -155,6 +196,7 @@ void Session::Project() {
   data.rate = local_->bytes_per_second; data.ready = content_ready_; data.restarting = restart_; data.commands_done = initial_done_ && !discovering_;
   data.distribution.releases = available_; data.distribution.offer = offer_; data.distribution.installed = installed_.resources;
   data.distribution.lifecycle = lifecycle_offer_;
+  data.artwork = {bitmap_, localized_bitmap_};
   data.clones.clear();
   data.clone_ids.clear();
   for (auto const& c : user_->clones) {
@@ -343,7 +385,7 @@ int Session::Run(apptraverse::ApplicationPublishedCallback published) {
     runtime_.Post([this, result = std::move(result)](ae::Domain&) mutable { Complete(std::move(result)); });
   };
   worker_ = std::make_unique<TransferWorker>(options_.profile, options_.store, options_.provider, options_.app,
-      [this](DownloadSnapshot s) { return Report(std::move(s)); }, complete);
+      [this](DownloadSnapshot s) { return Report(std::move(s)); }, complete, false, options_.install);
   catalog_worker_ = std::make_unique<TransferWorker>(options_.profile, options_.store, options_.provider, options_.app,
       TransferWorker::Report{}, complete, true);
   runtime_.Run(scene_domain_, *view_, std::move(published));
@@ -363,6 +405,7 @@ std::string InspectJson(LabView const& view) {
       ",\"language\":" + Quote(d.language) + ",\"note\":" + Quote(d.note) + ",\"device\":" + Quote(d.device) +
       ",\"rate\":" + std::to_string(d.rate) + ",\"greeting\":" + Quote(d.text[Greeting]) + ",\"offer\":" + Quote(d.distribution.offer) +
       ",\"commands_done\":" + (d.commands_done ? "true" : "false") +
+      ",\"bitmap\":" + Quote(d.artwork.bitmap) + ",\"localized_bitmap\":" + Quote(d.artwork.localized_bitmap) +
       ",\"ready\":" + (d.ready ? "true" : "false") + ",\"phase\":" + Quote(state.phase) + ",\"message\":" + Quote(state.message) + ",\"clones\":[";
   for (std::size_t i = 0; i < d.clones.size(); ++i) { if (i) result += ','; result += Quote(d.clones[i]); }
   result += "],\"clone_ids\":[";

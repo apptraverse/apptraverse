@@ -38,8 +38,8 @@ bool AppendDurable(fs::path const& path, Bytes const& bytes) {
 #endif
 }
 TransferWorker::TransferWorker(fs::path profile, fs::path source, std::string provider, std::string app,
-                               Report report, Ready ready, bool preview_worker)
-    : profile_{std::move(profile)}, local_source_{std::move(source)}, provider_{std::move(provider)}, app_{std::move(app)},
+                               Report report, Ready ready, bool preview_worker, fs::path installation)
+    : profile_{std::move(profile)}, local_source_{std::move(source)}, installation_{std::move(installation)}, provider_{std::move(provider)}, app_{std::move(app)},
       identity_{profile_ / "local" / (preview_worker ? "catalog-identity" : "download-identity")},
       report_{std::move(report)}, ready_{std::move(ready)}, thread_{[this] { Run(); }} {}
 TransferWorker::~TransferWorker() { Stop(); }
@@ -162,6 +162,11 @@ void TransferWorker::Transfer(TransferRequest request) {
     if (!ok) message = response.kind == ServiceError && !response.payload.empty()
         ? std::string(response.payload.begin(), response.payload.end())
         : "Update service unavailable" + (peer ? peer->Diagnostics() : "");
+    if (ok && !app_.empty() &&
+        plan.image.release.supply.starts_with("supply-cache/") != request.installed.release.supply.starts_with("supply-cache/")) {
+      ok = false;
+      message = "The service uses a different application root placement. Use the matching application ID and catalog.";
+    }
     if (request.preview) {
       if (!canceled()) ready_({state.epoch, state.intent, std::move(plan), {}, 0, true, message, offer.data_only_remaining});
       return;
@@ -236,6 +241,23 @@ void TransferWorker::Transfer(TransferRequest request) {
   Bytes exe;
   if (plan.executable != request.current_executable && !ReadFile(cache / FileId(plan.executable_id), exe)) {
     error("Executable cannot be read"); return;
+  }
+  // Decode resources in the transfer worker. Presenters consume only ready BMPs.
+  // The helper belongs to the candidate E, including while the old E is running.
+  bool needs_bitmaps = plan.image.release.supply.starts_with("supply-cache/");
+  if (needs_bitmaps && plan.intent.mode != InstallMode::BrokenFixture) {
+    auto helper = ExecutableDirectory() / BitmapHelperName();
+    if (plan.executable != request.current_executable) {
+      auto slot = installation_ / "slots" / ("E" + std::to_string(plan.executable));
+      if (installation_.empty() || !InstallExecutableFiles(slot, exe, plan.executable)) {
+        error("Cannot install candidate application and bitmap helper"); return;
+      }
+      helper = slot / BitmapHelperName();
+    }
+    if (!PrepareBitmapCache(profile_, plan.image, helper)) {
+      error("Bitmap cache preparation failed"); return;
+    }
+    if (canceled()) return;
   }
   if (!AtomicWrite(prepared_path, Encode(plan))) { error("Cannot save prepared plan"); return; }
   TransferResult result{state.epoch, plan.intent, std::move(plan), std::move(exe), resumed, false, {}};

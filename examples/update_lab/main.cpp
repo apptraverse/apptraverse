@@ -95,6 +95,13 @@ int main(int argc, char** argv) {
   FileLock lock{options.profile / "application.lock"};
   if (!lock.acquired()) Fail("profile is already open");
   if (!BindApplication(options.profile, options.app)) Fail("profile belongs to another application");
+  // Repair derived files before model publication, including an offline cold boot.
+  // The placement mode requires its matching tool even if it has no artwork.
+  auto helper = ExecutableDirectory() / BitmapHelperName();
+  InstalledImage installed;
+  if (!options.app.empty() && ReadInstalled(options.profile, installed) &&
+      installed.release.supply.starts_with("supply-cache/") &&
+      !PrepareBitmapCache(options.profile, installed, helper)) Fail("bitmap cache cold repair failed");
   if (options.data_only && options.broken) Fail("data-only update cannot install a broken executable fixture");
   return options.headless ? RunHeadless(options) : RunNative(options);
 #endif
