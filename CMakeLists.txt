@@ -386,7 +386,8 @@ if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     src/platform/apple/AppleConstraintLayout.swift
     src/platform/apple/AppleReadOnlyTranscript.swift
     src/platform/macos/MacApplicationHost.swift
-    src/platform/macos/MacNativeWindow.swift)
+    src/platform/macos/MacNativeWindow.swift
+    src/platform/macos/MacRecordWorkspace.swift)
   set_target_properties(apptraverse_ui_macos_swift PROPERTIES
     Swift_MODULE_NAME AppTraverseMacUI)
   target_compile_options(apptraverse_ui_macos_swift PRIVATE
