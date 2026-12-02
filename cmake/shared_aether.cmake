@@ -2,6 +2,9 @@
 # serialization dependencies have already been added by the root project.
 set(APPTRAVERSE_AETHER_CLIENT_GIT_TAG
   "4163a08ebf8a841bbb4f1f21319143e792b1399a")
+if(APPTRAVERSE_CHAT_IPV4_MINIMUM)
+  set(APPTRAVERSE_AETHER_CLIENT_GIT_TAG "5e3e3920c94a28e022405a35f1c94bdf7ad7a8e2")
+endif()
 set(_apptraverse_hierarchy_default ON)
 if(APPTRAVERSE_BUILD_SHARED_NODE_CHAT)
   set(_apptraverse_hierarchy_default OFF)
@@ -12,6 +15,9 @@ option(APPTRAVERSE_AETHER_STREAM_HIERARCHY
 set(_apptraverse_native_websocket_default OFF)
 if(WIN32 AND APPTRAVERSE_BUILD_SHARED_NODE_CHAT)
   set(_apptraverse_native_websocket_default ON)
+endif()
+if(APPTRAVERSE_CHAT_IPV4_MINIMUM)
+  set(_apptraverse_native_websocket_default OFF)
 endif()
 option(APPTRAVERSE_AETHER_NATIVE_WEBSOCKET
   "Build the native Æther WebSocket/WSS backend"
@@ -87,6 +93,11 @@ function(apptraverse_add_shared_aether)
   file(SHA256 "${telemetry_cap_patch}" telemetry_cap_patch_hash)
   string(SHA256 patch_hash
     "${patch_hash}${peer_patch_hash}${rendezvous_patch_hash}${telemetry_cap_patch_hash}")
+  if(APPTRAVERSE_CHAT_IPV4_MINIMUM)
+    set(minimal_patch "${APPTRAVERSE_CMAKE_DIR}/patches/aether-client-minimal-x86-current.patch")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${minimal_patch}")
+    file(SHA256 "${minimal_patch}" patch_hash)
+  endif()
   string(SUBSTRING "${patch_hash}" 0 12 patch_id)
   string(SUBSTRING "${APPTRAVERSE_AETHER_CLIENT_GIT_TAG}" 0 12 sdk_id)
   set(sdk_source "${CMAKE_CURRENT_BINARY_DIR}/_deps/ae-${sdk_id}-${patch_id}")
@@ -100,10 +111,15 @@ function(apptraverse_add_shared_aether)
       "${APPTRAVERSE_AETHER_CLIENT_GIT_TAG}" COMMAND_ERROR_IS_FATAL ANY)
     # The patch may be checked out with CRLF when a Linux build shares a Windows
     # worktree. Match context across that line-ending difference.
-    execute_process(COMMAND git -C "${sdk_source}" apply --ignore-whitespace --whitespace=nowarn
-      "${sdk_patch}" "${peer_patch}" COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(COMMAND git -C "${sdk_source}" apply --ignore-whitespace --whitespace=nowarn
-      "${rendezvous_patch}" "${telemetry_cap_patch}" COMMAND_ERROR_IS_FATAL ANY)
+    if(APPTRAVERSE_CHAT_IPV4_MINIMUM)
+      execute_process(COMMAND git -C "${sdk_source}" apply --ignore-whitespace --whitespace=nowarn
+        "${minimal_patch}" COMMAND_ERROR_IS_FATAL ANY)
+    else()
+      execute_process(COMMAND git -C "${sdk_source}" apply --ignore-whitespace --whitespace=nowarn
+        "${sdk_patch}" "${peer_patch}" COMMAND_ERROR_IS_FATAL ANY)
+      execute_process(COMMAND git -C "${sdk_source}" apply --ignore-whitespace --whitespace=nowarn
+        "${rendezvous_patch}" "${telemetry_cap_patch}" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
     file(TOUCH "${sdk_source}/apptraverse-patched")
   endif()
   endif()
