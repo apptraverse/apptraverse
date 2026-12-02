@@ -171,8 +171,9 @@ target_link_libraries(apptraverse PUBLIC
   aether::objects aether::miscpp aether::tele apptraverse_compile_policy)
 target_compile_features(apptraverse PUBLIC cxx_std_20)
 include(cmake/apptraverse_storage_codecs.cmake)
-target_compile_definitions(apptraverse PRIVATE
-  APPTRAVERSE_OBJECT_USER_CONFIG="${USER_CONFIG}")
+set_source_files_properties(
+  src/object_storage_compression.cpp src/single_file_user_storage.cpp
+  PROPERTIES COMPILE_DEFINITIONS "APPTRAVERSE_OBJECT_USER_CONFIG=\"${USER_CONFIG}\"")
 target_link_libraries(apptraverse PRIVATE apptraverse_storage_codecs)
 
 # SharedNode is an explicitly linked headless extension. Existing application

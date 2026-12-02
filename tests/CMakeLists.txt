@@ -1603,6 +1603,8 @@ apptraverse_add_test(apptraverse_nested_window_frame_publication_test
 
 apptraverse_add_test(apptraverse_single_file_user_storage_test
   single_file_user_storage_test.cpp)
+target_compile_definitions(apptraverse_single_file_user_storage_test PRIVATE
+  APPTRAVERSE_OBJECT_USER_CONFIG="${USER_CONFIG}")
 
 apptraverse_add_test(apptraverse_object_scope_storage_test
   object_scope_storage_test.cpp)

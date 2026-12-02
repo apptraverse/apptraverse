@@ -5,6 +5,7 @@
 #include <iterator>
 #include "apptraverse/single_file_user_storage.h"
 #include "apptraverse/overlay_domain_storage.h"
+#include "../src/object_storage_config.h"
 
 #define CHECK(x) do { if (!(x)) { std::cerr << "CHECK " #x << " line " << __LINE__ << '\n'; std::exit(1); } } while(false)
 
@@ -126,8 +127,7 @@ int main() {
   CHECK(apptraverse::LoadUserStorageFile(user, user_profile));
   CHECK(user.state.at(object)->at(301).at(0) == ae::ObjectData({5,6}));
   {
-    // Exercise both compressed and literal blocks, with an archive element
-    // spanning several blocks and a short last block.
+    // Include incompressible input and an archive element spanning blocks.
     constexpr std::size_t block_size = 16 * 1024;
     ae::ObjectData data(block_size * 3 + 7, 42);
     std::uint32_t random = 7;
@@ -141,12 +141,16 @@ int main() {
     auto const packed = ReadBytes(local_profile / "user.bin");
     std::vector<std::uint8_t> native;
     CHECK(apptraverse::SerializeNativeStorage(user, native));
-    CHECK(packed.size() < native.size());
-    CHECK(packed[4] == 0 && packed[5] == 64);
+    if constexpr (apptraverse::storage_compression::kCompressSnapshots) {
+      CHECK(packed.size() < native.size());
+      CHECK(packed[0] == 0 && packed[1] == 64);
+      ae::RamDomainStorage wrong_format;
+      CHECK(!DeserializeUserStorage(wrong_format, native));
+    } else {
+      CHECK(packed == native);
+    }
     ae::RamDomainStorage decoded;
     CHECK(LoadUserStorageFile(decoded, local_profile));
-    CheckSnapshot(decoded, data);
-    CHECK(DeserializeUserStorage(decoded, native));
     CheckSnapshot(decoded, data);
     auto truncated = packed;
     truncated.pop_back();

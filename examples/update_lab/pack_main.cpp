@@ -30,21 +30,21 @@ int main(int argc, char** argv) {
   }
   if (action == "full" && argc == 5) {
     ae::RamDomainStorage state;
-    if (!apptraverse::DeserializeUserStorage(state, ReadInput(argv[2]))) Fail("native state read failed");
+    if (!apptraverse::DeserializeNativeStorage(state, ReadInput(argv[2]))) Fail("native state read failed");
     WriteOutput(argv[4], FullState(state, static_cast<unsigned>(std::stoul(argv[3]))));
     return 0;
   }
   if (action == "delta" && argc == 7) {
     ae::RamDomainStorage before, after;
-    if (!apptraverse::DeserializeUserStorage(before, ReadInput(argv[2])) ||
-        !apptraverse::DeserializeUserStorage(after, ReadInput(argv[3]))) Fail("native state read failed");
+    if (!apptraverse::DeserializeNativeStorage(before, ReadInput(argv[2])) ||
+        !apptraverse::DeserializeNativeStorage(after, ReadInput(argv[3]))) Fail("native state read failed");
     WriteOutput(argv[6], DeltaState(before, after, static_cast<unsigned>(std::stoul(argv[4])), static_cast<unsigned>(std::stoul(argv[5]))));
     return 0;
   }
   if (action == "apply" && argc == 6) {
     ae::RamDomainStorage state;
     unsigned version = static_cast<unsigned>(std::stoul(argv[4]));
-    if (!apptraverse::DeserializeUserStorage(state, ReadInput(argv[2])) ||
+    if (!apptraverse::DeserializeNativeStorage(state, ReadInput(argv[2])) ||
         !ApplyStatePackage(ReadInput(argv[3]), state, version)) Fail("delta source version does not match");
     Bytes b; apptraverse::SerializeNativeStorage(state, b); WriteOutput(argv[5], b);
     std::cout << "{\"version\":" << version << "}\n";

@@ -1,30 +1,13 @@
 #include "object_storage_compression.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <limits>
 
 #include <LzmaDec.h>
 #include <LzmaEnc.h>
 #include <lz4.h>
-#define Z_SOLO
-#define Z_PREFIX
-#include <zlib.h>
-extern "C" {
-#include <heatshrink_decoder.h>
-#include <heatshrink_encoder.h>
-}
-
-#define AE_OBJECTS_CODEC_LZMA 1
-#define AE_OBJECTS_CODEC_ZLIB 2
-#define AE_OBJECTS_CODEC_LZ4 3
-#define AE_OBJECTS_CODEC_HEATSHRINK 4
-#include APPTRAVERSE_OBJECT_USER_CONFIG
-#ifndef AE_OBJECTS_EMBEDDED_COMPRESSION
-#define AE_OBJECTS_EMBEDDED_COMPRESSION AE_OBJECTS_CODEC_LZMA
-#endif
-#ifndef AE_OBJECTS_PERSISTENCE_COMPRESSION
-#define AE_OBJECTS_PERSISTENCE_COMPRESSION AE_OBJECTS_CODEC_LZ4
-#endif
+#include "object_storage_config.h"
 
 namespace apptraverse::storage_compression {
 namespace {
@@ -32,43 +15,6 @@ namespace {
 void* Allocate(ISzAllocPtr, std::size_t size) { return std::malloc(size); }
 void Free(ISzAllocPtr, void* memory) { std::free(memory); }
 constexpr ISzAlloc kAllocator{Allocate, Free};
-
-[[maybe_unused]] voidpf AllocateZlib(voidpf, uInt items, uInt size) {
-  return std::calloc(items, size);
-}
-[[maybe_unused]] void FreeZlib(voidpf, voidpf memory) { std::free(memory); }
-
-template <class State, class Sink, class Poll, class Finish>
-bool TransferHeatshrink(State* state, Input input, Output output,
-                        std::size_t& produced, Sink sink, Poll poll,
-                        Finish finish) {
-  auto drain = [&] {
-    for (;;) {
-      // Leave one byte of scratch space to detect output beyond the limit.
-      std::uint8_t extra{};
-      auto space = output.subspan(produced);
-      std::size_t count{};
-      auto status = poll(state, space.empty() ? &extra : space.data(),
-                         space.empty() ? 1 : space.size(), &count);
-      if (status < 0 || count > space.size()) return false;
-      produced += count;
-      if (status == 0) return true;
-      if (count == 0) return false;
-    }
-  };
-  while (!input.empty()) {
-    std::size_t consumed{};
-    // The C API predates const-correct input, but sink only copies these bytes.
-    if (sink(state, const_cast<std::uint8_t*>(input.data()), input.size(),
-             &consumed) < 0 || !drain() || consumed == 0) return false;
-    input = input.subspan(consumed);
-  }
-  for (;;) {
-    auto status = finish(state);
-    if (status <= 0) return status == 0;
-    if (!drain()) return false;
-  }
-}
 
 template <int Codec>
 bool Compress(Input input, Bytes& output) {
@@ -85,41 +31,11 @@ bool Compress(Input input, Bytes& output) {
     if (written <= 0) return false;
     output.resize(written);
     return true;
-  } else if constexpr (Codec == AE_OBJECTS_CODEC_ZLIB) {
-    z_stream stream{};
-    stream.zalloc = AllocateZlib;
-    stream.zfree = FreeZlib;
-    if (input.size() > std::numeric_limits<uInt>::max() ||
-        deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 12, 3,
-                     Z_DEFAULT_STRATEGY) != Z_OK) return false;
-    auto const capacity = deflateBound(&stream, static_cast<uLong>(input.size()));
-    if (capacity > std::numeric_limits<uInt>::max()) {
-      deflateEnd(&stream);
-      return false;
-    }
-    output.resize(capacity);
-    stream.next_in = const_cast<Bytef*>(input.data());
-    stream.avail_in = static_cast<uInt>(input.size());
-    stream.next_out = output.data();
-    stream.avail_out = static_cast<uInt>(output.size());
-    auto const status = deflate(&stream, Z_FINISH);
-    auto const written = stream.total_out;
-    deflateEnd(&stream);
-    output.resize(written);
-    return status == Z_STREAM_END;
   } else {
-    static_assert(Codec == AE_OBJECTS_CODEC_HEATSHRINK,
+    static_assert(Codec == AE_OBJECTS_CODEC_NONE,
                   "Unknown object storage codec in user_config.h");
-    auto* encoder = heatshrink_encoder_alloc(8, 4);
-    if (encoder == nullptr) return false;
-    output.resize(input.size() + input.size() / 8 + 1);
-    std::size_t produced{};
-    auto const ok = TransferHeatshrink(
-        encoder, input, output, produced, heatshrink_encoder_sink,
-        heatshrink_encoder_poll, heatshrink_encoder_finish);
-    heatshrink_encoder_free(encoder);
-    output.resize(produced);
-    return ok;
+    output.assign(input.begin(), input.end());
+    return true;
   }
 }
 
@@ -135,33 +51,12 @@ bool Expand(Input input, Output output) {
                               static_cast<int>(input.size()),
                               static_cast<int>(output.size())) ==
            static_cast<int>(output.size());
-  } else if constexpr (Codec == AE_OBJECTS_CODEC_ZLIB) {
-    z_stream stream{};
-    stream.zalloc = AllocateZlib;
-    stream.zfree = FreeZlib;
-    if (input.size() > std::numeric_limits<uInt>::max() ||
-        output.size() > std::numeric_limits<uInt>::max() ||
-        inflateInit2(&stream, 12) != Z_OK) return false;
-    stream.next_in = const_cast<Bytef*>(input.data());
-    stream.avail_in = static_cast<uInt>(input.size());
-    stream.next_out = output.data();
-    stream.avail_out = static_cast<uInt>(output.size());
-    auto const status = inflate(&stream, Z_FINISH);
-    auto const ok = status == Z_STREAM_END && stream.avail_in == 0 &&
-                    stream.avail_out == 0;
-    inflateEnd(&stream);
-    return ok;
   } else {
-    static_assert(Codec == AE_OBJECTS_CODEC_HEATSHRINK,
+    static_assert(Codec == AE_OBJECTS_CODEC_NONE,
                   "Unknown object storage codec in user_config.h");
-    auto* decoder = heatshrink_decoder_alloc(64, 8, 4);
-    if (decoder == nullptr) return false;
-    std::size_t produced{};
-    auto const ok = TransferHeatshrink(
-        decoder, input, output, produced, heatshrink_decoder_sink,
-        heatshrink_decoder_poll, heatshrink_decoder_finish);
-    heatshrink_decoder_free(decoder);
-    return ok && produced == output.size();
+    if (input.size() != output.size()) return false;
+    std::copy(input.begin(), input.end(), output.begin());
+    return true;
   }
 }
 
