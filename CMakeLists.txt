@@ -17,6 +17,7 @@ if(WIN32 AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND
    _aether_config_name STREQUAL "shared_aether_ipv4_cloud_config.h")
   set(APPTRAVERSE_MINIMUM_WINDOWS_X86 ON)
   set(APPTRAVERSE_ENABLE_TELEMETRY OFF)
+  set(APPTRAVERSE_CHAT_IPV4_MINIMUM ON)
 endif()
 include(cmake/apptraverse_minimum_size.cmake)
 
