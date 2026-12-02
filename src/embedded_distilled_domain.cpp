@@ -6,11 +6,18 @@
 
 namespace apptraverse {
 
+bool CopyEmbeddedDistilledLayer(EmbeddedDistilledLayerRecord const& layer,
+                               ae::ObjectData& bytes) {
+  if (layer.expanded_size != 0) return false;
+  bytes.clear();
+  if (layer.size != 0) bytes.assign(layer.bytes, layer.bytes + layer.size);
+  return true;
+}
+
 bool DecodeEmbeddedDistilledLayer(EmbeddedDistilledLayerRecord const& layer,
                                  ae::ObjectData& bytes) {
-  if (layer.expanded_size == 0) {
+  if (layer.size == 0 && layer.expanded_size == 0) {
     bytes.clear();
-    if (layer.size != 0) bytes.assign(layer.bytes, layer.bytes + layer.size);
     return true;
   }
   ae::ObjectData decoded(layer.expanded_size);
@@ -38,7 +45,7 @@ void InstallEmbeddedDistilledBacking(ae::RamDomainStorage& backing,
                                 layer.version};
     ae::ObjectData bytes;
     // Generated supplies and their consumers share one build configuration.
-    if (!DecodeEmbeddedDistilledLayer(layer, bytes)) std::abort();
+    if (!graph.decode_layer(layer, bytes)) std::abort();
     backing.SaveData(query, std::move(bytes));
   }
 }

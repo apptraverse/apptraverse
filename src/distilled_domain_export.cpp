@@ -171,10 +171,8 @@ bool WriteEmbeddedDistilledSupplyHeader(
     if (layer.bytes.empty()) continue;
     if (!storage_compression::CompressEmbedded(layer.bytes, compressed))
       return false;
-    if (compressed.size() < layer.bytes.size()) {
-      layer.expanded_size = layer.bytes.size();
-      layer.bytes.swap(compressed);
-    }
+    layer.expanded_size = layer.bytes.size();
+    layer.bytes.swap(compressed);
   }
   std::vector<ae::ObjId> sorted_supply = supply_constant_ids;
   std::sort(sorted_supply.begin(), sorted_supply.end(),
@@ -255,7 +253,8 @@ bool WriteEmbeddedDistilledSupplyHeader(
          "kEmbeddedGraph = {"
       << root_id.id() << "u, kSupplyConstants, kLayers, "
       << layers.size() << ", " << (scopes.empty() ? "nullptr" : "kObjectScopes")
-      << ", " << scopes.size() << "};\n\n";
+      << ", " << scopes.size()
+      << ", apptraverse::DecodeEmbeddedDistilledLayer};\n\n";
   out << "}  // namespace " << graph_namespace << "\n";
   out << "}  // namespace embedded_distilled\n";
   out << "}  // namespace apptraverse\n\n";
@@ -287,7 +286,7 @@ bool WriteEmbeddedDistilledGraphToDirectory(
   for (std::size_t i = 0; i < graph.layer_count; ++i) {
     EmbeddedDistilledLayerRecord const& layer = graph.layers[i];
     ae::ObjectData bytes;
-    if (!DecodeEmbeddedDistilledLayer(layer, bytes)) return false;
+    if (!graph.decode_layer(layer, bytes)) return false;
     std::filesystem::path const path =
         root / std::to_string(layer.object_id) /
         std::to_string(layer.class_id) /

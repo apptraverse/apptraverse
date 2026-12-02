@@ -15,6 +15,7 @@
 #endif
 #include "aether-miscpp/serialization/binary_archive.h"
 #include "object_storage_compression.h"
+#include "object_storage_config.h"
 
 namespace apptraverse {
 namespace {
@@ -25,8 +26,7 @@ using namespace ae::seri;
 using storage_compression::Input;
 using storage_compression::Output;
 constexpr std::size_t kBlockSize = 16 * 1024;
-// Identifies the layout only. The codec comes from the build configuration.
-constexpr std::array<std::uint8_t, 4> kSnapshotVersion{0xff, 'A', 'P', 1};
+using storage_compression::kCompressSnapshots;
 
 template <class Archive, class Finish>
 bool ReadArchive(ae::RamDomainStorage& storage, Archive& archive, Finish finish) {
@@ -56,23 +56,12 @@ bool WriteArchive(ae::RamDomainStorage const& storage, Archive& archive) {
 }
 
 // Supplies the same archive bytes as BinaryVectorBuffer, incrementally. Each
-// block carries a pair of little-endian lengths. Equal lengths mean stored
-// bytes. A zero pair ends the snapshot.
+// compressed block starts with its uncompressed and compressed lengths.
 template <class ReadBytes, class WriteBytes>
 class SnapshotBuffer {
  public:
   SnapshotBuffer(ReadBytes read, WriteBytes write)
       : read_(std::move(read)), write_(std::move(write)) {}
-
-  bool StartReading() {
-    if (!read_(lengths_)) return false;
-    legacy_ = lengths_ != kSnapshotVersion;
-    if (legacy_) {
-      std::copy(lengths_.begin(), lengths_.end(), block_.begin());
-      size_ = lengths_.size();
-    }
-    return true;
-  }
 
   SeriResult Read(SizeReadTag tag) {
     std::uint32_t size{};
@@ -83,14 +72,12 @@ class SnapshotBuffer {
 
   SeriResult Read(DataReadTag tag) {
     auto remaining = Output{static_cast<std::uint8_t*>(tag.data), tag.size};
+    if constexpr (!kCompressSnapshots) {
+      if (!remaining.empty() && !read_(remaining)) return Error{read_eof};
+      return Ok{good};
+    }
     while (!remaining.empty()) {
-      if (position_ == size_) {
-        if (legacy_) {
-          if (!read_(remaining)) return Error{read_eof};
-          return Ok{good};
-        }
-        if (!ReadBlock()) return Error{read_eof};
-      }
+      if (position_ == size_ && !ReadBlock()) return Error{read_eof};
       auto const count = std::min(remaining.size(), size_ - position_);
       std::memcpy(remaining.data(), block_.data() + position_, count);
       position_ += count;
@@ -106,6 +93,10 @@ class SnapshotBuffer {
 
   SeriResult Write(DataWriteTag tag) {
     auto remaining = Input{static_cast<std::uint8_t const*>(tag.data), tag.size};
+    if constexpr (!kCompressSnapshots) {
+      if (!remaining.empty() && !write_(remaining)) return Error{write_eof};
+      return Ok{good};
+    }
     while (!remaining.empty()) {
       auto const count = std::min(remaining.size(), block_.size() - size_);
       std::memcpy(block_.data() + size_, remaining.data(), count);
@@ -116,67 +107,54 @@ class SnapshotBuffer {
     return Ok{good};
   }
 
-  bool StartWriting() { return write_(kSnapshotVersion); }
-  bool FinishWriting() {
-    std::array<std::uint8_t, 4> end{};
-    return (size_ == 0 || WriteBlock()) && write_(end);
-  }
-  bool FinishReading() {
-    if (!legacy_ &&
-        (position_ != size_ || !read_(lengths_) ||
-         lengths_ != std::array<std::uint8_t, 4>{})) return false;
-    return true;
-  }
-  bool IsLegacy() const { return legacy_; }
+  bool FinishWriting() { return size_ == 0 || WriteBlock(); }
+  bool FinishReading() const { return position_ == size_; }
 
  private:
   bool WriteBlock() {
     auto const raw = Input{block_}.first(size_);
     if (!storage_compression::CompressPersistence(raw, packed_)) return false;
-    auto const payload = packed_.size() < raw.size() ? Input{packed_} : raw;
-    auto const stored = payload.size();
+    auto const stored = packed_.size();
+    if (stored == 0 || stored > UINT16_MAX) return false;
     lengths_ = {static_cast<std::uint8_t>(size_), static_cast<std::uint8_t>(size_ >> 8),
                 static_cast<std::uint8_t>(stored), static_cast<std::uint8_t>(stored >> 8)};
     size_ = 0;
-    return write_(lengths_) && write_(payload);
+    return write_(lengths_) && write_(packed_);
   }
 
   bool ReadBlock() {
     if (!read_(lengths_)) return false;
     auto const expanded = std::size_t{lengths_[0]} + (std::size_t{lengths_[1]} << 8);
     auto const stored = std::size_t{lengths_[2]} + (std::size_t{lengths_[3]} << 8);
-    if (stored == 0 || stored > expanded || expanded > block_.size()) return false;
+    if (stored == 0 || expanded == 0 || expanded > block_.size()) return false;
     size_ = expanded;
     position_ = 0;
     auto const output = Output{block_}.first(size_);
-    if (expanded == stored) return read_(output);
     packed_.resize(stored);
     return read_(packed_) && storage_compression::ExpandPersistence(packed_, output);
   }
 
   ReadBytes read_;
   WriteBytes write_;
-  std::vector<std::uint8_t> block_ = std::vector<std::uint8_t>(kBlockSize);
+  std::vector<std::uint8_t> block_ = std::vector<std::uint8_t>(kCompressSnapshots ? kBlockSize : 0);
   std::array<std::uint8_t, 4> lengths_{};
   std::vector<std::uint8_t> packed_;
   std::size_t size_{};
   std::size_t position_{};
-  bool legacy_{};
 };
 
 template <class Sink>
 bool WriteSnapshot(ae::RamDomainStorage const& storage, Sink sink) {
   BinaryArchive archive{SnapshotBuffer{[](Output) { return false; }, sink}};
-  return archive.buffer().StartWriting() && WriteArchive(storage, archive) &&
+  return WriteArchive(storage, archive) &&
          archive.buffer().FinishWriting();
 }
 
 template <class Source, class AtEnd>
 bool ReadSnapshot(ae::RamDomainStorage& storage, Source source, AtEnd at_end) {
   BinaryArchive archive{SnapshotBuffer{source, [](Input) { return false; }}};
-  return archive.buffer().StartReading() && ReadArchive(storage, archive, [&] {
-    return archive.buffer().FinishReading() &&
-           (archive.buffer().IsLegacy() || at_end());
+  return ReadArchive(storage, archive, [&] {
+    return archive.buffer().FinishReading() && at_end();
   });
 }
 }  // namespace
