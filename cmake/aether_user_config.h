@@ -15,8 +15,8 @@
 
 // Object storage codecs. Build exporters and consumers with the same embedded
 // codec. Convert saved snapshots before changing the persistence codec.
-// Available values: AE_OBJECTS_CODEC_LZMA, AE_OBJECTS_CODEC_ZLIB,
-// AE_OBJECTS_CODEC_LZ4, AE_OBJECTS_CODEC_HEATSHRINK.
+// Available values: AE_OBJECTS_CODEC_NONE, AE_OBJECTS_CODEC_LZMA,
+// AE_OBJECTS_CODEC_LZ4.
 #define AE_OBJECTS_EMBEDDED_COMPRESSION AE_OBJECTS_CODEC_LZMA
 #define AE_OBJECTS_PERSISTENCE_COMPRESSION AE_OBJECTS_CODEC_LZ4
 

@@ -16,9 +16,14 @@ struct EmbeddedDistilledLayerRecord {
   std::uint8_t version{};
   std::uint8_t const* bytes{};
   std::size_t size{};
-  // Zero represents an uncompressed layer, including older generated headers.
+  // Original size for layers written by the configured exporter.
   std::size_t expanded_size{};
 };
+
+bool CopyEmbeddedDistilledLayer(EmbeddedDistilledLayerRecord const& layer,
+                               ae::ObjectData& bytes);
+bool DecodeEmbeddedDistilledLayer(EmbeddedDistilledLayerRecord const& layer,
+                                 ae::ObjectData& bytes);
 
 struct EmbeddedDistilledSupply {
   ae::ObjId::Type const* ids{};
@@ -39,13 +44,12 @@ struct EmbeddedDistilledGraph {
   std::size_t layer_count{};
   EmbeddedObjectScopeRecord const* object_scopes{};
   std::size_t object_scope_count{};
+  // Hand-authored graphs and checked-in raw fixtures use a direct copy.
+  decltype(&CopyEmbeddedDistilledLayer) decode_layer = CopyEmbeddedDistilledLayer;
 };
 
 void InstallEmbeddedDistilledBacking(ae::RamDomainStorage& backing,
                                      EmbeddedDistilledGraph const& graph);
-
-bool DecodeEmbeddedDistilledLayer(EmbeddedDistilledLayerRecord const& layer,
-                                 ae::ObjectData& bytes);
 
 std::set<ae::ObjId> EmbeddedSupplyConstantIdSet(
     EmbeddedDistilledGraph const& graph);
