@@ -1,11 +1,11 @@
 add_library(apptraverse_shared_chat_ui STATIC chat_ui_model.cpp chat_ui_session.cpp chat_ui_supply.cpp)
-target_link_libraries(apptraverse_shared_chat_ui PUBLIC apptraverse_shared_chat_session)
+target_link_libraries(apptraverse_shared_chat_ui PUBLIC apptraverse_shared_chat_session PRIVATE apptraverse_shared_aether)
 target_include_directories(apptraverse_shared_chat_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(apptraverse_shared_chat_ui PUBLIC
   "$<$<CONFIG:Debug>:APPTRAVERSE_CHAT_UI_PRODUCER>")
 if(NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
   add_executable(shared_node_chat_headless main_headless.cpp)
-  target_link_libraries(shared_node_chat_headless PRIVATE apptraverse_shared_chat_session)
+  target_link_libraries(shared_node_chat_headless PRIVATE apptraverse_shared_chat_session apptraverse_shared_aether)
   if(CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_executable(apptraverse_chat_apple_ui_exporter EXCLUDE_FROM_ALL
       export_chat_ui_supply.cpp chat_ui_model.cpp chat_ui_supply.cpp)
@@ -38,11 +38,6 @@ if(BUILD_TESTING AND (WIN32 OR (APPLE AND NOT IOS)) AND
     EXCLUDE_FROM_DEFAULT_BUILD_MINSIZEREL TRUE)
   add_test(NAME apptraverse_shared_chat_ui_model_test
     COMMAND apptraverse_shared_chat_ui_model_test CONFIGURATIONS Debug)
-endif()
-if(BUILD_TESTING AND NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
-  add_executable(apptraverse_shared_chat_ram_test ../../tests/shared_chat_ram_test.cpp)
-  target_link_libraries(apptraverse_shared_chat_ram_test PRIVATE apptraverse_shared_chat_session)
-  add_test(NAME apptraverse_shared_chat_ram_test COMMAND apptraverse_shared_chat_ram_test)
 endif()
 if(ANDROID)
   # The Android parent owns the JNI shared target and packaging.
@@ -77,7 +72,7 @@ if(BUILD_TESTING)
   add_executable(apptraverse_shared_chat_latency_worker EXCLUDE_FROM_ALL
     ../../tests/shared_chat_latency_worker.cpp)
   target_link_libraries(apptraverse_shared_chat_latency_worker PRIVATE
-    apptraverse_shared_chat_session)
+    apptraverse_shared_chat_session apptraverse_shared_aether)
   add_executable(apptraverse_shared_chat_win32_test
     ../../tests/shared_chat_win32_test.cpp)
   target_link_libraries(apptraverse_shared_chat_win32_test PRIVATE

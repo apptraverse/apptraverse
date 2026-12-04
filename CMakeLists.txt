@@ -213,27 +213,28 @@ if(APPTRAVERSE_BUILD_AETHER_LINK)
     # release failures. Keep its diagnostics visible in the Web size build.
     target_compile_options(aether PRIVATE -Wno-error)
   endif()
-  add_library(apptraverse_shared_chat_session STATIC EXCLUDE_FROM_ALL src/chat_session.cpp)
-  target_link_libraries(apptraverse_shared_chat_session PUBLIC apptraverse_shared_aether)
   if((WIN32 OR (APPLE AND NOT IOS)) AND BUILD_TESTING)
     add_executable(apptraverse_push_live_probe EXCLUDE_FROM_ALL services/push/tests/live_probe.cpp)
-    target_link_libraries(apptraverse_push_live_probe PRIVATE apptraverse_shared_chat_session)
+    target_link_libraries(apptraverse_push_live_probe PRIVATE apptraverse_shared_chat_session apptraverse_shared_aether)
   endif()
-  set(APPTRAVERSE_CHAT_SUPPLY_HEADER "" CACHE FILEPATH "Chat supply prepared by the Debug exporter")
-  if(APPTRAVERSE_CHAT_SUPPLY_HEADER)
-    if(NOT EXISTS "${APPTRAVERSE_CHAT_SUPPLY_HEADER}")
-      message(FATAL_ERROR "Chat supply header does not exist: ${APPTRAVERSE_CHAT_SUPPLY_HEADER}")
-    endif()
-    target_compile_definitions(apptraverse_shared_chat_session PRIVATE
-      APPTRAVERSE_CHAT_DISTILLATION=0
-      "APPTRAVERSE_CHAT_EMBEDDED_HEADER=\"${APPTRAVERSE_CHAT_SUPPLY_HEADER}\"")
-  else()
-    target_compile_definitions(apptraverse_shared_chat_session PRIVATE
-      "APPTRAVERSE_CHAT_DISTILLATION=$<IF:$<CONFIG:Debug>,1,0>")
-    add_executable(apptraverse_chat_supply_exporter EXCLUDE_FROM_ALL
-      examples/shared_node_chat/export_chat_supply.cpp)
-    target_link_libraries(apptraverse_chat_supply_exporter PRIVATE apptraverse_shared_chat_session)
+endif()
+
+add_library(apptraverse_shared_chat_session STATIC EXCLUDE_FROM_ALL src/chat_session.cpp)
+target_link_libraries(apptraverse_shared_chat_session PUBLIC apptraverse_shared_node)
+set(APPTRAVERSE_CHAT_SUPPLY_HEADER "" CACHE FILEPATH "Chat supply prepared by the Debug exporter")
+if(APPTRAVERSE_CHAT_SUPPLY_HEADER)
+  if(NOT EXISTS "${APPTRAVERSE_CHAT_SUPPLY_HEADER}")
+    message(FATAL_ERROR "Chat supply header does not exist: ${APPTRAVERSE_CHAT_SUPPLY_HEADER}")
   endif()
+  target_compile_definitions(apptraverse_shared_chat_session PRIVATE
+    APPTRAVERSE_CHAT_DISTILLATION=0
+    "APPTRAVERSE_CHAT_EMBEDDED_HEADER=\"${APPTRAVERSE_CHAT_SUPPLY_HEADER}\"")
+else()
+  target_compile_definitions(apptraverse_shared_chat_session PRIVATE
+    "APPTRAVERSE_CHAT_DISTILLATION=$<IF:$<CONFIG:Debug>,1,0>")
+  add_executable(apptraverse_chat_supply_exporter EXCLUDE_FROM_ALL
+    examples/shared_node_chat/export_chat_supply.cpp)
+  target_link_libraries(apptraverse_chat_supply_exporter PRIVATE apptraverse_shared_chat_session)
 endif()
 
 if(ANDROID)

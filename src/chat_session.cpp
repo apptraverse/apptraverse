@@ -22,6 +22,7 @@
 #include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/shared_sync.h"
+#include "apptraverse/single_file_user_storage.h"
 #include "apptraverse/object_serialization.h"
 #if APPTRAVERSE_CHAT_DISTILLATION
 #  include "apptraverse/chat_supply_export.h"
@@ -35,7 +36,6 @@
 #  include APPTRAVERSE_CHAT_EMBEDDED_HEADER
 #endif
 #include "aether-miscpp/serialization/binary_archive.h"
-#include "apptraverse/aether_connection.h"
 
 #ifdef RegisterClass
 #  undef RegisterClass
@@ -485,6 +485,7 @@ struct ChatSession::Impl {
   }
 
   std::filesystem::path profile;
+  std::filesystem::path replica_store;
   std::string name;
   Changed on_changed;
   PrepareProfile prepare_profile;
@@ -509,6 +510,13 @@ struct ChatSession::Impl {
   // Everything below is owned and accessed exclusively by the model thread.
   std::unique_ptr<ConnectionRuntime> connection;
   SessionObservation last_connection;
+  struct PeerPaths {
+    bool tcp{false};
+    bool udp{false};
+    std::vector<std::pair<std::string, ConnectionRoute>> routes;
+    bool operator==(PeerPaths const&) const = default;
+  };
+  PeerPaths last_peer_paths;
   bool failed{false};
   bool finished{false};
 
@@ -555,11 +563,13 @@ struct ChatSession::Impl {
   ae::ObjId joining_request;
   std::map<std::string,std::set<ae::ObjId>> seen_join_requests;
 
-  bool CommitMemory() {
-    // Acknowledgement promises the complete native graph and delivery
-    // obligations in this process's RAM. SDK identity has independent storage.
+  bool CommitReplica() {
     ae::RamDomainStorage snapshot;
     SavePersistedObjectGraphToRam(*app, snapshot);
+    // Persist messages, event identities and delivery obligations together
+    // before the synchronization engine can acknowledge this commit.
+    if (!replica_store.empty() && !SaveUserStorageFile(snapshot, replica_store))
+      return false;
     storage = std::move(snapshot);
     return true;
   }
@@ -605,6 +615,9 @@ struct ChatSession::Impl {
     if (!app->expected.is_valid()) {
       return;
     }
+    // Each admission attempt needs a live request ID, including one restored
+    // after discovery but before the initial snapshot arrived.
+    joining_request = ae::ObjId::GenerateUnique();
     WatchPeer(app->source);
     sync->ExpectInitialState(app->expected, app->source, Room::kClassId,
                              [this](SharedNode::ptr value) {
@@ -617,6 +630,8 @@ struct ChatSession::Impl {
 
   bool InitializeModel() {
     storage = {};
+    if (!replica_store.empty() && !LoadUserStorageFile(storage, replica_store))
+      return false;
     bool const first_launch = storage.state.empty();
     backing = {};
 #if !APPTRAVERSE_CHAT_DISTILLATION
@@ -675,13 +690,13 @@ struct ChatSession::Impl {
         });
     sync = std::make_unique<SharedSyncRuntime>(
         *domain, *model_storage, *link,
-        // Rebuild runtime retries from the RAM SharedNode obligations.
-        native->EndpointId(), [this] { return CommitMemory(); });
+        // Rebuild retries from the delivery obligations in the native graph.
+        native->EndpointId(), [this] { return CommitReplica(); });
     if (app->room.is_valid()) {
       sync->RegisterNode(app->room);
       Observe(*app->room);
     }
-    if (!CommitMemory()) {
+    if (!CommitReplica()) {
       return false;
     }
     SetStatus(app->room.is_valid() ? ChatStatus::Restored
@@ -704,7 +719,7 @@ struct ChatSession::Impl {
     Observe(*room);
     app->Attach(room);
     sync->RegisterNode(room);
-    if (!CommitMemory()) {
+    if (!CommitReplica()) {
       SetError(ChatStatus::RoomCommitFailed);
       return;
     }
@@ -725,7 +740,6 @@ struct ChatSession::Impl {
       SetStatus(ChatStatus::InvalidHostId);
       return;
     }
-    joining_request = ae::ObjId::GenerateUnique();
     resolving_host = std::move(host);
     next_join_request = 0;
     SetStatus(ChatStatus::FindingRoom);
@@ -746,7 +760,7 @@ struct ChatSession::Impl {
       return;
     app->Expect(room_id, source);
     resolving_host.clear();
-    if (!CommitMemory()) {
+    if (!CommitReplica()) {
       SetError(ChatStatus::HostCommitFailed);
       return;
     }
@@ -832,6 +846,25 @@ struct ChatSession::Impl {
     }
   }
 
+  void ObservePeerPaths() {
+    PeerPaths paths;
+    if (auto* room = CurrentRoom(); room && room->links.size() > 1) {
+      paths.tcp = paths.udp = true;
+      for (auto const& peer : room->links) {
+        if (peer->endpoint_uid == native->EndpointId()) continue;
+        auto const path = native->PeerPath(peer->endpoint_uid);
+        paths.routes.emplace_back(peer->endpoint_uid, path.route);
+        paths.tcp &= path.tcp && !path.udp;
+        paths.udp &= path.udp && !path.tcp;
+      }
+    }
+    // A path can change while the peer remains online throughout.
+    if (paths != last_peer_paths) {
+      last_peer_paths = paths;
+      view_dirty = true;
+    }
+  }
+
   void Publish() {
     view_dirty = false;
     ChatView next;
@@ -856,19 +889,8 @@ struct ChatSession::Impl {
             peer->pending_packets.begin(), peer->pending_packets.end(),
             [](auto const& packet) { return packet.progress; });
       }
-      if (room->links.size() > 1) {
-        next.tcp_path_verified = next.udp_path_verified = true;
-        for (auto const& peer : room->links) {
-          if (peer->endpoint_uid == next.local_uid) continue;
-          auto const path = native->PeerPath(peer->endpoint_uid);
-          next.tcp_path_verified = next.tcp_path_verified &&
-                                   path.tcp &&
-                                   !path.udp;
-          next.udp_path_verified = next.udp_path_verified &&
-                                   path.udp &&
-                                   !path.tcp;
-        }
-      }
+      next.tcp_path_verified = last_peer_paths.tcp;
+      next.udp_path_verified = last_peer_paths.udp;
       next.invite = room->host_uid;
       for (auto const& person : room->participants) {
         auto const& uid = person->link->endpoint_uid;
@@ -883,7 +905,12 @@ struct ChatSession::Impl {
             availability == LinkAvailability::Online    ? Presence::Online
             : availability == LinkAvailability::Offline ? Presence::Offline
                                                         : Presence::Unknown;
-        next.participants.push_back({person->name, uid, presence});
+        auto const path = std::find_if(last_peer_paths.routes.begin(),
+                                       last_peer_paths.routes.end(),
+                                       [&](auto const& entry) { return entry.first == uid; });
+        auto const route = path == last_peer_paths.routes.end()
+                               ? ConnectionRoute::Unknown : path->second;
+        next.participants.push_back({person->name, uid, presence, route});
       }
       for (auto const& message : room->messages) {
         bool delivered = false;
@@ -947,6 +974,7 @@ struct ChatSession::Impl {
     } complete_commands{*this};
     failed = false;
     finished = false;
+    last_peer_paths = {};
     view_dirty = true;
     room_replies.clear();
     if (prepare_profile && !prepare_profile()) {
@@ -968,7 +996,14 @@ struct ChatSession::Impl {
       Publish();
       return;
     }
-    connection=std::make_unique<ConnectionRuntime>(adapters_factory(profile / "sdk"));
+    auto adapters = adapters_factory ? adapters_factory(profile / "sdk")
+                                     : ConnectionAdapters{};
+    if (!adapters.transport || !adapters.presence) {
+      SetError(ChatStatus::ConnectionFailed);
+      Publish();
+      return;
+    }
+    connection = std::make_unique<ConnectionRuntime>(std::move(adapters));
     native=&connection->Transport();
     SetStatus(ChatStatus::Connecting);
     while (!stop_requested.load()) {
@@ -1046,6 +1081,7 @@ struct ChatSession::Impl {
           SetError(ChatStatus::StateCommitFailed);
         }
       }
+      ObservePeerPaths();
       if (view_dirty) {
         Publish();
       }
@@ -1095,17 +1131,17 @@ bool ExportChatInitialSupply(std::filesystem::path const& output) {
 #endif
 
 ChatSession::ChatSession(std::filesystem::path profile, std::string name,
-                         Changed changed)
-    : ChatSession{std::move(profile), std::move(name), std::move(changed), {}} {
-}
-ChatSession::ChatSession(std::filesystem::path profile, std::string name,
                          Changed changed, PrepareProfile prepare_profile,
                          FlushProfile flush_profile, AdaptersFactory adapters)
     : impl_{std::make_unique<Impl>(std::move(profile), std::move(name),
                                    std::move(changed),
                                    std::move(prepare_profile),
-                                   std::move(flush_profile), adapters?std::move(adapters):AdaptersFactory{[](auto const& path){return MakeAetherConnectionAdapters(path,"shared-node-chat");}})} {}
+                                   std::move(flush_profile),
+                                   std::move(adapters))} {}
 ChatSession::~ChatSession() { Stop(); }
+void ChatSession::SetReplicaStore(std::filesystem::path directory) {
+  impl_->replica_store = std::move(directory);
+}
 void ChatSession::ConfigurePush(std::string uid) {
   std::transform(uid.begin(),uid.end(),uid.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
   impl_->push_service=std::move(uid);
@@ -1164,7 +1200,7 @@ void ChatSession::Checkpoint(std::function<void(bool)> completion) {
   auto reject = [completion] { completion(false); };
   impl_->Enqueue(
       [impl = impl_.get(), completion = std::move(completion)](ae::Domain&) {
-        bool const ok = impl->CommitMemory();
+        bool const ok = impl->CommitReplica();
         if (!ok) impl->SetError(ChatStatus::CheckpointFailed);
         completion(ok);
       }, std::move(reject));

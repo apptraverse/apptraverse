@@ -20,6 +20,7 @@
 #include <string>
 #include <thread>
 
+#include "apptraverse/aether_connection.h"
 #include "apptraverse/chat_session.h"
 
 namespace {
@@ -116,7 +117,9 @@ int main(int argc, char** argv) {
                           ++publications;
                         }
                         changed.notify_one();
-                      }};
+                      }, {}, {}, [](auto const& path) {
+        return apptraverse::MakeAetherConnectionAdapters(path, "shared-node-chat");
+      }};
   bool const push_enabled = std::getenv("APPTRAVERSE_PUSH_SERVICE_UID") != nullptr;
   if (push_enabled) {
     session.ConfigurePush(std::getenv("APPTRAVERSE_PUSH_SERVICE_UID"));

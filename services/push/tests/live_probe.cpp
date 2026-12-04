@@ -1,3 +1,4 @@
+#include "apptraverse/aether_connection.h"
 #include "apptraverse/chat_session.h"
 #include <chrono>
 #include <filesystem>
@@ -12,7 +13,11 @@ int main(int argc,char** argv){
   auto wait=[&](auto ready){while(std::chrono::steady_clock::now()<deadline){if(ready())return true;std::this_thread::sleep_for(50ms);}return false;};
   if(!wait([&]{return std::filesystem::exists(dir/"service.uid");}))return 3;
   std::string uid;std::ifstream(dir/"service.uid")>>uid;
-  apptraverse::chat::ChatSession windows{dir/"windows","Windows"},phone{dir/"android","Android"};
+  auto adapters = [](auto const& path) {
+        return apptraverse::MakeAetherConnectionAdapters(path, "shared-node-chat");
+      };
+  apptraverse::chat::ChatSession windows{dir / "windows", "Windows", {}, {}, {}, adapters};
+  apptraverse::chat::ChatSession phone{dir / "android", "Android", {}, {}, {}, adapters};
   windows.ConfigurePush(uid);phone.ConfigurePush(uid);windows.Start();phone.Start();
   if(!wait([&]{return windows.View().ready&&phone.View().ready;}))return 4;
   phone.RegisterPushToken("transport-probe-token");windows.CreateRoom();

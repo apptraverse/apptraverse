@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <set>
 #include <thread>
+#include "apptraverse/aether_connection.h"
 #include "apptraverse/application_model_runtime.h"
 #include "apptraverse/application_ui_session.h"
 #include "apptraverse/distilled_domain_export.h"
@@ -69,7 +70,10 @@ struct Session::Impl {
                         });
                   },
                   {},
-                  std::move(flush_transport)} {}
+                  std::move(flush_transport),
+                  [](auto const& path) {
+                    return MakeAetherConnectionAdapters(path, "shared-node-chat");
+                  }} {}
   std::filesystem::path profile;
   std::string name, initial_host;
   bool host{}, load_only{}, started{};
