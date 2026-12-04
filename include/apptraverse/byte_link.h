@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 namespace apptraverse {
+enum class ConnectionRoute { Unknown, Lan, Relay, DirectIp, NatTraversal };
 enum class LinkAvailability { Unknown, Online, Offline };
 
 // Runtime transport boundary. There are no model pointers or serialization

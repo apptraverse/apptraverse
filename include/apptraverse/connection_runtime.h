@@ -25,6 +25,7 @@ class IConnectionTransport : public IByteLink {
                                    std::function<void()>) { return false; }
   struct Path {
     bool tcp{false}, udp{false};
+    ConnectionRoute route{ConnectionRoute::Unknown};
   };
   virtual Path PeerPath(std::string const&) const { return {}; }
 };

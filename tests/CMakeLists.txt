@@ -6,10 +6,22 @@ target_include_directories(apptraverse_push_protocol_test PRIVATE ${PROJECT_SOUR
 target_compile_features(apptraverse_push_protocol_test PRIVATE cxx_std_20)
 add_test(NAME apptraverse_push_protocol_test COMMAND apptraverse_push_protocol_test)
 
+if(NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
+  add_executable(apptraverse_shared_chat_ram_test shared_chat_ram_test.cpp)
+  target_link_libraries(apptraverse_shared_chat_ram_test PRIVATE apptraverse_shared_chat_session)
+  add_test(NAME apptraverse_shared_chat_ram_test COMMAND apptraverse_shared_chat_ram_test)
+  if(NOT APPTRAVERSE_CHAT_SUPPLY_HEADER)
+    set_target_properties(apptraverse_shared_chat_ram_test PROPERTIES
+      EXCLUDE_FROM_ALL TRUE)
+    set_tests_properties(apptraverse_shared_chat_ram_test PROPERTIES CONFIGURATIONS Debug)
+  endif()
+endif()
+
 if(APPTRAVERSE_BUILD_AETHER_LINK)
   if(WIN32 OR (APPLE AND NOT IOS))
     add_executable(apptraverse_chat_send_commit_test EXCLUDE_FROM_ALL chat_send_commit_test.cpp)
-    target_link_libraries(apptraverse_chat_send_commit_test PRIVATE apptraverse_shared_chat_session)
+    target_link_libraries(apptraverse_chat_send_commit_test PRIVATE
+      apptraverse_shared_chat_session apptraverse_shared_aether)
   endif()
   option(APPTRAVERSE_BUILD_AETHER_SDK_TESTS
     "Build the native presence and protocol checks of the pinned SDK" OFF)

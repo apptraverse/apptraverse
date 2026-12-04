@@ -29,7 +29,7 @@ foreach(_kind product acceptance)
 endforeach()
 if(BUILD_TESTING)
   add_executable(apptraverse_shared_chat_latency_worker EXCLUDE_FROM_ALL ../../../tests/shared_chat_latency_worker.cpp)
-  target_link_libraries(apptraverse_shared_chat_latency_worker PRIVATE apptraverse_shared_chat_session)
+  target_link_libraries(apptraverse_shared_chat_latency_worker PRIVATE apptraverse_shared_chat_session apptraverse_shared_aether)
 endif()
 
 set(_push_plist Contents/Info.plist)
