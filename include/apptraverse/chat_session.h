@@ -50,14 +50,14 @@ enum class ChatStatus {
 inline constexpr char const* ChatStatusText(ChatStatus status) {
   constexpr char const* messages[] = {
       "",
-      "Starting Aether...",
+      "Starting connection...",
       "Connected",
       "Waiting for the host...",
       "Session restored",
-      "Enter the host Aether ID",
+      "Enter the host ID",
       "Could not commit the room in memory",
-      "Room created. Share your Aether ID",
-      "Invalid host Aether ID",
+      "Room created. Share your ID",
+      "Invalid host ID",
       "Finding the host room...",
       "Could not commit the host selection",
       "Message is too long (8192 bytes maximum)",
@@ -86,6 +86,7 @@ struct ParticipantView {
   std::string name;
   std::string uid;
   Presence presence{Presence::Unknown};
+  ConnectionRoute route{ConnectionRoute::Unknown};
   bool operator==(ParticipantView const&) const = default;
 };
 
@@ -137,11 +138,10 @@ class ChatSession {
   // Compatibility hook for platform SDK storage only; chat commits never call it.
   using FlushProfile = std::function<bool()>;
   using AdaptersFactory = std::function<ConnectionAdapters(std::filesystem::path const&)>;
-  ChatSession(std::filesystem::path profile, std::string name,
-              Changed changed = {});
+  // The caller selects both adapters. The factory runs on the session worker.
   ChatSession(std::filesystem::path profile, std::string name, Changed changed,
-              PrepareProfile prepare_profile, FlushProfile flush_profile = {},
-              AdaptersFactory adapters = {});
+              PrepareProfile prepare_profile, FlushProfile flush_profile,
+              AdaptersFactory adapters);
   ~ChatSession();
   ChatSession(ChatSession const&) = delete;
   ChatSession& operator=(ChatSession const&) = delete;
@@ -153,13 +153,16 @@ class ChatSession {
   void NotifyPushPeers();
   void Start();
   void Stop();
+  // Before Start: persist the native replica and its outstanding deliveries.
+  // With no store selected, the sample keeps its original RAM-only policy.
+  void SetReplicaStore(std::filesystem::path directory);
   // OS connectivity observation, queued onto the SDK/model worker.
   void NetworkChanged(NetworkObservation observation);
-  // Ordered model-worker RAM checkpoint; chat/history/receipts never reach disk.
+  // Ordered model-worker checkpoint using the selected replica store.
   // Keeps the model, transport and presenters alive during native deactivation.
   void Checkpoint(std::function<void(bool)> completion);
   void CreateRoom();
-  // Resolve the selected host's current room over Aether, then join it.
+  // Resolve the selected host's current room over the selected transport, then join it.
   // Only the host UID is user-visible; room object IDs stay in the protocol.
   void JoinRoom(std::string host_uid);
   void Send(std::string text);

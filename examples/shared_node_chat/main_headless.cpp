@@ -7,6 +7,7 @@
 #include <thread>
 #include <utility>
 
+#include "apptraverse/aether_connection.h"
 #include "apptraverse/chat_session.h"
 
 // Native consumer of the same ChatSession used by the GUI ports. It creates no
@@ -24,6 +25,8 @@ int main(int argc, char** argv) {
       std::filesystem::absolute(argv[1]), argv[2], [&] {
         { std::lock_guard lock{mutex}; published = true; }
         changed.notify_one();
+      }, {}, {}, [](auto const& path) {
+        return apptraverse::MakeAetherConnectionAdapters(path, "shared-node-chat");
       }};
   session.Start();
   std::thread input{[&] {

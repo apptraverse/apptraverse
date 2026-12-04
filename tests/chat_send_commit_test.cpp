@@ -5,6 +5,7 @@
 #include <iostream>
 #include <memory>
 #include <thread>
+#include "apptraverse/aether_connection.h"
 #include "apptraverse/chat_session.h"
 #include "apptraverse/noninteractive_crt.h"
 
@@ -15,7 +16,10 @@ int main(int argc, char** argv) {
   apptraverse::EnableNoninteractiveCrt();
   std::atomic<int> flushes{0};
   apptraverse::chat::ChatSession session{argv[1], "Commit acceptance", {}, {},
-                                        [&] { ++flushes; return true; }};
+                                        [&] { ++flushes; return true; },
+                                        [](auto const& path) {
+        return apptraverse::MakeAetherConnectionAdapters(path, "shared-node-chat");
+      }};
   session.Start();
   auto wait = [](auto&& predicate) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{90};
@@ -60,7 +64,7 @@ int main(int argc, char** argv) {
   auto failed = std::make_shared<std::promise<bool>>();
   auto rejected = failed->get_future();
   apptraverse::chat::ChatSession failure{std::string{argv[1]} + "-failed", "Failure",
-                                        {}, [] { return false; }};
+                                        {}, [] { return false; }, {}, {}};
   failure.Start();
   failure.Send("cannot be accepted", [failed](bool accepted) { failed->set_value(accepted); });
   if (rejected.wait_for(std::chrono::seconds{3}) != std::future_status::ready ||
