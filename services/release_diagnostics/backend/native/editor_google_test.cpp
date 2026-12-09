@@ -1,9 +1,11 @@
 #include "editor_google.h"
+#include "google_provision.h"
+#include <fstream>
 #include <chrono>
 #include <iostream>
-#include <stdexcept>
+#include <cstdlib>
 
-#define CHECK(value) do { if (!(value)) throw std::runtime_error("Google check failed line " + std::to_string(__LINE__)); } while (false)
+#define CHECK(value) do { if (!(value)) { std::cerr << "Google check failed line " << __LINE__ << "\n"; std::abort(); } } while (false)
 using namespace note;
 int main() {
   auto const parent = fs::absolute(fs::temp_directory_path());
@@ -15,7 +17,7 @@ int main() {
   std::string const peer = "10000000-0000-0000-0000-000000000002";
   std::string subject = "verified-google-subject";
   unsigned verified = 0, sessions = 0;
-  auto save = [&](fs::path const& path, Bytes const& bytes) { CHECK(update_lab::AtomicWrite(root / path, bytes)); };
+  auto save = [&](fs::path const& path, Bytes const& bytes) { return update_lab::AtomicWrite(root / path, bytes); };
   GoogleAccountConfig config{"isolated-public-client.apps.googleusercontent.com",
       [&](auto const& token, auto const& nonce) -> std::optional<GoogleSubject> {
         ++verified;
@@ -66,6 +68,40 @@ int main() {
   record.Number(0); record.Text(""); record.Number(0); record.Text(""); record.Text("");
   save(fs::path{"apps/shared-editor/google-challenges"} / expired, record.bytes);
   CHECK(!call(GoogleFinish, 0, {}, peer, 13, proof(expired)).ok);
+  // Exercise production config selection with a deliberately isolated verifier
+  // process. Crypto/official issuer validation is covered by google_oidc tests.
+  auto helper = root / "isolated-verifier.py";
+  std::ofstream(helper) << "import sys\na=sys.argv\ni=a[a.index('--client-id')+1]\nn=a[a.index('--nonce')+1]\nt=sys.stdin.read()\nif t!=i+'|'+n: sys.exit(1)\nprint('https://accounts.google.com')\nprint('isolated-sub')\n";
+  setenv("APPTRAVERSE_EDITOR_GOOGLE_VERIFIER", helper.c_str(), 1);
+  setenv("APPTRAVERSE_EDITOR_GOOGLE_PYTHON", "/usr/bin/python3", 1);
+  auto configure = [&](std::string type, std::string id, unsigned generation) {
+    Writer data; data.Number(generation); data.Text(type); data.Text(id); Reader in{data.bytes};
+    return HandleProviderProvision(GoogleConfigure, "shared-editor", "owner@example.test", "owner", in, root, save);
+  };
+  std::string desktop_id = "desktop-fixture.apps.googleusercontent.com", web_id = "web-fixture.apps.googleusercontent.com";
+  CHECK(configure("desktop", desktop_id, 0).ok);
+  CHECK(configure("web", web_id, 0).ok);
+  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "desktop");
+  CHECK(config.client_id == desktop_id && config.generation == 1);
+  auto desktop_nonce = challenge(1, "owner@example.test", host, 20);
+  auto old_config = config;
+  auto web_config = ProductionGoogleAccountConfig(root, "shared-editor", save, "web");
+  CHECK(web_config.client_id == web_id && web_config.generation == 1);
+  config = web_config;
+  auto web_nonce = challenge(1, "owner@example.test", host, 21);
+  CHECK(configure("desktop", "desktop-rotated.apps.googleusercontent.com", 1).ok);
+  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "desktop");
+  CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 22, proof(desktop_nonce, desktop_id + "|" + desktop_nonce)).ok);
+  CHECK(!old_config.verify(desktop_id + "|" + desktop_nonce, desktop_nonce)); // Saved generation changed, even a retained verifier fails.
+  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "web");
+  CHECK(call(GoogleFinish, 1, "owner@example.test", host, 23, proof(web_nonce, web_id + "|" + web_nonce)).ok);
+  auto mismatch = challenge(1, "owner@example.test", host, 24);
+  CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 25, proof(mismatch, desktop_id + "|" + mismatch)).ok);
+  CHECK(!ProductionGoogleAccountConfig(root, "another-app", save, "web").verify);
+  Writer disable; disable.Number(1); disable.Text("web"); Reader disabled{disable.bytes};
+  CHECK(HandleProviderProvision(GoogleDisable, "shared-editor", "owner@example.test", "owner", disabled, root, save).ok);
+  CHECK(!ProductionGoogleAccountConfig(root, "shared-editor", save, "web").verify);
+  unsetenv("APPTRAVERSE_EDITOR_GOOGLE_VERIFIER"); unsetenv("APPTRAVERSE_EDITOR_GOOGLE_PYTHON");
   CHECK(root.is_absolute() && fs::equivalent(root.parent_path(), parent));
   CHECK(root.filename().string().starts_with("shared-editor-google-test-"));
   fs::remove_all(root);

@@ -18,7 +18,7 @@ for name in ["CMakeLists.txt", "LICENSE"]:
     copied += 1
 for subdirectory in ["native", "web"]:
     for path in (source / subdirectory).iterdir():
-        if path.is_file() and path.suffix in {".h", ".cpp", ".txt", ".py", ".js", ".html"}:
+        if path.is_file() and (path.suffix in {".h", ".cpp", ".py", ".js", ".html"} or path.name == "CMakeLists.txt"):
             target = destination / subdirectory / path.name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)

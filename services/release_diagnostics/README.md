@@ -1,15 +1,17 @@
 # Scoped release diagnostics over the existing Æther service
 
-The existing release console is `C:/Users/nickc/Documents/Codex/2026-12-01/simplenote`
-and the existing collector is
-`C:/Users/nickc/Documents/Codex/2026-11-21/new-chat-2/aether-services`.
-This integration reads the collector's `records` SQLite table. It does not call,
-proxy or publish its unauthenticated HTTP administration API. It does not change
-the collector's native telemetry receiver or its archived source catalogs.
+The [backend](backend) directory contains the release/account service, the native Æther CLI and the web dashboard. The exporter reads the telemetry keeper's SQLite `records` table. The keeper's native receiver and archived source catalogs supply the decoded records.
+
+From the AppTraverse checkout on Linux:
+
+```sh
+cmake -S services/release_diagnostics/backend -B build/release-console -DAPPTRAVERSE_SOURCE="$PWD" -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/release-console --target simplenote_service simplenote_cli simplenote_test simplenote_google_test simplenote_provider_grants_test
+```
 
 The release backend still authenticates the account/session, binds the session
 to the native Æther sender UID and application, and checks the application's
-existing role. No deployment or test-admin login was performed by this change.
+existing role. Scoped diagnostics and provider administration require a real account.
 
 ## Attribution and actual data
 
@@ -67,7 +69,7 @@ generation, so a concurrent export cannot silently mix two detail snapshots.
 
 ## Changed sources and wire protocol
 
-The reviewable `simplenote.patch` contains these already edited local files (including the editor account authority):
+The complete sources are in `backend/`. `simplenote.patch` carries equivalent changes for an existing external checkout at the matching base.
 
 - `native/protocol.h`: new commands 24 (`DiagnosticsSummary`), 25
   (`DiagnosticsDetails`) and 26 (`DeclareTelemetryBuild`); RecordInstall 14 has
@@ -106,21 +108,17 @@ admin credential. Commands do not permit arbitrary paths or raw collector SQL.
 
 ```powershell
 python -m unittest discover -s services/release_diagnostics -v
-node --check C:/Users/nickc/Documents/Codex/2026-12-01/simplenote/web/panel.js
+node --check services/release_diagnostics/backend/web/panel.js
 ```
 
 Executed on 2026-12-09: Python 6/6 PASS (app/product/source/commit isolation,
 unknown release, ambiguous mapping rejection, receipt window and explicit
 truncation, authenticated native enrollment import and mismatched sender/path
-rejection); JavaScript syntax PASS. These are local fixture tests, not evidence
-of a deployed release emitting live telemetry. Native service/CLI runtime and
-browser execution against the staged service remain separate acceptance steps.
+rejection). The same six exporter tests passed on the test VM. The updated native service restored its existing endpoint `961699f8-680d-4fa0-88fc-9e7ddff7e2ac`. The authenticated panel and scoped exporter timer are deployed. The observed exporter state was `waiting-for-authenticated-enrollment`. [Test release console](https://aether-test-server.aethernet.io/simplenote/)
 
-## Staging and test VM commands (deployment belongs to the parent operator)
+## Test VM deployment
 
-1. Stage the current SimpleNote sources or apply the included patch to the
-   matching original source tree. Check before applying; it is already applied
-   in the local Windows directory above.
+1. Build the bundled sources using the command above. For an external checkout at the original base, apply the compatibility patch once before building.
 
    ```bash
    cd "$NOTE_SOURCE"
@@ -235,4 +233,99 @@ replicated editor document/publication. Invitations are deliberately explicit
 capabilities shared with the chosen account, not public discovery strings.
 Native tests cover owner takeover rejection, account identity, invitation/claim,
 wrong document/peer rejection and persisted authority after replica restore.
-Google OIDC is not implemented by this base authority increment.
+Google challenge75 and finish76 use the same service. A nonce is bound to the
+native endpoint, mode, explicit linked account, client type/ID and settings
+generation. Identity is the verified issuer/sub; email matching is insufficient.
+Existing Google native/Python unit evidence and the test VM's restored original
+service endpoint are separate from an actual browser Google account login.
+No actual public OAuth client ID has been supplied; that login remains NOT RUN.
+
+
+## Owner provisioning: Google and native registration
+
+Google configuration is namespaced by application **and client type**, allowing
+desktop PKCE and Web GIS simultaneously. Only the normal real application owner
+may inspect or change administration records; developer/viewer and the reserved
+synthetic `test` identity are rejected. The CLI password comes from private
+`SIMPLENOTE_PASSWORD`, never argv. These implemented public-client flows need no
+provider secret, so the CLI accepts none. A stored ID is reported configured;
+`verified_at` changes only after a trusted proof succeeds.
+
+```bash
+simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-set desktop "$DESKTOP_CLIENT_ID"
+simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-set web "$WEB_GIS_CLIENT_ID"
+simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-status desktop
+simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-remove desktop
+```
+
+The CLI reads the generation and sends a compare-and-set mutation. Concurrent
+edits fail explicitly. Rotation affects only that type, invalidating its
+outstanding challenges. The other type continues working. Removal persists a
+disabled tombstone; there is no global environment client-ID fallback. The
+trusted helper is configured by absolute `APPTRAVERSE_EDITOR_GOOGLE_VERIFIER`
+and optional absolute `APPTRAVERSE_EDITOR_GOOGLE_PYTHON`; it verifies the chosen
+audience, issuer, RSA signature, expiration and one-use nonce. Link requires an
+ordinary signed-in native account. Tokens go only through private pipes.
+
+| Operation | Fields after app (token additionally for owner operations) | Reply |
+| --- | --- | --- |
+| 75 challenge | Number mode; token for mode1; optional Text type (default desktop) | nonce Text |
+| 76 finish | Number mode; token for mode1; nonce Text; ID proof Text | native session Text |
+| 77 public Google config | optional type Text (default desktop), no token | sanitized config JSON Text |
+| 78 owner Google set | expected generation Number; type Text; public client ID Text | sanitized JSON Text |
+| 79 owner Google status | type Text | sanitized JSON Text |
+| 81 owner Google remove | expected generation Number; type Text | sanitized JSON Text |
+| 82 owner native registration set | expected generation Number; parent UID Text | public metadata JSON Text |
+| 83 owner native registration status | none | public metadata JSON Text |
+| 84 owner native registration reset | expected generation Number | public metadata JSON Text |
+| 85 public native registration | none, no token | public metadata JSON Text |
+
+Native registration uses `Aether::SelectClient(parent_uid, client_name)`. The
+pinned SDK first looks up its saved local client key; only a missing key requests
+a new identity under that parent. `shared_editor_headless --registration-parent`
+passes the public parent into the actual SDK context, preserving the existing
+profile/client-name key and endpoint. ReleaseDeployment S1 supplies the same
+startup field. Public85 provides deployment metadata; it does not replace a
+running identity.
+
+```bash
+simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" registration-set "$REGISTRATION_PARENT_UID"
+simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" registration-status
+simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" registration-reset
+shared_editor_headless --profile "$DEVICE_PROFILE" --registration-parent "$REGISTRATION_PARENT_UID" --serve
+```
+
+No separate GAIA application-registration field exists in the examined SDK or
+service. Google issuer/sub identifies an account, OAuth client ID identifies the
+relying application/audience, and the native parent UID controls new native
+registrations. See [Google desktop PKCE](https://developers.google.com/identity/protocols/oauth2/native-app)
+and [OpenID Connect subject/audience](https://developers.google.com/identity/openid-connect/openid-connect).
+
+Scoped WSL Debug execution on 2026-12-09 passed `simplenote_test`,
+`simplenote_google_test` and `simplenote_provider_grants_test`. Tests cover
+owner/developer/viewer roles, sender/token/app isolation, independent desktop/web,
+CAS conflicts, rotation, disable and the production verifier process boundary.
+The audience-selection boundary test deliberately uses an isolated trusted test
+subprocess; cryptography/official issuer verification has separate Python tests.
+The three native test programs passed on Linux. The isolated Google verifier passed five cryptographic tests on the test VM. On that VM the provider-grant test also passed and the upgraded service restored its public endpoint. Interactive Google sign-in requires the application's registered client ID and user consent. Refresh the complete source snapshot with `stage_backend.py`.
+
+## Signed capabilities for PUSH
+
+Authenticated operation87 takes capability Text and target PUSH UID Text after
+app/token. Operation88 returns the app's public base64url DER SPKI Ed25519 key
+to its owner. The service derives account, source UID and role from its normal
+session. `push-admin` requires owner, `push-notify` owner/developer, and
+`push-device` a real account. Private per-app keys are stored mode0600 through
+checked persistence; malformed records fail without key replacement.
+
+The signed native Writer payload is Number1, Text app, Text account email,
+Text source UID, Text target PUSH UID, Text capability, Text role, Number UTC
+expiration (300 seconds), Text random hex nonce. The wire grant is unpadded
+base64url(payload) + `.` + base64url(Ed25519 signature). Java validates its own
+target UID, authenticated sender, app, capability and expiry against an
+operator-configured public trust anchor. Caller-supplied roles grant nothing.
+
+`simplenote_provider_grants_test --fixture NEW_PRIVATE_DIRECTORY` uses the actual
+production helper and writes mode0600 `keys.properties` and `grant.txt` under a
+mode0700 directory for Java `GrantProbe`. It prints no bearer grant. Use a new
+unused directory, and run the probe within the five-minute validity interval.

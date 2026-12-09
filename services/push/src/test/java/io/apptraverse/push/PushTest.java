@@ -20,6 +20,9 @@ class PushTest {
     assertEquals(web,Protocol.decode(Protocol.encode(web)));
     var webAck=new Protocol.Packet(132,9,"",0);
     assertEquals(webAck,Protocol.decode(Protocol.encode(webAck)));
+    var status=new Protocol.Packet(137,0x0102030405060708L,"{}",0);
+    assertArrayEquals(HexFormat.of().parseHex("4154504e0015018901020304050607080000027b7d"),Protocol.encode(status));
+    assertEquals(status,Protocol.decode(Protocol.encode(status)));
   }
   @Test void registrationOwnershipAuthorizationAndRestart()throws Exception{
     String db=directory.resolve("devices.db").toString();List<String> delivered=new ArrayList<>();
@@ -78,7 +81,7 @@ class PushTest {
     }
     assertThrows(IllegalArgumentException.class,()->Protocol.encode(new Protocol.Packet(1,1,"x".repeat(2049),0)));
     assertThrows(IllegalArgumentException.class,()->Protocol.encode(new Protocol.Packet(1,1,"\ud800",0)));
-    assertThrows(IllegalArgumentException.class,()->Protocol.encode(new Protocol.Packet(5,1,"",0)));
+    assertThrows(IllegalArgumentException.class,()->Protocol.encode(new Protocol.Packet(13,1,"",0)));
     assertThrows(IllegalArgumentException.class,()->Protocol.encode(new Protocol.Packet(129,1,"",3)));
   }
   @Test void malformedFramesAndReaderRecovery(){

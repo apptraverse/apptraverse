@@ -1,4 +1,5 @@
 #include "editor_accounts.h"
+#include "editor_google_login.h"
 #include "../update_lab/wire.h"
 
 #include <cstdlib>
@@ -46,7 +47,10 @@ class AccountTransport final : public IConnectionTransport {
     Reader request{frame->payload}; CHECK(request.Text() == "shared-editor");
     commands.push_back(frame->kind);
     std::string value;
-    if (frame->kind == 10 || frame->kind == 11) {
+    if (frame->kind == 77) {
+      CHECK(request.Text() == "desktop");
+      value = "{\"schema\":1,\"configured\":true,\"type\":\"desktop\",\"client_id\":\"native-client.apps.googleusercontent.com\",\"generation\":1}";
+    } else if (frame->kind == 10 || frame->kind == 11) {
       CHECK(request.Text() == "account@example.test");
       CHECK(request.Text() == "runtime-only-password");
       login_requests.push_back(frame->request);
@@ -115,6 +119,11 @@ void TestNativeScopedAccountWire() {
         CHECK(result.ok && result.value == "endpoint-bound-scoped-token"); done = true;
       });
   pump(done);
+  done = false;
+  accounts->GooglePublicConfig([&](AccountResult result) {
+    CHECK(result.ok && PublishedGoogleDesktopClient(result.value) == "native-client.apps.googleusercontent.com"); done = true;
+  });
+  pump(done);
   CHECK(transport.login_requests.size() == 2 &&
         transport.login_requests[0] == transport.login_requests[1]);
   std::string const token = "endpoint-bound-scoped-token";
@@ -138,4 +147,12 @@ void TestNativeScopedAccountWire() {
   std::cout << "PASS native scoped account wire, raw fragmentation, stable retry and capability failure\n";
 }
 }  // namespace
-int main() { TestNativeScopedAccountWire(); }
+int main() {
+  CHECK(PublishedGoogleDesktopClient("{\"schema\":1,\"configured\":false,\"type\":\"desktop\",\"client_id\":\"native.apps.googleusercontent.com\"}").empty());
+  CHECK(PublishedGoogleDesktopClient("{\"schema\":1,\"configured\":true,\"type\":\"web\",\"client_id\":\"native.apps.googleusercontent.com\"}").empty());
+  CHECK(PublishedGoogleDesktopClient("{\"schema\":1,\"configured\":true,\"type\":\"desktop\",\"client_id\":\"bad issuer\"}").empty());
+  CHECK(PublishedGoogleDesktopClient("junk{\"schema\":1,\"configured\":true,\"type\":\"desktop\",\"client_id\":\"native.apps.googleusercontent.com\"}").empty());
+  CHECK(PublishedGoogleDesktopClient("{\"schema\":1,\"configured\":true,\"configured\":false,\"type\":\"desktop\",\"client_id\":\"native.apps.googleusercontent.com\"}").empty());
+  CHECK(PublishedGoogleDesktopClient("not-json").empty());
+  TestNativeScopedAccountWire();
+}

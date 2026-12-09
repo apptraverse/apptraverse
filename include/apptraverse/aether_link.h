@@ -128,6 +128,8 @@ class AetherByteLink final : public IByteLink {
   // A new byte stream must discard any incomplete frame from its predecessor.
   void SetRawServiceReceiver(Receiver receiver, std::function<void()> reset = {});
   void ConfigureRawService(std::string endpoint);
+  bool ConfigureRawService(std::string endpoint, Receiver receiver,
+                            std::function<void()> reset);
   bool Send(std::string const& destination,
             std::vector<std::uint8_t> const& bytes) override;
   LinkAvailability Availability(std::string const& destination) const override;

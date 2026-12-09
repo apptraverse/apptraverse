@@ -38,8 +38,8 @@ void Wipe(Bytes& bytes) { std::fill(bytes.begin(), bytes.end(), 0); bytes.clear(
 
 class Accounts final : public IEditorAccounts {
  public:
-  Accounts(IConnectionTransport& transport, std::string service)
-      : transport_{transport}, service_{std::move(service)} {
+  Accounts(IConnectionTransport& transport, std::string service, std::string application = kApplication)
+      : transport_{transport}, service_{std::move(service)}, application_{std::move(application)} {
     configured_ = transport_.ConfigureRawService(service_,
         [this](auto const& source, auto const& bytes) {
           if (source != service_ || pending_.empty()) return;
@@ -101,7 +101,7 @@ class Accounts final : public IEditorAccounts {
     std::transform(email.begin(), email.end(), email.begin(), [](unsigned char c) {
       return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : static_cast<char>(c);
     });
-    Fields fields; fields.Text(kApplication); fields.Text(email); fields.Text(password);
+    Fields fields; fields.Text(application_); fields.Text(email); fields.Text(password);
     std::fill(password.begin(), password.end(), '\0');
     Queue(create ? Register : Login, std::move(fields), std::move(callback));
   }
@@ -128,18 +128,29 @@ class Accounts final : public IEditorAccounts {
     fields.Text(peer); fields.Text(grant);
     Queue(Admission, std::move(fields), std::move(callback));
   }
+  void GooglePublicConfig(Completion done) override {
+    Fields fields; fields.Text(application_); fields.Text("desktop");
+    Queue(77, std::move(fields), std::move(done));
+  }
   void GoogleChallenge(bool link, std::string token, Completion done) override {
-    Fields fields; fields.Text(kApplication); fields.Number(link ? 1 : 0);
+    Fields fields; fields.Text(application_); fields.Number(link ? 1 : 0);
     if (link) fields.Text(token);
     Queue(GoogleBegin, std::move(fields), std::move(done));
   }
   void GoogleFinish(bool link, std::string token, std::string nonce,
                      std::string proof, Completion done) override {
-    Fields fields; fields.Text(kApplication); fields.Number(link ? 1 : 0);
+    Fields fields; fields.Text(application_); fields.Number(link ? 1 : 0);
     if (link) fields.Text(token);
     fields.Text(nonce); fields.Text(proof);
     std::fill(proof.begin(), proof.end(), '\0');
     Queue(GoogleEnd, std::move(fields), std::move(done));
+  }
+  void ProviderGrant(std::string token, std::string capability, std::string target, Completion done) override {
+    Fields fields; Prefix(fields, token); fields.Text(capability); fields.Text(target);
+    Queue(87, std::move(fields), std::move(done));
+  }
+  void ProviderPublicKey(std::string token, Completion done) override {
+    Fields fields; Prefix(fields, token); Queue(88, std::move(fields), std::move(done));
   }
  private:
   struct Pending {
@@ -150,13 +161,13 @@ class Accounts final : public IEditorAccounts {
     std::uint64_t deadline{}, next{};
   };
   IConnectionTransport& transport_;
-  std::string service_;
+  std::string service_, application_;
   update_lab::FrameAssembler incoming_;
   std::deque<Pending> pending_;
   bool configured_{};
   std::uint64_t now_{ReadConnectionTime().monotonic_us}, sequence_{};
   void Prefix(Fields& fields, std::string const& token) {
-    fields.Text(kApplication); fields.Text(token);
+    fields.Text(application_); fields.Text(token);
   }
   void Queue(unsigned command, Fields fields, Completion callback) {
     if (pending_.size() >= 32) {
@@ -173,5 +184,9 @@ class Accounts final : public IEditorAccounts {
 std::unique_ptr<IEditorAccounts> MakeEditorAccounts(
     IConnectionTransport& transport, std::string service_uid) {
   return std::make_unique<Accounts>(transport, std::move(service_uid));
+}
+std::unique_ptr<IEditorAccounts> MakeScopedEditorAccounts(
+    IConnectionTransport& transport, std::string service_uid, std::string application) {
+  return std::make_unique<Accounts>(transport, std::move(service_uid), std::move(application));
 }
 }  // namespace apptraverse::example::shared_editor

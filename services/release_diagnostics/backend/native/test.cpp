@@ -221,6 +221,48 @@ int main() {
   auto wrong_claim = prefix("shared-editor", owner_editor);
   wrong_claim.Number(1234); wrong_claim.Text(uid); wrong_claim.Text(invite);
   CHECK(invoke(uid, EditorClaim, std::move(wrong_claim)).kind == Error);
+  auto synthetic_provider = prefix("simplenote", legacy_test); synthetic_provider.Text("desktop");
+  CHECK(invoke(uid, GoogleStatus, std::move(synthetic_provider)).kind == Error);
+  CHECK(invoke(uid, ProviderPublicKey, prefix("simplenote", legacy_test)).kind == Error);
+  // Per-app owner provisioning, independent desktop/web clients and rotation.
+  auto provider = [&](std::string_view auth, std::uint64_t generation, std::string_view type, std::string_view client) {
+    auto data = prefix("shared-editor", auth); data.Number(generation); data.Text(type); data.Text(client); return data;
+  };
+  auto status = [&](std::string_view auth, std::string_view type) { auto data = prefix("shared-editor", auth); data.Text(type); return data; };
+  auto json = [](Frame const& response) { CHECK(response.kind == Reply); Reader data{response.payload}; auto value = data.Text(4096); CHECK(data.Done()); return value; };
+  std::string desktop = "isolated-desktop.apps.googleusercontent.com", web = "isolated-web.apps.googleusercontent.com";
+  CHECK(invoke(second, GoogleConfigure, provider(peer_editor, 0, "desktop", desktop)).kind == Error);
+  CHECK(invoke(uid, GoogleConfigure, provider(primary, 0, "desktop", desktop)).kind == Error); // Other-app token.
+  CHECK(invoke(second, GoogleConfigure, provider(owner_editor, 0, "desktop", desktop)).kind == Error); // Other endpoint.
+  CHECK(json(invoke(uid, GoogleConfigure, provider(owner_editor, 0, "desktop", desktop))).find(desktop) != std::string::npos);
+  CHECK(json(invoke(uid, GoogleConfigure, provider(owner_editor, 0, "web", web))).find(web) != std::string::npos);
+  CHECK(invoke(uid, GoogleConfigure, provider(owner_editor, 0, "desktop", web)).kind == Error); // Stale generation.
+  auto rotated = "rotated-desktop.apps.googleusercontent.com";
+  CHECK(invoke(uid, GoogleConfigure, provider(owner_editor, 1, "desktop", rotated)).kind == Reply);
+  CHECK(json(invoke(uid, GoogleStatus, status(owner_editor, "web"))).find(web) != std::string::npos);
+  CHECK(json(invoke(uid, GoogleStatus, status(owner_editor, "desktop"))).find(rotated) != std::string::npos);
+  auto remove = prefix("shared-editor", owner_editor); remove.Number(2); remove.Text("desktop");
+  CHECK(json(invoke(uid, GoogleDisable, std::move(remove))).find("\"configured\":false") != std::string::npos);
+  CHECK(json(invoke(uid, GoogleStatus, status(owner_editor, "web"))).find(web) != std::string::npos);
+  auto public_config = Writer{}; public_config.Text("shared-editor"); public_config.Text("web");
+  CHECK(json(invoke(second, GooglePublicConfig, std::move(public_config))).find(web) != std::string::npos);
+  auto native_parent = prefix("shared-editor", owner_editor); native_parent.Number(0); native_parent.Text(second);
+  CHECK(invoke(uid, RegistrationConfigure, std::move(native_parent)).kind == Reply);
+  CHECK(json(invoke(uid, RegistrationStatus, prefix("shared-editor", owner_editor))).find(second) != std::string::npos);
+  CHECK(invoke(second, RegistrationStatus, prefix("shared-editor", peer_editor)).kind == Error);
+  auto native_reset = prefix("shared-editor", owner_editor); native_reset.Number(1);
+  CHECK(invoke(uid, RegistrationReset, std::move(native_reset)).kind == Reply);
+  auto provider_role = prefix("shared-editor", owner_editor); provider_role.Text("viewer@example.test"); provider_role.Text("developer");
+  CHECK(invoke(uid, Grant, std::move(provider_role)).kind == Reply);
+  CHECK(invoke(second, GoogleConfigure, provider(peer_editor, 0, "desktop", desktop)).kind == Error);
+  auto capability = [&](std::string_view app, std::string_view auth, std::string_view cap) {
+    auto data = prefix(app, auth); data.Text(cap); data.Text(uid); return data;
+  };
+  CHECK(invoke(second, ProviderGrant, capability("shared-editor", peer_editor, "push-admin")).kind == Error);
+  CHECK(invoke(second, ProviderGrant, capability("shared-editor", peer_editor, "push-notify")).kind == Reply);
+  CHECK(invoke(second, ProviderGrant, capability("shared-editor", peer_editor, "push-device")).kind == Reply);
+  CHECK(invoke(uid, ProviderGrant, capability("shared-editor", primary, "push-admin")).kind == Error);
+  CHECK(invoke(uid, ProviderPublicKey, prefix("shared-editor", owner_editor)).kind == Reply);
   CHECK(service.Backup(root / "backups"));
   Service recovered{root / "replica", {}, root / "bootstrap"};
   auto resumed_admission = admission_request(1234, second);

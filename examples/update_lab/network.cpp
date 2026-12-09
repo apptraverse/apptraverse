@@ -36,10 +36,10 @@ struct AetherPeer::Impl {
   std::function<void(std::string const&, Frame)> receiver;
   bool failed{false}, selected{false};
   std::string error;
-  Impl(fs::path profile, std::string name) : identity_profile{std::move(profile)} {
+  Impl(fs::path profile, std::string name, bool telemetry_owner) : identity_profile{std::move(profile)} {
     app = ae::AetherApp::Construct(ae::AetherAppContext{[this]() -> std::unique_ptr<ae::IDomainStorage> {
       return std::make_unique<apptraverse::DirectoryDomainStorage>(identity_profile);
-    }});
+    }}.TelemetryOwner(telemetry_owner));
     if (!app) { failed = true; return; }
     selection = app->aether()->SelectClient(
         ae::Uid::FromString("3ac93165-3d37-4970-87a6-fa4ee27744e4"), name)
@@ -110,7 +110,8 @@ struct AetherPeer::Impl {
     peer.write_subscription = action.status_event().Subscribe([&peer](ae::WriteAction::Status status) { peer.terminal = status; });
   }
 };
-AetherPeer::AetherPeer(fs::path p, std::string name) : impl_{std::make_unique<Impl>(std::move(p), std::move(name))} {}
+AetherPeer::AetherPeer(fs::path p, std::string name, bool telemetry_owner)
+    : impl_{std::make_unique<Impl>(std::move(p), std::move(name), telemetry_owner)} {}
 AetherPeer::~AetherPeer() = default;
 void AetherPeer::Tick() {
   auto& i = *impl_;

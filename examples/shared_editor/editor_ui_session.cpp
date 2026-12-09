@@ -4,6 +4,7 @@
 #include <thread>
 #include <charconv>
 #include <optional>
+#include <future>
 #include "apptraverse/aether_connection.h"
 #include "apptraverse/application_model_runtime.h"
 #include "apptraverse/application_ui_session.h"
@@ -16,6 +17,37 @@
 #endif
 
 namespace apptraverse::example::shared_editor::gui {
+namespace {
+// One process collector, independent of reconnecting SDK identities. This
+// context never selects/registers a client. Its native telemetry backend owns
+// the same registered AppTraverse/product catalogs as the functional contexts.
+class ProcessTelemetryOwner {
+ public:
+  ProcessTelemetryOwner(std::filesystem::path profile,std::string parent){
+    std::promise<bool> initialized;auto ready=initialized.get_future();
+    worker_=std::thread{[this,profile=std::move(profile),parent=std::move(parent),
+        initialized=std::move(initialized)]()mutable{
+      auto connection=OpenAetherConnection(profile,"shared-editor-process-telemetry",{},true,false,
+          std::make_shared<std::atomic<bool>>(false),std::move(parent));
+      auto transport=MakeAetherTransport(connection);
+      bool usable=transport->Phase()!=TransportPhase::Failed;
+      initialized.set_value(usable);
+      if(!usable)return;
+      while(!stopping_.load()){
+        transport->Service(ReadConnectionTime());
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+      }
+      // Both adapters and the owner SDK are destroyed on their owning thread,
+      // only after the caller has joined every functional participant.
+    }};
+    if(!ready.get())std::abort();
+  }
+  ~ProcessTelemetryOwner(){stopping_=true;if(worker_.joinable())worker_.join();}
+ private:
+  std::atomic<bool> stopping_{false};
+  std::thread worker_;
+};
+}
 struct Session::Impl {
   Impl(std::filesystem::path profile, std::string name, bool is_host,
        std::string invited, std::function<void()> callback,
@@ -26,8 +58,8 @@ struct Session::Impl {
         proxy{[this](auto work) { runtime.Post(std::move(work)); }},
         editor{std::move(profile), std::move(name), [this] { Changed(); },
                std::move(prepare), std::move(flush), adapters ? std::move(adapters)
-                 : EditorSession::AdaptersFactory{[](auto const& path) {
-                     return MakeAetherConnectionAdapters(path, "shared-node-editor");
+                 : EditorSession::AdaptersFactory{[this](auto const& path) {
+                     return MakeAetherConnectionAdapters(path, "shared-node-editor",{},false,true,{},registration_parent);
                    }}} {}
   bool host{}, started{}, initial_action{};
   std::string invite, display_name;
@@ -40,6 +72,8 @@ struct Session::Impl {
   std::atomic<bool> stopping{false};
   ApplicationModelRuntime runtime{PublicationObjectSource::CanonicalGraph};
   ModelObjectProxy proxy;
+  std::string registration_parent;
+  std::unique_ptr<ProcessTelemetryOwner> telemetry_owner;
   EditorSession editor;
   std::unique_ptr<EditorUpdateSession> updates;
   std::thread worker;
@@ -149,7 +183,11 @@ struct Session::Impl {
       if(!options.flush_profile)options.flush_profile=flush_profile;
       updates=std::make_unique<EditorUpdateSession>(std::move(options),[this]{UpdateChanged();});
       UpdateOnModel(updates->View(),*root.domain);
-      // Required supplied deployment is configured before either SDK starts.
+      registration_parent=root.deployment->registration_parent_uid;
+      // Construct and initialize the collector before starting any SDK
+      // participant. Its lifetime covers retries of every functional context.
+      telemetry_owner=std::make_unique<ProcessTelemetryOwner>(
+          session_profile/"local"/"process-telemetry",registration_parent);
       editor.Start();updates->Start();
     };
     hooks.persist = [this](EditorUi& root) { return Persist(root) ? 0 : 1; };
@@ -200,10 +238,11 @@ void Session::Start() {
 void Session::Stop() {
   if (impl_->stopping.exchange(true) || !impl_->started) return;
   impl_->runtime.SyncPost([](ae::Domain&) {});
-  impl_->editor.Stop();
   if(impl_->updates)impl_->updates->Stop();
+  impl_->editor.Stop();
   impl_->runtime.AbandonUnconsumedPublicationsForTeardown();
   impl_->worker.join();
+  impl_->telemetry_owner.reset();
   impl_->ui.reset();
 }
 bool Session::ApplyPublication(void* host) {

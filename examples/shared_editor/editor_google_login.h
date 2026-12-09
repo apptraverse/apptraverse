@@ -7,6 +7,7 @@ struct GoogleBrowserOptions {
   std::string client_id;
   std::filesystem::path python, helper;
 };
+std::string PublishedGoogleDesktopClient(std::string const& public_configuration);
 struct GoogleBrowserResult { std::string proof, error; };
 // Background desktop helper. The ID proof uses a private child stdout pipe;
 // only public client ID and authority nonce appear in child arguments.

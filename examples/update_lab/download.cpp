@@ -38,10 +38,10 @@ bool AppendDurable(fs::path const& path, Bytes const& bytes) {
 #endif
 }
 TransferWorker::TransferWorker(fs::path profile, fs::path source, std::string provider, std::string app,
-                               Report report, Ready ready, bool preview_worker, fs::path installation)
+                               Report report, Ready ready, bool preview_worker, fs::path installation, bool telemetry_owner)
     : profile_{std::move(profile)}, local_source_{std::move(source)}, installation_{std::move(installation)}, provider_{std::move(provider)}, app_{std::move(app)},
       identity_{profile_ / "local" / (preview_worker ? "catalog-identity" : "download-identity")},
-      report_{std::move(report)}, ready_{std::move(ready)}, thread_{[this] { Run(); }} {}
+      report_{std::move(report)}, ready_{std::move(ready)}, telemetry_owner_{telemetry_owner && !preview_worker}, thread_{[this] { Run(); }} {}
 TransferWorker::~TransferWorker() { Stop(); }
 void TransferWorker::Stop() {
   stop_ = true; condition_.notify_all();
@@ -89,7 +89,7 @@ void TransferWorker::Transfer(TransferRequest request) {
     if (!local_source_.empty()) { response = Serve(local_source_, request_frame); return response.protocol == kDeliveryProtocol && response.kind != ServiceError; }
     if (!peer) {
       if (provider_.empty()) return false;
-      peer = std::make_unique<AetherPeer>(identity_, request.preview ? "update-lab-catalog" : "update-lab-downloader");
+      peer = std::make_unique<AetherPeer>(identity_, request.preview ? "update-lab-catalog" : "update-lab-downloader", telemetry_owner_);
       peer->Receive([&](std::string const& from, Frame frame) {
         if (from == provider_ && frame.request == expected_request) incoming = std::make_unique<Frame>(std::move(frame));
       });

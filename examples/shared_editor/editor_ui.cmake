@@ -7,11 +7,18 @@ if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN AND
     APPTRAVERSE_EDITOR_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
   target_link_libraries(apptraverse_shared_editor_supply_exporter PRIVATE apptraverse_shared_editor apptraverse_shared_editor_release)
 endif()
+if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN)
+  add_executable(shared_editor_ui_replay EXCLUDE_FROM_ALL
+    editor_ui_replay.cpp editor_ui_model.cpp editor_supply_presenters.cpp)
+  target_link_libraries(shared_editor_ui_replay PRIVATE apptraverse_shared_editor
+    apptraverse_shared_editor_release apptraverse_shared_editor_debug)
+endif()
 if(BUILD_TESTING AND (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug"))
   add_executable(apptraverse_shared_editor_ui_model_test
     editor_ui_model_test.cpp editor_ui_model.cpp editor_supply_presenters.cpp)
   target_compile_definitions(apptraverse_shared_editor_ui_model_test PRIVATE
-    APPTRAVERSE_EDITOR_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
+    APPTRAVERSE_EDITOR_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION
+    APPTRAVERSE_EDITOR_TEST_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
   target_link_libraries(apptraverse_shared_editor_ui_model_test PRIVATE apptraverse_shared_editor apptraverse_shared_editor_release)
   add_test(NAME apptraverse_shared_editor_ui_model_test
     COMMAND apptraverse_shared_editor_ui_model_test CONFIGURATIONS Debug)

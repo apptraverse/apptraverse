@@ -29,15 +29,26 @@ class IEditorAccounts {
                      std::string invitation, Completion) = 0;
   virtual void Admit(std::string token, ae::ObjId document, std::string peer_uid,
                      std::string grant, Completion) = 0;
+  virtual void GooglePublicConfig(Completion done) {
+    done({false, {}, "Google sign-in is unavailable"});
+  }
   virtual void GoogleChallenge(bool, std::string, Completion done) {
     done({false, {}, "Google sign-in is unavailable"});
   }
   virtual void GoogleFinish(bool, std::string, std::string, std::string, Completion done) {
     done({false, {}, "Google sign-in is unavailable"});
   }
+  virtual void ProviderGrant(std::string, std::string, std::string, Completion done) {
+    done({false, {}, "Provider authorization is unavailable"});
+  }
+  virtual void ProviderPublicKey(std::string, Completion done) {
+    done({false, {}, "Provider authorization is unavailable"});
+  }
 };
 using EditorAccountsFactory = std::function<std::unique_ptr<IEditorAccounts>(
     IConnectionTransport&, std::string const&)>;
 std::unique_ptr<IEditorAccounts> MakeEditorAccounts(
     IConnectionTransport& transport, std::string service_uid);
+std::unique_ptr<IEditorAccounts> MakeScopedEditorAccounts(
+    IConnectionTransport& transport, std::string service_uid, std::string application);
 }  // namespace apptraverse::example::shared_editor

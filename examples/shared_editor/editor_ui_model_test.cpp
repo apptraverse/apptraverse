@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <set>
+#include <map>
 #include "apptraverse/application_ui_session.h"
 #include "apptraverse/application_model_session.h"
 #include "apptraverse/embedded_distilled_domain.h"
@@ -27,7 +29,27 @@ int main() {
   root->SetImmediateEventCompaction(true);
   CHECK(root->presenter && root->layout_state && root->device_state);
   CHECK(root->presenter->window.id() == gui::RootId());
-  CHECK(root->texts.size() == 9 && root->buttons.size() == 7 && root->presenters.size() == 16);
+  CHECK(root->deployment->accounts_uid=="961699f8-680d-4fa0-88fc-9e7ddff7e2ac");
+  CHECK(root->deployment->provider_uid=="a1ea11f9-68b5-4524-adbb-34ff05e595cb");
+  std::set<unsigned> controls;
+  auto& registry=ae::Registry::GetRegistry();
+  for(auto const& presenter:root->presenters){
+    unsigned id{};
+    if(presenter.id()==root->logo.id()){id=root->logo->control_id;CHECK(root->logo->window_presenter.id()==root->presenter.id()&&!root->logo->active);}
+    else if(registry.GenerationDistance(ui::UiTextControlPresenter::kClassId,presenter->GetClassId())>=0){
+      auto const& native=static_cast<ui::UiTextControlPresenter const&>(*presenter);id=native.control_id;
+      auto const& model=static_cast<gui::EditorText const&>(*native.control);CHECK(model.role==id&&model.owner.id()==root.id()&&native.window_presenter.id()==root->presenter.id());
+    }else if(registry.GenerationDistance(ui::UiPushButtonPresenter::kClassId,presenter->GetClassId())>=0){
+      auto const& native=static_cast<ui::UiPushButtonPresenter const&>(*presenter);id=native.control_id;
+      auto const& model=static_cast<gui::EditorButton const&>(*native.button);CHECK(model.action==id&&model.owner.id()==root.id()&&native.window_presenter.id()==root->presenter.id());
+    }else{
+      CHECK(registry.GenerationDistance(ui::UiListContainerPresenter::kClassId,presenter->GetClassId())>=0);
+      auto const& native=static_cast<ui::UiListContainerPresenter const&>(*presenter);id=native.control_id;
+      auto const& model=static_cast<gui::EditorChoice const&>(*native.container);CHECK(model.role==id&&model.owner.id()==root.id()&&native.window_presenter.id()==root->presenter.id());
+    }
+    CHECK(controls.insert(id).second);
+  }
+  for(unsigned id=gui::kUid;id<=gui::kUpdateStatus;++id)CHECK(controls.contains(id));
   std::vector<ModelObjectProxy::ModelWork> work;
   ModelObjectProxy proxy{[&](auto command) { work.push_back(std::move(command)); }};
   unsigned edits{}, moves{}, undos{}, redos{}, joins{};
@@ -42,7 +64,8 @@ int main() {
   editor::EditorView view;
   view.ready = true; view.local_uid = "local"; view.status = "Ready";
   root->Accept(view);
-  root->EditInvite("host-id");root->Action(gui::kJoin);CHECK(joins == 1);
+  root->Action(gui::kJoin);CHECK(joins==0&&root->join_request==1);
+  root->SubmitPrivateJoin("host-id");CHECK(joins==1);
   view.in_room = true; view.text = "A\xF0\x9F\x98\x80\nB"; view.revision = 42;
   view.can_undo = true; view.can_redo = true;
   view.carets = {{"remote-a", "Alice", 0, 2}, {"remote-b", "Борис", 2, 3}};
@@ -65,20 +88,28 @@ int main() {
   CHECK(authentications==0&&root->credential_request==1);
   proxy.Invoke(gui::RootId(),&gui::EditorUi::SubmitCredentials,gui::kLogin,secret);
   CHECK(authentications==0&&work.size()==1);work.front()(domain);work.clear();CHECK(authentications==1);
+  unsigned invites{};root->invite_user=[&](std::string email){CHECK(email=="alice@example.test");++invites;};
+  view.signed_in=true;root->Accept(view);auto credential_sequence=root->credential_request;
+  root->Action(gui::kInviteUser);CHECK(invites==1&&root->credential_request==credential_sequence);
+  view.signed_in=false;root->Accept(view);
   unsigned notifications{};
   root->BindMaterializedChangeNotifier(&notifications, [](void* opaque, Node&) { ++*static_cast<unsigned*>(opaque); });
   root->Accept(view);CHECK(notifications == 0);
   view.carets[0].end = 4;root->Accept(view);CHECK(notifications > 0);
   root->ClearMaterializedChangeNotifier();
   CHECK(document->document.carets[0].end == 4);
+  std::string const invitation="host#private-invitation-never-published";
+  auto private_view=view;private_view.invite=invitation;root->Accept(std::move(private_view));
+  CHECK(root->invitation_ready&&root->view.invite.empty());
   ByteSink first;SerializeInitialPublication(*root, first);
   CHECK(std::search(first.bytes.begin(),first.bytes.end(),secret.begin(),secret.end())==first.bytes.end());
+  CHECK(std::search(first.bytes.begin(),first.bytes.end(),invitation.begin(),invitation.end())==first.bytes.end());
   {
     ApplicationUiSession ui_session{first.bytes, nullptr, proxy};
     auto const& mirror = static_cast<gui::EditorUi const&>(ui_session.root());
     CHECK(&mirror != &*root && mirror.view == root->view);
     CHECK(!mirror.edit && !mirror.caret && !mirror.undo && !mirror.redo && !mirror.join && !mirror.authenticate);
-    CHECK(mirror.texts.back()->owner.id() == gui::RootId());
+    CHECK(mirror.texts.back()->owner.id() == gui::RootId()&&mirror.invitation_ready&&mirror.view.invite.empty());
     CHECK(mirror.presenter->presentation_loaded);
     // Another native publication replays deterministically into an independent mirror.
     view.text = "remote update";view.revision = 43;root->Accept(view);
@@ -97,10 +128,39 @@ int main() {
     OverlayDomainStorage overlay{user, supplied, EmbeddedSupplyConstantIdSet(graph)};
     ae::Domain consumer{overlay};
     auto supplied_root = LoadApplication<gui::EditorUi>(consumer, gui::RootId());
-    CHECK(supplied_root->texts.size() == 9 && supplied_root->buttons.size() == 7);
+    CHECK(supplied_root->presenters.size()==root->presenters.size()&&supplied_root->choices.size()==2);
     CHECK(supplied_root->presenter->window.id() == gui::RootId());
     CHECK(supplied_root->layout_state && supplied_root->device_state);
     CHECK(supplied_root->texts[2]->role == gui::kDocument && supplied_root->view.text.empty());
   }
+  auto locale=std::find_if(root->choices.begin(),root->choices.end(),[](auto const& choice){return choice->role==gui::kLocale;});
+  CHECK(locale!=root->choices.end());
+  auto native_release=editor::BuildEditorRelease(0,APPTRAVERSE_EDITOR_TEST_ASSETS);
+  std::vector<std::uint8_t> native;CHECK(SerializeNativeStorage(native_release,native));
+  editor::ReleaseDefinition::ptr definition;CHECK(editor::AdoptEditorReleaseSupply(backing,domain,native,definition));
+  ae::RamDomainStorage language=editor::BuildEditorLocale("en");ae::Domain language_domain{language};
+  auto strings=editor::ReleaseLocalization::ptr::Declare(ae::CreateWith{language_domain}.with_id(editor::EditorLocaleId("en"))).Load();CHECK(strings);
+  editor::EditorUpdateView update;update.ready=true;update.locale="en";update.desired_locale="en";
+  update.available_locales={"en","ru"};update.installed_locales={"en"};update.available_releases={0,1,2};update.text=strings->text;
+  std::vector<std::pair<unsigned,std::string>> actions;root->update_action=[&](unsigned action,std::string value){actions.emplace_back(action,std::move(value));};
+  root->AcceptUpdate(update,definition);CHECK((*locale)->values==update.available_locales);
+  auto row=(*locale)->rows.at(1).id();proxy.Invoke((*locale).id(),&ui::UiListContainer::SubmitListRowSelectionChangedById,row);
+  work.front()(domain);work.clear();CHECK(root->locale_input=="ru"&&root->update.locale=="en"&&actions.back()==(std::pair{gui::kUseLocale,std::string{"ru"}}));
+  auto later=editor::BuildEditorRelease(1,APPTRAVERSE_EDITOR_TEST_ASSETS);CHECK(SerializeNativeStorage(later,native));CHECK(editor::AdoptEditorReleaseSupply(backing,domain,native,definition));
+  update.installed_release=1;update.available_locales.push_back("de");update.desired_locale="ru";root->AcceptUpdate(update,definition);
+  CHECK((*locale)->values.size()==3&&(*locale)->values.back()=="de"&&root->view.text=="remote update");
+  later=editor::BuildEditorRelease(2,APPTRAVERSE_EDITOR_TEST_ASSETS);CHECK(SerializeNativeStorage(later,native));CHECK(editor::AdoptEditorReleaseSupply(backing,domain,native,definition));
+  update.installed_release=2;update.executable=1;root->AcceptUpdate(update,definition);
+  CHECK(root->logo->active&&root->logo->control.id()==editor::kEditorImageControlId);
+  CHECK(root->logo->control->image.id()==definition->app_icon.id()&&root->view.text=="remote update");
+  std::vector<ui::UiLayoutMeasurement> desktop_measurements;
+  for(unsigned id=gui::kUid;id<=gui::kUpdateStatus;++id)desktop_measurements.push_back({id,20,24,80,28});
+  auto desktop=ui::ComputeUiConstraintLayout(root->layout_state->EffectiveRoot(),900,620,desktop_measurements);
+  CHECK(desktop.valid);
+  auto document_rect=std::find_if(desktop.controls.begin(),desktop.controls.end(),[](auto const& rect){return rect.control_id==gui::kDocument;});
+  auto locale_rect=std::find_if(desktop.controls.begin(),desktop.controls.end(),[](auto const& rect){return rect.control_id==gui::kLocale;});
+  CHECK(document_rect!=desktop.controls.end()&&locale_rect!=desktop.controls.end());
+  CHECK(document_rect->y>=0&&document_rect->y+document_rect->height<=620);
+  CHECK(locale_rect->y>=document_rect->y+document_rect->height);
   std::cout << "Editor UI PASS: queued proxy Events, authoritative text, named scalar carets, isolated mirror, replay, native constraint slots\n";
 }

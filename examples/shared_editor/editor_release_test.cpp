@@ -12,6 +12,17 @@ using namespace apptraverse;
 using namespace apptraverse::example::shared_editor;
 #define CHECK(x) do { if (!(x)) { std::cerr << "FAIL " #x " line " << __LINE__ << '\n'; std::abort(); } } while (false)
 int main(int argc, char** argv) {
+  if (argc == 4 && std::string{argv[1]} == "--inspect-deployment") {
+    EnsureEditorReleaseRegistration();
+    update_lab::Bytes bytes; ae::RamDomainStorage storage; unsigned revision{};
+    CHECK(update_lab::ReadFile(argv[2], bytes));
+    CHECK(update_lab::ApplyStatePackage(bytes, storage, revision));
+    ae::Domain domain{storage};
+    auto definition = ReleaseDefinition::ptr::Declare(ae::CreateWith{domain}.with_id(kEditorReleaseId)).Load();
+    CHECK(definition && definition->deployment.is_valid());
+    CHECK(definition->deployment.Load()->registration_parent_uid == argv[3]);
+    std::cout << "PASS published native deployment registration parent\n"; return 0;
+  }
   if (argc != 2) return 2;
   EnsureEditorReleaseRegistration(); EnsureEditorRegistration();
   std::vector<ae::RamDomainStorage> supplies;
@@ -21,6 +32,8 @@ int main(int argc, char** argv) {
     ae::Domain domain{supplies.back()};
     auto definition = ReleaseDefinition::ptr::Declare(ae::CreateWith{domain}.with_id(kEditorReleaseId)).Load();
     CHECK(definition->release == i && definition->executable == (i == 2 ? 1 : 0));
+    CHECK(definition->deployment.is_valid());
+    CHECK(definition->deployment.Load()->registration_parent_uid == "3ac93165-3d37-4970-87a6-fa4ee27744e4");
     CHECK(definition->locales.size() == (i == 0 ? 2 : 3));
     CHECK(definition->app_icon.is_valid() && !definition->app_icon.Load()->png.empty());
     CHECK(definition->image_control.is_valid() == (i == 2));

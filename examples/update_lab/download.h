@@ -25,7 +25,7 @@ class TransferWorker {
  public:
   using Report = std::function<bool(DownloadSnapshot)>;
   using Ready = std::function<void(TransferResult)>;
-  TransferWorker(fs::path profile, fs::path local_source, std::string provider, std::string app, Report, Ready, bool preview_worker = false, fs::path installation = {});
+  TransferWorker(fs::path profile, fs::path local_source, std::string provider, std::string app, Report, Ready, bool preview_worker = false, fs::path installation = {}, bool telemetry_owner = true);
   ~TransferWorker();
   void Begin(TransferRequest);
   void Cancel(std::uint64_t next_epoch);
@@ -38,6 +38,7 @@ class TransferWorker {
   fs::path identity_;
   Report report_;
   Ready ready_;
+  bool telemetry_owner_;
   std::atomic<bool> stop_{false};
   std::atomic<std::uint64_t> wanted_{0};
   std::mutex mutex_;

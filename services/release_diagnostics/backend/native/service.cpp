@@ -1,6 +1,9 @@
 #include "service.h"
 #include "editor_google.h"
 #include "editor_access.h"
+#include "editor_diagnostics.h"
+#include "google_provision.h"
+#include "provider_grants.h"
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -121,6 +124,27 @@ struct Service::Private {
     for (auto const& replica : replicas) Write(replica / path, bytes);
     Write(root / path, bytes);
   }
+  bool SaveAccount(fs::path const& path, Bytes const& bytes) const {
+    auto write = [&](fs::path const& destination) {
+      if (!update_lab::AtomicWrite(destination, bytes)) return false;
+      std::error_code error;
+      fs::permissions(destination, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, error);
+      return !error;
+    };
+    for (auto const& replica : replicas) if (!write(replica / path)) return false;
+    return write(root / path);
+  }
+  std::optional<std::string> CheckedSession(std::string const& app, std::string const& email,
+                                             std::string const& uid) const {
+    Bytes random(32), digest(32);
+    if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1) return {};
+    auto token = Hex(random);
+    if (!EVP_Digest(token.data(), token.size(), digest.data(), nullptr, EVP_sha256(), nullptr)) return {};
+    Writer payload;
+    payload.Text(email); payload.Text(uid); payload.Text(app); payload.Number(Now() + 30 * 24 * 3600);
+    if (!SaveAccount(fs::path{"sessions"} / Hex(digest), payload.bytes)) return {};
+    return token;
+  }
   void MirrorEnrollment(fs::path const& relative, Bytes const& bytes) const {
     if (enrollment_mirror.empty()) return;
     auto path = enrollment_mirror / relative;
@@ -226,17 +250,26 @@ struct Service::Private {
       response.Text(Session(app, email, uid));
       return response;
     }
+    if (command == GooglePublicConfig || command == RegistrationPublicConfig) {
+      auto type = command == GooglePublicConfig && !request.Done() ? request.Text(16) : std::string{"desktop"};
+      Require(app != "console" && request.Done() && fs::exists(root / App(app) / "enabled"), "Application unavailable");
+      auto result = command == GooglePublicConfig ? PublicGoogleProvider(root, app, type) : PublicRegistrationProvider(root, app);
+      Require(result.ok, result.error);
+      return std::move(result.payload);
+    }
     if (command == GoogleChallenge || command == GoogleFinish) {
-      Require(app == "shared-editor" && fs::exists(root / App(app) / "enabled"),
+      Require(app != "console" && fs::exists(root / App(app) / "enabled"),
               "Application unavailable");
       auto mode = request.Number();
       Require(mode <= 1, "Invalid Google operation");
       auto linked = mode == 1 ? Identity(request, uid, app) : std::string{};
+      auto type = command == GoogleChallenge ? (!request.Done() ? request.Text(16) : std::string{"desktop"}) : GoogleProofClientType(root, app, request);
       auto result = HandleGoogleAccountCommand(command, static_cast<unsigned>(mode), app,
           linked, uid, frame.request, request, root,
-          [this](auto const& path, auto const& data) { Save(path, data); },
-          [this, &app, &uid](auto const& account) { return Session(app, account, uid); },
-          ProductionGoogleAccountConfig());
+          [this](auto const& path, auto const& data) { return SaveAccount(path, data); },
+          [this, &app, &uid](auto const& account) { return CheckedSession(app, account, uid); },
+          ProductionGoogleAccountConfig(root, app,
+              [this](auto const& path, auto const& data) { return SaveAccount(path, data); }, type));
       Require(result.ok, result.error);
       return std::move(result.payload);
     }
@@ -256,10 +289,28 @@ struct Service::Private {
       return response;
     }
     Require(fs::exists(root / application / "enabled"), "Application unavailable");
+    if (command == ProviderGrant || command == ProviderPublicKey) {
+      auto result = HandleProviderGrant(command, app, email, uid, Role(app, email), request, root,
+          [this](auto const& path, auto const& bytes) { return SaveAccount(path, bytes); });
+      Require(result.ok, result.error);
+      return std::move(result.payload);
+    }
+    if (IsProviderProvisionCommand(command)) {
+      auto result = HandleProviderProvision(command, app, email, Role(app, email), request, root,
+          [this](auto const& path, auto const& bytes) { return SaveAccount(path, bytes); });
+      Require(result.ok, result.error);
+      return std::move(result.payload);
+    }
     if (IsEditorAccountCommand(command)) {
       Require(email != "test", "A real authenticated account is required");
       auto result = HandleEditorAccountCommand(command, app, email, uid, request, root,
-          [this](auto const& path, auto const& bytes) { Save(path, bytes); });
+          [this](auto const& path, auto const& bytes) { return SaveAccount(path, bytes); });
+      Require(result.ok, result.error);
+      return std::move(result.payload);
+    }
+    if (IsEditorDiagnosticCommand(command)) {
+      auto result = HandleEditorDiagnosticCommand(command, app, email, uid, Role(app, email),
+          request, root, [this](auto const& path, auto const& bytes) { return SaveAccount(path, bytes); });
       Require(result.ok, result.error);
       return std::move(result.payload);
     }

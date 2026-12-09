@@ -349,9 +349,9 @@ struct EditorUpdateSession::Impl {
     if (!Save()) { Error("Could not initialize update state"); return; }
     auto complete = [this](TransferResult result) { Post([this, result = std::move(result)]() mutable { Complete(std::move(result)); }); };
     worker = std::make_unique<TransferWorker>(options.profile, options.local_store, options.provider_uid,
-        "shared-editor", [this](DownloadSnapshot state) { return Report(std::move(state)); }, complete, false, options.installation);
+        "shared-editor", [this](DownloadSnapshot state) { return Report(std::move(state)); }, complete, false, options.installation, false);
     preview = std::make_unique<TransferWorker>(options.profile, options.local_store, options.provider_uid,
-        "shared-editor", TransferWorker::Report{}, complete, true, options.installation);
+        "shared-editor", TransferWorker::Report{}, complete, true, options.installation, false);
     Publish();
     auto const phase = transfer->state.phase;
     if (phase == "staged") {

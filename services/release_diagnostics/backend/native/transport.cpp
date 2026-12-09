@@ -121,7 +121,8 @@ struct AetherPeer::Impl {
     peer.write_subscription = action.status_event().Subscribe([&peer](ae::WriteAction::Status status) { peer.terminal = status; });
   }
 };
-AetherPeer::AetherPeer(fs::path p, std::string name) : impl_{std::make_unique<Impl>(std::move(p), std::move(name))} {}
+// This standalone backend owns no AppTraverse product telemetry sink.
+AetherPeer::AetherPeer(fs::path p, std::string name, bool /*telemetry_owner*/) : impl_{std::make_unique<Impl>(std::move(p), std::move(name))} {}
 AetherPeer::~AetherPeer() = default;
 void AetherPeer::Tick() {
   auto& i = *impl_;

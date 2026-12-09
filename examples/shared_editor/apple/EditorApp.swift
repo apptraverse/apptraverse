@@ -1,5 +1,8 @@
 import SwiftUI
 import ImageIO
+#if os(macOS)
+import AppKit
+#endif
 
 @available(macOS 15.0, iOS 18.0, *)
 final class EditorPresenter: ObservableObject {
@@ -54,6 +57,17 @@ final class EditorPresenter: ObservableObject {
     }
     func start() { if !bridge.start() { status = "Could not open editor profile" } }
     func stop() { bridge.stop() }
+#if os(macOS)
+    func attachWindow(_ window:NSWindow){bridge.attachWindow(window)}
+    func observeEnvironment(){bridge.observeEnvironment()}
+#else
+    func observeMobileSettings(_ settings:ATIosDeviceSettings){bridge.observeMobileSettings(settings)}
+    func reportMobileViewport(_ size:CGSize){
+        guard size.width.isFinite,size.height.isFinite,size.width>=1,size.height>=1,
+              size.width<=CGFloat(Int32.max),size.height<=CGFloat(Int32.max) else{return}
+        bridge.reportMobileViewport(width:Int32(size.width.rounded()),height:Int32(size.height.rounded()))
+    }
+#endif
     func checkpoint() { bridge.checkpoint { [weak self] ok in if !ok { self?.status = "Could not save editor replica" } } }
     func action(_ value: UInt32) { bridge.action(value) }
     func submitCredentials(_ password: String) { bridge.submitCredentials(credentialMode,password: password) }
@@ -252,8 +266,7 @@ struct SharedEditorApp: App {
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
-            EditorPanel(presenter: presenter).frame(minWidth: 360,minHeight: 300)
-                .onAppear { presenter.start() }
+            EditorEnvironmentBoundary(presenter:presenter).frame(minWidth: 360,minHeight: 300)
                 .onChange(of: phase) { _, value in if value != .active { presenter.checkpoint() } }
         }
         .commands {
@@ -264,3 +277,64 @@ struct SharedEditorApp: App {
         }
     }
 }
+
+@available(macOS 15.0,iOS 18.0,*)
+private struct EditorEnvironmentBoundary:View{
+    @ObservedObject var presenter:EditorPresenter
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @ScaledMetric(relativeTo:.body) private var bodyTextScale=1.0
+    private var settings:EditorDeviceSettings{
+        EditorDeviceSettings(displayScale:displayScale,bodyTextScale:bodyTextScale,
+            dark:scheme == .dark,highContrast:contrast == .increased,
+            reducedMotion:reducedMotion,voiceOver:voiceOver)
+    }
+    var body:some View{
+        GeometryReader{geometry in
+            EditorPanel(presenter:presenter)
+#if os(macOS)
+                .background(EditorWindowAttachment(presenter:presenter))
+                .onAppear{presenter.start();presenter.observeEnvironment()}
+                .onChange(of:settings){_,_ in presenter.observeEnvironment()}
+#else
+                .onAppear{presenter.start();presenter.observeMobileSettings(settings.native);presenter.reportMobileViewport(geometry.size)}
+                .onChange(of:settings){_,value in presenter.observeMobileSettings(value.native)}
+                .onChange(of:geometry.size){_,value in presenter.reportMobileViewport(value)}
+#endif
+        }
+    }
+}
+private struct EditorDeviceSettings:Equatable{
+    let displayScale:Double,bodyTextScale:Double
+    let dark:Bool,highContrast:Bool,reducedMotion:Bool,voiceOver:Bool
+#if os(iOS)
+    var native:ATIosDeviceSettings{
+        ATIosDeviceSettings(displayScale:displayScale,bodyTextScale:bodyTextScale,
+            dark:dark,highContrast:highContrast,reducedMotion:reducedMotion,voiceOver:voiceOver)
+    }
+#endif
+}
+#if os(macOS)
+@available(macOS 15.0,*)
+private struct EditorWindowAttachment:NSViewRepresentable{
+    let presenter:EditorPresenter
+    func makeNSView(context:Context)->Probe{Probe(presenter:presenter)}
+    func updateNSView(_ view:Probe,context:Context){}
+    final class Probe:NSView{
+        weak var presenter:EditorPresenter?
+        init(presenter:EditorPresenter){self.presenter=presenter;super.init(frame:.zero)}
+        required init?(coder:NSCoder){fatalError("Window attachments are not decoded")}
+        override func hitTest(_ point:NSPoint)->NSView?{nil}
+        override func viewDidMoveToWindow(){
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async{[weak self] in
+                guard let self,let window=self.window else{return}
+                self.presenter?.attachWindow(window)
+            }
+        }
+    }
+}
+#endif
