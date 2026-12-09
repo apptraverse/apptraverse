@@ -24,7 +24,9 @@ int main(int argc, char** argv) {
       std::cout << "shared_editor_pack --store ROOT --assets PATH [--through 0|1|2]\n"
           " [--windows-x64-e0 FILE --windows-x64-e1 FILE --windows-x64-launcher FILE]\n"
           " [--linux-x64-e0 FILE --linux-x64-e1 FILE --linux-x64-launcher FILE]\n"
-          " [--registration-config OWNER_EXPORTED_JSON]\n"
+          " [--registration-config OWNER_EXPORTED_JSON] [--push-uid ACTUAL_UID]\n"
+          " [--windows-x64-e0-helper FILE --windows-x64-e1-helper FILE]\n"
+          " [--linux-x64-e0-helper FILE --linux-x64-e1-helper FILE]\n"
           "Publishes isolated apps/app-shared-editor, native full/adjacent deltas,\n"
           "R0/E0 en+optionalru; R1/E0 addsde; R2/E1 new linked ImageControl/Image/icon.\n";
       return 0;
@@ -63,6 +65,12 @@ int main(int argc, char** argv) {
       if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 2;
     }
   }
+  for (auto platform : {"windows-x64", "linux-x64"}) for (unsigned e = 0; e <= 1; ++e) {
+    auto key = "--" + std::string{platform} + "-e" + std::to_string(e);
+    if (options.contains(key) && !options.contains(key + "-helper")) {
+      std::cerr << "Each supplied executable requires its matching bitmap helper\n"; return 2;
+    }
+  }
   auto store = AppStore(options["--store"], "shared-editor");
   FileLock publication_lock{store / "publisher.lock"};
   if (!publication_lock.acquired()) {
@@ -72,10 +80,10 @@ int main(int argc, char** argv) {
   Catalog previous{};
   if (fs::exists(store / "catalog.bin")) {
     Bytes bytes;
-    if (!ReadFile(store / "catalog.bin", bytes) || !ReadCatalog(bytes, previous) ||
-        through < previous.generation) return 3;
+    if (!ReadFile(store / "catalog.bin", bytes) || !ReadCatalog(bytes, previous)) return 3;
   }
-  Catalog catalog{kCatalogFormat, through, {}, {}, {}, {}};
+  Catalog catalog{kCatalogFormat, std::max(through, previous.generation), {}, {}, {}, {}};
+  catalog.releases = previous.releases;
   catalog.components = previous.components;
   catalog.platforms = previous.platforms;
   catalog.compatible_executables = previous.compatible_executables;
@@ -123,14 +131,16 @@ int main(int argc, char** argv) {
     for (auto platform : {"windows-x64", "linux-x64"}) {
       auto key = "--" + std::string{platform} + "-e" + std::to_string(executable);
       if (!options.contains(key)) continue;
-      Bytes binary;
-      if (!ReadFile(options[key], binary) || binary.empty()) return 3;
+      Bytes binary, helper;
+      if (!ReadFile(options[key], binary) || binary.empty() ||
+          !ReadFile(options[key + "-helper"], helper) || helper.empty()) return 3;
       auto id = ExeId(platform, executable);
       auto [found, inserted] = executables.try_emplace(id);
-      if (inserted) found->second = PackageRaw(binary, 2, executable, executable);
+      if (inserted) found->second = PackageRaw(Encode(ExecutableBundle{binary, helper}), 3, executable, executable);
       auto path = directory / platform;
       auto name = std::string{platform} == "windows-x64" ? "shared_editor.exe" : "shared_editor";
-      if (!Write(store / path / name, binary) ||
+      auto helper_name = std::string{platform} == "windows-x64" ? "shared_editor_bitmap_cache.exe" : "shared_editor_bitmap_cache";
+      if (!Write(store / path / name, binary) || !Write(store / path / helper_name, helper) ||
           !record(id, fs::path{"executables"} / platform / ("E" + std::to_string(executable) + ".ats"), found->second)) return 3;
       auto launcher = options.find("--" + std::string{platform} + "-launcher");
       if (launcher != options.end()) {
@@ -143,6 +153,8 @@ int main(int argc, char** argv) {
         std::error_code error;
         fs::permissions(store / path / name, fs::perms::owner_exec, fs::perm_options::add, error);
         if (error) return 3;
+        fs::permissions(store / path / helper_name, fs::perms::owner_exec, fs::perm_options::add, error);
+        if (error) return 3;
         auto entry = store / path / "shared_editor_launcher";
         if (fs::exists(entry)) fs::permissions(entry, fs::perms::owner_exec, fs::perm_options::add, error);
         if (error) return 3;
@@ -151,7 +163,7 @@ int main(int argc, char** argv) {
       auto& supported = catalog.platforms[platform];
       if (std::find(supported.begin(), supported.end(), release) == supported.end()) supported.push_back(release);
     }
-    catalog.releases.push_back(std::move(metadata));
+    if (!FindRelease(catalog, release)) catalog.releases.push_back(std::move(metadata));
     releases.push_back(std::move(graph));
   }
   for (unsigned from = 0; from <= through; ++from) for (unsigned to = 0; to <= through; ++to) {
@@ -159,8 +171,10 @@ int main(int argc, char** argv) {
     auto path = fs::path{"images"} / ("R" + std::to_string(to)) / "deltas" /
         ("from-R" + std::to_string(from)) / "state.ats";
     if (!record(DeltaId(from, to), path, DeltaState(releases[from], releases[to], from, to))) return 3;
-    for (auto const& resource : catalog.releases[to].languages) {
-      auto old = FindLanguage(catalog.releases[from], resource.locale);
+    auto target = FindRelease(catalog, to); auto origin = FindRelease(catalog, from);
+    if (!target || !origin) return 3;
+    for (auto const& resource : target->languages) {
+      auto old = FindLanguage(*origin, resource.locale);
       if (!old || old->full.empty() || resource.full.empty() || old->revision == resource.revision) continue;
       auto before = BuildEditorLocale(resource.locale, from);
       auto after = BuildEditorLocale(resource.locale, to);

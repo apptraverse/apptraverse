@@ -13,6 +13,7 @@ struct ExecutableBundle {
   AE_REFLECT_MEMBERS(application, bitmap_helper)
 };
 std::string BitmapHelperName();
+std::string BitmapHelperName(std::string_view binary_basename);
 fs::path ExecutableDirectory();
 // Replaces inactive local E slots atomically; the running directory is protected.
 bool InstallExecutableFiles(fs::path const& directory, Bytes const&, unsigned version);

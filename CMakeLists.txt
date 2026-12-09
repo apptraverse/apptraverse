@@ -1,8 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 
-# Keep Debug's shared CRT for development. Every release configuration, including
-# dependencies created below, uses the static C/C++ runtime (CMP0091 is NEW).
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:DebugDLL>")
+# Keep the historical CRT default while honoring explicit packaging choices.
+# Set before project() so CMP0091 initializes dependencies consistently too.
+if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:DebugDLL>")
+endif()
 
 project(AppTraverse
   VERSION 0.1.0

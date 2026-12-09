@@ -3,8 +3,7 @@
 #endif
 #include "editor_windows_presenter.h"
 #include <commctrl.h>
-#include <wincodec.h>
-#include <objbase.h>
+#include "../../update_lab/bitmap_cache.h"
 #include <cstring>
 #include <algorithm>
 #include "apptraverse/platform/windows/win32_fatal.h"
@@ -22,13 +21,12 @@ class EditorWindowsLogo : public EditorLogoPresenter {
   void OnUnload()override;
  private:
   static LRESULT CALLBACK Paint(HWND,UINT,WPARAM,LPARAM,UINT_PTR,DWORD_PTR);
-  HWND hwnd_{};HBITMAP bitmap_{};UINT width_{},height_{};bool com_{};
+  HWND hwnd_{};HBITMAP bitmap_{};UINT width_{},height_{};
   ae::ObjId image_id_;unsigned revision_{~0U};
   ui::windows::WinAccessibleName accessible_;
 };
 APPTRAVERSE_REGISTER(EditorWindowsLogo);
 EditorLogoPresenter::ptr CreateWindowsLogo(ae::Domain& domain){return EditorWindowsLogo::ptr::Create(ae::CreateWith{domain});}
-namespace {void Require(HRESULT result){if(FAILED(result))FatalWin32("Decode editor Image PNG",static_cast<DWORD>(result));}}
 void EditorWindowsLogo::OnLoad(){
   auto parent=static_cast<HWND>(window_presenter->NativeChildParentHandle());
   hwnd_=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_BITMAP,0,0,0,0,parent,
@@ -36,31 +34,21 @@ void EditorWindowsLogo::OnLoad(){
   if(!hwnd_)FatalWin32("Create editor logo",GetLastError());
   accessible_.Set(hwnd_,"Shared editor logo");
   SetWindowSubclass(hwnd_,Paint,22,reinterpret_cast<DWORD_PTR>(this));
-  auto initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);com_=SUCCEEDED(initialized);
-  if(FAILED(initialized)&&initialized!=RPC_E_CHANGED_MODE)Require(initialized);
   ui::windows::WinDesktopWindowPresenter::FromNativeWindow(parent)->RegisterChildControl(hwnd_,control_id);
   OnModelChanged();
 }
 void EditorWindowsLogo::OnModelChanged(){
   auto const& image=*control->image;
   if(image_id_!=image.obj_id||revision_!=image.revision){
-    IWICImagingFactory* factory{};IWICBitmapDecoder* decoder{};IWICBitmapFrameDecode* frame{};IWICFormatConverter* converter{};IStream* stream{};
-    Require(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
-    auto memory=GlobalAlloc(GMEM_MOVEABLE,image.png.size());if(!memory)FatalWin32("Allocate PNG stream",ERROR_OUTOFMEMORY);
-    auto* bytes=GlobalLock(memory);if(!bytes)FatalWin32("Lock PNG stream",GetLastError());
-    std::memcpy(bytes,image.png.data(),image.png.size());GlobalUnlock(memory);
-    Require(CreateStreamOnHGlobal(memory,TRUE,&stream));
-    Require(factory->CreateDecoderFromStream(stream,nullptr,WICDecodeMetadataCacheOnLoad,&decoder));
-    Require(decoder->GetFrame(0,&frame));Require(factory->CreateFormatConverter(&converter));
-    Require(converter->Initialize(frame,GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
-    Require(converter->GetSize(&width_,&height_));
+    update_lab::CachedBitmap cached;
+    if(!update_lab::ReadCachedBitmap(bitmap_profile,image.obj_id.id(),image.revision,cached))FatalWin32("Read prepared editor bitmap",ERROR_FILE_NOT_FOUND);
+    width_=cached.width;height_=cached.height;
     BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=width_;info.bmiHeader.biHeight=-static_cast<LONG>(height_);
     info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
     void* pixels{};auto bitmap=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
     if(!bitmap)FatalWin32("Create logo bitmap",GetLastError());
-    Require(converter->CopyPixels(nullptr,width_*4,width_*height_*4,static_cast<BYTE*>(pixels)));
+    std::memcpy(pixels,cached.pixels.data(),cached.pixels.size());
     if(bitmap_)DeleteObject(bitmap_);bitmap_=bitmap;
-    converter->Release();frame->Release();decoder->Release();stream->Release();factory->Release();
     image_id_=image.obj_id;revision_=image.revision;
   }
   InvalidateRect(hwnd_,nullptr,TRUE);
@@ -78,6 +66,6 @@ LRESULT CALLBACK EditorWindowsLogo::Paint(HWND hwnd,UINT message,WPARAM w,LPARAM
 void EditorWindowsLogo::OnUnload(){
   ui::windows::WinDesktopWindowPresenter::FromNativeWindow(GetParent(hwnd_))->UnregisterChildControl(hwnd_);
   accessible_.Clear(hwnd_);RemoveWindowSubclass(hwnd_,Paint,22);DestroyWindow(hwnd_);hwnd_=nullptr;
-  if(bitmap_)DeleteObject(bitmap_);bitmap_=nullptr;if(com_)CoUninitialize();com_=false;
+  if(bitmap_)DeleteObject(bitmap_);bitmap_=nullptr;
 }
 }

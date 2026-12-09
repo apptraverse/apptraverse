@@ -8,9 +8,9 @@ if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN AND
   target_link_libraries(apptraverse_shared_editor_supply_exporter PRIVATE apptraverse_shared_editor apptraverse_shared_editor_release)
 endif()
 if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN)
-  add_executable(shared_editor_ui_replay EXCLUDE_FROM_ALL
-    editor_ui_replay.cpp editor_ui_model.cpp editor_supply_presenters.cpp)
-  target_link_libraries(shared_editor_ui_replay PRIVATE apptraverse_shared_editor
+  add_executable(shared_editor_debug_replay EXCLUDE_FROM_ALL
+    editor_ui_replay.cpp editor_debug_replay.cpp editor_ui_model.cpp editor_supply_presenters.cpp)
+  target_link_libraries(shared_editor_debug_replay PRIVATE apptraverse_shared_editor
     apptraverse_shared_editor_release apptraverse_shared_editor_debug)
 endif()
 if(BUILD_TESTING AND (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug"))
@@ -22,10 +22,21 @@ if(BUILD_TESTING AND (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "De
   target_link_libraries(apptraverse_shared_editor_ui_model_test PRIVATE apptraverse_shared_editor apptraverse_shared_editor_release)
   add_test(NAME apptraverse_shared_editor_ui_model_test
     COMMAND apptraverse_shared_editor_ui_model_test CONFIGURATIONS Debug)
+  if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN)
+    add_executable(apptraverse_shared_editor_fault_probe editor_fault_probe.cpp editor_ui_model.cpp editor_supply_presenters.cpp)
+    target_compile_definitions(apptraverse_shared_editor_fault_probe PRIVATE APPTRAVERSE_EDITOR_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
+    target_link_libraries(apptraverse_shared_editor_fault_probe PRIVATE apptraverse_shared_editor apptraverse_shared_editor_release apptraverse_shared_editor_debug)
+    add_dependencies(apptraverse_shared_editor_fault_probe shared_editor_debug_replay)
+    add_test(NAME apptraverse_shared_editor_fault_test COMMAND ${CMAKE_COMMAND}
+      -DPROBE=$<TARGET_FILE:apptraverse_shared_editor_fault_probe>
+      -DREPLAY=$<TARGET_FILE:shared_editor_debug_replay>
+      -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/fault-acceptance
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/editor_fault_test.cmake)
+  endif()
 endif()
 if(APPTRAVERSE_BUILD_AETHER_LINK)
   add_library(apptraverse_shared_editor_ui STATIC
-    editor_ui_model.cpp editor_ui_session.cpp)
+    editor_ui_model.cpp editor_ui_session.cpp editor_debug_replay.cpp)
   target_include_directories(apptraverse_shared_editor_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(apptraverse_shared_editor_ui PUBLIC
     apptraverse_shared_editor_session apptraverse_shared_editor_release

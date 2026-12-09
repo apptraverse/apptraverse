@@ -2,6 +2,8 @@ import SwiftUI
 import ImageIO
 #if os(macOS)
 import AppKit
+#else
+import UIKit
 #endif
 
 @available(macOS 15.0, iOS 18.0, *)
@@ -20,6 +22,7 @@ final class EditorPresenter: ObservableObject {
     @Published var releaseInput="1" {didSet{if !applying{bridge.selectChoice(222,value:releaseInput)}}}
     @Published var title="SharedNode Editor"
     @Published var updatesEnabled=false
+    @Published var diagnosticsEnabled=false
     @Published var loaded=false
     @Published var labels:[String:String]=[:]
     @Published var controls:[String:[String:Any]]=[:]
@@ -39,6 +42,7 @@ final class EditorPresenter: ObservableObject {
     private var sequence: UInt64 = 0
     private var applying = false
     private var bridge: ATEditorBridge!
+    lazy var push=EditorPush(register:{[weak self] in self?.bridge.registerApplePushToken($0)})
     init() {
         let args = CommandLine.arguments
         func value(_ key: String) -> String? {
@@ -52,10 +56,11 @@ final class EditorPresenter: ObservableObject {
                                 host: host, invite: value("--client") ?? "") { [weak self] in self?.refresh() }
         bridge.configureAccounts(value("--accounts-service") ?? ProcessInfo.processInfo.environment["APPTRAVERSE_EDITOR_ACCOUNTS_UID"] ?? "")
         bridge.configureMailbox(value("--mailbox-service") ?? ProcessInfo.processInfo.environment["APPTRAVERSE_EDITOR_MAILBOX_UID"] ?? "")
+        bridge.configurePush(value("--push-service") ?? ProcessInfo.processInfo.environment["APPTRAVERSE_EDITOR_PUSH_UID"] ?? "")
         if let capture=value("--capture-ui"){bridge.setCapturePath(capture)}
         bridge.configureUpdates(withInstallation:value("--install") ?? "",store:value("--store") ?? "",provider:value("--provider") ?? "")
     }
-    func start() { if !bridge.start() { status = "Could not open editor profile" } }
+    func start() { if !bridge.start() { status = "Could not open editor profile" } else {push.start()} }
     func stop() { bridge.stop() }
 #if os(macOS)
     func attachWindow(_ window:NSWindow){bridge.attachWindow(window)}
@@ -109,6 +114,7 @@ final class EditorPresenter: ObservableObject {
         labels=value["labels"] as! [String:String];controls=value["controls"] as! [String:[String:Any]];buttons=value["buttons"] as! [String:[String:Any]]
         choices=value["choices"] as! [String:[String:Any]]
         title=value["title"] as! String;updatesEnabled=value["updatesEnabled"] as! Bool
+        diagnosticsEnabled=value["diagnosticsEnabled"] as! Bool
         localeInput=value["localeInput"] as! String;releaseInput=value["releaseInput"] as! String
         let encoded=value["logo"] as! String
         if encoded != logoBytes {
@@ -232,6 +238,11 @@ struct EditorPanel: View {
                 }
                 Text(presenter.text(228)).layoutValue(key:EditorControlKey.self,value:228)
             }
+            if presenter.diagnosticsEnabled{
+                ForEach([229,230,231],id:\.self){id in
+                    Button(presenter.label(id)){presenter.action(UInt32(id))}.disabled(!presenter.enabled(id)).layoutValue(key:EditorControlKey.self,value:id)
+                }
+            }
         }.navigationTitle(presenter.title)}else{ProgressView()}
     }
 }
@@ -262,11 +273,17 @@ private struct EditorCredentialsField:View {
 @available(macOS 15.0, iOS 18.0, *)
 @main
 struct SharedEditorApp: App {
+#if os(macOS)
+    @NSApplicationDelegateAdaptor(EditorApplicationDelegate.self) private var delegate
+#else
+    @UIApplicationDelegateAdaptor(EditorApplicationDelegate.self) private var delegate
+#endif
     @StateObject private var presenter = EditorPresenter()
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
             EditorEnvironmentBoundary(presenter:presenter).frame(minWidth: 360,minHeight: 300)
+                .onAppear{delegate.presenter=presenter}
                 .onChange(of: phase) { _, value in if value != .active { presenter.checkpoint() } }
         }
         .commands {

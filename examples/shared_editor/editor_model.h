@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -67,6 +68,7 @@ struct MemberRecord {
 class ReplaceEvent;
 class SetEditEnabledEvent;
 class AdmitEditorPeerEvent;
+class CrashDocumentEvent;
 class Document : public NodeFor<Document, SharedNode> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::Document",
                            Document, SharedNode, 0)
@@ -106,6 +108,16 @@ class Document : public NodeFor<Document, SharedNode> {
   void Apply(ReplaceEvent const& event);
   void Apply(SetEditEnabledEvent const& event);
   void Apply(AdmitEditorPeerEvent const& event);
+  // Runtime capability: never serialized or shared. Only an explicit local
+  // diagnostic command/replay arms the following immediate native Commit.
+  std::function<void(Document const&, Event const&)> before_apply;
+  void ArmLocalCrashForDiagnostics() { local_crash_armed_ = true; }
+  bool CanApply(CrashDocumentEvent const&) const { return local_crash_armed_; }
+  [[noreturn]] void Apply(CrashDocumentEvent const&);
+  bool ReplayDiagnosticEvent(Event const& event) {
+    if (event.TargetClassId() != kClassId || !event.CanApplyTo(*this)) return false;
+    ApplyEvent(event); return true;
+  }
 
   // Canonical ID order makes materialized state independent of arrival order.
   // Tombstones, including currently unknown IDs, are deliberately retained.
@@ -116,6 +128,21 @@ class Document : public NodeFor<Document, SharedNode> {
   std::vector<EditToggle> toggles;
   std::string host_uid;
   std::vector<MemberRecord> members;
+ private:
+  bool local_crash_armed_{};
+};
+
+// Deliberate local diagnostic ingress, not a collaborative editing operation.
+// Unarmed ordinary network/replay validation rejects this native Event.
+class CrashDocumentEvent : public EventFor<Document, CrashDocumentEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::CrashDocumentEvent",
+                          CrashDocumentEvent, Event, 0)
+ protected: CrashDocumentEvent() = default;
+ public:
+  explicit CrashDocumentEvent(ae::ObjProp prop) : EventFor{prop} {}
+  AE_OBJECT_REFLECT()
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_); }
 };
 
 // Replacement is one native, serializable Event: delete precisely the observed

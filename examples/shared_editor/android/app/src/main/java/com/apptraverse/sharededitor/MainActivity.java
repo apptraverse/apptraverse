@@ -15,6 +15,14 @@ public final class MainActivity extends Activity {
   private native void renderNative();
   private native boolean checkpointNative();
   private native void stopNative();
+  private native void updatePushTokenNative(String token);
+  private native void removePushTokenNative();
+  public static void registerPushToken(String token){
+    UI.post(()->{MainActivity activity=current.get();if(activity!=null)activity.updatePushTokenNative(token);});
+  }
+  public static void removePushToken(){
+    UI.post(()->{MainActivity activity=current.get();if(activity!=null)activity.removePushTokenNative();});
+  }
   public static void enqueuePublication(){
     UI.post(()->{if(queued)return;queued=true;UI.post(()->{queued=false;MainActivity activity=current.get();if(activity!=null)activity.renderNative();});});
   }
@@ -29,9 +37,12 @@ public final class MainActivity extends Activity {
     String provider=getIntent().getStringExtra("updateProvider");if(provider==null)provider="";
     String store=getIntent().getStringExtra("updateStore");if(store==null)store="";
     startNative(new java.io.File(getFilesDir(),profile).getAbsolutePath(),name,getIntent().getBooleanExtra("host",true),invite,mailbox,accounts,provider,store);
+    PushSetup.start(this);
   }
   public android.view.ViewGroup contentRoot(){return surface;}
   public void copyInvitation(String value){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("Private editor invitation",value));}
   @Override protected void onStop(){if(!checkpointNative())throw new IllegalStateException("Could not save editor replica");super.onStop();}
+  @Override protected void onResume(){super.onResume();PushSetup.resume(this);}
+  @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==702)PushSetup.resume(this);}
   @Override protected void onDestroy(){if(current.get()==this){current.clear();stopNative();}super.onDestroy();}
 }

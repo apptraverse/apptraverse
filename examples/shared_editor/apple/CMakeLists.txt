@@ -14,11 +14,16 @@ else()
   set(_editor_framework AppKit)
 endif()
 target_link_libraries(apptraverse_editor_apple_bridge PRIVATE apptraverse_shared_editor_ui ${_editor_bridge} "-framework Foundation")
-add_library(apptraverse_editor_apple_swift STATIC EditorApp.swift)
+add_library(apptraverse_editor_apple_swift STATIC EditorApp.swift EditorPush.swift)
 set_target_properties(apptraverse_editor_apple_swift PROPERTIES Swift_MODULE_NAME SharedEditor)
 target_compile_options(apptraverse_editor_apple_swift PRIVATE "SHELL:-import-objc-header ${CMAKE_CURRENT_SOURCE_DIR}/EditorBridge.h")
 add_executable(shared_editor MACOSX_BUNDLE link.mm)
-target_link_libraries(shared_editor PRIVATE apptraverse_editor_apple_swift apptraverse_editor_apple_bridge "-framework ${_editor_framework}" "-framework SwiftUI")
+target_link_libraries(shared_editor PRIVATE apptraverse_editor_apple_swift apptraverse_editor_apple_bridge "-framework ${_editor_framework}" "-framework SwiftUI" "-framework UserNotifications")
+set(APPTRAVERSE_EDITOR_APPLE_PUSH_ENVIRONMENT "" CACHE STRING "Opt-in signed APNs environment: sandbox or production")
+if(NOT APPTRAVERSE_EDITOR_APPLE_PUSH_ENVIRONMENT MATCHES "^(|sandbox|production)$")
+  message(FATAL_ERROR "Invalid editor APNs environment")
+endif()
+set_target_properties(shared_editor PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in")
 set_target_properties(shared_editor PROPERTIES LINKER_LANGUAGE OBJCXX
   MACOSX_BUNDLE_BUNDLE_NAME "SharedNode Editor"
   MACOSX_BUNDLE_GUI_IDENTIFIER "${APPTRAVERSE_EDITOR_BUNDLE_IDENTIFIER}"

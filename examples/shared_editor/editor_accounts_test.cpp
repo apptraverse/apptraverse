@@ -37,6 +37,8 @@ class AccountTransport final : public IConnectionTransport {
   Receiver receiver;
   update_lab::FrameAssembler assembly;
   std::deque<std::vector<std::uint8_t>> replies;
+  std::string diagnostic_id,diagnostic_bytes;
+  bool drop_diagnostic_chunk{true};
   void SetReceiver(Receiver) override {}
   bool Send(std::string const& destination, std::vector<std::uint8_t> const& bytes) override {
     CHECK(destination == "account-authority");
@@ -59,6 +61,22 @@ class AccountTransport final : public IConnectionTransport {
     } else {
       CHECK(request.Text() == "endpoint-bound-scoped-token");
       if (frame->kind == 74) value = "account@example.test";
+      else if(frame->kind==30){
+        diagnostic_id=request.Text();CHECK(request.Text()=="model-event");CHECK(request.Text()=="isolated-native-upload");
+        CHECK(request.Number()==2);CHECK(request.Number()==1);CHECK(request.Text()=="en");CHECK(request.Number()==9);CHECK(request.Number()==123);CHECK(request.Number()>60000);
+        value=std::to_string(diagnostic_bytes.size());
+      }else if(frame->kind==31){
+        CHECK(request.Text()==diagnostic_id);auto offset=request.Number();auto bytes=request.Text();
+        CHECK(bytes.size()<=48*1024&&offset<=diagnostic_bytes.size());
+        if(offset==diagnostic_bytes.size())diagnostic_bytes+=bytes;
+        else CHECK(diagnostic_bytes.substr(offset,bytes.size())==bytes);
+        if(drop_diagnostic_chunk){drop_diagnostic_chunk=false;return true;}
+        value=std::to_string(offset+bytes.size());
+      }else if(frame->kind==32){
+        CHECK(request.Text()==diagnostic_id);EditorDebugRecord record;
+        CHECK(DecodeEditorDebugRecord({diagnostic_bytes.begin(),diagnostic_bytes.end()},record));
+        CHECK(record.id==diagnostic_id&&record.before.size()==60000&&record.target==ae::ObjId{123});value=diagnostic_id;
+      }
       else {
         CHECK(request.Number() == 123);
         if (frame->kind == 71) {
@@ -137,6 +155,13 @@ void TestNativeScopedAccountWire() {
   done = false; accounts->Invite(token, ae::ObjId{123}, "member@example.test", complete("account-invitation")); pump(done);
   done = false; accounts->Claim(token, ae::ObjId{123}, "host-endpoint", "account-invitation", complete("endpoint-document-grant")); pump(done);
   done = false; accounts->Admit(token, ae::ObjId{123}, "member-endpoint", "endpoint-document-grant", complete("member@example.test")); pump(done);
+  EditorDebugRecord diagnostic;
+  diagnostic.id=NewEditorDebugId();diagnostic.source="model-event";diagnostic.scenario="isolated-native-upload";
+  diagnostic.release=2;diagnostic.executable=1;diagnostic.locale="en";diagnostic.sequence=9;diagnostic.target=ae::ObjId{123};
+  diagnostic.before.assign(60000,17);diagnostic.event_or_publication={1,2,3};
+  done=false;accounts->UploadDiagnostic(token,diagnostic,complete(diagnostic.id));
+  for(unsigned count=0;!done&&count<3000;++count){now+=10000;accounts->Service(now);transport.Service({now,0});}
+  CHECK(done&&!transport.drop_diagnostic_chunk);
   accounts.reset(); CHECK(!transport.receiver);
   transport.available = false;
   accounts = MakeEditorAccounts(transport, "account-authority");

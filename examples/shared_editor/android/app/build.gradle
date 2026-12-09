@@ -1,7 +1,11 @@
 plugins {id 'com.android.application'}
+def pushEnabled=(project.findProperty('editorPush') ?: 'false').toBoolean()
+if(pushEnabled)apply plugin:'com.google.gms.google-services'
 android {
   namespace 'com.apptraverse.sharededitor'
   sourceSets.main.java.srcDirs += '../../../../src/platform/android/java'
+  sourceSets.main.java.srcDirs += [pushEnabled?'src/push/java':'src/noPush/java']
+  if(pushEnabled)sourceSets.main.manifest.srcFile 'src/push/AndroidManifest.xml'
   compileSdk 34
   buildToolsVersion '36.0.0'
   ndkVersion '29.0.14206865'
@@ -22,3 +26,4 @@ android {
   compileOptions {sourceCompatibility JavaVersion.VERSION_17;targetCompatibility JavaVersion.VERSION_17}
   buildTypes {debug {debuggable true;jniDebuggable true}}
 }
+if(pushEnabled){dependencies{implementation 'com.google.firebase:firebase-messaging:24.1.2'}}

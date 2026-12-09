@@ -61,6 +61,8 @@ EM_JS(void, StartQuery, (), {
 });
 }
 extern "C" {
+EMSCRIPTEN_KEEPALIVE void EditorRegisterWebPush(char const* endpoint){if(session&&endpoint)session->UpdatePushToken("web",endpoint);}
+EMSCRIPTEN_KEEPALIVE void EditorRemoveWebPush(){if(session)session->RemovePushToken();}
 EMSCRIPTEN_KEEPALIVE void EditorCopyResult(int ok){if(session)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::ClipboardResult,ok!=0);}
 EMSCRIPTEN_KEEPALIVE int EditorPageCheckpoint(){
   if(!session||!session->Mirror())return 1;
@@ -104,6 +106,7 @@ EMSCRIPTEN_KEEPALIVE void EditorStart(char const* who, char const* invited,
       options.flush_profile=Flush;session->ConfigureUpdates(std::move(options));
     }
     session->Start();
+    emscripten_run_script("window.AppTraverseEditorPush.restore().catch(()=>{})");
     InstallLifecycle();
     emscripten_run_script("document.getElementById('loading').hidden=true");
   }, [] { emscripten_run_script("document.getElementById('loading').textContent='Could not load editor profile'"); });

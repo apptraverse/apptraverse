@@ -123,8 +123,8 @@ int main(int argc, char** argv) {
       if (!ReadFile(image / "release.bin", bytes) || !Decode(bytes, installed.release)) Fail("missing image description");
       seed = image / Platform() / BinaryName(binary_basename);
       version = installed.release.executable;
-      if (installed.release.supply.starts_with("supply-cache/") &&
-          !fs::is_regular_file(seed.parent_path() / BitmapHelperName()))
+      if ((installed.release.supply.starts_with("supply-cache/") || binary_basename == "shared_editor") &&
+          !fs::is_regular_file(seed.parent_path() / BitmapHelperName(binary_basename)))
         Fail("installation image is missing its required bitmap helper");
       auto base = image / (app.empty() ? "full.ats" : "supply.bin");
       // Preserve historical named installation images that predate placement.
@@ -140,14 +140,14 @@ int main(int argc, char** argv) {
     auto slot = "E" + std::to_string(version);
     auto path = install / "slots" / slot / BinaryName(binary_basename);
     if (!CopyAtomic(seed, path)) Fail("seed installation failed");
-    auto helper = seed.parent_path() / BitmapHelperName();
-    if (fs::is_regular_file(helper) && !CopyAtomic(helper, path.parent_path() / BitmapHelperName()))
+    auto helper = seed.parent_path() / BitmapHelperName(binary_basename);
+    if (fs::is_regular_file(helper) && !CopyAtomic(helper, path.parent_path() / BitmapHelperName(binary_basename)))
       Fail("bitmap helper installation failed");
 #ifndef _WIN32
     std::error_code ec; fs::permissions(path, fs::perms::owner_exec, fs::perm_options::add, ec);
     if (ec) Fail("seed chmod failed");
-    if (fs::is_regular_file(path.parent_path() / BitmapHelperName())) {
-      fs::permissions(path.parent_path() / BitmapHelperName(), fs::perms::owner_exec, fs::perm_options::add, ec);
+    if (fs::is_regular_file(path.parent_path() / BitmapHelperName(binary_basename))) {
+      fs::permissions(path.parent_path() / BitmapHelperName(binary_basename), fs::perms::owner_exec, fs::perm_options::add, ec);
       if (ec) Fail("bitmap helper chmod failed");
     }
 #endif

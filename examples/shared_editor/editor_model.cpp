@@ -1,6 +1,7 @@
 #include "editor_model.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <utility>
@@ -250,6 +251,7 @@ bool Document::CanApply(AdmitEditorPeerEvent const& event) const {
 }
 
 void Document::Apply(ReplaceEvent const& event) {
+  if (before_apply) before_apply(*this, event);
   auto edit = std::lower_bound(edits.begin(), edits.end(), event.obj_id,
       [](EditRecord const& a, ae::ObjId b) { return a.id < b; });
   if (edit == edits.end() || edit->id != event.obj_id)
@@ -270,6 +272,7 @@ void Document::Apply(ReplaceEvent const& event) {
 }
 
 void Document::Apply(SetEditEnabledEvent const& event) {
+  if (before_apply) before_apply(*this, event);
   auto found = std::lower_bound(toggles.begin(), toggles.end(), event.obj_id,
       [](EditToggle const& a, ae::ObjId b) { return a.id < b; });
   if (found == toggles.end() || found->id != event.obj_id)
@@ -281,6 +284,7 @@ void Document::Apply(SetEditEnabledEvent const& event) {
 }
 
 void Document::Apply(AdmitEditorPeerEvent const& event) {
+  if (before_apply) before_apply(*this, event);
   links.push_back(event.link);
   members.push_back({event.link->endpoint_uid, event.name});
   std::sort(links.begin(), links.end(), [](auto const& a, auto const& b) {
@@ -293,6 +297,12 @@ void Document::Apply(AdmitEditorPeerEvent const& event) {
 }
 
 APPTRAVERSE_REGISTER(Document);
+[[noreturn]] void Document::Apply(CrashDocumentEvent const& event) {
+  if (before_apply) before_apply(*this, event);
+  std::abort();
+}
+
+APPTRAVERSE_REGISTER(CrashDocumentEvent);
 APPTRAVERSE_REGISTER(ReplaceEvent);
 APPTRAVERSE_REGISTER(SetEditEnabledEvent);
 APPTRAVERSE_REGISTER(AdmitEditorPeerEvent);
