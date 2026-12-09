@@ -61,13 +61,18 @@ ae::RamDomainStorage BuildEditorLocale(std::string const& locale, unsigned relea
 }
 
 ae::RamDomainStorage BuildEditorRelease(unsigned release,
-                                        std::filesystem::path const& assets) {
+                                        std::filesystem::path const& assets, std::string registration_parent_uid, std::string push_uid) {
   EnsureEditorReleaseRegistration();
   ae::RamDomainStorage storage = BuildEditorLocale("en");
   if (release > 2) return {};
   ae::Domain domain{storage};
   bool const newer = release >= 2;
   auto deployment = BuildEditorDeployment(domain);
+  if (!registration_parent_uid.empty()) {
+    deployment->registration_parent_uid = std::move(registration_parent_uid);
+    deployment.Save();
+  }
+  if (!push_uid.empty()) { deployment->push_uid = std::move(push_uid); deployment.Save(); }
   auto image = ReleaseImage::ptr::Create(ae::CreateWith{domain}.with_id(
       ae::ObjId{newer ? 0x7e202002U : 0x7e202001U}));
   image->revision = newer ? 1 : 0;

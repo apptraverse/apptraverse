@@ -7,6 +7,7 @@ import java.nio.file.*;
 import java.net.URI;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class Main {
   public static void main(String[] args)throws Exception {
@@ -32,8 +33,14 @@ public final class Main {
           .setNotification(AndroidNotification.builder().setChannelId("chat_messages").build()).build()).build();
       FirebaseMessaging.getInstance(firebase).send(message);
     };
+    AtomicReference<String> serviceUid=new AtomicReference<>("");
+    String authorityFile=env("PUSH_AUTHORITY_KEYS_FILE","");
+    Path authorityKeys=authorityFile.isBlank()?null:Path.of(authorityFile);
+    if(authorityKeys!=null)ProviderGrantVerifier.readKeys(authorityKeys);
+    var verifier=new ProviderGrantVerifier(()->ProviderGrantVerifier.readKeys(authorityKeys),serviceUid::get);
+    var scoped=new ScopedPushService(directory.resolve("devices.db").toString(),verifier,new ConfiguredProviders());
     PushService service=new PushService(directory.resolve("devices.db").toString(),senders,
-        firebaseDelivery,apple==null?null:apple::send,web==null?null:web::send);
+        firebaseDelivery,apple==null?null:apple::send,web==null?null:web::send,scoped);
     UUID parent=UUID.fromString(env("AETHER_PARENT_UID","3ac93165-3d37-4970-87a6-fa4ee27744e4"));
     ClientStateInFile state=new ClientStateInFile(parent,List.of(URI.create(env("AETHER_REGISTRATION_URI","tcp://registration.aethernet.io:9010"))),directory.resolve("identity.bin").toFile());
     AetherCloudClient client=new AetherCloudClient(state,"apptraverse-push");
@@ -51,6 +58,7 @@ public final class Main {
       client.connect();
       if(!started.await(120,TimeUnit.SECONDS))throw new IllegalStateException("Aether registration timed out");
       state.saveState();
+      serviceUid.set(client.getUid().toString());
     } catch(Exception e) {
       System.err.println("Push startup failed: "+e.getClass().getSimpleName());
       System.exit(1); // Runs cleanup even when SDK threads keep the JVM alive.

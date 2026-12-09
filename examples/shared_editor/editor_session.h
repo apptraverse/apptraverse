@@ -43,6 +43,9 @@ class EditorSession {
   EditorSession(EditorSession const&) = delete;
   void Start();
   void ConfigureMailbox(std::string service_uid);
+  void ConfigurePush(std::string service_uid);
+  void UpdatePushToken(std::string provider, std::string address);
+  void RemovePushToken();
   void ConfigureAccounts(std::string service_uid);
   void SetAccountsFactory(EditorAccountsFactory factory);
   void ConfigureGoogle(GoogleBrowserOptions options);

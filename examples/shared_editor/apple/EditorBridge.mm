@@ -4,6 +4,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 #include <algorithm>
+#include <optional>
 #include "editor_ui_session.h"
 #include "editor_supply_presenters.h"
 #include "apptraverse/ui/ui_constraint_layout.h"
@@ -24,6 +25,17 @@ static std::string Utf8(NSString* value){
   auto data=[value dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
   if(!data)std::abort();if(!data.length)return {};return {static_cast<char const*>(data.bytes),data.length};
 }
+#if !TARGET_OS_OSX
+static ui::UiDeviceEnvironment InitialMobileEnvironment(){
+  auto traits=UITraitCollection.currentTraitCollection;
+  ATIosDeviceSettings settings{UIScreen.mainScreen.scale,
+    [UIFont preferredFontForTextStyle:UIFontTextStyleBody].pointSize/17.0,
+    traits.userInterfaceStyle==UIUserInterfaceStyleDark,
+    traits.accessibilityContrast==UIAccessibilityContrastHigh,
+    UIAccessibilityIsReduceMotionEnabled(),UIAccessibilityIsVoiceOverRunning()};
+  return ui::ios::IosDeviceEnvironment(settings);
+}
+#endif
 @implementation ATEditorBridge {
   std::unique_ptr<gui::Session> session;
   NSString* profile;
@@ -31,6 +43,18 @@ static std::string Utf8(NSString* value){
   int lock;
   BOOL started,stopped;
   NSString* capturePath;
+#if TARGET_OS_OSX
+  __weak NSWindow* nativeWindow;
+  NSMutableArray* observers;
+  id mouseMonitor;
+  uint64_t placementRevision;
+  BOOL applyingPlacement,ownInitialPlacement;
+#else
+  ui::UiDeviceEnvironment mobileEnvironment;
+  std::optional<ui::UiDeviceEnvironment> submittedEnvironment;
+  std::optional<ui::UiWindowEnvironment> submittedViewport;
+  int mobileWidth,mobileHeight;
+#endif
 }
 - (instancetype)initWithProfile:(NSString*)path name:(NSString*)name host:(BOOL)host invite:(NSString*)invite changed:(void (^)(void))callback {
   if((self=[super init])){
@@ -38,7 +62,7 @@ static std::string Utf8(NSString* value){
 #if TARGET_OS_OSX
     auto environment=ui::macos::ReadMacDeviceEnvironment();
 #else
-    ui::UiDeviceEnvironment environment{};
+    auto environment=InitialMobileEnvironment();mobileEnvironment=environment;
 #endif
     gui::ConfigurePortableFactories([environment](ui::UiDeviceState& device){device.ObserveEnvironment(environment,ui::UiEnvironmentReason::kStartup);});
     profile=[path copy];changed=[callback copy];lock=-1;
@@ -47,6 +71,11 @@ static std::string Utf8(NSString* value){
       dispatch_async(dispatch_get_main_queue(),^{
         ATEditorBridge* bridge=weakSelf;
         if(bridge&&!bridge->stopped&&bridge->session->ApplyPublication(nullptr)){
+#if TARGET_OS_OSX
+          [bridge applyNativePlacement];
+#else
+          [bridge publishMobileEnvironment];
+#endif
           bridge->changed();
           if(bridge->capturePath){
             NSError* error=nil;NSData* data=[NSJSONSerialization dataWithJSONObject:[bridge snapshot] options:NSJSONWritingPrettyPrinted error:&error];
@@ -72,7 +101,13 @@ static std::string Utf8(NSString* value){
 - (void)configureUpdatesWithInstallation:(NSString*)installation store:(NSString*)store provider:(NSString*)provider {
   if(!started&&(installation.length||store.length||provider.length))session->ConfigureUpdates({profile.fileSystemRepresentation,installation.fileSystemRepresentation,store.fileSystemRepresentation,Utf8(provider),APPTRAVERSE_EDITOR_EXECUTABLE_VERSION});
 }
-- (void)stop {if(stopped)return;stopped=YES;session->Stop();if(lock>=0){close(lock);lock=-1;}}
+- (void)stop {if(stopped)return;stopped=YES;
+#if TARGET_OS_OSX
+  for(id token in observers)[NSNotificationCenter.defaultCenter removeObserver:token];
+  if(mouseMonitor){[NSEvent removeMonitor:mouseMonitor];mouseMonitor=nil;}
+  [observers removeAllObjects];nativeWindow=nil;
+#endif
+  session->Stop();if(lock>=0){close(lock);lock=-1;}}
 - (void)dealloc {[self stop];}
 - (void)checkpoint:(void (^)(BOOL))completion {
   if(stopped){completion(NO);return;}
@@ -107,6 +142,77 @@ static std::string Utf8(NSString* value){
   session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::ClipboardResult,static_cast<bool>(copied));
 }
 - (void)action:(unsigned)action {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::Action,action);}
+#if TARGET_OS_OSX
+- (void)observeEnvironment {
+  auto* model=session->Mirror();if(stopped||!started||!model)return;
+  session->Proxy().Invoke(model->device_state.id(),&ui::UiDeviceState::ObserveEnvironment,
+    ui::macos::ReadMacDeviceEnvironment(),ui::UiEnvironmentReason::kSystemNotification);
+}
+- (void)observeNativeWindow:(BOOL)commit {
+  auto* model=session->Mirror();auto* window=nativeWindow;
+  if(stopped||!model||!window.screen||applyingPlacement)return;
+  bool normal=!window.isMiniaturized&&!window.isZoomed&&!(window.styleMask&NSWindowStyleMaskFullScreen);
+  if(!model->device_state->PlacementFor(gui::RootId())){if(!normal)return;ownInitialPlacement=YES;}
+  session->Proxy().Invoke(model->device_state.id(),&ui::UiDeviceState::ObserveWindow,
+    ui::macos::ReadMacWindowEnvironment(window,gui::RootId()),
+    commit&&normal?ui::UiEnvironmentReason::kUserWindowChange:ui::UiEnvironmentReason::kSystemNotification);
+}
+- (void)applyNativePlacement {
+  auto* model=session->Mirror();auto* window=nativeWindow;
+  if(stopped||!model||!window.screen||window.inLiveResize||applyingPlacement)return;
+  auto* placement=model->device_state->PlacementFor(gui::RootId());
+  if(placement&&placement->revision!=placementRevision&&placement->resolution!=ui::UiMonitorResolution::kUnavailable){
+    applyingPlacement=YES;
+    if(ownInitialPlacement&&placement->revision==1)placementRevision=placement->revision;
+    else if(ui::macos::ApplyMacWindowPlacement(window,*placement,placementRevision!=0&&window.isZoomed))placementRevision=placement->revision;
+    applyingPlacement=NO;
+  }
+  [self observeNativeWindow:NO];
+}
+- (void)attachWindow:(id)value {
+  NSWindow* window=value;if(stopped||nativeWindow==window)return;
+  for(id token in observers)[NSNotificationCenter.defaultCenter removeObserver:token];
+  if(mouseMonitor){[NSEvent removeMonitor:mouseMonitor];mouseMonitor=nil;}
+  observers=[NSMutableArray array];nativeWindow=window;placementRevision=0;ownInitialPlacement=NO;
+  if(!window)return;__weak ATEditorBridge* weakSelf=self;
+  mouseMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^NSEvent*(NSEvent* event){
+    auto* bridge=weakSelf;
+    if(bridge&&event.window==bridge->nativeWindow)dispatch_async(dispatch_get_main_queue(),^{[weakSelf observeNativeWindow:YES];});
+    return event;
+  }];
+  for(NSNotificationName name in @[NSWindowDidMoveNotification,NSWindowDidResizeNotification,
+      NSWindowDidEndLiveResizeNotification,NSWindowDidChangeScreenNotification,NSWindowDidChangeBackingPropertiesNotification]){
+    [observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:window queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* note){
+      auto* bridge=weakSelf;if(!bridge)return;
+      [bridge observeEnvironment];
+      BOOL commit=[note.name isEqualToString:NSWindowDidEndLiveResizeNotification]||
+        ([note.name isEqualToString:NSWindowDidMoveNotification]&&NSEvent.pressedMouseButtons==0);
+      [bridge observeNativeWindow:commit];
+    }]];
+  }
+  for(NSNotificationName name in @[NSApplicationDidChangeScreenParametersNotification,NSApplicationDidBecomeActiveNotification]){
+    [observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*){[weakSelf observeEnvironment];}]];
+  }
+  [self observeEnvironment];[self applyNativePlacement];
+}
+#else
+- (void)observeMobileSettings:(ATIosDeviceSettings)settings {
+  if(stopped)return;mobileEnvironment=ui::ios::IosDeviceEnvironment(settings);[self publishMobileEnvironment];
+}
+- (void)reportMobileViewportWidth:(int)width height:(int)height {
+  if(stopped||width<1||height<1)return;mobileWidth=width;mobileHeight=height;[self publishMobileEnvironment];
+}
+- (void)publishMobileEnvironment {
+  auto* model=session->Mirror();if(stopped||!started||!model)return;
+  auto id=model->device_state.id();
+  if(submittedEnvironment!=mobileEnvironment){submittedEnvironment=mobileEnvironment;
+    session->Proxy().Invoke(id,&ui::UiDeviceState::ObserveEnvironment,mobileEnvironment,ui::UiEnvironmentReason::kSystemNotification);}
+  if(mobileWidth<1||mobileHeight<1)return;auto dpi=mobileEnvironment.system_dpi_x;
+  ui::UiWindowEnvironment viewport{gui::RootId(),{},dpi,dpi,{0,0,mobileWidth,mobileHeight}};
+  if(submittedViewport==viewport)return;submittedViewport=viewport;
+  session->Proxy().Invoke(id,&ui::UiDeviceState::ObserveWindow,viewport,ui::UiEnvironmentReason::kSystemNotification);
+}
+#endif
 - (NSDictionary*)snapshot {
   auto* root=session->Mirror();if(!root)return @{@"loaded":@NO};
   NSMutableArray* carets=[NSMutableArray array];

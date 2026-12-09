@@ -1,0 +1,24 @@
+param(
+    [Parameter(Mandatory)][string]$Store,
+    [Parameter(Mandatory)][string]$Installation,
+    [Parameter(Mandatory)][string]$Profile,
+    [ValidateRange(0, 2)][int]$Release = 0,
+    [string]$Name = "Windows",
+    [string]$Provider = "",
+    [switch]$UseRemoteProvider,
+    [string]$AccountsService = ""
+)
+$ErrorActionPreference = "Stop"
+$storePath = (Resolve-Path -LiteralPath $Store).Path
+$image = Join-Path $storePath "apps/app-shared-editor/images/R$Release"
+$launcher = Join-Path $image "windows-x64/shared_editor_launcher.exe"
+if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "Packaged launcher is absent: $launcher" }
+$arguments = @('--app', 'shared-editor', '--install', [IO.Path]::GetFullPath($Installation),
+    '--profile', [IO.Path]::GetFullPath($Profile), '--image', $image, '--name', $Name)
+if (!$UseRemoteProvider -and !$Provider) { $arguments += @('--store', $storePath) }
+if ($Provider) { $arguments += @('--provider', $Provider) }
+if ($AccountsService) { $arguments += @('--accounts-service', $AccountsService) }
+# This is the interactive product launcher, with its actual health/rollback
+# protocol. It preserves the supplied profile and installation on exit.
+& $launcher @arguments
+if ($LASTEXITCODE) { throw "Shared editor launcher exited $LASTEXITCODE" }

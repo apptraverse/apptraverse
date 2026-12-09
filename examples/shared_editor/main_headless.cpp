@@ -33,7 +33,8 @@ void Signal(int) { interrupted = 1; }
 
 struct Options {
   std::filesystem::path profile, replica, script;
-  std::string name{"Replica"}, host, mailbox, accounts, email;
+  std::string name{"Replica"}, host, mailbox, accounts, email, registration_parent;
+  GoogleBrowserOptions google;
   bool create{}, serve{}, register_account{};
   std::uint64_t timeout_ms{30000}, run_for_ms{};
 };
@@ -42,8 +43,9 @@ char const* Usage() {
   return
       "Usage: shared_editor_headless --profile PATH [--name NAME]\n"
       "       [--replica-store PATH] [--host | --join HOST_UID] [--serve]\n"
-      "       [--mailbox MAILBOX_UID]\n"
+      "       [--mailbox MAILBOX_UID] [--registration-parent UID]\n"
       "       [--accounts ACCOUNT_SERVICE_UID] [--email EMAIL] [--register]\n"
+      "       [--google-python ABSOLUTE_PATH --google-helper ABSOLUTE_PATH]\n"
       "       [--script FILE] [--timeout-ms N] [--run-for-ms N]\n"
       "\n"
       "The SDK identity is stored in PROFILE; native editor state and pending\n"
@@ -56,6 +58,7 @@ char const* Usage() {
       "Commands:\n"
       "  host | join HOST_UID | status | text\n"
       "  login EMAIL | register EMAIL | signout | invite EMAIL | wait-signed-in\n"
+      "  google-login | google-link (owner-published desktop OAuth client)\n"
       "  set TEXT | insert POSITION TEXT | erase START COUNT\n"
       "  replace START COUNT TEXT | caret START [END] | undo | redo\n"
       "  load FILE | save FILE | checkpoint\n"
@@ -89,7 +92,10 @@ bool Parse(int argc, char** argv, Options& options) {
       else if (arg == "--name") options.name = std::move(value);
       else if (arg == "--join") options.host = std::move(value);
       else if (arg == "--mailbox") options.mailbox = std::move(value);
+      else if (arg == "--registration-parent") options.registration_parent = std::move(value);
       else if (arg == "--accounts") options.accounts = std::move(value);
+      else if (arg == "--google-python") options.google.python = std::filesystem::u8path(value);
+      else if (arg == "--google-helper") options.google.helper = std::filesystem::u8path(value);
       else if (arg == "--email") options.email = std::move(value);
       else if (arg == "--timeout-ms") {
         if (!Number(value, options.timeout_ms) || options.timeout_ms == 0) return false;
@@ -227,17 +233,19 @@ int main(int argc, char** argv) {
       [signals] {
         { std::lock_guard lock{signals->mutex}; signals->published = true; }
         signals->changed.notify_one();
-      }, {}, {}, [](auto const& profile) {
-        return MakeAetherConnectionAdapters(profile, "shared-editor");
+      }, {}, {}, [parent = options.registration_parent](auto const& profile) {
+        return MakeAetherConnectionAdapters(profile, "shared-editor", {}, true, true, {}, parent);
       }};
   session.SetReplicaStore(options.replica);
   if (!options.mailbox.empty()) session.ConfigureMailbox(options.mailbox);
   if (!options.accounts.empty()) session.ConfigureAccounts(options.accounts);
+  if (!options.google.python.empty() || !options.google.helper.empty()) session.ConfigureGoogle(options.google);
   session.Start();
   auto const started = Clock::now();
   auto deadline = started + std::chrono::milliseconds{options.timeout_ms};
-  enum class Wait { None, Ready, Room, Text, Checkpoint, SignIn, Invite };
+  enum class Wait { None, Ready, Room, Text, Checkpoint, SignIn, Invite, Google };
   Wait waiting = Wait::Ready;
+  std::uint64_t google_revision{};
   std::string expected_text, previous_invite;
   bool initial_action = options.create || !options.host.empty();
   bool initial_auth = !options.email.empty();
@@ -295,6 +303,7 @@ int main(int argc, char** argv) {
         (waiting == Wait::Ready && view.ready) ||
         (waiting == Wait::Room && view.in_room) ||
         (waiting == Wait::SignIn && view.signed_in) ||
+        (waiting == Wait::Google && view.revision > google_revision && view.signed_in && view.account_status == "Signed in") ||
         (waiting == Wait::Invite && !view.invite.empty() && view.invite != previous_invite) ||
         (waiting == Wait::Text && view.text == expected_text);
     if (waiting == Wait::Checkpoint) {
@@ -379,6 +388,17 @@ int main(int argc, char** argv) {
       }
       session.Authenticate(verb == "register", std::move(email), password);
       waiting = Wait::SignIn;
+      deadline = Clock::now() + std::chrono::milliseconds{options.timeout_ms};
+      continue;
+    }
+    if (verb == "google-login" || verb == "google-link") {
+      if (options.accounts.empty() || !options.google.python.is_absolute() || !options.google.helper.is_absolute() ||
+          (verb == "google-link" && !view.signed_in)) {
+        Result("error", "Google requires --accounts and absolute --google-python/--google-helper; link requires sign-in");
+        exit_code = 2; break;
+      }
+      google_revision = view.revision;
+      session.LoginWithGoogle(verb == "google-link"); waiting = Wait::Google;
       deadline = Clock::now() + std::chrono::milliseconds{options.timeout_ms};
       continue;
     }

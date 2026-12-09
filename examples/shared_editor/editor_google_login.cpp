@@ -1,5 +1,7 @@
 #include "editor_google_login.h"
 #include <algorithm>
+#include <charconv>
+#include <map>
 #include <chrono>
 #include <thread>
 #if defined(_WIN32)
@@ -13,6 +15,61 @@
 #endif
 
 namespace apptraverse::example::shared_editor {
+std::string PublishedGoogleDesktopClient(std::string const& json) {
+  // Parse this versioned flat public metadata object completely. Prefixes,
+  // duplicate fields, quoted booleans and trailing data are rejected.
+  if (json.size() > 4096) return {};
+  std::size_t at{};
+  auto whitespace = [&] { while (at < json.size() && (json[at] == ' ' || json[at] == '\n' || json[at] == '\r' || json[at] == '\t')) ++at; };
+  auto quoted = [&](std::string& out) {
+    if (at == json.size() || json[at++] != '"') return false;
+    auto begin = at;
+    while (at < json.size() && json[at] != '"') {
+      unsigned char c = json[at++]; if (c < 32 || c > 126 || c == '\\') return false;
+    }
+    if (at == json.size()) return false;
+    out = json.substr(begin, at++ - begin); return true;
+  };
+  struct Value { char type; std::string text; };
+  std::map<std::string, Value> values;
+  whitespace(); if (at == json.size() || json[at++] != '{') return {};
+  whitespace();
+  if (at < json.size() && json[at] == '}') return {};
+  for (;;) {
+    std::string key; if (!quoted(key)) return {};
+    whitespace(); if (at == json.size() || json[at++] != ':') return {};
+    whitespace(); if (at == json.size()) return {};
+    Value value{};
+    if (json[at] == '"') { value.type = 's'; if (!quoted(value.text)) return {}; }
+    else if (json.compare(at, 4, "true") == 0) { value.type = 'b'; value.text = "true"; at += 4; }
+    else if (json.compare(at, 5, "false") == 0) { value.type = 'b'; value.text = "false"; at += 5; }
+    else {
+      value.type = 'n'; auto begin = at;
+      while (at < json.size() && json[at] >= '0' && json[at] <= '9') ++at;
+      if (at == begin || (at - begin > 1 && json[begin] == '0')) return {};
+      std::uint64_t number{}; auto parsed = std::from_chars(json.data() + begin, json.data() + at, number);
+      if (parsed.ec != std::errc{} || parsed.ptr != json.data() + at) return {};
+      value.text = json.substr(begin, at - begin);
+    }
+    if (!values.emplace(std::move(key), std::move(value)).second) return {};
+    whitespace(); if (at == json.size()) return {};
+    auto next = json[at++]; if (next == '}') break;
+    if (next != ',') return {};
+    whitespace();
+  }
+  whitespace(); if (at != json.size()) return {};
+  auto matches = [&](char const* key, char type, char const* text) {
+    auto found = values.find(key); return found != values.end() && found->second.type == type && found->second.text == text;
+  };
+  if (!matches("schema", 'n', "1") || !matches("configured", 'b', "true") || !matches("type", 's', "desktop")) return {};
+  auto found = values.find("client_id"); if (found == values.end() || found->second.type != 's') return {};
+  auto id = found->second.text;
+  constexpr std::string_view suffix = ".apps.googleusercontent.com";
+  if (id.size() <= suffix.size() || id.size() > 256 || !id.ends_with(suffix) ||
+      id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") != id.npos) return {};
+  return id;
+}
+
 namespace {
 GoogleBrowserResult Rejected() { return {{}, "Google browser sign-in did not complete"}; }
 GoogleBrowserResult Checked(std::string proof) {

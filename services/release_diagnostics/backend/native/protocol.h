@@ -14,8 +14,13 @@ enum Command : unsigned {
   Register = 10, Login, Sync, Profile, RecordInstall, Dashboard, CreateApp,
   Grant, PublishBegin, PublishChunk, PublishFinish, Promote, Latest, Download,
   DiagnosticsSummary, DiagnosticsDetails, DeclareTelemetryBuild,
+  DebugBegin = 30, DebugChunk, DebugFinish, DebugList, DebugRead,
   EditorDocument = 70, EditorInvite, EditorClaim, EditorAdmission, AccountIdentity,
   GoogleChallenge = 75, GoogleFinish,
+  GooglePublicConfig = 77, GoogleConfigure, GoogleStatus,
+  GoogleDisable = 81, RegistrationConfigure, RegistrationStatus, RegistrationReset,
+  RegistrationPublicConfig,
+  ProviderGrant = 87, ProviderPublicKey,
   Reply = 90, Error
 };
 

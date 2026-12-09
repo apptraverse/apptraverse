@@ -34,4 +34,5 @@ jobs:
             artifacts/shared-editor-apple/*.png
             artifacts/shared-editor-apple/*-model.txt
             artifacts/shared-editor-apple/*-launch.txt
+            artifacts/shared-editor-apple/*-startup.json
           if-no-files-found: warn

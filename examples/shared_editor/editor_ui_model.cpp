@@ -99,7 +99,7 @@ void EditorUi::SyncAccountLayout(){
   auto& account=root.children.at(2).children;
   if(view.signed_in){account.erase(account.begin()+1,account.begin()+3);}
   else account.erase(account.begin()+3);
-  if(!updates_enabled)root.children.erase(root.children.begin()+5,root.children.begin()+7);
+  if(!updates_enabled)root.children.erase(root.children.begin()+6,root.children.begin()+8);
   if(logo->active){
     ui::UiLayoutNode row;row.flow=ui::UiLayoutFlow::kHorizontal;row.gap=8;
     ui::UiLayoutNode image;image.control_id=kLogo;image.min_width=64;image.min_height=64;
@@ -322,11 +322,13 @@ void BuildUiBacking(ae::RamDomainStorage& backing) {
   definition->root.flow = ui::UiLayoutFlow::kVertical;
   definition->root.gap = 8;
   definition->root.padding = 12;
-  definition->root.children = {leaf(kUid),leaf(kStatus,0,0,24),account,toolbar,leaf(kShareInvite),updates,leaf(kUpdateStatus,0,0,24),leaf(kDocument,1,220,160)};
+  // Keep the primary editing surface in the initial viewport. Optional update
+  // controls follow it in the common host's native overflow scroller.
+  definition->root.children = {leaf(kUid),leaf(kStatus,0,0,24),account,toolbar,leaf(kShareInvite),leaf(kDocument,1,220,160),updates,leaf(kUpdateStatus,0,0,24)};
   auto layout = ui::UiLayoutState::ptr::Create(ae::CreateWith{domain});
   auto initial_layout=definition->root;
   initial_layout.children[2].children.erase(initial_layout.children[2].children.begin()+3);
-  initial_layout.children.erase(initial_layout.children.begin()+5,initial_layout.children.begin()+7);
+  initial_layout.children.erase(initial_layout.children.begin()+6,initial_layout.children.begin()+8);
   layout->Bootstrap(definition,true,std::move(initial_layout));
   auto device = ui::UiDeviceState::ptr::Create(ae::CreateWith{domain});
   device->Bootstrap({}, {});
@@ -373,6 +375,7 @@ void BuildUiBacking(ae::RamDomainStorage& backing) {
     presenter->button = button;
     presenter->window_presenter = window;
     presenter->control_id = action;
+    presenter->layout_x=presenter->layout_y=presenter->layout_width=presenter->layout_height=0;
     root->presenters.push_back(presenter);
   }
   root->logo=factories->logo(domain);root->logo->window_presenter=window;root->logo->active=false;root->presenters.push_back(root->logo);

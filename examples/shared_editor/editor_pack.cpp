@@ -24,6 +24,7 @@ int main(int argc, char** argv) {
       std::cout << "shared_editor_pack --store ROOT --assets PATH [--through 0|1|2]\n"
           " [--windows-x64-e0 FILE --windows-x64-e1 FILE --windows-x64-launcher FILE]\n"
           " [--linux-x64-e0 FILE --linux-x64-e1 FILE --linux-x64-launcher FILE]\n"
+          " [--registration-config OWNER_EXPORTED_JSON]\n"
           "Publishes isolated apps/app-shared-editor, native full/adjacent deltas,\n"
           "R0/E0 en+optionalru; R1/E0 addsde; R2/E1 new linked ImageControl/Image/icon.\n";
       return 0;
@@ -36,6 +37,31 @@ int main(int argc, char** argv) {
   if (options.contains("--through")) {
     if (options["--through"].size() != 1 || options["--through"][0] < '0' || options["--through"][0] > '2') return 2;
     through = options["--through"][0] - '0';
+  }
+  std::string registration_parent;
+  if (options.contains("--registration-config")) {
+    Bytes bytes;
+    if (!ReadFile(options["--registration-config"], bytes, 4096)) return 2;
+    std::string config(bytes.begin(), bytes.end());
+    constexpr std::string_view field = "\"parent_uid\":\"";
+    auto at = config.find(field);
+    if (config.find("\"application\":\"shared-editor\"") == config.npos || at == config.npos) return 2;
+    at += field.size(); auto end = config.find('"', at);
+    if (end == config.npos || end - at != 36) return 2;
+    registration_parent = config.substr(at, end - at);
+    for (std::size_t i = 0; i != registration_parent.size(); ++i) {
+      auto c = registration_parent[i]; bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+      if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 2;
+    }
+    if (registration_parent == "00000000-0000-0000-0000-000000000000") return 2;
+  }
+  if (options.contains("--push-uid")) {
+    auto const& uid = options["--push-uid"];
+    if (uid.size() != 36 || uid == "00000000-0000-0000-0000-000000000000") return 2;
+    for (std::size_t i = 0; i != uid.size(); ++i) {
+      auto c = uid[i]; bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+      if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 2;
+    }
   }
   auto store = AppStore(options["--store"], "shared-editor");
   FileLock publication_lock{store / "publisher.lock"};
@@ -63,7 +89,13 @@ int main(int argc, char** argv) {
   };
   std::map<std::string, Bytes> executables;
   for (unsigned release = 0; release <= through; ++release) {
-    auto graph = BuildEditorRelease(release, options["--assets"]);
+    ae::RamDomainStorage graph;
+    if (auto published = FindRelease(previous, release)) {
+      auto component = FindComponent(previous, published->supply);
+      Bytes bytes; unsigned revision{};
+      if (!component || !ReadFile(store / component->path, bytes) ||
+          !ApplyStatePackage(bytes, graph, revision) || revision != release) return 3;
+    } else graph = BuildEditorRelease(release, options["--assets"], registration_parent, options.contains("--push-uid") ? options["--push-uid"] : std::string{});
     if (!graph.state.contains(kEditorReleaseId)) return 3;
     unsigned executable = release >= 2 ? 1 : 0;
     Release metadata{release, executable, "supply/" + std::to_string(release),
@@ -86,7 +118,8 @@ int main(int argc, char** argv) {
       if (!record(resource.full, fs::path{"resources"} / (resource.locale + "-r" + std::to_string(resource.revision) + ".ats"),
                   FullState(language, resource.revision))) return 3;
     }
-    catalog.compatible_executables[release] = {executable};
+    auto& compatible = catalog.compatible_executables[release];
+    if (std::find(compatible.begin(), compatible.end(), executable) == compatible.end()) compatible.push_back(executable);
     for (auto platform : {"windows-x64", "linux-x64"}) {
       auto key = "--" + std::string{platform} + "-e" + std::to_string(executable);
       if (!options.contains(key)) continue;

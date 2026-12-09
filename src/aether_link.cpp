@@ -1,5 +1,6 @@
 #include <cstdarg>
 #include "apptraverse/aether_link.h"
+#include "apptraverse/raw_service_router.h"
 
 #include <algorithm>
 #include <cassert>
@@ -163,6 +164,7 @@ struct AetherByteLink::Impl {
         options.recreate_interval_us != 0 && options.max_message_bytes != 0 &&
         options.max_message_bytes <= kMaxPayload);
     endpoint = UidText(client->uid());
+    if (!options.raw_service_uid.empty()) raw_services.Configure(options.raw_service_uid, {});
     port_sub = client->message_stream_manager().new_port_event().Subscribe(
         [this](ae::P2pPortHandle& handle) {
           // This adapter owns the default message port. Leave hierarchical
@@ -179,14 +181,15 @@ struct AetherByteLink::Impl {
           if (peer->attached) {
             return;
           }
-          if (UidText(peer->uid) == options.raw_service_uid && peer->raw) {
+          if (IsRawService(peer->uid) && peer->raw) {
             peer->service_inbound_sub.Reset();
-            if (raw_reset) raw_reset();
+            auto const service = UidText(peer->uid);
+            raw_services.Reset(service);
             peer->service_inbound = std::make_unique<ae::P2pStream>(
                 context, client.Load(), peer->uid, std::move(handle));
             peer->service_inbound_sub = peer->service_inbound->out_data_event().Subscribe(
-                [this](ae::DataBuffer const& bytes) {
-                  if (!stopped && raw_receiver) raw_receiver(options.raw_service_uid, bytes);
+                [this, service](ae::DataBuffer const& bytes) {
+                  if (!stopped) raw_services.Receive(service, bytes);
                 });
             return;
           }
@@ -196,6 +199,7 @@ struct AetherByteLink::Impl {
   ~Impl() {
     stopped = true;
     receiver = {};
+    raw_services.Clear();
     query_sub.Reset();
     port_sub.Reset();
     peers.clear();
@@ -213,8 +217,7 @@ struct AetherByteLink::Impl {
     return found->second.get();
   }
   bool IsRawService(ae::Uid const& uid) const {
-    return !options.raw_service_uid.empty() &&
-           UidText(uid) == options.raw_service_uid;
+    return raw_services.Contains(UidText(uid));
   }
   bool UsesDefaultPort([[maybe_unused]] ae::Uid const& uid) const {
 #if AE_ENABLE_STREAM_HIERARCHY
@@ -359,7 +362,7 @@ struct AetherByteLink::Impl {
   }
   void Bind(Peer& peer, ae::P2pPortHandle handle) {
     BeginBinding(peer);
-    if (IsRawService(peer.uid) && raw_reset) raw_reset();
+    if (IsRawService(peer.uid)) raw_services.Reset(UidText(peer.uid));
     peer.raw = std::make_unique<ae::P2pStream>(context, client.Load(), peer.uid,
                                                std::move(handle));
     Subscribe(peer);
@@ -376,7 +379,7 @@ struct AetherByteLink::Impl {
         [this, raw_peer, generation](ae::DataBuffer const& data) {
           if (!stopped && raw_peer->generation == generation) {
             if (!raw_peer->attached && IsRawService(raw_peer->uid)) {
-              if (raw_receiver) raw_receiver(options.raw_service_uid, data);
+              raw_services.Receive(UidText(raw_peer->uid), data);
               return;
             }
             auto const malformed_before = raw_peer->packets.malformed();
@@ -492,8 +495,7 @@ struct AetherByteLink::Impl {
   AetherLinkOptions options;
   std::string endpoint;
   IByteLink::Receiver receiver;
-  IByteLink::Receiver raw_receiver;
-  std::function<void()> raw_reset;
+  RawServiceRouter raw_services;
   std::map<std::string, std::unique_ptr<Peer>> peers;
   ae::Subscription port_sub;
   ae::Subscription query_sub;
@@ -586,11 +588,21 @@ void AetherByteLink::SetReceiver(Receiver receiver) {
   impl_->receiver = std::move(receiver);
 }
 void AetherByteLink::SetRawServiceReceiver(Receiver receiver, std::function<void()> reset) {
-  impl_->raw_receiver=std::move(receiver);
-  impl_->raw_reset=std::move(reset);
+  impl_->raw_services.Configure(impl_->options.raw_service_uid,std::move(receiver),std::move(reset));
 }
 void AetherByteLink::ConfigureRawService(std::string endpoint) {
-  impl_->options.raw_service_uid = std::move(endpoint);
+  ae::Uid parsed;
+  if (ParseUid(endpoint, parsed)) endpoint = UidText(parsed);
+  impl_->options.raw_service_uid = endpoint;
+  impl_->raw_services.Configure(std::move(endpoint),{});
+}
+bool AetherByteLink::ConfigureRawService(std::string endpoint, Receiver receiver,
+                                        std::function<void()> reset) {
+  ae::Uid parsed;
+  if (!ParseUid(endpoint,parsed) || parsed==impl_->client->uid()) return false;
+  endpoint = UidText(parsed);
+  impl_->raw_services.Configure(endpoint,std::move(receiver),std::move(reset));
+  return WatchPeer(endpoint);
 }
 bool AetherByteLink::Send(std::string const& destination,
                           std::vector<std::uint8_t> const& bytes) {

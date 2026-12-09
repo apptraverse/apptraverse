@@ -1,5 +1,6 @@
 #include "client.h"
 #include <cstdlib>
+#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <thread>
@@ -13,6 +14,8 @@ int main(int argc, char** argv) {
                  "diagnostics PLATFORM VERSION, logs PLATFORM VERSION [OUTPUT_JSON].\n"
                  "declare-telemetry-build PLATFORM VERSION PRODUCT COMMIT,\n"
                  "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT.\n"
+                 "google-set desktop|web CLIENT_ID, google-status desktop|web, google-remove desktop|web,\n"
+                 "registration-set PARENT_UID, registration-status, registration-reset, registration-export OUTPUT_JSON.\n"
                  "Set SIMPLENOTE_PASSWORD in the process environment.\n";
     return 2;
   }
@@ -48,6 +51,34 @@ int main(int argc, char** argv) {
     return result;
   };
   if (command == "register") return 0;
+  bool const google = command == "google-set" || command == "google-status" || command == "google-remove";
+  bool const registration = command == "registration-set" || command == "registration-status" || command == "registration-reset" || command == "registration-export";
+  if (google || registration) {
+    bool const status = command == "google-status" || command == "registration-status";
+    bool const set = command == "google-set" || command == "registration-set";
+    if (argc != (google ? (set ? 8 : 7) : (set || command == "registration-export" ? 7 : 6))) return 2;
+    std::string type = google ? argv[6] : "";
+    if (google && type != "desktop" && type != "web") return 2;
+    auto query = request(); if (google) query.Text(type);
+    if (!call(google ? GoogleStatus : RegistrationStatus, std::move(query))) return 1;
+    Reader state{response}; auto json = state.Text(4096);
+    if (!state.Done()) return 1;
+    if (command == "registration-export") return !update_lab::AtomicWrite(argv[6], Bytes(json.begin(), json.end()));
+    if (status) { std::cout << json << '\n'; return 0; }
+    constexpr std::string_view field = "\"generation\":";
+    auto at = json.find(field); if (at == json.npos) return 1;
+    at += field.size(); std::uint64_t generation{};
+    auto parsed = std::from_chars(json.data() + at, json.data() + json.size(), generation);
+    if (parsed.ec != std::errc{} || parsed.ptr == json.data() + at) return 1;
+    auto change = request(); change.Number(generation); if (google) change.Text(type);
+    if (set) change.Text(argv[google ? 7 : 6]);
+    unsigned operation = google ? (set ? GoogleConfigure : GoogleDisable) : (set ? RegistrationConfigure : RegistrationReset);
+    if (!call(operation, std::move(change))) return 1;
+    Reader result{response}; json = result.Text(4096);
+    if (!result.Done()) return 1;
+    std::cout << json << '\n'; return 0;
+  }
+
   if ((command == "declare-telemetry-build" || command == "enroll-telemetry") && argc == 10) {
     auto data = request();
     data.Text(argv[6]); data.Text(argv[7]); data.Text(argv[8]); data.Text(argv[9]);
