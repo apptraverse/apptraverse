@@ -15,7 +15,7 @@ constexpr char kApplication[] = "shared-editor";
 enum Command : unsigned {
   Register = 10, Login = 11,
   Document = 70, Invitation = 71, ClaimInvitation = 72,
-  Admission = 73, Identify = 74, Reply = 90, Error = 91
+  Admission = 73, Identify = 74, GoogleBegin = 75, GoogleEnd = 76, Reply = 90, Error = 91
 };
 using Bytes = std::vector<std::uint8_t>;
 struct Fields {
@@ -127,6 +127,19 @@ class Accounts final : public IEditorAccounts {
     Fields fields; Prefix(fields, token); fields.Number(document.id());
     fields.Text(peer); fields.Text(grant);
     Queue(Admission, std::move(fields), std::move(callback));
+  }
+  void GoogleChallenge(bool link, std::string token, Completion done) override {
+    Fields fields; fields.Text(kApplication); fields.Number(link ? 1 : 0);
+    if (link) fields.Text(token);
+    Queue(GoogleBegin, std::move(fields), std::move(done));
+  }
+  void GoogleFinish(bool link, std::string token, std::string nonce,
+                     std::string proof, Completion done) override {
+    Fields fields; fields.Text(kApplication); fields.Number(link ? 1 : 0);
+    if (link) fields.Text(token);
+    fields.Text(nonce); fields.Text(proof);
+    std::fill(proof.begin(), proof.end(), '\0');
+    Queue(GoogleEnd, std::move(fields), std::move(done));
   }
  private:
   struct Pending {

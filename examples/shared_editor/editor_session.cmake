@@ -7,9 +7,12 @@ else()
     ../update_lab/wire.cpp ../update_lab/resolve.cpp)
   target_link_libraries(apptraverse_shared_editor_account_wire PUBLIC apptraverse)
 endif()
-add_library(apptraverse_shared_editor_session STATIC editor_session.cpp editor_mailbox.cpp editor_accounts.cpp)
+add_library(apptraverse_shared_editor_session STATIC editor_session.cpp editor_mailbox.cpp editor_accounts.cpp editor_transfer.cpp editor_google_login.cpp)
+add_library(apptraverse_shared_editor_debug STATIC editor_debug.cpp)
+target_link_libraries(apptraverse_shared_editor_debug PUBLIC apptraverse_shared_editor_account_wire)
+target_include_directories(apptraverse_shared_editor_debug PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(apptraverse_shared_editor_session PUBLIC
-  apptraverse_shared_editor apptraverse_shared_editor_account_wire)
+  apptraverse_shared_editor apptraverse_shared_editor_account_wire apptraverse_shared_editor_debug)
 target_include_directories(apptraverse_shared_editor_session PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR})
 
