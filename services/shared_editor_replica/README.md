@@ -47,4 +47,10 @@ admit its endpoint through the regular account invitation flow.
 The private replica contains identity-bound account state and local delivery
 records. It is not a portable USER export. CLI `load`/`save` handle UTF-8 text;
 they do not copy SDK identity, account sessions or a native profile to another
-device. Native portable USER document extraction remains a separate feature.
+device. `export-user DIRECTORY` writes a separate native portable `user.bin`
+containing the document and shared authorship metadata. `import-user DIRECTORY`
+merges retained Events into the same open document, keeping this destination's
+account, endpoint, pending local edits and ACK state. Import rejects unrelated
+documents or incompatible compacted historical bases. A fresh endpoint must
+still use account/host admission; importing USER never clones SDK identity or
+silently replaces a live native replica with a snapshot.

@@ -29,6 +29,12 @@ class IEditorAccounts {
                      std::string invitation, Completion) = 0;
   virtual void Admit(std::string token, ae::ObjId document, std::string peer_uid,
                      std::string grant, Completion) = 0;
+  virtual void GoogleChallenge(bool, std::string, Completion done) {
+    done({false, {}, "Google sign-in is unavailable"});
+  }
+  virtual void GoogleFinish(bool, std::string, std::string, std::string, Completion done) {
+    done({false, {}, "Google sign-in is unavailable"});
+  }
 };
 using EditorAccountsFactory = std::function<std::unique_ptr<IEditorAccounts>(
     IConnectionTransport&, std::string const&)>;

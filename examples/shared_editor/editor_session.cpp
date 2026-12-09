@@ -1,6 +1,7 @@
 #include "editor_session.h"
 #include "editor_model.h"
 #include "editor_mailbox.h"
+#include "editor_transfer.h"
 
 #include <algorithm>
 #include <atomic>
@@ -229,6 +230,11 @@ struct EditorSession::Impl {
   bool signed_in{}, account_busy{}, creating{}, claiming{}, legacy_local{}, account_validated{};
   std::set<std::string> pending_admissions;
   EditorAccountsFactory accounts_factory;
+  GoogleBrowserOptions google_options;
+  std::thread google_worker;
+  std::atomic<bool> cancel_google{};
+  bool google_pending{};
+  std::uint64_t google_generation{};
   Changed changed;
   PrepareProfile prepare;
   FlushProfile flush;
@@ -258,6 +264,7 @@ struct EditorSession::Impl {
   std::unique_ptr<SharedSyncRuntime> sync;
   std::unique_ptr<DeferredLink> deferred;
   bool networking_ready{};
+  std::uint64_t next_connection{}, retry_delay{250000};
   ae::ObjId expected, join_request, incarnation;
   std::uint64_t now{}, next_join{}, next_caret{}, caret_sequence{}, revision{}, edit_sequence{};
   std::map<std::string, ae::ObjId> offers;
@@ -330,6 +337,7 @@ struct EditorSession::Impl {
         });
   }
   void SignOut() {
+    cancel_google.store(true); ++google_generation; google_pending = false;
     std::fill(account_token.begin(), account_token.end(), '\0');
     account_token.clear(); signed_in = account_validated = false;
     legacy_local = false;
@@ -337,6 +345,63 @@ struct EditorSession::Impl {
     account_status = "Signed out"; public_invite.clear();
     if (!Persist()) Error("Could not store account sign-out");
     dirty = true;
+  }
+  void Google(bool link_account) {
+    if (!accounts || account_busy || google_pending || google_options.client_id.empty() ||
+        google_options.python.empty() || google_options.helper.empty()) {
+      account_status = "Google sign-in is not configured"; dirty = true; return;
+    }
+    if (link_account && !signed_in) {
+      account_status = "Sign in normally before linking Google"; dirty = true; return;
+    }
+    if (google_worker.joinable()) google_worker.join();
+    cancel_google.store(false); google_pending = account_busy = true;
+    auto const generation = ++google_generation;
+    account_status = link_account ? "Linking Google account..." : "Opening Google sign-in...";
+    dirty = true;
+    accounts->GoogleChallenge(link_account, account_token,
+        [this, link_account, generation](AccountResult challenge) {
+          if (generation != google_generation) return;
+          if (!challenge.ok) {
+            google_pending = account_busy = false; account_status = challenge.error; dirty = true; return;
+          }
+          auto const nonce = std::move(challenge.value);
+          auto const options = google_options;
+          google_worker = std::thread{[this, options, nonce, link_account, generation] {
+            auto result = std::make_shared<GoogleBrowserResult>(RunGoogleBrowser(options, nonce, cancel_google));
+            auto erase = [result] { std::fill(result->proof.begin(), result->proof.end(), '\0'); };
+            Enqueue([this, result, nonce, link_account, generation, erase](ae::Domain&) {
+              if (generation != google_generation || !accounts || result->proof.empty()) {
+                google_pending = account_busy = false;
+                account_status = result->error.empty() ? "Google connection changed; try again" : result->error;
+                erase(); dirty = true; return;
+              }
+              accounts->GoogleFinish(link_account, account_token, nonce, std::move(result->proof),
+                  [this, generation](AccountResult reply) {
+                    if (generation != google_generation) return;
+                    if (!reply.ok) {
+                      google_pending = account_busy = false; account_status = reply.error; dirty = true; return;
+                    }
+                    auto token = std::move(reply.value);
+                    accounts->Identity(token, [this, generation, token](AccountResult identity) {
+                      if (generation != google_generation) return;
+                      google_pending = account_busy = false;
+                      if (!identity.ok || (document.is_valid() && !account_email.empty() &&
+                                           account_email != identity.value)) {
+                        account_status = "Google identity does not match this replica's account";
+                        dirty = true; return;
+                      }
+                      account_token = token; account_email = std::move(identity.value);
+                      signed_in = account_validated = true; legacy_local = false;
+                      account_status = "Signed in";
+                      if (!Persist()) Error("Could not store Google account session");
+                      BindAuthorizedLink(); dirty = true;
+                    });
+                  });
+              erase();
+            }, erase);
+          }};
+        });
   }
   void CreateInvite(std::string allowed_email) {
     if (!accounts || !signed_in || !document.is_valid() || document->host_uid != Uid()) {
@@ -780,7 +845,23 @@ struct EditorSession::Impl {
     networking_ready = true;
     BindAuthorizedLink();
     if (!document.is_valid() && !expected.is_valid()) Status("Create a document or join a host");
-    return Persist();
+    if (!Persist()) { Error("Could not persist editor initialization"); return false; }
+    return true;
+  }
+  void DetachNetwork() {
+    accounts.reset();
+    if (deferred) deferred->Bind(nullptr);
+    mailbox.reset(); link.reset(); native = nullptr; connection.reset();
+    networking_ready = account_validated = false;
+    creating = claiming = account_busy = false;
+    pending_admissions.clear(); admission_grant.clear();
+    next_join = 0;
+  }
+  void RetryConnection() {
+    DetachNetwork();
+    next_connection = now + retry_delay;
+    retry_delay = std::min<std::uint64_t>(retry_delay * 2, 8000000);
+    Status(document.is_valid() ? "Document ready locally; reconnecting" : "Connection retry scheduled");
   }
   void Run() {
     struct FinishCommands {
@@ -799,8 +880,10 @@ struct EditorSession::Impl {
     observations.clear(); undo.clear(); redo.clear(); carets.clear();
     offers.clear(); admitted_requests.clear(); sent_caret.clear();
     pending_admissions.clear(); account_busy = creating = claiming = false;
+    google_pending = false; cancel_google.store(false); ++google_generation;
     account_token.clear(); account_email.clear(); signed_in = legacy_local = account_validated = false;
     local_uid.clear(); networking_ready = false;
+    next_connection = 0; retry_delay = 250000;
     admission_grant.clear(); invitation.clear(); public_invite.clear();
     joining_host.clear(); expected = {};
     caret_set = false; local_start = {}; local_end = {};
@@ -826,22 +909,23 @@ struct EditorSession::Impl {
     // Publish the owned local graph before constructing or servicing the SDK.
     // Dormant registration cannot hold the local document behind a network wait.
     if (dirty) Publish();
-    auto adapters = factory ? factory(profile / "sdk") : ConnectionAdapters{};
-    if (!adapters.transport || !adapters.presence) {
-      Error("Connection adapters are unavailable"); Publish(); return;
-    }
-    connection = std::make_unique<ConnectionRuntime>(std::move(adapters));
-    native = &connection->Transport();
     while (!stopping.load()) {
       auto const time = ReadConnectionTime();
       now = time.monotonic_us;
-      connection->Service(time);
-      if (!failed && native->Phase() == TransportPhase::Failed && !document.is_valid())
-        Error("Connection failed");
-      if (!networking_ready && !failed && native->Ready()) {
+      if (!connection && !failed && now >= next_connection) {
+        auto adapters = factory ? factory(profile / "sdk") : ConnectionAdapters{};
+        if (adapters.transport && adapters.presence) {
+          connection = std::make_unique<ConnectionRuntime>(std::move(adapters));
+          native = &connection->Transport();
+        } else RetryConnection();
+      }
+      if (connection) connection->Service(time);
+      if (!failed && native && native->Phase() == TransportPhase::Failed) RetryConnection();
+      if (native && !networking_ready && !failed && native->Ready()) {
         if (flush && !flush()) Error("Could not store SDK identity");
         if (!failed) {
-          if (!InitializeModel()) Error("Could not restore the native editor replica");
+          if (!InitializeModel()) { if (!failed) RetryConnection(); }
+          else retry_delay = 250000;
         }
       }
       if (sync && !failed) {
@@ -861,11 +945,10 @@ struct EditorSession::Impl {
     if (flush) (void)flush();
   }
   void Cleanup() {
+    cancel_google.store(true);
+    if (google_worker.joinable()) google_worker.join();
     if (document.is_valid()) document->ClearMaterializedChangeNotifier();
-    accounts.reset(); sync.reset();
-    if (deferred) deferred->Bind(nullptr);
-    deferred.reset(); mailbox.reset(); link.reset(); document.Reset(); root.Reset(); domain.reset();
-    native = nullptr; connection.reset();
+    DetachNetwork(); sync.reset(); deferred.reset(); document.Reset(); root.Reset(); domain.reset();
     profile_lock.reset(); replica_lock.reset();
   }
 };
@@ -907,6 +990,15 @@ void EditorSession::SetAccountsFactory(EditorAccountsFactory factory) {
   std::lock_guard lock{impl_->lifecycle_mutex};
   if (!impl_->thread.joinable()) impl_->accounts_factory = std::move(factory);
 }
+void EditorSession::ConfigureGoogle(GoogleBrowserOptions options) {
+  std::lock_guard lock{impl_->lifecycle_mutex};
+  if (!impl_->thread.joinable()) impl_->google_options = std::move(options);
+}
+void EditorSession::LoginWithGoogle(bool link_account) {
+  impl_->proxy.EnqueueModelWork([owner = impl_.get(), link_account](ae::Domain&) {
+    owner->Google(link_account);
+  });
+}
 void EditorSession::Authenticate(bool create, std::string email, std::string password) {
   impl_->proxy.EnqueueModelWork([owner = impl_.get(), create, email = std::move(email),
       password = std::move(password)](ae::Domain&) mutable {
@@ -920,6 +1012,35 @@ void EditorSession::CreateInvite(std::string email) {
   impl_->proxy.EnqueueModelWork([owner = impl_.get(), email = std::move(email)](ae::Domain&) {
     owner->CreateInvite(email);
   });
+}
+void EditorSession::ExportUser(std::filesystem::path directory, TransferCompletion completion) {
+  auto reject = [completion] { if (completion) completion(false, "Editor session is unavailable"); };
+  impl_->Enqueue([owner = impl_.get(), directory = std::move(directory),
+      completion = std::move(completion)](ae::Domain&) {
+    std::string error;
+    bool const exported = owner->document.is_valid() &&
+        ExportEditorUser(*owner->document, directory, error);
+    if (!exported && error.empty()) error = "Open a document to export USER";
+    if (completion) completion(exported, std::move(error));
+  }, std::move(reject));
+}
+void EditorSession::ImportUser(std::filesystem::path directory, TransferCompletion completion) {
+  auto reject = [completion] { if (completion) completion(false, "Editor session is unavailable"); };
+  impl_->Enqueue([owner = impl_.get(), directory = std::move(directory),
+      completion = std::move(completion)](ae::Domain&) {
+    std::string error;
+    EditorUserTransfer transfer;
+    bool imported = false;
+    if (!owner->document.is_valid()) error = "Open or admit the document before merging portable USER";
+    else if (ReadEditorUser(directory, transfer, error) &&
+             MergeEditorUser(*owner->document, owner->storage, transfer, error)) {
+      owner->sync->RegisterNode(owner->document);
+      imported = owner->Persist();
+      if (!imported) { error = "Could not persist imported USER"; owner->Error(error); }
+      owner->dirty = true; owner->Publish();
+    }
+    if (completion) completion(imported, std::move(error));
+  }, std::move(reject));
 }
 void EditorSession::Checkpoint(std::function<void(bool)> completion) {
   auto reject = [completion] { if (completion) completion(false); };

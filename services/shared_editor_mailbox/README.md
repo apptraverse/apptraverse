@@ -20,6 +20,9 @@ native addressed queue in `/var/lib/apptraverse-editor-mailbox/queue`. It runs
 under a systemd-managed private account, restarts on failure, and handles
 SIGTERM through the CLI's normal stop path. The store takes a cross-process
 exclusive lock before reading or writing; another owner fails explicitly.
+The supervised readiness deadline is 180 seconds, allowing the SDK's full
+registration attempt. A failed attempt restarts after 30 seconds with the same
+private SDK identity and durable queue.
 
 `stored` means the service saved the addressed frame. `delivered` means the
 recipient accepted it through SharedSync and persisted before returning its

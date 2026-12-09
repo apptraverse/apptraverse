@@ -1,5 +1,6 @@
 #include "editor_session.h"
 #include "editor_mailbox.h"
+#include "editor_transfer.h"
 
 #include <algorithm>
 #include <atomic>
@@ -53,6 +54,8 @@ struct Hub {
   std::map<std::string, std::deque<Packet>> inbox;
   std::set<std::string> blocked;
   std::set<std::string> dormant;
+  std::set<std::string> failed;
+  std::map<std::string, unsigned> connections;
   bool hold{}, reverse{}, duplicate{};
   void Hold(bool value) { std::lock_guard lock{mutex}; hold = value; }
   void Block(std::string uid, bool value) {
@@ -62,12 +65,15 @@ struct Hub {
 };
 class Transport final : public IConnectionTransport {
  public:
-  Transport(Hub& hub, std::string uid) : hub_{hub}, uid_{std::move(uid)} {}
+  Transport(Hub& hub, std::string uid) : hub_{hub}, uid_{std::move(uid)} {
+    std::lock_guard lock{hub_.mutex}; ++hub_.connections[uid_];
+  }
   void SetReceiver(Receiver receiver) override { receiver_ = std::move(receiver); }
   bool Send(std::string const& destination,
             std::vector<std::uint8_t> const& bytes) override {
     std::lock_guard lock{hub_.mutex};
-    if (hub_.blocked.contains(uid_) || hub_.blocked.contains(destination)) return false;
+    if (hub_.blocked.contains(uid_) || hub_.blocked.contains(destination) ||
+        hub_.failed.contains(uid_) || hub_.failed.contains(destination)) return false;
     hub_.inbox[destination].push_back({uid_, bytes});
     if (hub_.duplicate) hub_.inbox[destination].push_back({uid_, bytes});
     return true;
@@ -80,7 +86,8 @@ class Transport final : public IConnectionTransport {
     bool reverse;
     {
       std::lock_guard lock{hub_.mutex};
-      if (hub_.hold || hub_.blocked.contains(uid_) || hub_.dormant.contains(uid_)) return;
+      if (hub_.hold || hub_.blocked.contains(uid_) || hub_.dormant.contains(uid_) ||
+          hub_.failed.contains(uid_)) return;
       pending.swap(hub_.inbox[uid_]); reverse = hub_.reverse;
     }
     while (!pending.empty()) {
@@ -91,10 +98,13 @@ class Transport final : public IConnectionTransport {
   }
   void NetworkChanged(NetworkObservation) override {}
   bool Ready() const override {
-    std::lock_guard lock{hub_.mutex}; return !hub_.dormant.contains(uid_);
+    std::lock_guard lock{hub_.mutex};
+    return !hub_.dormant.contains(uid_) && !hub_.failed.contains(uid_);
   }
   TransportPhase Phase() const override {
-    return Ready() ? TransportPhase::Connected : TransportPhase::Starting;
+    std::lock_guard lock{hub_.mutex};
+    if (hub_.failed.contains(uid_)) return TransportPhase::Failed;
+    return hub_.dormant.contains(uid_) ? TransportPhase::Starting : TransportPhase::Connected;
   }
   std::string const& EndpointId() const override { return uid_; }
   std::string Name() const override { return "editor-memory-test"; }
@@ -559,6 +569,109 @@ void TestFailedRecipientCheckpointDoesNotConfirmDelivery() {
   std::cout << "PASS actual failed recipient checkpoint withholds delivery and restart retries\n";
 }
 
+bool Transfer(EditorSession& session, std::filesystem::path directory, bool importing) {
+  std::promise<bool> completed;
+  auto result = completed.get_future();
+  auto done = [&](bool ok, std::string error) {
+    if (!ok && importing) std::cerr << "USER import rejected: " << error << '\n';
+    completed.set_value(ok);
+  };
+  if (importing) session.ImportUser(std::move(directory), done);
+  else session.ExportUser(std::move(directory), done);
+  CHECK(result.wait_for(10s) == std::future_status::ready);
+  return result.get();
+}
+void TestPortableUserMergeRetainsDestinationLocal() {
+  Fixture fixture;
+  fixture.a->EditText(fixture.a->View().revision, "base");
+  fixture.Equal("base");
+  fixture.hub.Hold(true);
+  fixture.a->EditText(fixture.a->View().revision, "bXase");
+  fixture.b->EditText(fixture.b->View().revision, "baYse");
+  Checkpoint(*fixture.a); Checkpoint(*fixture.b);
+  auto const destination = fixture.b->View();
+  auto const portable = fixture.directory / "portable-A";
+  CHECK(Transfer(*fixture.a, portable, false));
+  EditorUserTransfer user;
+  std::string error;
+  CHECK(ReadEditorUser(portable, user, error));
+  CHECK(!user.document.layers.contains(ae::ObjId{0x7e000001}));  // No private SessionRoot.
+  {
+    ae::RamDomainStorage storage; storage.state = user.document.layers;
+    ae::Domain domain{storage};
+    ae::DomainGraph graph{&domain, ae::GraphSerializationScope::NetworkShared};
+    auto held = graph.LoadRoot(user.document.root_id);
+    CHECK(held && held->GetClassId() == Document::kClassId);
+    CHECK(!held.as<Document>()->local_state.is_valid());
+    for (auto const& descriptor : held.as<Document>()->links)
+      CHECK(!descriptor->local_transport.is_valid());
+  }
+  CHECK(Transfer(*fixture.b, portable, true));
+  CHECK(fixture.b->View().text == "bXaYse");
+  CHECK(fixture.b->View().local_uid == destination.local_uid);
+  CHECK(fixture.b->View().account_email == destination.account_email);
+  CHECK(fixture.b->View().signed_in == destination.signed_in);
+  CHECK(Transfer(*fixture.b, portable, true));  // Idempotent import.
+  CHECK(fixture.b->View().text == "bXaYse");
+  // A private replica directory is never overwritten by portable export.
+  CHECK(!Transfer(*fixture.b, fixture.directory / "B/replica", false));
+  fixture.hub.Hold(false);
+  fixture.Equal("bXaYse");  // B's pre-import pending local Event still delivers.
+  fixture.b->Stop(); fixture.b->Start();
+  Until([&] { return fixture.b->View().ready; });
+  CHECK(fixture.b->View().text == "bXaYse");
+  CHECK(fixture.b->View().local_uid == "B" && fixture.b->View().account_email == "b@example.test");
+  fixture.b->Undo(); fixture.Equal("bXase");
+  fixture.b->Redo(); fixture.Equal("bXaYse");
+  fixture.a->Stop();
+  {
+    std::lock_guard lock{fixture.hub.mutex}; fixture.hub.dormant.insert("A");
+  }
+  fixture.a->Start(); Until([&] { return fixture.a->View().ready; });
+  CHECK(Transfer(*fixture.a, fixture.directory / "portable-offline", false));
+  std::cout << "PASS portable native USER excludes SDK/account LOCAL and merges offline edits\n";
+}
+
+void TestTerminalAdapterFailureRecoversWithinRunningSession() {
+  Fixture fixture;
+  fixture.a->EditText(fixture.a->View().revision, "before failure");
+  fixture.Equal("before failure");
+  unsigned previous;
+  {
+    std::lock_guard lock{fixture.hub.mutex};
+    previous = fixture.hub.connections["A"];
+    fixture.hub.failed.insert("A");
+  }
+  Until([&] { return fixture.a->View().status == "Document ready locally; reconnecting"; });
+  CHECK(fixture.a->View().ready && fixture.a->View().in_room);
+  fixture.a->EditText(fixture.a->View().revision, "during failure");
+  Checkpoint(*fixture.a);
+  CHECK(fixture.a->View().text == "during failure");
+  Until([&] {
+    std::lock_guard lock{fixture.hub.mutex}; return fixture.hub.connections["A"] > previous;
+  });
+  {
+    std::lock_guard lock{fixture.hub.mutex}; fixture.hub.failed.erase("A");
+  }
+  fixture.Equal("during failure");
+  CHECK(fixture.a->View().local_uid == "A" && fixture.a->View().signed_in);
+  {
+    std::lock_guard lock{fixture.hub.mutex}; fixture.hub.failed.insert("D");
+  }
+  auto fresh = fixture.Make("D", "Fresh");
+  fresh->Start();
+  Until([&] { return fresh->View().status == "Connection retry scheduled"; });
+  CHECK(!fresh->View().ready);
+  {
+    std::lock_guard lock{fixture.hub.mutex}; fixture.hub.failed.erase("D");
+  }
+  Until([&] { return fresh->View().ready; });
+  fixture.Login(*fresh, "fresh@example.test");
+  fresh->CreateRoom(); Until([&] { return fresh->View().in_room; });
+  fresh->Stop();
+  std::cout << "PASS terminal adapter failure recovers fresh/owned sessions without app restart\n";
+}
+
 void WriteLegacyProfile(std::filesystem::path const& executable,
                          std::filesystem::path const& store) {
 #ifdef _WIN32
@@ -632,6 +745,8 @@ int main(int argc, char** argv) {
   TestOwnedDocumentBeforeTransportReadyAndSingleWriter();
   TestAccountGateAndRejectedInvite();
   TestFailedRecipientCheckpointDoesNotConfirmDelivery();
+  TestPortableUserMergeRetainsDestinationLocal();
+  TestTerminalAdapterFailureRecoversWithinRunningSession();
   if (argc == 2) TestPreAccountNativeMigration(std::filesystem::u8path(argv[1]));
   std::cout << "PASS shared editor worker/transport session regression suite\n";
 }

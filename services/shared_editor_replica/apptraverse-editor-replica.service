@@ -6,9 +6,9 @@ After=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=%h/.config/apptraverse-editor/replica.env
-ExecStart=/opt/apptraverse/shared_editor_headless --profile "${EDITOR_PROFILE}" --replica-store "${EDITOR_REPLICA_STORE}" --accounts "${EDITOR_ACCOUNTS_UID}" --mailbox "${EDITOR_MAILBOX_UID}" --serve
+ExecStart=/opt/apptraverse/shared_editor_headless --profile "${EDITOR_PROFILE}" --replica-store "${EDITOR_REPLICA_STORE}" --accounts "${EDITOR_ACCOUNTS_UID}" --mailbox "${EDITOR_MAILBOX_UID}" --timeout-ms 300000 --serve
 Restart=on-failure
-RestartSec=5
+RestartSec=30
 TimeoutStopSec=30
 UMask=0077
 NoNewPrivileges=yes
