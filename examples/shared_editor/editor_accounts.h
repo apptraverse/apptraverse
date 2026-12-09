@@ -6,6 +6,7 @@
 
 #include "aether-objects/obj/obj_id.h"
 #include "apptraverse/connection_runtime.h"
+#include "editor_debug.h"
 
 namespace apptraverse::example::shared_editor {
 struct AccountResult {
@@ -43,6 +44,9 @@ class IEditorAccounts {
   }
   virtual void ProviderPublicKey(std::string, Completion done) {
     done({false, {}, "Provider authorization is unavailable"});
+  }
+  virtual void UploadDiagnostic(std::string, EditorDebugRecord, Completion done) {
+    done({false, {}, "Diagnostic upload is unavailable"});
   }
 };
 using EditorAccountsFactory = std::function<std::unique_ptr<IEditorAccounts>(

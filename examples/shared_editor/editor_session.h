@@ -9,6 +9,7 @@
 #include "apptraverse/connection_runtime.h"
 #include "editor_accounts.h"
 #include "editor_google_login.h"
+#include "editor_debug.h"
 
 namespace apptraverse::example::shared_editor {
 struct EditorCaretView {
@@ -46,6 +47,7 @@ class EditorSession {
   void ConfigurePush(std::string service_uid);
   void UpdatePushToken(std::string provider, std::string address);
   void RemovePushToken();
+  void SendDebugRecord(EditorDebugRecord record, std::function<void(bool)> completion);
   void ConfigureAccounts(std::string service_uid);
   void SetAccountsFactory(EditorAccountsFactory factory);
   void ConfigureGoogle(GoogleBrowserOptions options);
@@ -58,6 +60,9 @@ class EditorSession {
   void ImportUser(std::filesystem::path directory, TransferCompletion completion);
   void Stop();
   void SetReplicaStore(std::filesystem::path directory);
+  using FaultRecorder = std::function<bool(EditorDebugRecord const&)>;
+  void SetFaultRecorder(FaultRecorder recorder);
+  void CrashModel();
   void Checkpoint(std::function<void(bool)> completion);
   void CreateRoom();
   void JoinRoom(std::string host_uid);

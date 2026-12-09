@@ -49,7 +49,7 @@ int main() {
     }
     CHECK(controls.insert(id).second);
   }
-  for(unsigned id=gui::kUid;id<=gui::kUpdateStatus;++id)CHECK(controls.contains(id));
+  for(unsigned id=gui::kUid;id<=gui::kReplayFault;++id)CHECK(controls.contains(id));
   std::vector<ModelObjectProxy::ModelWork> work;
   ModelObjectProxy proxy{[&](auto command) { work.push_back(std::move(command)); }};
   unsigned edits{}, moves{}, undos{}, redos{}, joins{};

@@ -14,6 +14,9 @@ class Session {
   void Start();
   void Stop();
   void ConfigureMailbox(std::string service_uid);
+  void ConfigurePush(std::string service_uid);
+  void UpdatePushToken(std::string provider, std::string address);
+  void RemovePushToken();
   void ConfigureAccounts(std::string service_uid);
   void ConfigureUpdates(EditorUpdateOptions options);
   void SetExecutableRevision(unsigned revision);

@@ -166,7 +166,7 @@ ae::ObjId EditorLocaleId(std::string const& locale);
 // Producer graph and native package publishing, deliberately independent of the
 // collaborative editor's USER/SharedNode state.
 ae::RamDomainStorage BuildEditorRelease(unsigned release, std::filesystem::path const& assets,
-    std::string registration_parent_uid = {});
+    std::string registration_parent_uid = {}, std::string push_uid = {});
 ae::RamDomainStorage BuildEditorLocale(std::string const& locale, unsigned release = 0);
 ReleaseControlPrefab::ptr CloneEditorControlPrefab(ae::Domain&);
 bool UpgradeEditorControlClone(ae::Domain&, ReleaseControlPrefab&);

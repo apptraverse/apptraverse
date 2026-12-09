@@ -1,4 +1,5 @@
 #include "client.h"
+#include "editor_private_input.h"
 #include <cstdlib>
 #include <charconv>
 #include <fstream>
@@ -7,8 +8,24 @@
 
 int main(int argc, char** argv) {
   using namespace note;
-  if (argc < 6) {
-    std::cerr << "Usage: simplenote_cli UID PROFILE APP EMAIL command [arguments...]\n"
+  using namespace apptraverse::example::shared_editor;
+  std::string password_file;
+  bool password_stdin = false, check_input = false;
+  int first = 1;
+  for (; first < argc; ++first) {
+    std::string option{argv[first]};
+    if (option == "--password-file" && first + 1 < argc && password_file.empty()) password_file = argv[++first];
+    else if (option == "--password-stdin" && !password_stdin) password_stdin = true;
+    else if (option == "--check-private-input" && !check_input) check_input = true;
+    else break;
+  }
+  if (!password_file.empty() && password_stdin) return 2;
+  std::vector<char*> positional{argv[0]};
+  positional.insert(positional.end(), argv + first, argv + argc);
+  argc = static_cast<int>(positional.size()); argv = positional.data();
+  if (check_input && argc != 1) return 2;
+  if (argc < 6 && !check_input) {
+    std::cerr << "Usage: simplenote_cli [--password-file PRIVATE_FILE | --password-stdin] UID PROFILE APP EMAIL command [arguments...]\n"
                  "Commands: create APP, grant EMAIL ROLE, dashboard, write TEXT, read,\n"
                  "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT,\n"
                  "diagnostics PLATFORM VERSION, logs PLATFORM VERSION [OUTPUT_JSON].\n"
@@ -16,11 +33,19 @@ int main(int argc, char** argv) {
                  "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT.\n"
                  "google-set desktop|web CLIENT_ID, google-status desktop|web, google-remove desktop|web,\n"
                  "registration-set PARENT_UID, registration-status, registration-reset, registration-export OUTPUT_JSON.\n"
-                 "Set SIMPLENOTE_PASSWORD in the process environment.\n";
+                 "Password: private file/stdin, SIMPLENOTE_PASSWORD compatibility, otherwise hidden terminal prompt.\n"
+                 "--check-private-input validates input locally without creating a network context.\n";
     return 2;
   }
-  auto password = std::getenv("SIMPLENOTE_PASSWORD");
-  if (!password) return 2;
+  std::string password;
+  bool input_ok = false;
+  if (!password_file.empty()) input_ok = ReadPrivateFile(std::filesystem::path{password_file}, 256, password);
+  else if (password_stdin) input_ok = ReadPrivateStdin(256, password, true);
+  else if (auto compatibility = std::getenv("SIMPLENOTE_PASSWORD")) { password = compatibility; input_ok = !password.empty() && password.size() <= 256; }
+  else input_ok = ReadPrivateStdin(256, password, true);
+  while (!password.empty() && (password.back() == '\n' || password.back() == '\r')) password.pop_back();
+  if (!input_ok || password.empty()) { WipePrivate(password); std::cerr << "Private password input unavailable or invalid\n"; return 3; }
+  if (check_input) { WipePrivate(password); std::cout << "PRIVATE_INPUT_PASS\n"; return 0; }
   std::string endpoint = argv[1], app = argv[3], email = argv[4], command = argv[5];
   if (endpoint.size() != 36 || !Identifier(app)) return 2;
   Connection client{argv[2], endpoint};
@@ -42,6 +67,7 @@ int main(int argc, char** argv) {
   };
   Writer auth;
   auth.Text(app); auth.Text(email); auth.Text(password);
+  WipePrivate(password);
   if (!call(command == "register" ? Register : Login, std::move(auth))) return 1;
   Reader session{response};
   auto token = session.Text(64);

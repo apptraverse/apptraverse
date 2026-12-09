@@ -10,3 +10,5 @@ target_link_options(shared_editor_web PRIVATE --bind -sWASM_BIGINT=1
   "--shell-file=${CMAKE_CURRENT_SOURCE_DIR}/shell.html")
 set_target_properties(shared_editor_web PROPERTIES OUTPUT_NAME index SUFFIX .html)
 set_property(TARGET shared_editor_web APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shell.html")
+configure_file(editor-push.js editor-push.js COPYONLY)
+configure_file(editor-push-worker.js editor-push-worker.js COPYONLY)

@@ -1,6 +1,7 @@
 #include "editor_accounts.h"
 
 #include <algorithm>
+#include <charconv>
 #include <deque>
 #include <optional>
 #include <span>
@@ -25,6 +26,9 @@ struct Fields {
   }
   void Text(std::string const& text) {
     Number(text.size()); bytes.insert(bytes.end(), text.begin(), text.end());
+  }
+  void Blob(std::span<std::uint8_t const> bytes_in) {
+    Number(bytes_in.size());bytes.insert(bytes.end(),bytes_in.begin(),bytes_in.end());
   }
 };
 std::optional<std::string> ReadText(Bytes const& bytes, std::size_t maximum) {
@@ -152,7 +156,43 @@ class Accounts final : public IEditorAccounts {
   void ProviderPublicKey(std::string token, Completion done) override {
     Fields fields; Prefix(fields, token); Queue(88, std::move(fields), std::move(done));
   }
+  void UploadDiagnostic(std::string token, EditorDebugRecord record, Completion done) override {
+    auto upload=std::make_shared<Upload>();upload->token=std::move(token);upload->id=record.id;upload->done=std::move(done);
+    if(!EncodeEditorDebugRecord(record,upload->bytes)) {upload->done({false,{},"Invalid diagnostic recording"});return;}
+    Fields fields;Prefix(fields,upload->token);fields.Text(record.id);fields.Text(record.source);fields.Text(record.scenario);
+    fields.Number(record.release);fields.Number(record.executable);fields.Text(record.locale);fields.Number(record.sequence);fields.Number(record.target.id());fields.Number(upload->bytes.size());
+    Queue(30,std::move(fields),[this,upload](AccountResult result){
+      if(!AdvanceUpload(upload,result))return;UploadNext(upload);
+    });
+  }
  private:
+  struct Upload {
+    std::string token,id;Bytes bytes;std::size_t offset{};Completion done;
+    ~Upload(){std::fill(token.begin(),token.end(),'\0');Wipe(bytes);}
+  };
+  bool AdvanceUpload(std::shared_ptr<Upload> const& upload,AccountResult const& result) {
+    std::size_t next=0;auto parsed=std::from_chars(result.value.data(),result.value.data()+result.value.size(),next);
+    if(!result.ok||result.value.empty()||parsed.ec!=std::errc{}||parsed.ptr!=result.value.data()+result.value.size()||next<upload->offset||next>upload->bytes.size()){
+      auto done=std::move(upload->done);if(done)done({false,{},"Diagnostic upload failed"});return false;
+    }
+    upload->offset=next;return true;
+  }
+  void UploadNext(std::shared_ptr<Upload> const& upload) {
+    Fields fields;Prefix(fields,upload->token);fields.Text(upload->id);
+    if(upload->offset==upload->bytes.size()) {
+      Queue(32,std::move(fields),[upload](AccountResult result){
+        bool ok=result.ok&&result.value==upload->id;auto done=std::move(upload->done);
+        if(done)done({ok,ok?result.value:std::string{},ok?std::string{}:"Diagnostic publication failed"});
+      });return;
+    }
+    auto end=std::min(upload->offset+48*1024,upload->bytes.size());fields.Number(upload->offset);
+    fields.Blob(std::span{upload->bytes}.subspan(upload->offset,end-upload->offset));
+    Queue(31,std::move(fields),[this,upload,end](AccountResult result){
+      if(!AdvanceUpload(upload,result))return;
+      if(upload->offset!=end){auto done=std::move(upload->done);if(done)done({false,{},"Invalid diagnostic receipt"});return;}
+      UploadNext(upload);
+    });
+  }
   struct Pending {
     update_lab::Frame frame;
     Completion completion;

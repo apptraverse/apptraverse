@@ -1,10 +1,14 @@
 #include "editor_ui_session.h"
 #include <atomic>
+#include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <thread>
 #include <charconv>
 #include <optional>
 #include <future>
+#include <mutex>
+#include "editor_debug_replay.h"
 #include "apptraverse/aether_connection.h"
 #include "apptraverse/application_model_runtime.h"
 #include "apptraverse/application_ui_session.h"
@@ -62,12 +66,17 @@ struct Session::Impl {
                      return MakeAetherConnectionAdapters(path, "shared-node-editor",{},false,true,{},registration_parent);
                    }}} {}
   bool host{}, started{}, initial_action{};
+  bool editor_started{},editor_deferred{};
   std::string invite, display_name;
   std::filesystem::path ui_profile,session_profile;
   EditorSession::FlushProfile flush_profile;
-  std::string accounts_override,mailbox_override;
+  std::string accounts_override,mailbox_override,push_override;
+  std::mutex push_input_mutex;
+  std::string pending_push_provider,pending_push_address;
+  bool pending_push_remove{},push_started{};
   unsigned executable_revision{};
   std::optional<EditorUpdateOptions> update_options;
+  std::filesystem::path bitmap_profile;
   std::function<void()> changed;
   std::atomic<bool> stopping{false};
   ApplicationModelRuntime runtime{PublicationObjectSource::CanonicalGraph};
@@ -80,6 +89,47 @@ struct Session::Impl {
   std::unique_ptr<ApplicationUiSession> ui;
   std::function<void(std::vector<std::uint8_t> const&)> capture;
   std::function<void(std::vector<std::uint8_t>&)> fault;
+  std::mutex debug_metadata_mutex,debug_io_mutex,debug_pending_mutex;
+  std::string debug_locale;
+  unsigned debug_release{},debug_executable{};
+  std::atomic<std::uint64_t> debug_sequence{};
+  bool debug_index_loaded{};
+  std::atomic<bool> ui_fault_armed{false};
+  std::atomic<bool> debug_uploading{false};
+  std::uint64_t next_debug_upload{};
+  struct PendingUiPublication{
+    std::vector<std::uint8_t> original,ingress;
+    bool done{},saved{},faulted{};
+  };
+  std::unique_ptr<PendingUiPublication> pending_ui;
+  std::thread debug_writer;
+  std::filesystem::path DebugFile(char const* name)const{return session_profile/"local"/"debug"/name;}
+  bool RecordDebug(EditorDebugRecord record){
+    {std::lock_guard lock{debug_metadata_mutex};record.locale=debug_locale;record.release=debug_release;record.executable=debug_executable;}
+    std::lock_guard lock{debug_io_mutex};
+    if(!debug_index_loaded){
+      for(unsigned slot=0;slot<4;++slot){EditorDebugRecord old;auto name="ingress-"+std::to_string(slot)+".atd";
+        if(ReadEditorDebugRecord(DebugFile(name.c_str()),old))debug_sequence=std::max(debug_sequence.load(),old.sequence);}
+      EditorDebugRecord old;if(ReadEditorDebugRecord(DebugFile("last-fault.atd"),old))debug_sequence=std::max(debug_sequence.load(),old.sequence);
+      debug_index_loaded=true;
+    }
+    record.sequence=++debug_sequence;
+    bool failed_input=!record.failure.empty();
+    auto name=failed_input?std::string{"last-fault.atd"}:"ingress-"+std::to_string(record.sequence%4)+".atd";
+    std::vector<std::uint8_t> bounded;
+    if(!EncodeEditorDebugRecord(record,bounded)||(!failed_input&&bounded.size()>2*1024*1024))return false;
+    auto path=DebugFile(name.c_str());
+    return WriteEditorDebugRecord(path,record)&&(!flush_profile||flush_profile());
+  }
+  void DiagnosticAction(unsigned action){
+    if(action==kCrashModel){editor.CrashModel();return;}
+    if(action==kCrashUi){ui_fault_armed=true;return;}
+    if(action==kReplayFault){
+      EditorDebugRecord record;
+      if(!ReadEditorDebugRecord(DebugFile("last-fault.atd"),record)||!ReplayEditorDebugRecord(record))
+        runtime.TryPost([](ae::Domain& domain){domain.Find(RootId()).as<EditorUi>()->DiagnosticResult("No replayable local fault recording");});
+    }
+  }
   ae::RamDomainStorage* active_local{};
   ae::RamDomainStorage* active_backing{};
   std::vector<std::uint8_t> adopted_supply;
@@ -95,6 +145,21 @@ struct Session::Impl {
   bool Persist(EditorUi& root){return SaveLocalRoots(root)&&SaveUserStorageFile(*active_local,ui_profile/"local");}
   void Changed() {
     auto view = editor.View();
+    auto time=ReadConnectionTime().monotonic_us;
+    if(view.signed_in&&time>=next_debug_upload&&!debug_uploading.exchange(true)){
+      EditorDebugRecord record;std::string accepted;
+      if(ReadEditorDebugRecord(DebugFile("last-fault.atd"),record)&&
+          (!ReadEditorDebugReceipt(DebugFile("delivered.atr"),accepted)||accepted!=record.id)){
+        next_debug_upload=time+30000000;
+        auto id=record.id;
+        editor.SendDebugRecord(std::move(record),[this,id=std::move(id)](bool delivered){
+          if(delivered){std::lock_guard lock{debug_io_mutex};
+            delivered=WriteEditorDebugReceipt(DebugFile("delivered.atr"),id)&&(!flush_profile||flush_profile());}
+          debug_uploading=false;
+          if(delivered)runtime.TryPost([](ae::Domain& domain){domain.Find(RootId()).as<EditorUi>()->DiagnosticResult("Diagnostic delivered and receipted");});
+        });
+      }else debug_uploading=false;
+    }
     if (view.ready && view.signed_in && !initial_action) {
       initial_action = true;
       if (host) editor.CreateRoom();
@@ -105,11 +170,13 @@ struct Session::Impl {
     });
   }
   void UpdateOnModel(EditorUpdateView value,ae::Domain& domain){
+    bool deployed=!value.native_supply.empty();
+    {std::lock_guard lock{debug_metadata_mutex};debug_locale=value.locale;debug_release=value.installed_release;debug_executable=value.executable;}
     auto* root=domain.Find(RootId()).as<EditorUi>();
     auto definition=root->release_definition;
     if(!value.native_supply.empty()&&value.native_supply!=adopted_supply){
       if(!AdoptEditorReleaseSupply(*active_backing,domain,value.native_supply,definition)){
-        value.ready=false;value.status="Could not adopt the native editor release";
+        value.ready=false;deployed=false;value.status="Could not adopt the native editor release";
       }else adopted_supply=value.native_supply;
     }
     root->AcceptUpdate(std::move(value),std::move(definition));
@@ -118,6 +185,20 @@ struct Session::Impl {
       caption->slot_index=0;caption->utf8=root->update.text.at(UpdateTitle)+" - "+display_name;
       if(root->presenter->title->Resolve(0)!=caption->utf8)root->presenter->title->Commit(caption);
     }
+    if(editor_deferred&&deployed&&telemetry_owner&&!editor_started)StartEditor(*root);
+  }
+  void StartEditor(EditorUi& root){
+    editor.ConfigureAccounts(accounts_override.empty()?root.deployment->accounts_uid:accounts_override);
+    auto mailbox=mailbox_override.empty()?root.deployment->mailbox_uid:mailbox_override;
+    if(!mailbox.empty())editor.ConfigureMailbox(std::move(mailbox));
+    auto push=push_override.empty()?root.deployment->push_uid:push_override;
+    if(!push.empty())editor.ConfigurePush(std::move(push));
+    registration_parent=root.deployment->registration_parent_uid;
+    editor.Start();editor_started=true;
+    std::lock_guard lock{push_input_mutex};push_started=true;
+    if(pending_push_remove)editor.RemovePushToken();
+    else if(!pending_push_address.empty())editor.UpdatePushToken(std::move(pending_push_provider),std::move(pending_push_address));
+    pending_push_remove=false;
   }
   void UpdateChanged(){
     auto value=updates->View();
@@ -169,18 +250,20 @@ struct Session::Impl {
       root.sign_out = [this] { editor.SignOut(); };
       root.invite_user = [this](std::string email) { editor.CreateInvite(std::move(email)); };
       root.update_action=[this](unsigned action,std::string argument){UpdateAction(action,std::move(argument));};
+      root.diagnostic_action=[this](unsigned action){DiagnosticAction(action);};
+      root.EnableDiagnostics();
+      editor.SetFaultRecorder([this](EditorDebugRecord const& record){return RecordDebug(record);});
       // An actionable invite is runtime-only; the UI mirror carries no bearer.
       if(invite.find('#')==std::string::npos)root.EditInvite(invite);
       root.Accept(editor.View());
       root.SyncAccountLayout();
-      editor.ConfigureAccounts(accounts_override.empty()?root.deployment->accounts_uid:accounts_override);
-      auto mailbox=mailbox_override.empty()?root.deployment->mailbox_uid:mailbox_override;
-      if(!mailbox.empty())editor.ConfigureMailbox(std::move(mailbox));
       auto options=update_options.value_or(EditorUpdateOptions{});
       if(options.profile.empty())options.profile=session_profile;
       if(options.provider_uid.empty())options.provider_uid=root.deployment->provider_uid;
       options.executable=executable_revision;
       if(!options.flush_profile)options.flush_profile=flush_profile;
+      bitmap_profile=options.profile;
+      editor_deferred=std::filesystem::is_regular_file(options.profile/"local"/"installed.bin");
       updates=std::make_unique<EditorUpdateSession>(std::move(options),[this]{UpdateChanged();});
       UpdateOnModel(updates->View(),*root.domain);
       registration_parent=root.deployment->registration_parent_uid;
@@ -188,7 +271,8 @@ struct Session::Impl {
       // participant. Its lifetime covers retries of every functional context.
       telemetry_owner=std::make_unique<ProcessTelemetryOwner>(
           session_profile/"local"/"process-telemetry",registration_parent);
-      editor.Start();updates->Start();
+      if(!editor_deferred)StartEditor(root);
+      updates->Start();
     };
     hooks.persist = [this](EditorUi& root) { return Persist(root) ? 0 : 1; };
     // UI-local presentation state is an ordinary independent RAM partition.
@@ -215,6 +299,17 @@ void Session::SetPublicationDiagnostics(
   impl_->capture = std::move(capture); impl_->fault = std::move(fault);
 }
 void Session::ConfigureMailbox(std::string service_uid) { if(impl_->started)std::abort();impl_->mailbox_override=std::move(service_uid); }
+void Session::ConfigurePush(std::string service_uid) { if(impl_->started)std::abort();impl_->push_override=std::move(service_uid); }
+void Session::UpdatePushToken(std::string provider,std::string address) {
+  std::lock_guard lock{impl_->push_input_mutex};
+  if(impl_->push_started)impl_->editor.UpdatePushToken(std::move(provider),std::move(address));
+  else{impl_->pending_push_provider=std::move(provider);impl_->pending_push_address=std::move(address);impl_->pending_push_remove=false;}
+}
+void Session::RemovePushToken() {
+  std::lock_guard lock{impl_->push_input_mutex};
+  if(impl_->push_started)impl_->editor.RemovePushToken();
+  else{impl_->pending_push_address.clear();impl_->pending_push_remove=true;}
+}
 void Session::ConfigureAccounts(std::string service_uid) { if(impl_->started)std::abort();impl_->accounts_override=std::move(service_uid); }
 void Session::ConfigureUpdates(EditorUpdateOptions options){
   if(impl_->started)std::abort();
@@ -238,6 +333,7 @@ void Session::Start() {
 void Session::Stop() {
   if (impl_->stopping.exchange(true) || !impl_->started) return;
   impl_->runtime.SyncPost([](ae::Domain&) {});
+  if(impl_->debug_writer.joinable())impl_->debug_writer.join();
   if(impl_->updates)impl_->updates->Stop();
   impl_->editor.Stop();
   impl_->runtime.AbandonUnconsumedPublicationsForTeardown();
@@ -247,11 +343,39 @@ void Session::Stop() {
 }
 bool Session::ApplyPublication(void* host) {
   if (impl_->stopping.load()) return false;
-  auto bytes = impl_->runtime.TakePublishedCopyForUiApply();
-  if (bytes.empty()) return false;
-  if (impl_->capture) impl_->capture(bytes);
-  if (impl_->fault) impl_->fault(bytes);
-  if (!impl_->ui) impl_->ui = std::make_unique<ApplicationUiSession>(bytes, host, impl_->proxy);
+  std::vector<std::uint8_t> bytes;
+  if(impl_->pending_ui){
+    {std::lock_guard lock{impl_->debug_pending_mutex};
+      if(!impl_->pending_ui->done)return false;
+      bytes=impl_->pending_ui->saved?std::move(impl_->pending_ui->ingress):std::move(impl_->pending_ui->original);
+    }
+    if(impl_->debug_writer.joinable())impl_->debug_writer.join();
+    bool failed=!impl_->pending_ui->saved;impl_->pending_ui.reset();
+    if(failed)impl_->runtime.TryPost([](ae::Domain& domain){domain.Find(RootId()).as<EditorUi>()->DiagnosticResult("Could not durably record UI ingress; fault was not applied");});
+  }else{
+    bytes=impl_->runtime.TakePublishedCopyForUiApply();
+    if(bytes.empty())return false;
+    if(impl_->capture)impl_->capture(bytes);
+    auto pending=std::make_unique<Impl::PendingUiPublication>();pending->original=bytes;
+    if(impl_->fault)impl_->fault(bytes);
+    pending->faulted=impl_->ui_fault_armed.exchange(false);
+    if(pending->faulted&&bytes.size()>1)bytes.resize(bytes.size()/2);
+    pending->ingress=std::move(bytes);
+    EditorDebugRecord record;record.id=NewEditorDebugId();record.source="ui-publication";
+    record.scenario=pending->faulted?"local-ui-publication-fault":"native-ui-before-apply";
+    if(pending->faulted)record.failure="Intentional truncated native UI publication";
+    record.target=RootId();record.event_or_publication=pending->ingress;
+    if(impl_->ui){ByteSink before;SerializeInitialPublication(impl_->ui->root(),before);record.before=std::move(before.bytes);}
+    auto* writing=pending.get();impl_->pending_ui=std::move(pending);
+    impl_->debug_writer=std::thread{[owner=impl_.get(),writing,record=std::move(record)]()mutable{
+      bool saved=owner->RecordDebug(std::move(record));
+      {std::lock_guard lock{owner->debug_pending_mutex};writing->saved=saved;writing->done=true;}
+      if(!owner->stopping.load())owner->changed();
+    }};
+    return false;
+  }
+  if (!impl_->ui) impl_->ui = std::make_unique<ApplicationUiSession>(bytes, host, impl_->proxy,
+      [profile=impl_->bitmap_profile](ae::Obj& root){static_cast<EditorUi&>(root).logo->bitmap_profile=profile;});
   else impl_->ui->ApplyStructural(bytes);
   impl_->runtime.NotifyPublicationConsumed();
   return true;

@@ -8,5 +8,7 @@
 <key>CFBundleShortVersionString</key><string>0.1</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>MinimumOSVersion</key><string>18.0</string>
+<key>LSMinimumSystemVersion</key><string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
+<key>ATPushEnvironment</key><string>${APPTRAVERSE_EDITOR_APPLE_PUSH_ENVIRONMENT}</string>
 <key>UILaunchScreen</key><dict/>
 </dict></plist>

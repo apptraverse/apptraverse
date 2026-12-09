@@ -1,4 +1,5 @@
 #include "editor_session.h"
+#include "editor_push_local.h"
 #include "editor_mailbox.h"
 #include "editor_transfer.h"
 
@@ -671,6 +672,29 @@ void TestTerminalAdapterFailureRecoversWithinRunningSession() {
   fresh->Stop();
   std::cout << "PASS terminal adapter failure recovers fresh/owned sessions without app restart\n";
 }
+void TestPushCallbackPersistsBeforeRegistration() {
+  Fixture fixture;fixture.a->Stop();fixture.a->ConfigurePush("PUSH");
+  {std::lock_guard lock{fixture.hub.mutex};fixture.hub.dormant.insert("A");}
+  fixture.a->Start();fixture.a->UpdatePushToken("fcm","LOCAL_RUNTIME_ONLY_DEVICE_TOKEN");
+  auto local_directory=fixture.directory/"A/local/push";
+  Until([&]{return std::filesystem::exists(local_directory/"user.bin");});
+  fixture.a->Stop();
+  {
+    EditorPushLocal local{local_directory,{}};CHECK(local.Open());
+    CHECK(local.Pending()&&local.Address()=="LOCAL_RUNTIME_ONLY_DEVICE_TOKEN");
+  }
+  fixture.a->Start();Until([&]{return fixture.a->View().ready;});
+  auto portable=fixture.directory/"portable-with-private-push";
+  CHECK(Transfer(*fixture.a,portable,false));
+  EditorUserTransfer transfer;std::string error;CHECK(ReadEditorUser(portable,transfer,error));
+  CHECK(!transfer.document.layers.contains(ae::ObjId{0x7e000005}));
+  fixture.a->RemovePushToken();fixture.a->Stop();
+  {
+    EditorPushLocal local{local_directory,{}};CHECK(local.Open());
+    CHECK(local.Pending()&&local.Removing()&&local.Address().empty());
+  }
+  std::cout<<"PASS push callback stored before SDK readiness, LOCAL survives cold open and portable USER excludes it\n";
+}
 
 void WriteLegacyProfile(std::filesystem::path const& executable,
                          std::filesystem::path const& store) {
@@ -747,6 +771,7 @@ int main(int argc, char** argv) {
   TestFailedRecipientCheckpointDoesNotConfirmDelivery();
   TestPortableUserMergeRetainsDestinationLocal();
   TestTerminalAdapterFailureRecoversWithinRunningSession();
+  TestPushCallbackPersistsBeforeRegistration();
   if (argc == 2) TestPreAccountNativeMigration(std::filesystem::u8path(argv[1]));
   std::cout << "PASS shared editor worker/transport session regression suite\n";
 }

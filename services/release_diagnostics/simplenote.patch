@@ -17,45 +17,22 @@
  
 --- a/native/service.h
 +++ b/native/service.h
-@@ -1,17 +1,18 @@
--#pragma once
--#include "document.h"
--#include <map>
--
--namespace note {
--class Service {
-- public:
+@@ -5,8 +5,11 @@
+ namespace note {
+ class Service {
+  public:
 -  Service(fs::path root, std::vector<fs::path> replicas, fs::path bootstrap);
--  ~Service();
--  Frame Handle(std::string const& uid, Frame request);
--  bool Backup(fs::path const& destination, std::size_t keep = 8);
--
-- private:
--  struct Private;
--  std::unique_ptr<Private> state_;
--};
--}
-+#pragma once
-+#include "document.h"
-+#include <map>
-+
-+namespace note {
-+class Service {
-+ public:
 +  Service(fs::path root, std::vector<fs::path> replicas, fs::path bootstrap,
 +          fs::path diagnostics = {});
-+  ~Service();
-+  Frame Handle(std::string const& uid, Frame request);
-+  bool Backup(fs::path const& destination, std::size_t keep = 8);
-+
-+ private:
-+  struct Private;
-+  std::unique_ptr<Private> state_;
-+};
-+}
+   ~Service();
++  bool StartupReady() const;
++  std::string StartupError() const;
+   Frame Handle(std::string const& uid, Frame request);
+   bool Backup(fs::path const& destination, std::size_t keep = 8);
+ 
 --- a/native/service.cpp
 +++ b/native/service.cpp
-@@ -1,475 +1,665 @@
+@@ -1,475 +1,703 @@
 -#include "service.h"
 -#include <openssl/crypto.h>
 -#include <openssl/evp.h>
@@ -646,7 +623,7 @@
 +  fs::path diagnostics;
 +  fs::path enrollment_mirror;
 +  std::vector<fs::path> replicas;
-+  std::string bootstrap_user;
++  std::string bootstrap_user, startup_error;
 +  std::map<std::string, std::pair<std::uint64_t, unsigned>> auth_limits;
 +
 +  fs::path User(std::string const& email) const { return fs::path{"accounts"} / Digest(email); }
@@ -725,6 +702,16 @@
 +    Writer data;
 +    data.Text(role);
 +    Save(App(app) / "roles" / Digest(email), data.bytes);
++  }
++  bool CreateWorkspace(std::string const& app, std::string const& owner) const {
++    std::error_code error;
++    bool exists = fs::exists(root / App(app), error);
++    if (error || exists) return false;
++    Writer role; role.Text("owner");
++    Writer audit; audit.Number(Now()); audit.Text(owner); audit.Text("create application");
++    return SaveAccount(App(app) / "roles" / Digest(owner), role.bytes) &&
++        SaveAccount(App(app) / "audit/workspace-created", audit.bytes) &&
++        SaveAccount(App(app) / "enabled", Bytes{1});
 +  }
 +  void Audit(std::string const& app, std::string const& identity, std::string_view action) const {
 +    Writer record;
@@ -815,9 +802,7 @@
 +      if (fs::exists(root / App(name) / "enabled")) {
 +        Require(Role(name, email) == "owner", "Application ID already used");
 +      } else {
-+        SetRole(name, email, "owner");
-+        Save(App(name) / "enabled", {1});
-+        Audit(name, email, "create application");
++        Require(CreateWorkspace(name, email), "Could not create application workspace");
 +      }
 +      return response;
 +    }
@@ -1157,12 +1142,42 @@
 +    if (password.size() < 10) throw std::runtime_error("Bootstrap password missing");
 +    state_->Save(path, state_->Account(password));
 +  }
++  if (auto configured = std::getenv("SIMPLENOTE_BOOTSTRAP_APP")) {
++    std::string app{configured};
++    if (!Identifier(app) || app == "console") { state_->startup_error = "Invalid bootstrap application ID"; return; }
++    std::error_code error;
++    bool enabled = fs::exists(state_->root / state_->App(app) / "enabled", error);
++    if (error || (!enabled && !state_->CreateWorkspace(app, state_->bootstrap_user))) {
++      state_->startup_error = "Could not provision bootstrap application workspace"; return;
++    }
++    // Existing workspaces retain every owner/role. Export is separately gated
++    // by the normal bootstrap account actually owning this exact workspace.
++    if (auto output = std::getenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE")) {
++      fs::path path{output};
++      if (!path.is_absolute() || state_->Role(app, state_->bootstrap_user) != "owner") {
++        state_->startup_error = "Bootstrap public trust anchor requires the application owner and an absolute output path"; return;
++      }
++      auto result = ReadOrCreateProviderPublicKey(state_->root, app,
++          [this](auto const& path, auto const& bytes) { return state_->SaveAccount(path, bytes); });
++      if (!result.ok) { state_->startup_error = result.error; return; }
++      Reader public_key{result.payload.bytes}; auto key = public_key.Text(4096);
++      std::string properties = app + "=" + key + "\n";
++      if (!public_key.Done() || !update_lab::AtomicWrite(path, Bytes(properties.begin(), properties.end()))) {
++        state_->startup_error = "Could not export public PUSH trust anchor"; return;
++      }
++    }
++  } else if (std::getenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE")) {
++    state_->startup_error = "Bootstrap trust anchor export requires an explicit bootstrap application";
++  }
 +}
++bool Service::StartupReady() const { return state_->startup_error.empty(); }
++std::string Service::StartupError() const { return state_->startup_error; }
 +Service::~Service() = default;
 +Frame Service::Handle(std::string const& uid, Frame request) {
 +  Frame reply{protocol, Reply, "", 0, {}, request.request};
 +  if (request.protocol != protocol) return {protocol, Error, "", 0, {}, request.request};
 +  Writer output;
++  if (!StartupReady()) { output.Text(StartupError()); reply.kind = Error; reply.payload = std::move(output.bytes); return reply; }
 +  try { output = state_->Run(uid, request); }
 +  catch (Failure const& error) { reply.kind = Error; output.Text(error.message); }
 +  catch (std::exception const&) { reply.kind = Error; output.Text("Storage unavailable"); }
@@ -1198,7 +1213,7 @@
 +}
 --- a/native/cli.cpp
 +++ b/native/cli.cpp
-@@ -1,151 +1,231 @@
+@@ -1,151 +1,258 @@
 -#include "client.h"
 -#include <cstdlib>
 -#include <fstream>
@@ -1351,6 +1366,7 @@
 -  return 2;
 -}
 +#include "client.h"
++#include "editor_private_input.h"
 +#include <cstdlib>
 +#include <charconv>
 +#include <fstream>
@@ -1359,20 +1375,44 @@
 +
 +int main(int argc, char** argv) {
 +  using namespace note;
-+  if (argc < 6) {
-+    std::cerr << "Usage: simplenote_cli UID PROFILE APP EMAIL command [arguments...]\n"
++  using namespace apptraverse::example::shared_editor;
++  std::string password_file;
++  bool password_stdin = false, check_input = false;
++  int first = 1;
++  for (; first < argc; ++first) {
++    std::string option{argv[first]};
++    if (option == "--password-file" && first + 1 < argc && password_file.empty()) password_file = argv[++first];
++    else if (option == "--password-stdin" && !password_stdin) password_stdin = true;
++    else if (option == "--check-private-input" && !check_input) check_input = true;
++    else break;
++  }
++  if (!password_file.empty() && password_stdin) return 2;
++  std::vector<char*> positional{argv[0]};
++  positional.insert(positional.end(), argv + first, argv + argc);
++  argc = static_cast<int>(positional.size()); argv = positional.data();
++  if (check_input && argc != 1) return 2;
++  if (argc < 6 && !check_input) {
++    std::cerr << "Usage: simplenote_cli [--password-file PRIVATE_FILE | --password-stdin] UID PROFILE APP EMAIL command [arguments...]\n"
 +                 "Commands: create APP, grant EMAIL ROLE, dashboard, write TEXT, read,\n"
 +                 "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT,\n"
 +                 "diagnostics PLATFORM VERSION, logs PLATFORM VERSION [OUTPUT_JSON].\n"
 +                 "declare-telemetry-build PLATFORM VERSION PRODUCT COMMIT,\n"
 +                 "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT.\n"
 +                 "google-set desktop|web CLIENT_ID, google-status desktop|web, google-remove desktop|web,\n"
-+                 "registration-set PARENT_UID, registration-status, registration-reset.\n"
-+                 "Set SIMPLENOTE_PASSWORD in the process environment.\n";
++                 "registration-set PARENT_UID, registration-status, registration-reset, registration-export OUTPUT_JSON.\n"
++                 "Password: private file/stdin, SIMPLENOTE_PASSWORD compatibility, otherwise hidden terminal prompt.\n"
++                 "--check-private-input validates input locally without creating a network context.\n";
 +    return 2;
 +  }
-+  auto password = std::getenv("SIMPLENOTE_PASSWORD");
-+  if (!password) return 2;
++  std::string password;
++  bool input_ok = false;
++  if (!password_file.empty()) input_ok = ReadPrivateFile(std::filesystem::path{password_file}, 256, password);
++  else if (password_stdin) input_ok = ReadPrivateStdin(256, password, true);
++  else if (auto compatibility = std::getenv("SIMPLENOTE_PASSWORD")) { password = compatibility; input_ok = !password.empty() && password.size() <= 256; }
++  else input_ok = ReadPrivateStdin(256, password, true);
++  while (!password.empty() && (password.back() == '\n' || password.back() == '\r')) password.pop_back();
++  if (!input_ok || password.empty()) { WipePrivate(password); std::cerr << "Private password input unavailable or invalid\n"; return 3; }
++  if (check_input) { WipePrivate(password); std::cout << "PRIVATE_INPUT_PASS\n"; return 0; }
 +  std::string endpoint = argv[1], app = argv[3], email = argv[4], command = argv[5];
 +  if (endpoint.size() != 36 || !Identifier(app)) return 2;
 +  Connection client{argv[2], endpoint};
@@ -1394,6 +1434,7 @@
 +  };
 +  Writer auth;
 +  auth.Text(app); auth.Text(email); auth.Text(password);
++  WipePrivate(password);
 +  if (!call(command == "register" ? Register : Login, std::move(auth))) return 1;
 +  Reader session{response};
 +  auto token = session.Text(64);
@@ -1404,17 +1445,18 @@
 +  };
 +  if (command == "register") return 0;
 +  bool const google = command == "google-set" || command == "google-status" || command == "google-remove";
-+  bool const registration = command == "registration-set" || command == "registration-status" || command == "registration-reset";
++  bool const registration = command == "registration-set" || command == "registration-status" || command == "registration-reset" || command == "registration-export";
 +  if (google || registration) {
 +    bool const status = command == "google-status" || command == "registration-status";
 +    bool const set = command == "google-set" || command == "registration-set";
-+    if (argc != (google ? (set ? 8 : 7) : (set ? 7 : 6))) return 2;
++    if (argc != (google ? (set ? 8 : 7) : (set || command == "registration-export" ? 7 : 6))) return 2;
 +    std::string type = google ? argv[6] : "";
 +    if (google && type != "desktop" && type != "web") return 2;
 +    auto query = request(); if (google) query.Text(type);
 +    if (!call(google ? GoogleStatus : RegistrationStatus, std::move(query))) return 1;
 +    Reader state{response}; auto json = state.Text(4096);
 +    if (!state.Done()) return 1;
++    if (command == "registration-export") return !update_lab::AtomicWrite(argv[6], Bytes(json.begin(), json.end()));
 +    if (status) { std::cout << json << '\n'; return 0; }
 +    constexpr std::string_view field = "\"generation\":";
 +    auto at = json.find(field); if (at == json.npos) return 1;
@@ -1583,7 +1625,7 @@
 +}
 --- a/native/test.cpp
 +++ b/native/test.cpp
-@@ -1,102 +1,276 @@
+@@ -1,102 +1,316 @@
 -#include "service.h"
 -#include <chrono>
 -#include <fstream>
@@ -1697,6 +1739,7 @@
 +
 +int main() {
 +  unsetenv("SIMPLENOTE_TEST_ADMIN");
++  unsetenv("SIMPLENOTE_BOOTSTRAP_APP"); unsetenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE");
 +  auto root = fs::temp_directory_path() / ("simplenote-test-" + std::to_string(
 +      std::chrono::steady_clock::now().time_since_epoch().count()));
 +  fs::create_directory(root);
@@ -1959,12 +2002,51 @@
 +  auto saved = prefix("simplenote", primary);
 +  saved.Number(0); saved.Number(0); saved.Text(""); saved.Text("");
 +  CHECK(text(recovered.Handle(uid, {protocol, Sync, "", 0, std::move(saved.bytes), 2})).text == "zero one two");
++  // Opt-in deployment bootstrap uses ordinary workspace owner records.
++  setenv("SIMPLENOTE_BOOTSTRAP_APP", "fresh-editor", 1);
++  auto public_anchor = fs::absolute(root / "fresh-public.properties");
++  setenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE", public_anchor.c_str(), 1);
++  Service fresh{root / "fresh-store", {root / "fresh-replica"}, root / "bootstrap"};
++  CHECK(fresh.StartupReady());
++  CHECK(fs::exists(root / "fresh-store/apps/fresh-editor/enabled") && fs::exists(root / "fresh-replica/apps/fresh-editor/enabled"));
++  Bytes anchor; CHECK(update_lab::ReadFile(public_anchor, anchor));
++  CHECK(std::string(anchor.begin(), anchor.end()).starts_with("fresh-editor="));
++  Service fresh_again{root / "fresh-store", {root / "fresh-replica"}, root / "bootstrap"};
++  CHECK(fresh_again.StartupReady());
++  Bytes same_anchor; CHECK(update_lab::ReadFile(public_anchor, same_anchor) && same_anchor == anchor);
++  Writer fresh_login; fresh_login.Text("fresh-editor"); fresh_login.Text("owner@example.test"); fresh_login.Text("password-for-testing");
++  auto fresh_reply = fresh.Handle(uid, {protocol, Login, "", 0, std::move(fresh_login.bytes), 10});
++  CHECK(fresh_reply.kind == Reply); Reader fresh_auth{fresh_reply.payload}; auto fresh_token = fresh_auth.Text(64);
++  auto fresh_key = fresh.Handle(uid, {protocol, ProviderPublicKey, "", 0, prefix("fresh-editor", fresh_token).bytes, 11});
++  CHECK(fresh_key.kind == Reply); Reader key_reader{fresh_key.payload};
++  CHECK(std::string(anchor.begin(), anchor.end()) == "fresh-editor=" + key_reader.Text(4096) + "\n");
++  unsetenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE");
++  std::ofstream(root / "foreign-bootstrap") << "foreign-owner@example.test\nforeign-password-for-testing\n";
++  setenv("SIMPLENOTE_BOOTSTRAP_APP", "shared-editor", 1);
++  Bytes enabled_before; CHECK(update_lab::ReadFile(root / "store/apps/shared-editor/enabled", enabled_before));
++  Service foreign_bootstrap{root / "store", {}, root / "foreign-bootstrap"};
++  CHECK(foreign_bootstrap.StartupReady());
++  auto original_owner = foreign_bootstrap.Handle(uid, {protocol, GoogleStatus, "", 0, status(owner_editor, "web").bytes, 12});
++  CHECK(original_owner.kind == Reply); // Original owner and session unchanged.
++  auto foreign_anchor = fs::absolute(root / "foreign-public.properties");
++  setenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE", foreign_anchor.c_str(), 1);
++  Service denied_foreign_export{root / "store", {}, root / "foreign-bootstrap"};
++  CHECK(!denied_foreign_export.StartupReady() && !fs::exists(foreign_anchor));
++  unsetenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE");
++  for (auto bad : {"console", "../outside", ""}) {
++    setenv("SIMPLENOTE_BOOTSTRAP_APP", bad, 1);
++    Service invalid{root / "store", {}, root / "bootstrap"}; CHECK(!invalid.StartupReady());
++  }
++  fs::create_directories(root / "store/apps/partial-workspace");
++  setenv("SIMPLENOTE_BOOTSTRAP_APP", "partial-workspace", 1);
++  Service partial{root / "store", {}, root / "bootstrap"}; CHECK(!partial.StartupReady());
++  unsetenv("SIMPLENOTE_BOOTSTRAP_APP");
 +  fs::remove_all(root);
 +  std::cout << "Shared Node, offline merge, duplicate replay, tenant boundary, replica restore, release distribution and authenticated scoped diagnostics passed\n";
 +}
 --- a/native/CMakeLists.txt
 +++ b/native/CMakeLists.txt
-@@ -1,46 +1,50 @@
+@@ -1,46 +1,63 @@
 -set(CMAKE_CXX_STANDARD 20)
 -set(SIMPLENOTE_VERSION "1-0-0" CACHE STRING "Installation version reported to Æthernet")
 -set(SIMPLENOTE_ENDPOINT "" CACHE STRING "Default Windows service UID")
@@ -2060,6 +2142,19 @@
 +  target_link_libraries(simplenote_google_test PRIVATE simplenote_core OpenSSL::Crypto)
 +  add_executable(simplenote_provider_grants_test provider_grants_test.cpp provider_grants.cpp)
 +  target_link_libraries(simplenote_provider_grants_test PRIVATE simplenote_core OpenSSL::Crypto)
++endif()
++
++if(TARGET simplenote_cli)
++  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/editor_private_input.cpp")
++    # Source bundle carries a verbatim copy of the common private-input helper.
++    target_sources(simplenote_cli PRIVATE editor_private_input.cpp)
++  else()
++    target_sources(simplenote_cli PRIVATE "${APPTRAVERSE_SOURCE}/examples/shared_editor/editor_private_input.cpp")
++    target_include_directories(simplenote_cli PRIVATE "${APPTRAVERSE_SOURCE}/examples/shared_editor")
++  endif()
++  if(WIN32)
++    target_link_libraries(simplenote_cli PRIVATE advapi32)
++  endif()
 +endif()
 --- a/native/transport.cpp
 +++ b/native/transport.cpp
@@ -2837,8 +2932,8 @@
 +  settings.configured = configured == 1;
 +  return in.Done() && version == 1 && configured <= 1 && ParentUid(settings.parent_uid);
 +}
-+std::string RegistrationJson(RegistrationSettings const& settings) {
-+  return "{\"schema\":1,\"generation\":" + std::to_string(settings.generation) +
++std::string RegistrationJson(RegistrationSettings const& settings, std::string const& app) {
++  return "{\"schema\":1,\"application\":\"" + app + "\",\"generation\":" + std::to_string(settings.generation) +
 +      ",\"configured\":" + (settings.configured ? "true" : "false") +
 +      ",\"parent_uid\":\"" + settings.parent_uid +
 +      "\",\"applies_to\":\"new-native-identities\",\"preserves_existing_uid\":true," +
@@ -2876,7 +2971,7 @@
 +EditorAccountResult PublicRegistrationProvider(fs::path const& root, std::string const& app) {
 +  RegistrationSettings settings;
 +  if (!ReadRegistration(root, app, settings)) return Reject("Native registration configuration unavailable");
-+  return Text(RegistrationJson(settings));
++  return Text(RegistrationJson(settings, app));
 +}
 +bool IsProviderProvisionCommand(unsigned command) {
 +  return command == GoogleConfigure || command == GoogleStatus || command == GoogleDisable ||
@@ -2923,24 +3018,25 @@
 +    Writer out; out.Number(1); out.Number(next.generation); out.Number(next.configured ? 1 : 0);
 +    out.Text(next.parent_uid); out.Number(next.changed_at);
 +    if (!save(RegistrationPath(app), out.bytes)) return Reject("Could not persist native registration settings");
-+    return Text(RegistrationJson(next));
++    return Text(RegistrationJson(next, app));
 +  }
 +  return Reject("Unknown provider provisioning operation");
 +}
 +}
 --- /dev/null
 +++ b/native/provider_grants.h
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,8 @@
 +#pragma once
 +#include "editor_access.h"
 +namespace note {
++EditorAccountResult ReadOrCreateProviderPublicKey(fs::path const& root, std::string const& app, AccountSave const&);
 +EditorAccountResult HandleProviderGrant(unsigned command, std::string const& app,
 +    std::string const& email, std::string const& source_uid, std::string const& role,
 +    Reader&, fs::path const& root, AccountSave const&);
 +}
 --- /dev/null
 +++ b/native/provider_grants.cpp
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,92 @@
 +#include "provider_grants.h"
 +#include <openssl/evp.h>
 +#include <openssl/rand.h>
@@ -2992,6 +3088,16 @@
 +  return key;
 +}
 +}
++EditorAccountResult ReadOrCreateProviderPublicKey(fs::path const& root, std::string const& app, AccountSave const& save) {
++  if (!Identifier(app) || app == "console") return Reject("Invalid provider application");
++  auto key = ReadKey(root, app, save);
++  if (!key) return Reject("Provider signing key unavailable");
++    auto length = i2d_PUBKEY(key.get(), nullptr); if (length <= 0 || length > 4096) return Reject("Public key unavailable");
++    Bytes bytes(length); auto target_data = bytes.data();
++    if (i2d_PUBKEY(key.get(), &target_data) != length) return Reject("Public key unavailable");
++    return Text(Base64(bytes));
++
++}
 +EditorAccountResult HandleProviderGrant(unsigned command, std::string const& app,
 +    std::string const& email, std::string const& source_uid, std::string const& role,
 +    Reader& request, fs::path const& root, AccountSave const& save) {
@@ -3005,14 +3111,9 @@
 +        (capability == "push-notify" && (role == "owner" || role == "developer"));
 +    if (!allowed || !Uid(target) || !request.Done()) return Reject("Provider capability permission denied");
 +  } else return Reject("Unknown provider grant operation");
++  if (command == ProviderPublicKey) return ReadOrCreateProviderPublicKey(root, app, save);
 +  auto key = ReadKey(root, app, save);
 +  if (!key) return Reject("Provider signing key unavailable");
-+  if (command == ProviderPublicKey) {
-+    auto length = i2d_PUBKEY(key.get(), nullptr); if (length <= 0 || length > 4096) return Reject("Public key unavailable");
-+    Bytes bytes(length); auto target_data = bytes.data();
-+    if (i2d_PUBKEY(key.get(), &target_data) != length) return Reject("Public key unavailable");
-+    return Text(Base64(bytes));
-+  }
 +  unsigned char random[32]; if (RAND_bytes(random, sizeof random) != 1) return Reject("Provider grant unavailable");
 +  auto expires = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 300;
 +  Writer payload; payload.Number(1); payload.Text(app); payload.Text(email); payload.Text(source_uid);

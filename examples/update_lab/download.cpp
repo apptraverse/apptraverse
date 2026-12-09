@@ -38,8 +38,8 @@ bool AppendDurable(fs::path const& path, Bytes const& bytes) {
 #endif
 }
 TransferWorker::TransferWorker(fs::path profile, fs::path source, std::string provider, std::string app,
-                               Report report, Ready ready, bool preview_worker, fs::path installation, bool telemetry_owner)
-    : profile_{std::move(profile)}, local_source_{std::move(source)}, installation_{std::move(installation)}, provider_{std::move(provider)}, app_{std::move(app)},
+                               Report report, Ready ready, bool preview_worker, fs::path installation, bool telemetry_owner, std::string executable_basename, bool prepare_bitmaps)
+    : profile_{std::move(profile)}, local_source_{std::move(source)}, installation_{std::move(installation)}, provider_{std::move(provider)}, app_{std::move(app)}, executable_basename_{std::move(executable_basename)}, prepare_bitmaps_{prepare_bitmaps},
       identity_{profile_ / "local" / (preview_worker ? "catalog-identity" : "download-identity")},
       report_{std::move(report)}, ready_{std::move(ready)}, telemetry_owner_{telemetry_owner && !preview_worker}, thread_{[this] { Run(); }} {}
 TransferWorker::~TransferWorker() { Stop(); }
@@ -244,15 +244,15 @@ void TransferWorker::Transfer(TransferRequest request) {
   }
   // Decode resources in the transfer worker. Presenters consume only ready BMPs.
   // The helper belongs to the candidate E, including while the old E is running.
-  bool needs_bitmaps = plan.image.release.supply.starts_with("supply-cache/");
+  bool needs_bitmaps = prepare_bitmaps_ || plan.image.release.supply.starts_with("supply-cache/");
   if (needs_bitmaps && plan.intent.mode != InstallMode::BrokenFixture) {
-    auto helper = ExecutableDirectory() / BitmapHelperName();
+    auto helper = ExecutableDirectory() / BitmapHelperName(executable_basename_);
     if (plan.executable != request.current_executable) {
       auto slot = installation_ / "slots" / ("E" + std::to_string(plan.executable));
-      if (installation_.empty() || !InstallExecutableFiles(slot, exe, plan.executable)) {
+      if (installation_.empty() || !InstallExecutableFiles(slot, exe, plan.executable, executable_basename_)) {
         error("Cannot install candidate application and bitmap helper"); return;
       }
-      helper = slot / BitmapHelperName();
+      helper = slot / BitmapHelperName(executable_basename_);
     }
     if (!PrepareBitmapCache(profile_, plan.image, helper)) {
       error("Bitmap cache preparation failed"); return;

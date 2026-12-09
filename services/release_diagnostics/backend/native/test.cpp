@@ -9,6 +9,7 @@ using namespace note;
 
 int main() {
   unsetenv("SIMPLENOTE_TEST_ADMIN");
+  unsetenv("SIMPLENOTE_BOOTSTRAP_APP"); unsetenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE");
   auto root = fs::temp_directory_path() / ("simplenote-test-" + std::to_string(
       std::chrono::steady_clock::now().time_since_epoch().count()));
   fs::create_directory(root);
@@ -271,6 +272,45 @@ int main() {
   auto saved = prefix("simplenote", primary);
   saved.Number(0); saved.Number(0); saved.Text(""); saved.Text("");
   CHECK(text(recovered.Handle(uid, {protocol, Sync, "", 0, std::move(saved.bytes), 2})).text == "zero one two");
+  // Opt-in deployment bootstrap uses ordinary workspace owner records.
+  setenv("SIMPLENOTE_BOOTSTRAP_APP", "fresh-editor", 1);
+  auto public_anchor = fs::absolute(root / "fresh-public.properties");
+  setenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE", public_anchor.c_str(), 1);
+  Service fresh{root / "fresh-store", {root / "fresh-replica"}, root / "bootstrap"};
+  CHECK(fresh.StartupReady());
+  CHECK(fs::exists(root / "fresh-store/apps/fresh-editor/enabled") && fs::exists(root / "fresh-replica/apps/fresh-editor/enabled"));
+  Bytes anchor; CHECK(update_lab::ReadFile(public_anchor, anchor));
+  CHECK(std::string(anchor.begin(), anchor.end()).starts_with("fresh-editor="));
+  Service fresh_again{root / "fresh-store", {root / "fresh-replica"}, root / "bootstrap"};
+  CHECK(fresh_again.StartupReady());
+  Bytes same_anchor; CHECK(update_lab::ReadFile(public_anchor, same_anchor) && same_anchor == anchor);
+  Writer fresh_login; fresh_login.Text("fresh-editor"); fresh_login.Text("owner@example.test"); fresh_login.Text("password-for-testing");
+  auto fresh_reply = fresh.Handle(uid, {protocol, Login, "", 0, std::move(fresh_login.bytes), 10});
+  CHECK(fresh_reply.kind == Reply); Reader fresh_auth{fresh_reply.payload}; auto fresh_token = fresh_auth.Text(64);
+  auto fresh_key = fresh.Handle(uid, {protocol, ProviderPublicKey, "", 0, prefix("fresh-editor", fresh_token).bytes, 11});
+  CHECK(fresh_key.kind == Reply); Reader key_reader{fresh_key.payload};
+  CHECK(std::string(anchor.begin(), anchor.end()) == "fresh-editor=" + key_reader.Text(4096) + "\n");
+  unsetenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE");
+  std::ofstream(root / "foreign-bootstrap") << "foreign-owner@example.test\nforeign-password-for-testing\n";
+  setenv("SIMPLENOTE_BOOTSTRAP_APP", "shared-editor", 1);
+  Bytes enabled_before; CHECK(update_lab::ReadFile(root / "store/apps/shared-editor/enabled", enabled_before));
+  Service foreign_bootstrap{root / "store", {}, root / "foreign-bootstrap"};
+  CHECK(foreign_bootstrap.StartupReady());
+  auto original_owner = foreign_bootstrap.Handle(uid, {protocol, GoogleStatus, "", 0, status(owner_editor, "web").bytes, 12});
+  CHECK(original_owner.kind == Reply); // Original owner and session unchanged.
+  auto foreign_anchor = fs::absolute(root / "foreign-public.properties");
+  setenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE", foreign_anchor.c_str(), 1);
+  Service denied_foreign_export{root / "store", {}, root / "foreign-bootstrap"};
+  CHECK(!denied_foreign_export.StartupReady() && !fs::exists(foreign_anchor));
+  unsetenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE");
+  for (auto bad : {"console", "../outside", ""}) {
+    setenv("SIMPLENOTE_BOOTSTRAP_APP", bad, 1);
+    Service invalid{root / "store", {}, root / "bootstrap"}; CHECK(!invalid.StartupReady());
+  }
+  fs::create_directories(root / "store/apps/partial-workspace");
+  setenv("SIMPLENOTE_BOOTSTRAP_APP", "partial-workspace", 1);
+  Service partial{root / "store", {}, root / "bootstrap"}; CHECK(!partial.StartupReady());
+  unsetenv("SIMPLENOTE_BOOTSTRAP_APP");
   fs::remove_all(root);
   std::cout << "Shared Node, offline merge, duplicate replay, tenant boundary, replica restore, release distribution and authenticated scoped diagnostics passed\n";
 }

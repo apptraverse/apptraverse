@@ -246,13 +246,14 @@ No actual public OAuth client ID has been supplied; that login remains NOT RUN.
 Google configuration is namespaced by application **and client type**, allowing
 desktop PKCE and Web GIS simultaneously. Only the normal real application owner
 may inspect or change administration records; developer/viewer and the reserved
-synthetic `test` identity are rejected. The CLI password comes from private
-`SIMPLENOTE_PASSWORD`, never argv. These implemented public-client flows need no
+synthetic `test` identity are rejected. The CLI prompts for a hidden password.
+Automation can supply `--password-file FILE` or `--password-stdin` before the
+service UID. Existing `SIMPLENOTE_PASSWORD` integrations also work. These public-client flows need no
 provider secret, so the CLI accepts none. A stored ID is reported configured;
 `verified_at` changes only after a trusted proof succeeds.
 
 ```bash
-simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-set desktop "$DESKTOP_CLIENT_ID"
+simplenote_cli --password-file "$OWNER_PASSWORD_FILE" "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-set desktop "$DESKTOP_CLIENT_ID"
 simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-set web "$WEB_GIS_CLIENT_ID"
 simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-status desktop
 simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-remove desktop
@@ -291,6 +292,7 @@ running identity.
 ```bash
 simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" registration-set "$REGISTRATION_PARENT_UID"
 simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" registration-status
+simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" registration-export registration.json
 simplenote_cli "$AUTH_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" registration-reset
 shared_editor_headless --profile "$DEVICE_PROFILE" --registration-parent "$REGISTRATION_PARENT_UID" --serve
 ```

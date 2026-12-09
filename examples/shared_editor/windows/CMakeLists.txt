@@ -13,6 +13,9 @@ foreach(_editor_version 0 1)
   file(WRITE "${_editor_resource}" "1 ICON \"${_editor_icon}\"\n")
   target_sources(${_editor_target} PRIVATE "${_editor_resource}")
   target_compile_definitions(${_editor_target} PRIVATE APPTRAVERSE_EDITOR_EXECUTABLE_VERSION=${_editor_version})
+  add_dependencies(${_editor_target} shared_editor_bitmap_cache_e${_editor_version})
+  add_custom_command(TARGET ${_editor_target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    $<TARGET_FILE:shared_editor_bitmap_cache_e${_editor_version}> "$<TARGET_FILE_DIR:${_editor_target}>/shared_editor_bitmap_cache.exe")
   target_link_libraries(${_editor_target} PRIVATE apptraverse_shared_editor_ui
     apptraverse_ui_windows user32 gdi32 shell32 comctl32 windowscodecs msimg32 ole32)
 endforeach()

@@ -7,6 +7,8 @@ The service launcher remains `bin/aether-push-service` in the Gradle
 disabled, no legacy Notify senders are allowed, and no provider secret is needed
 to register the service's own Æther identity.
 
+On the test VM, the account service provisioned the `shared-editor` workspace for its configured bootstrap owner and restored its existing Æther UID after restart. The operator installed the workspace's authority-generated public Ed25519 key under `/etc/apptraverse/push-shared-editor-authority.properties`. The push unit reads that public trust file and keeps its private state in a mode-0700 directory. Its first Æther registration timed out and is being retried by systemd. An active process alone does not confirm a recipient UID or delivery.
+
 Install `apptraverse-push.service` as a system service. Its private state is
 `/var/lib/apptraverse-push`, mode 0700, managed by systemd's DynamicUser. It
 contains SDK identity and SQLite registrations/provider configuration. Preserve
@@ -53,6 +55,8 @@ role, rotation, restart and wire regression tests.
 Build `shared_editor_push_cli` in an existing Debug Shared Editor configuration
 with `APPTRAVERSE_BUILD_AETHER_LINK=ON`. `--help` also works in an SDK-OFF build.
 The CLI has its own source/target and does not modify the account service CLI.
+On the test VM the deployed launcher is `/opt/apptraverse/shared_editor_push_cli`.
+The installed Linux client passed the private-stdin check with both inputs redacted.
 Use a distinct private profile directory per running native endpoint. The
 profile lock rejects a second owner. The same profile must be used for login,
 grant acquisition and push authorization; the authority binds the real native
@@ -101,3 +105,25 @@ Windows ACL; SYSTEM/Administrators access is accepted). No secret values are
 accepted as command arguments or printed on failures. `check-input` exercises
 actual detached file/stdin reading without registration or sending. Provider
 acceptance is printed as `PUSH_ACCEPTED`; it is not a device-display receipt.
+
+The editor consumes `ReleaseDeployment.push_uid` before starting the native
+connection. Android `-PeditorPush=true` enables Firebase Messaging 24.1.2 using
+the installation's own `app/google-services.json` (ignored by Git); the default
+build has no Firebase dependency. Token callbacks and cold/resume `getToken()`
+feed the runtime capability, then a separate native `ClientLocalState` graph at
+`<profile>/local/push/user.bin`. Pending address/removal survives cold opens and
+connection retries; it is absent from portable USER and diagnostic UI/Document
+graphs. The actual private LOCAL graph retains complete native reflection for
+serialization and is never used as a diagnostic capture root.
+
+Web `editor-push.js` restores the browser-owned subscription and reports its
+endpoint through the same native LOCAL path. A host user gesture may call
+`AppTraverseEditorPush.subscribe(publicVapidKey)`; permission denial/removal
+queues native deregistration. The payload-free service worker never caches an
+invitation/account URL. The subscriber/provider must use the same real VAPID
+public key; native source/isolated tests do not establish browser delivery.
+
+The service holds an operating-system file lock on its state directory before
+opening identity or provider/device storage. A second owner is rejected. Preserve
+the directory when restarting; remove neither its identity nor database to
+recover from registrar unavailability.

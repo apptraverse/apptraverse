@@ -113,7 +113,7 @@ struct Service::Private {
   fs::path diagnostics;
   fs::path enrollment_mirror;
   std::vector<fs::path> replicas;
-  std::string bootstrap_user;
+  std::string bootstrap_user, startup_error;
   std::map<std::string, std::pair<std::uint64_t, unsigned>> auth_limits;
 
   fs::path User(std::string const& email) const { return fs::path{"accounts"} / Digest(email); }
@@ -192,6 +192,16 @@ struct Service::Private {
     Writer data;
     data.Text(role);
     Save(App(app) / "roles" / Digest(email), data.bytes);
+  }
+  bool CreateWorkspace(std::string const& app, std::string const& owner) const {
+    std::error_code error;
+    bool exists = fs::exists(root / App(app), error);
+    if (error || exists) return false;
+    Writer role; role.Text("owner");
+    Writer audit; audit.Number(Now()); audit.Text(owner); audit.Text("create application");
+    return SaveAccount(App(app) / "roles" / Digest(owner), role.bytes) &&
+        SaveAccount(App(app) / "audit/workspace-created", audit.bytes) &&
+        SaveAccount(App(app) / "enabled", Bytes{1});
   }
   void Audit(std::string const& app, std::string const& identity, std::string_view action) const {
     Writer record;
@@ -282,9 +292,7 @@ struct Service::Private {
       if (fs::exists(root / App(name) / "enabled")) {
         Require(Role(name, email) == "owner", "Application ID already used");
       } else {
-        SetRole(name, email, "owner");
-        Save(App(name) / "enabled", {1});
-        Audit(name, email, "create application");
+        Require(CreateWorkspace(name, email), "Could not create application workspace");
       }
       return response;
     }
@@ -624,12 +632,42 @@ Service::Service(fs::path root, std::vector<fs::path> replicas, fs::path bootstr
     if (password.size() < 10) throw std::runtime_error("Bootstrap password missing");
     state_->Save(path, state_->Account(password));
   }
+  if (auto configured = std::getenv("SIMPLENOTE_BOOTSTRAP_APP")) {
+    std::string app{configured};
+    if (!Identifier(app) || app == "console") { state_->startup_error = "Invalid bootstrap application ID"; return; }
+    std::error_code error;
+    bool enabled = fs::exists(state_->root / state_->App(app) / "enabled", error);
+    if (error || (!enabled && !state_->CreateWorkspace(app, state_->bootstrap_user))) {
+      state_->startup_error = "Could not provision bootstrap application workspace"; return;
+    }
+    // Existing workspaces retain every owner/role. Export is separately gated
+    // by the normal bootstrap account actually owning this exact workspace.
+    if (auto output = std::getenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE")) {
+      fs::path path{output};
+      if (!path.is_absolute() || state_->Role(app, state_->bootstrap_user) != "owner") {
+        state_->startup_error = "Bootstrap public trust anchor requires the application owner and an absolute output path"; return;
+      }
+      auto result = ReadOrCreateProviderPublicKey(state_->root, app,
+          [this](auto const& path, auto const& bytes) { return state_->SaveAccount(path, bytes); });
+      if (!result.ok) { state_->startup_error = result.error; return; }
+      Reader public_key{result.payload.bytes}; auto key = public_key.Text(4096);
+      std::string properties = app + "=" + key + "\n";
+      if (!public_key.Done() || !update_lab::AtomicWrite(path, Bytes(properties.begin(), properties.end()))) {
+        state_->startup_error = "Could not export public PUSH trust anchor"; return;
+      }
+    }
+  } else if (std::getenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE")) {
+    state_->startup_error = "Bootstrap trust anchor export requires an explicit bootstrap application";
+  }
 }
+bool Service::StartupReady() const { return state_->startup_error.empty(); }
+std::string Service::StartupError() const { return state_->startup_error; }
 Service::~Service() = default;
 Frame Service::Handle(std::string const& uid, Frame request) {
   Frame reply{protocol, Reply, "", 0, {}, request.request};
   if (request.protocol != protocol) return {protocol, Error, "", 0, {}, request.request};
   Writer output;
+  if (!StartupReady()) { output.Text(StartupError()); reply.kind = Error; reply.payload = std::move(output.bytes); return reply; }
   try { output = state_->Run(uid, request); }
   catch (Failure const& error) { reply.kind = Error; output.Text(error.message); }
   catch (std::exception const&) { reply.kind = Error; output.Text("Storage unavailable"); }

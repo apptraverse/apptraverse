@@ -28,6 +28,7 @@ int main(int argc, char** argv) {
     auto retention = std::getenv("BACKUP_RETAIN");
     auto keep = retention ? std::stoul(retention) : 8;
     Service service{root / "store", std::move(replicas), argv[2]};
+    if (!service.StartupReady()) { std::cerr << service.StartupError() << '\n'; return 2; }
     update_lab::AetherPeer peer{root / "aether", "apptraverse-note-storage"};
     bool trace = std::getenv("SIMPLENOTE_TRACE") != nullptr;
     struct Receipt { Frame frame; Clock::time_point time; };

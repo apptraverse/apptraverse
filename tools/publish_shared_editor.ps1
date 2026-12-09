@@ -10,10 +10,12 @@ param(
     [string]$ServerStore = "/var/lib/apptraverse-lifecycle-store",
     [string]$RegistrationConfigFile = "",
     [string]$RegistrationExporter = "",
+    [string]$RegistrationPasswordFile = "",
     [ValidatePattern('\A[0-9a-f-]{36}\z')][string]$AccountsService = "961699f8-680d-4fa0-88fc-9e7ddff7e2ac",
     [string]$AuthorityProfile = "",
     [string]$AccountOwner = "",
     [switch]$AcceptDefaultRegistrationParent,
+    [ValidatePattern('\A[0-9a-f-]{36}\z')][string]$PushService = "",
     [switch]$NoBuild
 )
 $ErrorActionPreference = "Stop"
@@ -30,12 +32,14 @@ $exportedRegistration = ""
 try {
     if ($RegistrationExporter) {
         if ($RegistrationConfigFile) { throw "Choose RegistrationConfigFile or RegistrationExporter" }
-        if (!$AuthorityProfile -or !$AccountOwner -or !$env:SIMPLENOTE_PASSWORD) {
-            throw "RegistrationExporter requires AuthorityProfile, AccountOwner and private SIMPLENOTE_PASSWORD environment"
+        if (!$AuthorityProfile -or !$AccountOwner) {
+            throw "RegistrationExporter requires AuthorityProfile and AccountOwner"
         }
         $exporter = (Resolve-Path -LiteralPath $RegistrationExporter).Path
         $exportedRegistration = Join-Path ([IO.Path]::GetTempPath()) ("shared-editor-registration-" + [Guid]::NewGuid().ToString('N') + '.json')
-        & $exporter $AccountsService ([IO.Path]::GetFullPath($AuthorityProfile)) shared-editor $AccountOwner registration-export $exportedRegistration
+        $privateInput = @()
+        if ($RegistrationPasswordFile) { $privateInput += @('--password-file', (Resolve-Path -LiteralPath $RegistrationPasswordFile).Path) }
+        & $exporter @privateInput $AccountsService ([IO.Path]::GetFullPath($AuthorityProfile)) shared-editor $AccountOwner registration-export $exportedRegistration
         if ($LASTEXITCODE) { throw "Authenticated registration metadata export failed" }
         $RegistrationConfigFile = $exportedRegistration
     }
@@ -48,16 +52,24 @@ try {
     $upload = [ordered]@{
         'shared_editor.exe' = (Join-Path $editor 'shared_editor.exe')
         'shared_editor_launcher.exe' = (Join-Path $native 'shared_editor_launcher.exe')
+        'windows-helper-e0.exe' = (Join-Path $native '../cache-e0/Debug/shared_editor_bitmap_cache.exe')
         'mark-r0.png' = (Join-Path $repo 'examples/shared_editor/assets/mark-r0.png')
         'mark-r2.png' = (Join-Path $repo 'examples/shared_editor/assets/mark-r2.png')
     }
-    if ($Through -ge 2) { $upload['shared_editor_e1.exe'] = Join-Path $editor 'shared_editor_e1.exe' }
+    if ($Through -ge 2) {
+        $upload['shared_editor_e1.exe'] = Join-Path $editor 'shared_editor_e1.exe'
+        $upload['windows-helper-e1.exe'] = Join-Path $native '../cache-e1/Debug/shared_editor_bitmap_cache.exe'
+    }
     if ($LinuxPublisherFile) { $upload['shared_editor_pack'] = $LinuxPublisherFile }
     if ($LinuxBuildDirectory) {
         $linuxRoot = (Resolve-Path -LiteralPath $LinuxBuildDirectory).Path
         $upload['linux-shared_editor'] = Join-Path $linuxRoot 'examples/shared_editor/linux/shared_editor'
         $upload['linux-shared_editor_launcher'] = Join-Path $linuxRoot 'examples/shared_editor/shared_editor_launcher'
-        if ($Through -ge 2) { $upload['linux-shared_editor_e1'] = Join-Path $linuxRoot 'examples/shared_editor/linux/shared_editor_e1' }
+        $upload['linux-helper-e0'] = Join-Path $linuxRoot 'examples/shared_editor/cache-e0/shared_editor_bitmap_cache'
+        if ($Through -ge 2) {
+            $upload['linux-shared_editor_e1'] = Join-Path $linuxRoot 'examples/shared_editor/linux/shared_editor_e1'
+            $upload['linux-helper-e1'] = Join-Path $linuxRoot 'examples/shared_editor/cache-e1/shared_editor_bitmap_cache'
+        }
     }
     if ($RegistrationConfigFile) { $upload['registration.json'] = $RegistrationConfigFile }
     foreach ($key in @($upload.Keys)) { $upload[$key] = (Resolve-Path -LiteralPath $upload[$key]).Path }
@@ -85,13 +97,14 @@ try {
         $command += "sudo -n -u apptraverse-lifecycle -- flock --exclusive $appRoot/publish-staging.lock "
         $command += "$ServerRuntime/ld-linux-x86-64.so.2 --library-path $ServerRuntime $publisher "
         $command += "--store $ServerStore --assets $stage --through $Through "
-        $command += "--windows-x64-launcher $stage/shared_editor_launcher.exe --windows-x64-e0 $stage/shared_editor.exe"
-        if ($Through -ge 2) { $command += " --windows-x64-e1 $stage/shared_editor_e1.exe" }
+        $command += "--windows-x64-launcher $stage/shared_editor_launcher.exe --windows-x64-e0 $stage/shared_editor.exe --windows-x64-e0-helper $stage/windows-helper-e0.exe"
+        if ($Through -ge 2) { $command += " --windows-x64-e1 $stage/shared_editor_e1.exe --windows-x64-e1-helper $stage/windows-helper-e1.exe" }
         if ($LinuxBuildDirectory) {
-            $command += " --linux-x64-launcher $stage/linux-shared_editor_launcher --linux-x64-e0 $stage/linux-shared_editor"
-            if ($Through -ge 2) { $command += " --linux-x64-e1 $stage/linux-shared_editor_e1" }
+            $command += " --linux-x64-launcher $stage/linux-shared_editor_launcher --linux-x64-e0 $stage/linux-shared_editor --linux-x64-e0-helper $stage/linux-helper-e0"
+            if ($Through -ge 2) { $command += " --linux-x64-e1 $stage/linux-shared_editor_e1 --linux-x64-e1-helper $stage/linux-helper-e1" }
         }
         if ($RegistrationConfigFile) { $command += " --registration-config $stage/registration.json" }
+        if ($PushService) { $command += " --push-uid $PushService" }
         & ssh @ssh $Remote $command
         if ($LASTEXITCODE) { throw "Service-side shared editor publication failed" }
         Write-Host "Published shared-editor R0..R$Through to the running lifecycle service store."

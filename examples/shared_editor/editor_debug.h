@@ -25,4 +25,6 @@ bool EncodeEditorDebugRecord(EditorDebugRecord const&, std::vector<std::uint8_t>
 bool DecodeEditorDebugRecord(std::vector<std::uint8_t> const&, EditorDebugRecord&);
 bool WriteEditorDebugRecord(std::filesystem::path const&, EditorDebugRecord const&);
 bool ReadEditorDebugRecord(std::filesystem::path const&, EditorDebugRecord&);
+bool WriteEditorDebugReceipt(std::filesystem::path const&,std::string const& record_id);
+bool ReadEditorDebugReceipt(std::filesystem::path const&,std::string& record_id);
 }

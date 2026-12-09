@@ -79,6 +79,12 @@ extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity
     }
   }
 }
+extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity_updatePushTokenNative(JNIEnv* env,jobject,jstring token){
+  if(session&&token)session->UpdatePushToken("fcm",JstringToUtf8(env,token));
+}
+extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity_removePushTokenNative(JNIEnv*,jobject){
+  if(session)session->RemovePushToken();
+}
 extern "C" JNIEXPORT jboolean JNICALL Java_com_apptraverse_sharededitor_MainActivity_checkpointNative(JNIEnv*,jobject){
   if(!session)return true;
   std::mutex mutex;std::condition_variable ready;bool done=false,ok=false;

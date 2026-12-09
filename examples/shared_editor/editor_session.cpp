@@ -233,6 +233,8 @@ struct EditorSession::Impl {
   std::unique_ptr<EditorPushLocal> push_local;
   bool push_busy{};
   std::uint64_t push_generation{},next_push{};
+  std::set<std::string> push_targets;
+  std::map<std::string,std::function<void(bool)>> debug_uploads;
   std::string invitation, admission_grant, public_invite;
   bool signed_in{}, account_busy{}, creating{}, claiming{}, legacy_local{}, account_validated{};
   std::set<std::string> pending_admissions;
@@ -246,6 +248,9 @@ struct EditorSession::Impl {
   PrepareProfile prepare;
   FlushProfile flush;
   AdaptersFactory factory;
+  FaultRecorder fault_recorder;
+  std::uint64_t diagnostic_sequence{};
+  bool recording_apply{};
   mutable std::mutex view_mutex;
   EditorView view;
   std::mutex lifecycle_mutex, commands_mutex;
@@ -254,6 +259,7 @@ struct EditorSession::Impl {
     std::function<void()> reject;
   };
   std::deque<Command> commands;
+  std::deque<std::function<void()>> local_commands;
   bool accepting{}, dirty{true}, failed{}, finished{};
   std::atomic<bool> stopping{};
   std::thread thread;
@@ -316,10 +322,33 @@ struct EditorSession::Impl {
     return true;
   }
   void Observe() {
+    document->before_apply=[this](Document const& target,Event const& event){
+      if(!fault_recorder||recording_apply)return;
+      recording_apply=true;
+      EditorDebugRecord record;record.id=NewEditorDebugId();record.source="model-event";
+      record.scenario="native-document-before-apply";record.target=target.obj_id;record.sequence=++diagnostic_sequence;
+      bool saved=SerializeSharedGraph(target,record.before)&&SerializeSharedGraph(event,record.event_or_publication)&&fault_recorder(record);
+      recording_apply=false;
+      if(!saved)Status("Could not record native model ingress");
+    };
     document->BindMaterializedChangeNotifier(this, [](void* owner, Node&) {
       static_cast<Impl*>(owner)->dirty = true;
     });
     dirty = true;
+  }
+  void CrashModel(){
+    if(!document.is_valid()||!fault_recorder||recording_apply)return;
+    if(!Persist()){Status("Could not checkpoint before the model fault");return;}
+    auto event=CrashDocumentEvent::ptr::Create(ae::CreateWith{*domain});
+    EditorDebugRecord record;record.id=NewEditorDebugId();record.source="model-event";
+    record.scenario="local-model-apply-fault";record.failure="Intentional Document Apply abort";
+    record.target=document.id();record.sequence=++diagnostic_sequence;
+    recording_apply=true;
+    bool saved=SerializeSharedGraph(*document,record.before)&&SerializeSharedGraph(*event,record.event_or_publication)&&fault_recorder(record);
+    if(!saved){recording_apply=false;Status("Could not store the model fault ingress");return;}
+    // Deliberate local diagnostics never enter SharedSync or another replica.
+    document->ArmLocalCrashForDiagnostics();document->Commit(event);
+    recording_apply=false;
   }
   void Authenticate(bool create, std::string email, std::string password) {
     if (!accounts || account_busy) {
@@ -601,6 +630,7 @@ struct EditorSession::Impl {
     if (!sync->CommitLocal(document.id(), event)) {
       Error("Could not commit the edit"); return;
     }
+    QueuePushPeers();
     // Subsequent native input may retain the same observed UI revision.
     // Advance only that input's basis, preserving remote-only IDs in Document.
     prior.ids.erase(prior.ids.begin() + prefix, prior.ids.begin() + old_end);
@@ -644,6 +674,7 @@ struct EditorSession::Impl {
     if (!sync->CommitLocal(document.id(), event)) {
       Error("Could not commit undo/redo"); return;
     }
+    QueuePushPeers();
     dirty = true;
   }
 
@@ -765,10 +796,28 @@ struct EditorSession::Impl {
     if(!push_local->Set(push_uid,std::move(provider),std::move(address),remove))
       Error("Could not persist private push registration");
   }
+  void QueuePushPeers() {
+    if(push_uid.empty()||!document.is_valid())return;
+    for(auto const& member:document->members)if(member.uid!=Uid())push_targets.insert(member.uid);
+  }
   void ServicePush() {
     if(push)push->Service(now);
     if(!push||!accounts||!push_local||!signed_in||!account_validated||push_busy||
-        !push_local->Pending()||now<next_push)return;
+        now<next_push)return;
+    if(!push_local->Pending()){
+      if(push_targets.empty())return;
+      auto target=*push_targets.begin();push_targets.erase(push_targets.begin());
+      push_busy=true;auto generation=push_generation;
+      accounts->ProviderGrant(account_token,"push-notify",push_uid,[this,generation,target](AccountResult grant){
+        if(generation!=push_generation)return;
+        if(!grant.ok){push_busy=false;return;}
+        push->Authorize(std::move(grant.value),[this,generation,target](PushResult authorized){
+          if(generation!=push_generation)return;
+          if(!authorized.ok){push_busy=false;return;}
+          push->Notify(target,[this,generation](PushResult){if(generation==push_generation)push_busy=false;});
+        });
+      });return;
+    }
     push_busy=true;auto generation=push_generation;
     next_push=now+30000000;
     accounts->ProviderGrant(account_token,"push-device",push_uid,[this,generation](AccountResult grant){
@@ -795,6 +844,15 @@ struct EditorSession::Impl {
       else command.work(*domain);
     }
   }
+  void DrainLocalCommands() {
+    std::deque<std::function<void()>> pending;
+    {std::lock_guard lock{commands_mutex};pending.swap(local_commands);}
+    if(!failed)for(auto& work:pending)work();
+  }
+  void EnqueueLocal(std::function<void()> work) {
+    std::lock_guard lock{commands_mutex};
+    if(accepting&&!stopping.load())local_commands.push_back(std::move(work));
+  }
   void Enqueue(ModelObjectProxy::ModelWork work, std::function<void()> reject = {}) {
     {
       std::lock_guard lock{commands_mutex};
@@ -810,6 +868,7 @@ struct EditorSession::Impl {
     {
       std::lock_guard lock{commands_mutex};
       accepting = false; pending.swap(commands);
+      local_commands.clear();
     }
     for (auto& command : pending) if (command.reject) command.reject();
   }
@@ -902,12 +961,15 @@ struct EditorSession::Impl {
     }
     if (!sync) InitializeSync();
     networking_ready = true;
+    QueuePushPeers();
     BindAuthorizedLink();
     if (!document.is_valid() && !expected.is_valid()) Status("Create a document or join a host");
     if (!Persist()) { Error("Could not persist editor initialization"); return false; }
     return true;
   }
   void DetachNetwork() {
+    auto uploads=std::move(debug_uploads);debug_uploads.clear();
+    for(auto& [id,done]:uploads)if(done)done(false);
     ++push_generation;push_busy=false;push.reset();next_push=0;
     accounts.reset();
     if (deferred) deferred->Bind(nullptr);
@@ -982,6 +1044,7 @@ struct EditorSession::Impl {
         } else RetryConnection();
       }
       if (connection) connection->Service(time);
+      DrainLocalCommands();
       if (!failed && native && native->Phase() == TransportPhase::Failed) RetryConnection();
       if (native && !networking_ready && !failed && native->Ready()) {
         if (flush && !flush()) Error("Could not store SDK identity");
@@ -1001,6 +1064,7 @@ struct EditorSession::Impl {
       if (dirty) Publish();
       std::this_thread::sleep_for(std::chrono::milliseconds{10});
     }
+    if (push_local && !failed) DrainLocalCommands();
     if (sync && !failed) DrainCommands();
     finished = true;
     Status("Stopped");
@@ -1042,6 +1106,13 @@ void EditorSession::SetReplicaStore(std::filesystem::path directory) {
   std::lock_guard lock{impl_->lifecycle_mutex};
   if (!impl_->thread.joinable()) impl_->replica_store = std::move(directory);
 }
+void EditorSession::SetFaultRecorder(FaultRecorder recorder){
+  std::lock_guard lock{impl_->lifecycle_mutex};
+  if(impl_->thread.joinable())std::abort();impl_->fault_recorder=std::move(recorder);
+}
+void EditorSession::CrashModel(){
+  impl_->proxy.EnqueueModelWork([owner=impl_.get()](ae::Domain&){owner->CrashModel();});
+}
 void EditorSession::ConfigureMailbox(std::string service_uid) {
   std::lock_guard lock{impl_->lifecycle_mutex};
   if (!impl_->thread.joinable()) impl_->mailbox_uid = std::move(service_uid);
@@ -1051,12 +1122,26 @@ void EditorSession::ConfigurePush(std::string service_uid) {
   if(!impl_->thread.joinable())impl_->push_uid=std::move(service_uid);
 }
 void EditorSession::UpdatePushToken(std::string provider,std::string address) {
-  impl_->proxy.EnqueueModelWork([owner=impl_.get(),provider=std::move(provider),address=std::move(address)](ae::Domain&)mutable{
+  impl_->EnqueueLocal([owner=impl_.get(),provider=std::move(provider),address=std::move(address)]()mutable{
     owner->UpdatePush(std::move(provider),std::move(address),false);
   });
 }
 void EditorSession::RemovePushToken() {
-  impl_->proxy.EnqueueModelWork([owner=impl_.get()](ae::Domain&){owner->UpdatePush({},{},true);});
+  impl_->EnqueueLocal([owner=impl_.get()]{owner->UpdatePush({},{},true);});
+}
+void EditorSession::SendDebugRecord(EditorDebugRecord record,std::function<void(bool)> completion) {
+  auto reject=[completion]{if(completion)completion(false);};
+  impl_->Enqueue([owner=impl_.get(),record=std::move(record),completion=std::move(completion)](ae::Domain&)mutable{
+    if(!owner->accounts||!owner->signed_in||!owner->account_validated||owner->debug_uploads.contains(record.id)){
+      if(completion)completion(false);return;
+    }
+    auto id=record.id;owner->debug_uploads.emplace(id,std::move(completion));
+    owner->accounts->UploadDiagnostic(owner->account_token,std::move(record),[owner,id](AccountResult receipt){
+      auto found=owner->debug_uploads.find(id);if(found==owner->debug_uploads.end())return;
+      auto done=std::move(found->second);owner->debug_uploads.erase(found);
+      if(done)done(receipt.ok&&receipt.value==id);
+    });
+  },std::move(reject));
 }
 void EditorSession::ConfigureAccounts(std::string service_uid) {
   std::lock_guard lock{impl_->lifecycle_mutex};

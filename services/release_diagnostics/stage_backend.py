@@ -23,4 +23,8 @@ for subdirectory in ["native", "web"]:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
             copied += 1
+common = Path(__file__).resolve().parents[2] / "examples/shared_editor"
+for name in ["editor_private_input.h", "editor_private_input.cpp"]:
+    shutil.copyfile(common / name, destination / "native" / name)
+    copied += 1
 print(f"Staged {copied} source files; no identities, state, credentials or build outputs")

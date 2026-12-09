@@ -1,5 +1,7 @@
 #include "editor_linux_presenter.h"
 #include <cstdlib>
+#include "../../update_lab/bitmap_cache.h"
+#include <cstring>
 #include "apptraverse/platform/linux/linux_ui_client_mount.h"
 #include "apptraverse/platform/linux/linux_ui_window_presenter.h"
 namespace apptraverse::example::shared_editor::gui {
@@ -23,10 +25,16 @@ void EditorLinuxLogo::OnLoad(){
 void EditorLinuxLogo::OnModelChanged(){
   auto const& image=*control->image;
   if(image.obj_id!=id_||image.revision!=revision_){
-    auto* loader=gdk_pixbuf_loader_new();GError* error=nullptr;
-    if(!gdk_pixbuf_loader_write(loader,image.png.data(),image.png.size(),&error)||!gdk_pixbuf_loader_close(loader,&error))std::abort();
-    auto* scaled=gdk_pixbuf_scale_simple(gdk_pixbuf_loader_get_pixbuf(loader),64,64,GDK_INTERP_BILINEAR);
-    gtk_image_set_from_pixbuf(GTK_IMAGE(image_),scaled);g_object_unref(scaled);g_object_unref(loader);id_=image.obj_id;revision_=image.revision;
+    update_lab::CachedBitmap cached;
+    if(!update_lab::ReadCachedBitmap(bitmap_profile,image.obj_id.id(),image.revision,cached))std::abort();
+    auto* pixels=gdk_pixbuf_new(GDK_COLORSPACE_RGB,TRUE,8,cached.width,cached.height);if(!pixels)std::abort();
+    auto* destination=gdk_pixbuf_get_pixels(pixels);auto stride=gdk_pixbuf_get_rowstride(pixels);
+    for(unsigned y=0;y<cached.height;++y)for(unsigned x=0;x<cached.width;++x){
+      auto const* source=cached.pixels.data()+y*cached.stride+x*4;auto* target=destination+y*stride+x*4;
+      target[0]=source[2];target[1]=source[1];target[2]=source[0];target[3]=source[3];
+    }
+    auto* scaled=gdk_pixbuf_scale_simple(pixels,64,64,GDK_INTERP_BILINEAR);
+    gtk_image_set_from_pixbuf(GTK_IMAGE(image_),scaled);g_object_unref(scaled);g_object_unref(pixels);id_=image.obj_id;revision_=image.revision;
   }
   auto frame=window_presenter->ResolveChildLayout({0,0,64,64,control_id});ui::linux::SetClientMountChildFrameIfChanged(image_,frame.x,frame.y,frame.width,frame.height);
 }

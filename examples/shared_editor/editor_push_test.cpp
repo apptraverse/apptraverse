@@ -1,11 +1,14 @@
 #include "editor_accounts.h"
 #include "editor_push.h"
+#include "editor_push_local.h"
 #include "../update_lab/wire.h"
 #include "apptraverse/raw_service_router.h"
 #include "apptraverse/push_protocol.h"
+#include "apptraverse/noninteractive_crt.h"
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <filesystem>
 using namespace apptraverse;
 using namespace apptraverse::example::shared_editor;
 namespace {
@@ -63,6 +66,30 @@ class Transport final:public IConnectionTransport {
 };
 }
 int main(){
+  EnableNoninteractiveCrt();
+  std::error_code error;auto temporary=std::filesystem::temp_directory_path(error).lexically_normal();CHECK(!error);
+  auto directory=(temporary/("apptraverse-push-local-"+std::to_string(ae::ObjId::GenerateUnique().id()))).lexically_normal();
+  {
+    EditorPushLocal local{directory,[]{return true;}};CHECK(local.Open());
+    CHECK(local.Set("push","fcm","private-device-token",false));CHECK(local.Pending());
+  }
+  {
+    EditorPushLocal local{directory,[]{return true;}};CHECK(local.Open());
+    CHECK(local.Pending()&&local.Address()=="private-device-token"&&local.Provider()=="fcm");
+    CHECK(local.Set("push","fcm","rotated-device-token",false));CHECK(local.Confirm());
+  }
+  {
+    EditorPushLocal local{directory,[]{return true;}};CHECK(local.Open());
+    CHECK(!local.Pending()&&local.Address()=="rotated-device-token");CHECK(local.Set("push","fcm",{},true));
+  }
+  {
+    EditorPushLocal local{directory,[]{return true;}};CHECK(local.Open());CHECK(local.Pending()&&local.Removing());CHECK(local.Confirm());
+  }
+  {
+    EditorPushLocal local{directory,[]{return true;}};CHECK(local.Open());CHECK(!local.Pending()&&local.Address().empty()&&local.Provider().empty());
+  }
+  CHECK(directory.is_absolute()&&std::filesystem::equivalent(directory.parent_path(),temporary)&&directory.filename().string().starts_with("apptraverse-push-local-"));
+  std::filesystem::remove_all(directory,error);CHECK(!error);
   Transport transport;auto accounts=MakeScopedEditorAccounts(transport,"accounts","independent-app");
   auto push=std::make_unique<EditorPush>(transport,"push","independent-app");
   auto now=ReadConnectionTime().monotonic_us;bool granted=false,authorized=false;
