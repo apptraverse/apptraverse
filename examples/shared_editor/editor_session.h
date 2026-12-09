@@ -8,6 +8,7 @@
 #include "aether-miscpp/reflect/reflect.h"
 #include "apptraverse/connection_runtime.h"
 #include "editor_accounts.h"
+#include "editor_google_login.h"
 
 namespace apptraverse::example::shared_editor {
 struct EditorCaretView {
@@ -22,7 +23,7 @@ struct EditorView {
   std::uint64_t revision{}, edit_sequence{};
   std::uint64_t mailbox_stored{}, mailbox_delivered{};
   bool ready{}, in_room{}, can_undo{}, can_redo{}, signed_in{}, account_busy{};
-  AE_REFLECT_MEMBERS(local_uid, text, status, account_email, account_status, invite,
+  AE_REFLECT_MEMBERS(local_uid, text, status, account_email, account_status,
                      carets, revision, edit_sequence,
                      mailbox_stored, mailbox_delivered, ready, in_room,
                      can_undo, can_redo, signed_in, account_busy)
@@ -44,9 +45,14 @@ class EditorSession {
   void ConfigureMailbox(std::string service_uid);
   void ConfigureAccounts(std::string service_uid);
   void SetAccountsFactory(EditorAccountsFactory factory);
+  void ConfigureGoogle(GoogleBrowserOptions options);
+  void LoginWithGoogle(bool link_account = false);
   void Authenticate(bool register_account, std::string email, std::string password);
   void SignOut();
   void CreateInvite(std::string allowed_email);
+  using TransferCompletion = std::function<void(bool, std::string)>;
+  void ExportUser(std::filesystem::path directory, TransferCompletion completion);
+  void ImportUser(std::filesystem::path directory, TransferCompletion completion);
   void Stop();
   void SetReplicaStore(std::filesystem::path directory);
   void Checkpoint(std::function<void(bool)> completion);
