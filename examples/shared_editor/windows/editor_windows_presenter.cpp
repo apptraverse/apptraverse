@@ -29,6 +29,20 @@ class EditorWindowsCredentials : public ui::UiTextControlPresenter {
   ui::windows::WinAccessibleName accessible_;
 };
 APPTRAVERSE_REGISTER(EditorWindowsCredentials);
+class EditorWindowsChoice:public ui::windows::WinListContainerPresenter{
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::NativeChoicePresenter",EditorWindowsChoice,ui::windows::WinListContainerPresenter,0)
+ protected:EditorWindowsChoice()=default;
+ public:
+  explicit EditorWindowsChoice(ae::ObjProp p):WinListContainerPresenter{p}{}
+  template<class D>void Load(ae::Version<0>,D& d){d(base_);}
+  template<class D>void Save(ae::Version<0>,D& d)const{d(base_);}
+  bool EnabledForPresentation()const override{return static_cast<EditorChoice const&>(*container).shown;}
+  void OnLoad()override{WinListContainerPresenter::OnLoad();name_.Set(hwnd(),static_cast<EditorChoice const&>(*container).label->Resolve(0));}
+  void OnModelChanged()override{WinListContainerPresenter::OnModelChanged();name_.Set(hwnd(),static_cast<EditorChoice const&>(*container).label->Resolve(0));}
+  void OnUnload()override{name_.Clear(hwnd());WinListContainerPresenter::OnUnload();}
+ private:ui::windows::WinAccessibleName name_;
+};
+APPTRAVERSE_REGISTER(EditorWindowsChoice);
 namespace {
 using ui::windows::Utf8ToWide;
 using ui::windows::WideToUtf8;
@@ -84,7 +98,9 @@ void ConfigureWindowsUi() {
     [](ae::Domain& d) { return EditorWindowsPresenter::ptr::Create(ae::CreateWith{d}); },
     [](ae::Domain& d) { return ui::windows::WinPushButtonPresenter::ptr::Create(ae::CreateWith{d}); },
     [baseline](ui::UiDeviceState& device) { device.ObserveEnvironment(baseline, ui::UiEnvironmentReason::kStartup); },
-    [](ae::Domain& d) { return EditorWindowsCredentials::ptr::Create(ae::CreateWith{d}); }});
+    [](ae::Domain& d) { return EditorWindowsCredentials::ptr::Create(ae::CreateWith{d}); },
+    [](ae::Domain& d) { return CreateWindowsLogo(d); },
+    [](ae::Domain& d) { return EditorWindowsChoice::ptr::Create(ae::CreateWith{d}); }});
 }
 void EditorWindowsCredentials::OnLoad() {
   auto parent=static_cast<HWND>(window_presenter->NativeChildParentHandle());
@@ -100,20 +116,22 @@ void EditorWindowsCredentials::OnLoad() {
 }
 void EditorWindowsCredentials::OnModelChanged() {
   auto const& model=static_cast<EditorText const&>(*control);
-  EnableWindow(hwnd_,!model.document.account_busy);
+  accessible_.Set(hwnd_,model.accessible_label);
+  EnableWindow(hwnd_,model.role==kInvite?!model.read_only:!model.document.account_busy);
   ShowWindow(hwnd_,model.visible?SW_SHOWNA:SW_HIDE);
   if(model.credential_request!=request_){
     request_=model.credential_request;
-    auto password=model.credential_mode==kInviteUser?std::string{}:Portable(Read(hwnd_));
-    model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitCredentials,model.credential_mode,std::move(password));
+    auto password=Portable(Read(hwnd_));
+    if(model.role==kInvite)model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitPrivateJoin,std::move(password));
+    else model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitCredentials,model.credential_mode,std::move(password));
   }
-  if(model.document.signed_in)SetWindowTextW(hwnd_,L"");
+  if(model.role==kInvite?model.document.in_room:model.document.signed_in)SetWindowTextW(hwnd_,L"");
 }
 LRESULT CALLBACK EditorWindowsCredentials::Key(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR opaque){
   auto& self=*reinterpret_cast<EditorWindowsCredentials*>(opaque);
   if(message==WM_KEYDOWN&&w==VK_RETURN){
     auto const& model=static_cast<EditorText const&>(*self.control);
-    self.model_proxy->Invoke(model.owner.id(),&EditorUi::Action,kLogin);return 0;
+    self.model_proxy->Invoke(model.owner.id(),&EditorUi::Action,model.role==kInvite?kJoin:kLogin);return 0;
   }
   if(message==WM_CHAR&&w==VK_RETURN)return 0;
   return DefSubclassProc(hwnd,message,w,l);
@@ -139,6 +157,7 @@ void EditorWindowsPresenter::OnLoad() {
 }
 void EditorWindowsPresenter::OnModelChanged() {
   auto const& model = static_cast<EditorText const&>(*control);
+  accessible_.Set(hwnd_,model.accessible_label);
   applying_ = true;
   EnableWindow(hwnd_, model.enabled);
   SendMessageW(hwnd_, EM_SETREADONLY, model.read_only, 0);

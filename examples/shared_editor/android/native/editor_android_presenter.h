@@ -21,4 +21,5 @@ class EditorAndroidPresenter : public ui::UiTextControlPresenter {
   std::uint64_t shown_revision_{}, edit_sequence_{};
 };
 ui::UiTextControlPresenter::ptr CreateAndroidCredentials(ae::Domain& domain);
+EditorLogoPresenter::ptr CreateAndroidLogo(ae::Domain& domain);
 }

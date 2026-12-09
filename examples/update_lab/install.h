@@ -16,6 +16,8 @@ std::string BitmapHelperName();
 fs::path ExecutableDirectory();
 // Replaces inactive local E slots atomically; the running directory is protected.
 bool InstallExecutableFiles(fs::path const& directory, Bytes const&, unsigned version);
+bool InstallExecutableFiles(fs::path const& directory, Bytes const&, unsigned version,
+                            std::string_view binary_basename);
 bool PrepareBitmapCache(fs::path const& profile, InstalledImage const&, fs::path const& helper);
 bool BindApplication(fs::path const&, std::string const& app);
 fs::path Cache(fs::path const& profile);
@@ -29,4 +31,6 @@ bool SaveInstallation(fs::path const&, Installation const&);
 bool SnapshotProfile(fs::path const& installation, fs::path const& profile);
 bool RestoreProfile(fs::path const& installation, fs::path const& profile);
 bool StageExecutable(fs::path const& installation, fs::path const& profile, Bytes const&, unsigned version);
+bool StageExecutable(fs::path const& installation, fs::path const& profile, Bytes const&, unsigned version,
+                     std::string_view binary_basename);
 }

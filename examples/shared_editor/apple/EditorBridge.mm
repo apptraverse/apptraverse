@@ -3,12 +3,15 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#include <algorithm>
 #include "editor_ui_session.h"
 #include "editor_supply_presenters.h"
 #include "apptraverse/ui/ui_constraint_layout.h"
 #if TARGET_OS_OSX
+#import <AppKit/AppKit.h>
 #include "apptraverse/platform/macos/macos_application_bridge.h"
 #else
+#import <UIKit/UIKit.h>
 #include "apptraverse/platform/ios/ios_application_bridge.h"
 #endif
 namespace gui=apptraverse::example::shared_editor::gui;
@@ -52,6 +55,7 @@ static std::string Utf8(NSString* value){
         }
       });
     });
+    session->SetExecutableRevision(APPTRAVERSE_EDITOR_EXECUTABLE_VERSION);
   }return self;
 }
 - (BOOL)start {
@@ -65,6 +69,9 @@ static std::string Utf8(NSString* value){
 - (void)configureAccounts:(NSString*)service {if(service.length)session->ConfigureAccounts(Utf8(service));}
 - (void)configureMailbox:(NSString*)service {if(service.length)session->ConfigureMailbox(Utf8(service));}
 - (void)setCapturePath:(NSString*)path {if(!started)capturePath=[path copy];}
+- (void)configureUpdatesWithInstallation:(NSString*)installation store:(NSString*)store provider:(NSString*)provider {
+  if(!started&&(installation.length||store.length||provider.length))session->ConfigureUpdates({profile.fileSystemRepresentation,installation.fileSystemRepresentation,store.fileSystemRepresentation,Utf8(provider),APPTRAVERSE_EDITOR_EXECUTABLE_VERSION});
+}
 - (void)stop {if(stopped)return;stopped=YES;session->Stop();if(lock>=0){close(lock);lock=-1;}}
 - (void)dealloc {[self stop];}
 - (void)checkpoint:(void (^)(BOOL))completion {
@@ -80,10 +87,42 @@ static std::string Utf8(NSString* value){
 - (void)editInvite:(NSString*)text {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::EditInvite,Utf8(text));}
 - (void)editAccount:(NSString*)text {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::EditAccount,Utf8(text));}
 - (void)submitCredentials:(unsigned)mode password:(NSString*)password {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::SubmitCredentials,mode,Utf8(password));}
+- (void)editUpdateInput:(unsigned)role text:(NSString*)text {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::EditUpdateInput,role,Utf8(text));}
+- (void)selectChoice:(unsigned)role value:(NSString*)value {
+  if(stopped)return;auto* root=session->Mirror();auto choice=std::find_if(root->choices.begin(),root->choices.end(),[&](auto const& item){return item->role==role;});
+  if(choice==root->choices.end())std::abort();auto selected=std::find((*choice)->values.begin(),(*choice)->values.end(),Utf8(value));
+  if(selected==(*choice)->values.end())return;auto row=(*choice)->rows.at(static_cast<std::size_t>(selected-(*choice)->values.begin())).id();
+  session->Proxy().Invoke((*choice).id(),&ui::UiListContainer::SubmitListRowSelectionChangedById,row);
+}
+- (void)submitPrivateJoin:(NSString*)invitation {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::SubmitPrivateJoin,Utf8(invitation));}
+- (void)copyPrivateInvitation {
+  if(stopped)return;auto value=session->PrivateInvitation();BOOL copied=!value.empty();
+  if(copied){
+#if TARGET_OS_OSX
+    [NSPasteboard.generalPasteboard clearContents];copied=[NSPasteboard.generalPasteboard setString:Text(value) forType:NSPasteboardTypeString];
+#else
+    UIPasteboard.generalPasteboard.string=Text(value);
+#endif
+  }
+  session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::ClipboardResult,static_cast<bool>(copied));
+}
 - (void)action:(unsigned)action {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::Action,action);}
 - (NSDictionary*)snapshot {
   auto* root=session->Mirror();if(!root)return @{@"loaded":@NO};
   NSMutableArray* carets=[NSMutableArray array];
+  NSMutableDictionary* labels=[NSMutableDictionary dictionary];
+  NSMutableDictionary* controls=[NSMutableDictionary dictionary];
+  NSMutableDictionary* buttons=[NSMutableDictionary dictionary];
+  NSMutableDictionary* choices=[NSMutableDictionary dictionary];
+  for(auto const& button:root->buttons)labels[@(button->action).stringValue]=Text(button->label->Resolve(0));
+  for(auto const& button:root->buttons)buttons[@(button->action).stringValue]=@{@"enabled":@(button->enabled()),@"visible":@(button->visible())};
+  for(auto const& control:root->texts)controls[@(control->role).stringValue]=@{@"text":Text(control->text),@"accessible":Text(control->accessible_label),@"visible":@(control->visible),@"enabled":@(control->enabled)};
+  for(auto const& choice:root->choices){
+    NSMutableArray* rows=[NSMutableArray array];for(std::size_t i=0;i<choice->values.size();++i)[rows addObject:@{@"value":Text(choice->values[i]),@"label":Text(ui::ResolvePresentedListRowPrimaryText(choice->rows.at(i),0))}];
+    choices[@(choice->role).stringValue]=@{@"label":Text(choice->label->Resolve(0)),@"rows":rows};
+  }
+  NSString* logo=@"";
+  if(root->logo->active){auto const& png=root->logo->control->image->png;logo=[[NSData dataWithBytes:png.data() length:png.size()]base64EncodedStringWithOptions:0];}
   for(auto const& peer:root->view.carets){
     if(peer.uid==root->view.local_uid)continue;
     [carets addObject:@{@"uid":Text(peer.uid),@"name":Text(peer.name),@"start":@(peer.start),@"end":@(peer.end)}];
@@ -93,7 +132,10 @@ static std::string Utf8(NSString* value){
     @"sequence":@(root->view.edit_sequence),@"ready":@(root->view.ready),@"inRoom":@(root->view.in_room),
     @"canUndo":@(root->view.can_undo),@"canRedo":@(root->view.can_redo),@"carets":carets,
     @"accountInput":Text(root->account_input),@"signedIn":@(root->view.signed_in),@"accountBusy":@(root->view.account_busy),
-    @"credentialRequest":@(root->credential_request),@"credentialMode":@(root->credential_mode),@"shareInvite":Text(root->view.invite)};
+    @"credentialRequest":@(root->credential_request),@"credentialMode":@(root->credential_mode),@"joinRequest":@(root->join_request),@"copyRequest":@(root->copy_request),
+    @"labels":labels,@"controls":controls,@"buttons":buttons,@"choices":choices,@"logo":logo,@"updatesEnabled":@(root->updates_enabled),
+    @"title":Text(root->presenter->title->Resolve(0)),@"localeInput":Text(root->locale_input),@"releaseInput":Text(root->release_input),
+    @"canApply":@(root->update.can_switch),@"candidateReady":@(root->update.candidate_ready)};
 }
 - (NSArray<NSDictionary*>*)layoutWidth:(double)width height:(double)height measurements:(NSArray<NSDictionary*>*)values {
   auto* root=session->Mirror();if(!root)return @[];

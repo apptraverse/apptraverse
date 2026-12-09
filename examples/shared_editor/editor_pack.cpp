@@ -38,16 +38,26 @@ int main(int argc, char** argv) {
     through = options["--through"][0] - '0';
   }
   auto store = AppStore(options["--store"], "shared-editor");
+  FileLock publication_lock{store / "publisher.lock"};
+  if (!publication_lock.acquired()) {
+    std::cerr << "Another publisher owns this application store\n";
+    return 3;
+  }
+  Catalog previous{};
   if (fs::exists(store / "catalog.bin")) {
-    Bytes bytes; Catalog previous;
+    Bytes bytes;
     if (!ReadFile(store / "catalog.bin", bytes) || !ReadCatalog(bytes, previous) ||
         through < previous.generation) return 3;
   }
   Catalog catalog{kCatalogFormat, through, {}, {}, {}, {}};
+  catalog.components = previous.components;
+  catalog.platforms = previous.platforms;
+  catalog.compatible_executables = previous.compatible_executables;
   std::vector<ae::RamDomainStorage> releases;
   auto record = [&](std::string id, fs::path path, Bytes bytes) {
-    if (bytes.empty() || !Write(store / path, bytes)) return false;
     auto existing = FindComponent(catalog, id);
+    if (existing && (existing->size != bytes.size() || existing->path != path.generic_string())) return false;
+    if (bytes.empty() || !Write(store / path, bytes)) return false;
     if (!existing) catalog.components.push_back({std::move(id), bytes.size(), path.generic_string()});
     return true;
   };
@@ -58,17 +68,22 @@ int main(int argc, char** argv) {
     unsigned executable = release >= 2 ? 1 : 0;
     Release metadata{release, executable, "supply/" + std::to_string(release),
         {{"en", "", EditorLocaleId("en").id(), 0},
-         {"ru", LanguageId(0, "ru"), EditorLocaleId("ru").id(), 0}}};
+         {"ru", LanguageId(release >= 2 ? 2 : 0, "ru"), EditorLocaleId("ru").id(), release >= 2 ? 2U : 0U}}};
     if (release >= 1) metadata.languages.push_back({"de", LanguageId(1, "de"), EditorLocaleId("de").id(), 1});
+    if (auto existing = FindRelease(previous, release); existing && Encode(*existing) != Encode(metadata)) {
+      std::cerr << "Published release metadata differs; choose a new release/store\n";
+      return 3;
+    }
     auto directory = fs::path{"images"} / ("R" + std::to_string(release));
     auto full = FullState(graph, release);
     if (!record(metadata.supply, directory / "supply.bin", full) ||
         !Write(store / directory / "release.bin", Encode(metadata)) ||
-        !Write(store / directory / "application-id", Bytes{'s','h','a','r','e','d','-','e','d','i','t','o','r'})) return 3;
+        !Write(store / directory / "application-id", Bytes{'s','h','a','r','e','d','-','e','d','i','t','o','r'}) ||
+        !Write(store / directory / "executable-name", Bytes{'s','h','a','r','e','d','_','e','d','i','t','o','r'})) return 3;
     for (auto const& resource : metadata.languages) {
       if (resource.full.empty() || FindComponent(catalog, resource.full)) continue;
-      auto language = BuildEditorLocale(resource.locale);
-      if (!record(resource.full, fs::path{"resources"} / (resource.locale + ".ats"),
+      auto language = BuildEditorLocale(resource.locale, release);
+      if (!record(resource.full, fs::path{"resources"} / (resource.locale + "-r" + std::to_string(resource.revision) + ".ats"),
                   FullState(language, resource.revision))) return 3;
     }
     catalog.compatible_executables[release] = {executable};
@@ -81,7 +96,7 @@ int main(int argc, char** argv) {
       auto [found, inserted] = executables.try_emplace(id);
       if (inserted) found->second = PackageRaw(binary, 2, executable, executable);
       auto path = directory / platform;
-      auto name = std::string{platform} == "windows-x64" ? "update_lab.exe" : "update_lab";
+      auto name = std::string{platform} == "windows-x64" ? "shared_editor.exe" : "shared_editor";
       if (!Write(store / path / name, binary) ||
           !record(id, fs::path{"executables"} / platform / ("E" + std::to_string(executable) + ".ats"), found->second)) return 3;
       auto launcher = options.find("--" + std::string{platform} + "-launcher");
@@ -100,7 +115,8 @@ int main(int argc, char** argv) {
         if (error) return 3;
       }
 #endif
-      catalog.platforms[platform].push_back(release);
+      auto& supported = catalog.platforms[platform];
+      if (std::find(supported.begin(), supported.end(), release) == supported.end()) supported.push_back(release);
     }
     catalog.releases.push_back(std::move(metadata));
     releases.push_back(std::move(graph));
@@ -110,6 +126,16 @@ int main(int argc, char** argv) {
     auto path = fs::path{"images"} / ("R" + std::to_string(to)) / "deltas" /
         ("from-R" + std::to_string(from)) / "state.ats";
     if (!record(DeltaId(from, to), path, DeltaState(releases[from], releases[to], from, to))) return 3;
+    for (auto const& resource : catalog.releases[to].languages) {
+      auto old = FindLanguage(catalog.releases[from], resource.locale);
+      if (!old || old->full.empty() || resource.full.empty() || old->revision == resource.revision) continue;
+      auto before = BuildEditorLocale(resource.locale, from);
+      auto after = BuildEditorLocale(resource.locale, to);
+      auto relative = fs::path{"images"} / ("R" + std::to_string(to)) / "deltas" /
+          ("from-R" + std::to_string(from)) / (resource.locale + ".ats");
+      if (!record(DeltaId(old->revision, resource.revision, resource.locale), relative,
+                  DeltaState(before, after, old->revision, resource.revision))) return 3;
+    }
   }
   if (!AtomicWrite(store / "catalog.bin", Encode(catalog))) return 3;
   std::cout << "Published shared-editor R0..R" << through << " / E0..E" <<

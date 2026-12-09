@@ -1,4 +1,4 @@
-add_executable(shared_editor_web main.cpp editor_web_presenter.cpp)
+add_executable(shared_editor_web main.cpp editor_web_presenter.cpp editor_web_logo.cpp)
 target_link_libraries(shared_editor_web PRIVATE apptraverse_shared_editor_ui apptraverse_ui_web)
 target_compile_options(shared_editor_web PRIVATE -pthread)
 target_link_options(shared_editor_web PRIVATE --bind -sWASM_BIGINT=1

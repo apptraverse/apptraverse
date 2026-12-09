@@ -23,16 +23,21 @@ struct Preferences {
   AE_REFLECT_MEMBERS(installed, locale, candidate, candidate_ready)
 };
 class PreferencesEvent;
+class DesiredLocaleEvent;
 class PreferencesNode : public NodeFor<PreferencesNode> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::UpdatePreferences", PreferencesNode, Node, 0)
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::UpdatePreferences", PreferencesNode, Node, 1)
  protected: PreferencesNode() = default;
  public:
   explicit PreferencesNode(ae::ObjProp p) : NodeFor{p} {}
   Preferences value;
-  AE_OBJECT_REFLECT(AE_MMBR(value))
-  template<class D> void Load(ae::Version<0>, D& d) { d(base_, value); }
+  std::string desired_locale;
+  AE_OBJECT_REFLECT(AE_MMBR(value), AE_MMBR(desired_locale))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, value); desired_locale.clear(); }
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, value); }
+  template<class D> void Load(ae::Version<1>, D& d) { d(base_, desired_locale); }
+  template<class D> void Save(ae::Version<1>, D& d) const { d(base_, desired_locale); }
   void Apply(PreferencesEvent const&);
+  void Apply(DesiredLocaleEvent const&);
 };
 class PreferencesEvent : public EventFor<PreferencesNode, PreferencesEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::UpdatePreferencesEvent", PreferencesEvent, Event, 0)
@@ -46,6 +51,19 @@ class PreferencesEvent : public EventFor<PreferencesNode, PreferencesEvent> {
 };
 void PreferencesNode::Apply(PreferencesEvent const& event) {
   value = event.next; NoteMaterializedChange();
+}
+class DesiredLocaleEvent : public EventFor<PreferencesNode, DesiredLocaleEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::DesiredLocaleEvent", DesiredLocaleEvent, Event, 0)
+ protected: DesiredLocaleEvent() = default;
+ public:
+  explicit DesiredLocaleEvent(ae::ObjProp p) : EventFor{p} {}
+  std::string locale;
+  AE_OBJECT_REFLECT(AE_MMBR(locale))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, locale); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, locale); }
+};
+void PreferencesNode::Apply(DesiredLocaleEvent const& event) {
+  desired_locale = event.locale; NoteMaterializedChange();
 }
 class TransferEvent;
 class TransferNode : public NodeFor<TransferNode, ClientLocalState> {
@@ -74,6 +92,7 @@ void TransferNode::Apply(TransferEvent const& event) {
 }
 APPTRAVERSE_REGISTER(PreferencesNode);
 APPTRAVERSE_REGISTER(PreferencesEvent);
+APPTRAVERSE_REGISTER(DesiredLocaleEvent);
 APPTRAVERSE_REGISTER(TransferNode);
 APPTRAVERSE_REGISTER(TransferEvent);
 
@@ -113,12 +132,17 @@ struct EditorUpdateSession::Impl {
   bool Save() {
     preferences.Save(); transfer.Save();
     return SaveUserStorageFile(preferences_store, options.profile) &&
-        SaveUserStorageFile(transfer_store, options.profile / "local");
+        SaveUserStorageFile(transfer_store, options.profile / "local") &&
+        (!options.flush_profile || options.flush_profile());
   }
   void Error(std::string text) { failed = true; status = std::move(text); Publish(); }
   void SetPreferences(Preferences next) {
     auto event = PreferencesEvent::ptr::Create(ae::CreateWith{*preferences_domain});
     event->next = std::move(next); preferences->Commit(event);
+  }
+  void SetDesired(std::string locale) {
+    auto event = DesiredLocaleEvent::ptr::Create(ae::CreateWith{*preferences_domain});
+    event->locale = std::move(locale); preferences->Commit(event);
   }
   void SetTransfer(DownloadSnapshot state) {
     auto event = TransferEvent::ptr::Create(ae::CreateWith{*transfer_domain});
@@ -158,6 +182,7 @@ struct EditorUpdateSession::Impl {
       auto const& pref = preferences->value;
       next.installed_release = pref.installed.release.id;
       next.locale = pref.locale;
+      next.desired_locale = preferences->desired_locale;
       next.candidate_ready = pref.candidate_ready;
       next.candidate_release = pref.candidate.image.release.id;
       next.candidate_executable = pref.candidate.executable;
@@ -218,7 +243,8 @@ struct EditorUpdateSession::Impl {
     state.message.clear(); state.requested.clear();
     SetTransfer(state);
     if (!Save()) { Error("Could not save download intent"); return; }
-    worker->Begin({state, preferences->value.installed, options.executable, 0, false, prepared});
+    worker->Begin({state, preferences->value.installed, options.executable,
+                    options.bytes_per_second, false, prepared});
     Publish();
   }
   void Refresh() {
@@ -261,6 +287,8 @@ struct EditorUpdateSession::Impl {
     if (result.plan.image.release.id == next.installed.release.id &&
         result.plan.executable == options.executable) {
       next.installed = result.plan.image;
+      if (preferences->desired_locale == result.intent.language)
+        next.locale = result.intent.language;
       if (!WriteInstalled(options.profile, next.installed)) { Error("Could not save resource inventory"); return; }
     }
     next.candidate = result.plan; next.candidate_ready = true;
@@ -303,6 +331,7 @@ struct EditorUpdateSession::Impl {
         installed = {InitialRelease(), {{"en", 0}}};
       }
       preferences->value = {std::move(installed), "en", {}, false};
+      preferences->desired_locale = "en";
       InitializeRuntimeNode(*preferences);
     }
     if (transfer_store.state.contains(kTransfer)) {
@@ -316,6 +345,7 @@ struct EditorUpdateSession::Impl {
       InitializeRuntimeNode(*transfer);
     }
     preferences->SetImmediateEventCompaction(true); transfer->SetImmediateEventCompaction(true);
+    if (preferences->desired_locale.empty()) SetDesired(preferences->value.locale);
     if (!Save()) { Error("Could not initialize update state"); return; }
     auto complete = [this](TransferResult result) { Post([this, result = std::move(result)]() mutable { Complete(std::move(result)); }); };
     worker = std::make_unique<TransferWorker>(options.profile, options.local_store, options.provider_uid,
@@ -327,6 +357,17 @@ struct EditorUpdateSession::Impl {
     if (phase == "staged") {
       resume_activation = true;
       Request(transfer->state.intent, true);
+    } else if (preferences->desired_locale != preferences->value.locale && phase != "paused") {
+      auto desired = preferences->desired_locale;
+      auto resource = FindLanguage(preferences->value.installed.release, desired);
+      if (resource && (resource->full.empty() || preferences->value.installed.resources.contains(desired))) {
+        auto next = preferences->value; next.locale = desired; SetPreferences(std::move(next));
+        if (!Save()) { Error("Could not restore the desired locale"); return; }
+        Publish();
+      } else if (resource) {
+        bool const prepared = phase == "ready" && transfer->state.intent.language == desired;
+        Request({preferences->value.installed.release.id, desired, InstallMode::DataOnly}, prepared);
+      }
     } else if (phase == "queued" || phase == "catalog" || phase == "progress") {
       Request(transfer->state.intent);
     } else if (!ViewReady() && phase != "paused") {
@@ -373,17 +414,35 @@ void EditorUpdateSession::RefreshCatalog() { impl_->Post([this] { impl_->Refresh
 void EditorUpdateSession::DownloadLocale(std::string locale) {
   impl_->Post([this, locale = std::move(locale)] {
     if (!impl_->preferences.is_valid() || !FindLanguage(impl_->preferences->value.installed.release, locale)) return;
+    impl_->SetDesired(impl_->preferences->value.locale);
+    if (!impl_->Save()) { impl_->Error("Could not save prefetch intent"); return; }
     impl_->Request({impl_->preferences->value.installed.release.id, locale, update_lab::InstallMode::DataOnly});
   });
 }
 void EditorUpdateSession::SelectLocale(std::string locale) {
+  ChooseLocale(std::move(locale));
+}
+void EditorUpdateSession::ChooseLocale(std::string locale) {
   impl_->Post([this, locale = std::move(locale)] {
+    if (!impl_->preferences.is_valid() || impl_->failed || impl_->restart) return;
     auto next = impl_->preferences->value;
     auto part = FindLanguage(next.installed.release, locale);
-    if (!part || (!part->full.empty() && !next.installed.resources.contains(locale))) return;
+    if (!part) return;
+    impl_->SetDesired(locale);
+    if (!impl_->Save()) { impl_->Error("Could not save desired locale"); return; }
+    if (!part->full.empty() && !next.installed.resources.contains(locale)) {
+      impl_->Request({next.installed.release.id, locale, update_lab::InstallMode::DataOnly});
+      return;
+    }
     next.locale = locale; impl_->SetPreferences(std::move(next));
-    if (!impl_->Save()) impl_->Error("Could not save locale selection");
-    else impl_->Publish();
+    auto state = impl_->transfer->state;
+    if ((state.phase == "queued" || state.phase == "catalog" || state.phase == "progress" || state.phase == "paused") &&
+        state.intent.release == impl_->preferences->value.installed.release.id &&
+        state.intent.language != locale) {
+      impl_->worker->Cancel(++state.epoch); state.phase = "idle"; state.message.clear();
+      impl_->SetTransfer(std::move(state));
+    }
+    if (!impl_->Save()) impl_->Error("Could not save locale selection"); else impl_->Publish();
   });
 }
 void EditorUpdateSession::DownloadRelease(unsigned release) {
@@ -413,7 +472,7 @@ void EditorUpdateSession::RestartApply() {
     update_lab::Bytes binary;
     if (impl_->options.installation.empty() ||
         !update_lab::ReadFile(update_lab::Cache(impl_->options.profile) / update_lab::FileId(next.candidate.executable_id), binary) ||
-        !update_lab::StageExecutable(impl_->options.installation, impl_->options.profile, binary, next.candidate.executable)) {
+        !update_lab::StageExecutable(impl_->options.installation, impl_->options.profile, binary, next.candidate.executable, "shared_editor")) {
       impl_->status = "Start with the native launcher to replace the executable"; impl_->Publish(); return;
     }
     auto state = impl_->transfer->state; state.phase = "staged"; impl_->SetTransfer(std::move(state));

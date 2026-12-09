@@ -1,0 +1,234 @@
+#include "service.h"
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#define CHECK(x) do { if (!(x)) throw std::runtime_error("Check failed at line " + std::to_string(__LINE__)); } while (false)
+using namespace note;
+
+int main() {
+  unsetenv("SIMPLENOTE_TEST_ADMIN");
+  auto root = fs::temp_directory_path() / ("simplenote-test-" + std::to_string(
+      std::chrono::steady_clock::now().time_since_epoch().count()));
+  fs::create_directory(root);
+  std::ofstream(root / "bootstrap") << "owner@example.test\npassword-for-testing\n";
+  std::string uid = "10000000-0000-0000-0000-000000000001";
+  std::string second = "10000000-0000-0000-0000-000000000002";
+  CHECK(Merge("abc", "Xabc", "abcY") == "XabcY");
+  CHECK(Merge("é", "è", "á") == "áè");
+  CHECK(!Utf8("\xc0\x80"));
+  fs::create_directories(root / "diagnostics");
+  Service service{root / "store", {root / "replica"}, root / "bootstrap", root / "diagnostics"};
+  auto invoke = [&](std::string const& from, unsigned kind, Writer data) {
+    return service.Handle(from, {protocol, kind, "", 0, std::move(data.bytes), 1});
+  };
+  auto login = [&](std::string_view app, std::string const& from, Command command) {
+    Writer request;
+    request.Text(app); request.Text("owner@example.test"); request.Text("password-for-testing");
+    auto response = invoke(from, command, std::move(request));
+    CHECK(response.kind == Reply);
+    Reader reader{response.payload};
+    return reader.Text(64);
+  };
+  auto prefix = [](std::string_view app, std::string_view token) {
+    Writer request;
+    request.Text(app); request.Text(token);
+    return request;
+  };
+  auto token = login("console", uid, Login);
+  for (auto key : {"simplenote", "another", "shared-editor"}) {
+    auto request = prefix("console", token);
+    request.Text(key);
+    CHECK(invoke(uid, CreateApp, std::move(request)).kind == Reply);
+  }
+  auto primary = login("simplenote", uid, Login);
+  auto other_device = login("simplenote", second, Login);
+  auto another = login("another", second, Login);
+  auto sync = [&](std::string_view app, std::string_view session, std::string const& from,
+                  unsigned rev, unsigned seq, std::string_view base, std::string_view draft) {
+    auto request = prefix(app, session);
+    request.Number(rev); request.Number(seq); request.Text(base); request.Text(draft);
+    return invoke(from, Sync, std::move(request));
+  };
+  auto text = [](Frame response) {
+    if (response.kind == Error) {
+      Reader message{response.payload};
+      throw std::runtime_error(message.Text(512));
+    }
+    DocumentValue document;
+    Reader reader{response.payload};
+    CHECK(DecodeDocument(reader.Blob(96 * 1024), document));
+    CHECK(reader.Done());
+    return document;
+  };
+  CHECK(text(sync("simplenote", primary, uid, 0, 1, "", "one")).text == "one");
+  CHECK(text(sync("simplenote", primary, uid, 1, 2, "one", "one two")).text == "one two");
+  CHECK(text(sync("simplenote", other_device, second, 1, 1, "one", "zero one")).text == "zero one two");
+  CHECK(text(sync("simplenote", other_device, second, 1, 1, "one", "zero one")).revision == 3);
+  CHECK(text(sync("simplenote", primary, uid, 0, 0, "", "")).text == "zero one two");
+  CHECK(text(sync("another", another, second, 0, 0, "", "")).text.empty());
+  CHECK(sync("another", primary, uid, 0, 0, "", "").kind == Error);
+  CHECK(sync("simplenote", primary, second, 0, 0, "", "").kind == Error);
+  auto release = [&] {
+    auto request = prefix("simplenote", primary);
+    request.Text("windows"); request.Text("test-1");
+    return request;
+  };
+  auto begin = release();
+  begin.Number(3);
+  begin.Text("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  begin.Number(1);
+  CHECK(invoke(uid, PublishBegin, std::move(begin)).kind == Reply);
+  for (int retry = 0; retry < 2; ++retry) {
+    auto chunk = release();
+    chunk.Number(0); chunk.Text("abc");
+    CHECK(invoke(uid, PublishChunk, std::move(chunk)).kind == Reply);
+  }
+  CHECK(invoke(uid, PublishFinish, release()).kind == Reply);
+  auto deployment = release();
+  deployment.Text("beta");
+  CHECK(invoke(uid, Promote, std::move(deployment)).kind == Reply);
+  auto download = prefix("simplenote", other_device);
+  download.Text("windows"); download.Text("beta"); download.Text("test-1"); download.Number(0);
+  auto available = invoke(second, Download, std::move(download));
+  CHECK(available.kind == Reply);
+  Reader content{available.payload};
+  CHECK(content.Text(3) == "abc" && content.Done());
+  auto diagnostics_path = root / "diagnostics/simplenote/windows/test-1";
+  fs::create_directories(diagnostics_path);
+  std::ofstream(diagnostics_path / "summary.json") << "{\"application\":\"simplenote\",\"log_records\":3}";
+  std::string detail(artifact_chunk + 20, 'x');
+  std::ofstream(diagnostics_path / "details.snapshot", std::ios::binary) <<
+      "00000000-0000-0000-0000-000000000001\n" << detail;
+  auto diagnostic = [&](std::string_view scope, std::string_view auth, bool details,
+                        unsigned offset = 0, std::string_view generation = "") {
+    auto request = prefix(scope, auth);
+    request.Text("windows"); request.Text("test-1");
+    if (details) { request.Number(offset); request.Text(generation); }
+    return request;
+  };
+  auto summary = invoke(uid, DiagnosticsSummary, diagnostic("simplenote", primary, false));
+  CHECK(summary.kind == Reply);
+  Reader summary_reader{summary.payload};
+  CHECK(summary_reader.Text(48 * 1024) == "{\"application\":\"simplenote\",\"log_records\":3}" && summary_reader.Done());
+  CHECK(invoke(uid, DiagnosticsSummary, diagnostic("another", primary, false)).kind == Error);
+  CHECK(invoke(second, DiagnosticsSummary, diagnostic("simplenote", primary, false)).kind == Error);
+  CHECK(invoke(uid, DiagnosticsSummary, diagnostic("simplenote", "", false)).kind == Error);
+  auto first = invoke(uid, DiagnosticsDetails, diagnostic("simplenote", primary, true));
+  CHECK(first.kind == Reply);
+  Reader part{first.payload};
+  auto generation = part.Text(36);
+  CHECK(generation.size() == 36 && part.Number() == detail.size());
+  CHECK(part.Blob(artifact_chunk).size() == artifact_chunk && part.Done());
+  auto last = invoke(uid, DiagnosticsDetails,
+      diagnostic("simplenote", primary, true, artifact_chunk, generation));
+  CHECK(last.kind == Reply);
+  Reader tail{last.payload};
+  CHECK(tail.Text(36) == generation && tail.Number() == detail.size());
+  CHECK(tail.Blob(artifact_chunk).size() == 20 && tail.Done());
+  std::ofstream(diagnostics_path / "details.snapshot", std::ios::binary) <<
+      "00000000-0000-0000-0000-000000000002\n" << std::string(detail.size(), 'y');
+  CHECK(invoke(uid, DiagnosticsDetails,
+      diagnostic("simplenote", primary, true, artifact_chunk, generation)).kind == Error);
+  Writer register_viewer;
+  register_viewer.Text("simplenote"); register_viewer.Text("viewer@example.test");
+  register_viewer.Text("viewer-password-for-testing");
+  auto viewer_auth = invoke(second, Register, std::move(register_viewer));
+  CHECK(viewer_auth.kind == Reply);
+  Reader viewer_response{viewer_auth.payload};
+  auto viewer_token = viewer_response.Text(64);
+  auto grant = prefix("simplenote", primary);
+  grant.Text("viewer@example.test"); grant.Text("viewer");
+  CHECK(invoke(uid, Grant, std::move(grant)).kind == Reply);
+  CHECK(invoke(second, DiagnosticsSummary, diagnostic("simplenote", viewer_token, false)).kind == Reply);
+  CHECK(invoke(second, DiagnosticsDetails, diagnostic("simplenote", viewer_token, true)).kind == Error);
+  auto declare = prefix("simplenote", primary);
+  declare.Text("windows"); declare.Text("test-1"); declare.Text("product.simplenote"); declare.Text("source-revision-test");
+  CHECK(invoke(uid, DeclareTelemetryBuild, std::move(declare)).kind == Reply);
+  auto enroll = prefix("simplenote", other_device);
+  enroll.Text("windows"); enroll.Text("test-1"); enroll.Text("product.simplenote"); enroll.Text("source-revision-test");
+  CHECK(invoke(second, RecordInstall, std::move(enroll)).kind == Reply);
+  auto enrollment = root / "store/apps/simplenote/telemetry-bindings/windows/test-1" / second;
+  Bytes enrolled;
+  CHECK(update_lab::ReadFile(enrollment, enrolled));
+  Reader enrollment_record{enrolled};
+  CHECK(enrollment_record.Number() == 1 && enrollment_record.Text(64) == "simplenote");
+  CHECK(enrollment_record.Text(16) == "windows" && enrollment_record.Text(64) == "test-1");
+  CHECK(enrollment_record.Text(256) == "product.simplenote" && enrollment_record.Text(36) == second);
+  CHECK(enrollment_record.Text(256) == "source-revision-test");
+  enrollment_record.Number(); CHECK(enrollment_record.Done());
+  auto wrong_build = prefix("simplenote", other_device);
+  wrong_build.Text("windows"); wrong_build.Text("test-1"); wrong_build.Text("other-product"); wrong_build.Text("source-revision-test");
+  CHECK(invoke(second, RecordInstall, std::move(wrong_build)).kind == Error);
+  auto viewer_declare = prefix("simplenote", viewer_token);
+  viewer_declare.Text("windows"); viewer_declare.Text("test-1"); viewer_declare.Text("product.simplenote"); viewer_declare.Text("source-revision-test");
+  CHECK(invoke(second, DeclareTelemetryBuild, std::move(viewer_declare)).kind == Error);
+  setenv("SIMPLENOTE_TEST_ADMIN", "1", 1);
+  auto legacy_test = login("simplenote", uid, Login);
+  CHECK(invoke(uid, DiagnosticsSummary, diagnostic("simplenote", legacy_test, false)).kind == Error);
+  CHECK(invoke(uid, DiagnosticsDetails, diagnostic("simplenote", legacy_test, true)).kind == Error);
+  auto synthetic_declare = prefix("simplenote", legacy_test);
+  synthetic_declare.Text("windows"); synthetic_declare.Text("test-2");
+  synthetic_declare.Text("product.simplenote"); synthetic_declare.Text("source-revision-test");
+  CHECK(invoke(uid, DeclareTelemetryBuild, std::move(synthetic_declare)).kind == Error);
+  auto synthetic_enroll = prefix("simplenote", legacy_test);
+  synthetic_enroll.Text("windows"); synthetic_enroll.Text("test-1");
+  synthetic_enroll.Text("product.simplenote"); synthetic_enroll.Text("source-revision-test");
+  CHECK(invoke(uid, RecordInstall, std::move(synthetic_enroll)).kind == Error);
+  unsetenv("SIMPLENOTE_TEST_ADMIN");
+  auto owner_editor = login("shared-editor", uid, Login);
+  Writer peer_login;
+  peer_login.Text("shared-editor"); peer_login.Text("viewer@example.test");
+  peer_login.Text("viewer-password-for-testing");
+  auto peer_login_reply = invoke(second, Login, std::move(peer_login));
+  CHECK(peer_login_reply.kind == Reply);
+  Reader peer_session{peer_login_reply.payload};
+  auto peer_editor = peer_session.Text(64);
+  auto own = prefix("shared-editor", owner_editor); own.Number(1234);
+  CHECK(invoke(uid, EditorDocument, std::move(own)).kind == Reply);
+  auto steal = prefix("shared-editor", peer_editor); steal.Number(1234);
+  CHECK(invoke(second, EditorDocument, std::move(steal)).kind == Error);
+  auto invite_request = prefix("shared-editor", owner_editor);
+  invite_request.Number(1234); invite_request.Text("viewer@example.test");
+  auto invitation = invoke(uid, EditorInvite, std::move(invite_request));
+  CHECK(invitation.kind == Reply);
+  Reader invite_reader{invitation.payload};
+  auto invite = invite_reader.Text(64);
+  CHECK(invite.size() == 64 && invite_reader.Done());
+  auto claim = prefix("shared-editor", peer_editor);
+  claim.Number(1234); claim.Text(uid); claim.Text(invite);
+  auto claimed = invoke(second, EditorClaim, std::move(claim));
+  CHECK(claimed.kind == Reply);
+  Reader grant_reader{claimed.payload};
+  auto grant_token = grant_reader.Text(64);
+  CHECK(grant_token.size() == 64 && grant_reader.Done());
+  auto admission_request = [&](unsigned doc, std::string_view peer) {
+    auto admission = prefix("shared-editor", owner_editor);
+    admission.Number(doc); admission.Text(peer); admission.Text(grant_token);
+    return admission;
+  };
+  auto admitted = invoke(uid, EditorAdmission, admission_request(1234, second));
+  CHECK(admitted.kind == Reply);
+  Reader admitted_account{admitted.payload};
+  CHECK(admitted_account.Text(254) == "viewer@example.test" && admitted_account.Done());
+  CHECK(invoke(uid, EditorAdmission, admission_request(1235, second)).kind == Error);
+  CHECK(invoke(uid, EditorAdmission, admission_request(1234, "10000000-0000-0000-0000-000000000003")).kind == Error);
+  auto account = invoke(second, AccountIdentity, prefix("shared-editor", peer_editor));
+  CHECK(account.kind == Reply);
+  Reader account_reader{account.payload};
+  CHECK(account_reader.Text(254) == "viewer@example.test" && account_reader.Done());
+  auto wrong_claim = prefix("shared-editor", owner_editor);
+  wrong_claim.Number(1234); wrong_claim.Text(uid); wrong_claim.Text(invite);
+  CHECK(invoke(uid, EditorClaim, std::move(wrong_claim)).kind == Error);
+  CHECK(service.Backup(root / "backups"));
+  Service recovered{root / "replica", {}, root / "bootstrap"};
+  auto resumed_admission = admission_request(1234, second);
+  CHECK(recovered.Handle(uid, {protocol, EditorAdmission, "", 0,
+      std::move(resumed_admission.bytes), 3}).kind == Reply);
+  auto saved = prefix("simplenote", primary);
+  saved.Number(0); saved.Number(0); saved.Text(""); saved.Text("");
+  CHECK(text(recovered.Handle(uid, {protocol, Sync, "", 0, std::move(saved.bytes), 2})).text == "zero one two");
+  fs::remove_all(root);
+  std::cout << "Shared Node, offline merge, duplicate replay, tenant boundary, replica restore, release distribution and authenticated scoped diagnostics passed\n";
+}
