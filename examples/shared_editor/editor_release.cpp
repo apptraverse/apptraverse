@@ -121,16 +121,25 @@ bool AdoptEditorReleaseSupply(ae::RamDomainStorage& backing, ae::Domain& domain,
   for (auto const& [id, scope] : incoming.object_scopes) backing.object_scopes[id] = scope;
   ae::DomainGraph graph{&domain};
   if (definition.is_valid()) {
-    bool const loaded = graph.LoadVersion(ae::Version<0>{}, *definition,
-                                           definition.id()).IsOk();
-    if (!loaded) return false;
+    if (!graph.LoadVersion(ae::Version<0>{}, *definition, definition.id()).IsOk()) return false;
     auto layer = backing.Load({kEditorReleaseId, ReleaseDefinition::kClassId, 1});
-    return layer.result != ae::DomainLoadResult::kLoaded ||
-        graph.LoadVersion(ae::Version<1>{}, *definition, definition.id()).IsOk();
+    if (layer.result == ae::DomainLoadResult::kLoaded &&
+        !graph.LoadVersion(ae::Version<1>{}, *definition, definition.id()).IsOk()) return false;
+  } else {
+    auto loaded = graph.LoadRoot(kEditorReleaseId);
+    if (!loaded || loaded->GetClassId() != ReleaseDefinition::kClassId) return false;
+    definition = ReleaseDefinition::ptr{&domain, kEditorReleaseId, {}, loaded};
   }
-  auto loaded = graph.LoadRoot(kEditorReleaseId);
-  if (!loaded || loaded->GetClassId() != ReleaseDefinition::kClassId) return false;
-  definition = ReleaseDefinition::ptr{&domain, kEditorReleaseId, {}, loaded};
+  // A deployment can already be loaded by the embedded GUI bootstrap. Native
+  // constant replacement must hydrate that same object before SDK startup.
+  if (definition->deployment.is_valid()) {
+    auto deployment = definition->deployment.Load();
+    if (!deployment || !graph.LoadVersion(ae::Version<0>{}, *deployment, deployment->obj_id).IsOk()) return false;
+    if (backing.Load({deployment->obj_id, ReleaseDeployment::kClassId, 1}).result == ae::DomainLoadResult::kLoaded &&
+        !graph.LoadVersion(ae::Version<1>{}, *deployment, deployment->obj_id).IsOk()) return false;
+    if (backing.Load({deployment->obj_id, ReleaseDeployment::kClassId, 2}).result == ae::DomainLoadResult::kLoaded &&
+        !graph.LoadVersion(ae::Version<2>{}, *deployment, deployment->obj_id).IsOk()) return false;
+  }
   return true;
 }
 ReleaseControlPrefab::ptr CloneEditorControlPrefab(ae::Domain& domain) {
@@ -148,7 +157,9 @@ bool UpgradeEditorControlClone(ae::Domain& domain, ReleaseControlPrefab& clone) 
   auto own = domain.domain_storage().Load({clone.obj_id, ReleaseControlPrefab::kClassId, 1});
   clone.owns_badge = own.result == ae::DomainLoadResult::kLoaded;
   auto inherited = domain.domain_storage().Load({clone.origin_id(), ReleaseControlPrefab::kClassId, 1});
-  if (!clone.owns_badge && inherited.result != ae::DomainLoadResult::kLoaded) return true;
+  if (!clone.owns_badge && inherited.result != ae::DomainLoadResult::kLoaded) {
+    clone.badge.clear(); clone.source_s1 = false; return true;
+  }
   ae::DomainGraph graph{&domain};
   return graph.LoadVersion(ae::Version<1>{}, clone, clone.obj_id).IsOk();
 }

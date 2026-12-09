@@ -5,6 +5,10 @@ incremental Windows Debug E0/E1, the native pack producer and health-aware launc
 ./tools/build_shared_editor.ps1
 ```
 
+This explicitly chooses static Debug CRT and inspects all delivered executable,
+launcher and bitmap-helper DLL imports with `dumpbin`; historical development
+defaults remain unchanged. It fails if a Debug CRT DLL is still required.
+
 Publish Windows R0/E0 (English supplied, Russian optional), R1/E0 (adds optional
 German) or R2/E1 (new linked ImageControl/Image and executable icon):
 
@@ -26,7 +30,10 @@ export. Add `-LinuxBuildDirectory PATH` to stage the existing Linux CMake build'
 `examples/shared_editor/shared_editor_launcher` alongside Windows. The producer
 publishes both clean-install images and their executable components.
 
-The CLI reads its password privately from `SIMPLENOTE_PASSWORD`. Alternatively,
+The CLI accepts a protected password file (`--password-file PRIVATE_FILE` before
+the positional arguments), `SIMPLENOTE_PASSWORD`, or its hidden TTY prompt.
+The publisher forwards `-RegistrationPasswordFile PRIVATE_FILE` without reading
+or printing its contents. Alternatively,
 pass `-RegistrationExporter /path/to/simplenote_cli.exe -AuthorityProfile PROFILE
 -AccountOwner EMAIL` to the publisher; it exports current metadata into a temporary
 file and removes only that file afterward. No password or private key enters the
@@ -50,7 +57,7 @@ API. Editor clients use the existing native Æther component read protocol.
 For a local packaged acceptance run, first create a store with the same producer:
 
 ```powershell
-./build/shared-editor-network/examples/shared_editor/Debug/shared_editor_pack.exe --store artifacts/editor-acceptance --assets examples/shared_editor/assets --registration-config registration.json --through 2 --windows-x64-e0 build/shared-editor-network/examples/shared_editor/windows/Debug/shared_editor.exe --windows-x64-e1 build/shared-editor-network/examples/shared_editor/windows/Debug/shared_editor_e1.exe --windows-x64-launcher build/shared-editor-network/examples/shared_editor/Debug/shared_editor_launcher.exe
+./build/shared-editor-network/examples/shared_editor/Debug/shared_editor_pack.exe --store artifacts/editor-acceptance --assets examples/shared_editor/assets --registration-config registration.json --through 2 --windows-x64-e0 build/shared-editor-network/examples/shared_editor/windows/Debug/shared_editor.exe --windows-x64-e0-helper build/shared-editor-network/examples/shared_editor/cache-e0/Debug/shared_editor_bitmap_cache.exe --windows-x64-e1 build/shared-editor-network/examples/shared_editor/windows/Debug/shared_editor_e1.exe --windows-x64-e1-helper build/shared-editor-network/examples/shared_editor/cache-e1/Debug/shared_editor_bitmap_cache.exe --windows-x64-launcher build/shared-editor-network/examples/shared_editor/Debug/shared_editor_launcher.exe
 ./tools/start_shared_editor.ps1 -Store artifacts/editor-acceptance -Installation artifacts/editor-installed -Profile artifacts/editor-user -Release 0
 ```
 

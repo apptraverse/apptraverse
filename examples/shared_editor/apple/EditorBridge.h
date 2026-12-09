@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)start;
 - (void)configureAccounts:(NSString*)service;
 - (void)configureMailbox:(NSString*)service;
+- (void)configurePush:(NSString*)service;
+- (void)registerApplePushToken:(NSString*)address;
 - (void)setCapturePath:(NSString*)path;
 - (void)configureUpdatesWithInstallation:(NSString*)installation store:(NSString*)store provider:(NSString*)provider;
 - (void)stop;

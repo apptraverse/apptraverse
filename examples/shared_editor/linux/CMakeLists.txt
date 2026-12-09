@@ -4,3 +4,13 @@ target_compile_definitions(shared_editor PRIVATE APPTRAVERSE_EDITOR_EXECUTABLE_V
 add_executable(shared_editor_e1 EXCLUDE_FROM_ALL main.cpp editor_linux_presenter.cpp editor_linux_logo.cpp)
 target_compile_definitions(shared_editor_e1 PRIVATE APPTRAVERSE_EDITOR_EXECUTABLE_VERSION=1)
 target_link_libraries(shared_editor_e1 PRIVATE apptraverse_shared_editor_ui apptraverse_ui_linux)
+foreach(_editor_version RANGE 0 1)
+  if(_editor_version EQUAL 0)
+    set(_editor_target shared_editor)
+  else()
+    set(_editor_target shared_editor_e1)
+  endif()
+  add_dependencies(${_editor_target} shared_editor_bitmap_cache_e${_editor_version})
+  add_custom_command(TARGET ${_editor_target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    $<TARGET_FILE:shared_editor_bitmap_cache_e${_editor_version}> "$<TARGET_FILE_DIR:${_editor_target}>/shared_editor_bitmap_cache")
+endforeach()

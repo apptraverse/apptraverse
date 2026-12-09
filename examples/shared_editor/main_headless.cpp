@@ -62,7 +62,7 @@ char const* Usage() {
       "  set TEXT | insert POSITION TEXT | erase START COUNT\n"
       "  replace START COUNT TEXT | caret START [END] | undo | redo\n"
       "  load FILE | save FILE | checkpoint\n"
-      "  export-user DIRECTORY | import-user DIRECTORY\n"
+      "  export-user DIRECTORY | import-user DIRECTORY | upload-debug RECORD_FILE\n"
       "  wait-ready | wait-room | wait-text TEXT | stop\n"
       "Positions/counts use Unicode scalar values. File paths use the remainder\n"
       "of the line literally; set/replace TEXT may be empty. Commands with\n"
@@ -425,6 +425,20 @@ int main(int argc, char** argv) {
       continue;
     }
     if (verb == "checkpoint") { checkpoint(); continue; }
+    if (verb == "upload-debug") {
+      auto path = Rest(line); EditorDebugRecord record;
+      if (!view.signed_in || path.empty() || !ReadEditorDebugRecord(std::filesystem::u8path(path), record)) {
+        Result("error", "Diagnostic upload requires sign-in and a valid native recording file"); exit_code = 2; break;
+      }
+      { std::lock_guard lock{signals->mutex}; signals->checkpoint_done = false; signals->checkpoint_error.clear(); }
+      session.SendDebugRecord(std::move(record), [signals](bool accepted) {
+        { std::lock_guard lock{signals->mutex}; signals->checkpoint_done = true; signals->checkpoint_ok = accepted;
+          if (!accepted) signals->checkpoint_error = "Diagnostic upload was not accepted"; }
+        signals->changed.notify_one();
+      });
+      waiting = Wait::Checkpoint; deadline = Clock::now() + std::chrono::milliseconds{options.timeout_ms};
+      continue;
+    }
     if (verb == "export-user" || verb == "import-user") {
       auto path = Rest(line);
       if (path.empty()) { Result("error", "USER transfer requires a directory"); exit_code = 2; break; }

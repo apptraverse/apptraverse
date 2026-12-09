@@ -97,6 +97,8 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
 }
 - (void)configureAccounts:(NSString*)service {if(service.length)session->ConfigureAccounts(Utf8(service));}
 - (void)configureMailbox:(NSString*)service {if(service.length)session->ConfigureMailbox(Utf8(service));}
+- (void)configurePush:(NSString*)service {if(service.length)session->ConfigurePush(Utf8(service));}
+- (void)registerApplePushToken:(NSString*)address {if(!stopped)session->UpdatePushToken("apns",Utf8(address));}
 - (void)setCapturePath:(NSString*)path {if(!started)capturePath=[path copy];}
 - (void)configureUpdatesWithInstallation:(NSString*)installation store:(NSString*)store provider:(NSString*)provider {
   if(!started&&(installation.length||store.length||provider.length))session->ConfigureUpdates({profile.fileSystemRepresentation,installation.fileSystemRepresentation,store.fileSystemRepresentation,Utf8(provider),APPTRAVERSE_EDITOR_EXECUTABLE_VERSION});
@@ -239,7 +241,7 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
     @"canUndo":@(root->view.can_undo),@"canRedo":@(root->view.can_redo),@"carets":carets,
     @"accountInput":Text(root->account_input),@"signedIn":@(root->view.signed_in),@"accountBusy":@(root->view.account_busy),
     @"credentialRequest":@(root->credential_request),@"credentialMode":@(root->credential_mode),@"joinRequest":@(root->join_request),@"copyRequest":@(root->copy_request),
-    @"labels":labels,@"controls":controls,@"buttons":buttons,@"choices":choices,@"logo":logo,@"updatesEnabled":@(root->updates_enabled),
+    @"labels":labels,@"controls":controls,@"buttons":buttons,@"choices":choices,@"logo":logo,@"updatesEnabled":@(root->updates_enabled),@"diagnosticsEnabled":@(root->diagnostics_enabled),
     @"title":Text(root->presenter->title->Resolve(0)),@"localeInput":Text(root->locale_input),@"releaseInput":Text(root->release_input),
     @"canApply":@(root->update.can_switch),@"candidateReady":@(root->update.candidate_ready)};
 }

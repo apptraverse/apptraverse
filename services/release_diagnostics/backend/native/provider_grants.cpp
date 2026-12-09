@@ -49,6 +49,16 @@ Key ReadKey(fs::path const& root, std::string const& app, AccountSave const& sav
   return key;
 }
 }
+EditorAccountResult ReadOrCreateProviderPublicKey(fs::path const& root, std::string const& app, AccountSave const& save) {
+  if (!Identifier(app) || app == "console") return Reject("Invalid provider application");
+  auto key = ReadKey(root, app, save);
+  if (!key) return Reject("Provider signing key unavailable");
+    auto length = i2d_PUBKEY(key.get(), nullptr); if (length <= 0 || length > 4096) return Reject("Public key unavailable");
+    Bytes bytes(length); auto target_data = bytes.data();
+    if (i2d_PUBKEY(key.get(), &target_data) != length) return Reject("Public key unavailable");
+    return Text(Base64(bytes));
+
+}
 EditorAccountResult HandleProviderGrant(unsigned command, std::string const& app,
     std::string const& email, std::string const& source_uid, std::string const& role,
     Reader& request, fs::path const& root, AccountSave const& save) {
@@ -62,14 +72,9 @@ EditorAccountResult HandleProviderGrant(unsigned command, std::string const& app
         (capability == "push-notify" && (role == "owner" || role == "developer"));
     if (!allowed || !Uid(target) || !request.Done()) return Reject("Provider capability permission denied");
   } else return Reject("Unknown provider grant operation");
+  if (command == ProviderPublicKey) return ReadOrCreateProviderPublicKey(root, app, save);
   auto key = ReadKey(root, app, save);
   if (!key) return Reject("Provider signing key unavailable");
-  if (command == ProviderPublicKey) {
-    auto length = i2d_PUBKEY(key.get(), nullptr); if (length <= 0 || length > 4096) return Reject("Public key unavailable");
-    Bytes bytes(length); auto target_data = bytes.data();
-    if (i2d_PUBKEY(key.get(), &target_data) != length) return Reject("Public key unavailable");
-    return Text(Base64(bytes));
-  }
   unsigned char random[32]; if (RAND_bytes(random, sizeof random) != 1) return Reject("Provider grant unavailable");
   auto expires = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 300;
   Writer payload; payload.Number(1); payload.Text(app); payload.Text(email); payload.Text(source_uid);

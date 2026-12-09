@@ -12,6 +12,12 @@
 #include "apptraverse/single_file_user_storage.h"
 
 namespace apptraverse::example::shared_editor {
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+constexpr bool kNativeBitmapPreparation = true;
+#else
+constexpr bool kNativeBitmapPreparation = false;
+#endif
+
 namespace {
 using namespace update_lab;
 constexpr ae::ObjId kPreferences{0x7e210001}, kTransfer{0x7e210002};
@@ -347,11 +353,16 @@ struct EditorUpdateSession::Impl {
     preferences->SetImmediateEventCompaction(true); transfer->SetImmediateEventCompaction(true);
     if (preferences->desired_locale.empty()) SetDesired(preferences->value.locale);
     if (!Save()) { Error("Could not initialize update state"); return; }
+    if (kNativeBitmapPreparation && HasCachedComponent(Cache(options.profile), preferences->value.installed.release.supply) &&
+        !PrepareBitmapCache(options.profile, preferences->value.installed,
+            ExecutableDirectory() / BitmapHelperName("shared_editor"))) {
+      Error("Could not prepare the installed editor bitmap cache"); return;
+    }
     auto complete = [this](TransferResult result) { Post([this, result = std::move(result)]() mutable { Complete(std::move(result)); }); };
     worker = std::make_unique<TransferWorker>(options.profile, options.local_store, options.provider_uid,
-        "shared-editor", [this](DownloadSnapshot state) { return Report(std::move(state)); }, complete, false, options.installation, false);
+        "shared-editor", [this](DownloadSnapshot state) { return Report(std::move(state)); }, complete, false, options.installation, false, "shared_editor", kNativeBitmapPreparation);
     preview = std::make_unique<TransferWorker>(options.profile, options.local_store, options.provider_uid,
-        "shared-editor", TransferWorker::Report{}, complete, true, options.installation, false);
+        "shared-editor", TransferWorker::Report{}, complete, true, options.installation, false, "shared_editor", kNativeBitmapPreparation);
     Publish();
     auto const phase = transfer->state.phase;
     if (phase == "staged") {

@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class Main {
   public static void main(String[] args)throws Exception {
     Path directory=Path.of(env("PUSH_STATE_DIR","state"));Files.createDirectories(directory);
+    var stateOwner=ServiceStateLock.acquire(directory);
+    if(stateOwner==null){System.err.println("Push state is already open or unavailable");System.exit(3);return;}
     // ADC reads GOOGLE_APPLICATION_CREDENTIALS. Never ship this key with clients.
     FirebaseApp firebase="false".equalsIgnoreCase(env("PUSH_FCM_ENABLED","true"))?null:
         FirebaseApp.initializeApp(FirebaseOptions.builder()
@@ -52,6 +54,7 @@ public final class Main {
       cleanup("Aether",()->client.destroy(true));
       cleanup("database",service::close);
       if(firebase!=null)cleanup("Firebase",firebase::delete);
+      cleanup("state owner",stateOwner::close);
     }));
     CountDownLatch started=new CountDownLatch(1);client.startFuture.to(started::countDown);
     try {

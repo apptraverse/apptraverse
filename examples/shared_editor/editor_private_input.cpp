@@ -47,7 +47,7 @@ bool Private(std::filesystem::path const& path){
 bool Read(std::istream& stream,std::size_t maximum,std::string& value,bool line){
   WipePrivate(value);char c;
   while(stream.get(c)){
-    if(line&&(c=='\n'||c=='\r'))break;
+    if(line&&(c=='\n'||c=='\r')){if(c=='\r'&&stream.peek()=='\n')stream.get(c);break;}
     if(value.size()==maximum){WipePrivate(value);return false;}value+=c;
   }
   if(stream.bad()||value.empty()){WipePrivate(value);return false;}return true;

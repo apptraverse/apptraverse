@@ -15,7 +15,7 @@ inline constexpr unsigned kUid = 201, kInvite = 202, kJoin = 203,
     kEmailLabel = 215, kPasswordLabel = 216,kLogo=217,kLocale=218,
     kDownloadLocale=219,kUseLocale=220,kRefreshUpdates=221,kRelease=222,
     kDownloadRelease=223,kApplyRelease=224,kPause=225,kResume=226,
-    kRestartApply=227,kUpdateStatus=228;
+    kRestartApply=227,kUpdateStatus=228,kCrashModel=229,kCrashUi=230,kReplayFault=231;
 class EditorUi;
 class EditorUiEvent;
 class EditorChoiceEvent;
@@ -47,6 +47,7 @@ class EditorLogoPresenter : public Presenter {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::EditorLogoPresenter",EditorLogoPresenter,Presenter,0)
  protected:EditorLogoPresenter()=default;
  public:
+  std::filesystem::path bitmap_profile; // Runtime prepared LOCAL cache context.
   explicit EditorLogoPresenter(ae::ObjProp p):Presenter{p}{}
   ReleaseImageControl::ptr control;
   ui::UiWindowPresenter::ptr window_presenter;
@@ -111,6 +112,7 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   EditorLogoPresenter::ptr logo;
   std::string locale_input{"ru"},release_input{"1"};
   bool updates_enabled{};
+  bool diagnostics_enabled{};
   bool invitation_ready{};
   std::uint64_t copy_request{};
   std::uint64_t join_request{};
@@ -122,12 +124,12 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   AE_OBJECT_REFLECT(AE_MMBR(release_definition),AE_MMBR(deployment),AE_MMBR(logo),AE_MMBR(texts),AE_MMBR(buttons),AE_MMBR(choices),AE_MMBR(presenters))
   template<class D> void Load(ae::Version<0>, D& d) {
     d(base_,view,invite,account_input,credential_request,credential_mode);
-    d(update,release_definition,deployment,logo);d(locale_input,release_input,updates_enabled,invitation_ready);
+    d(update,release_definition,deployment,logo);d(locale_input,release_input,updates_enabled,invitation_ready,diagnostics_enabled);
     d(copy_request,join_request,feedback);d(texts,buttons,choices,presenters);
   }
   template<class D> void Save(ae::Version<0>, D& d) const {
     d(base_,view,invite,account_input,credential_request,credential_mode);
-    d(update,release_definition,deployment,logo);d(locale_input,release_input,updates_enabled,invitation_ready);
+    d(update,release_definition,deployment,logo);d(locale_input,release_input,updates_enabled,invitation_ready,diagnostics_enabled);
     d(copy_request,join_request,feedback);d(texts,buttons,choices,presenters);
   }
   void Accept(EditorView value);
@@ -136,6 +138,8 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   void SubmitCredentials(unsigned mode, std::string password);
   void ClipboardResult(bool success);
   void SubmitPrivateJoin(std::string invitation);
+  void EnableDiagnostics();
+  void DiagnosticResult(std::string message);
   void EditUpdateInput(unsigned role,std::string value);
   void AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr definition);
   void ReplaceText(std::uint64_t revision, std::string value, std::uint64_t sequence);
@@ -153,8 +157,9 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   std::function<void()> sign_out;
   std::function<void(std::string)> invite_user;
   std::function<void(unsigned,std::string)> update_action;
+  std::function<void(unsigned)> diagnostic_action;
 };
-enum class UiAction : unsigned { View, Invite, Edit, Caret, Command, AccountInput, Authenticate,Update,UpdateInput,Clipboard };
+enum class UiAction : unsigned { View, Invite, Edit, Caret, Command, AccountInput, Authenticate,Update,UpdateInput,Clipboard,Diagnostic };
 class EditorUiEvent : public EventFor<EditorUi, EditorUiEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::EditorUiEvent", EditorUiEvent, Event, 0)
  protected:

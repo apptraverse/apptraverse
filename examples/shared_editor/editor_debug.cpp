@@ -47,4 +47,12 @@ bool ReadEditorDebugRecord(std::filesystem::path const& path, EditorDebugRecord&
   std::vector<std::uint8_t> bytes;
   return update_lab::ReadFile(path, bytes, kEditorDebugMaxBytes) && DecodeEditorDebugRecord(bytes, record);
 }
+bool WriteEditorDebugReceipt(std::filesystem::path const& path,std::string const& id){
+  return id.size()==36&&update_lab::AtomicWrite(path,update_lab::Encode(id));
+}
+bool ReadEditorDebugReceipt(std::filesystem::path const& path,std::string& id){
+  std::vector<std::uint8_t> bytes;std::string value;
+  if(!update_lab::ReadFile(path,bytes,128)||!update_lab::Decode(bytes,value)||value.size()!=36)return false;
+  id=std::move(value);return true;
+}
 }

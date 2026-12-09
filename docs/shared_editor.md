@@ -63,6 +63,25 @@ Undo и Redo изменяют видимость собственной опер
 
 Издатель готовит неизменяемый комплект один раз. Сервис хранит полный образ каждой R, LZMA1-пакеты, прямые и обратные соседние дельты. Режим построения дельты выбирается в профиле публикации. Кандидат проходит тестовый канал, затем панель продвигает тот же комплект. Отзыв меняет указатель канала и увеличивает его поколение. При массовом откате обязательно проверяем правку, сделанную уже на новом выпуске. Для неподтверждённого первого запуска кандидата отдельно проверяем возврат к рабочему слоту. [Протокол UpdateLab](update_lab.md)
 
+### Настройка сервисов из CLI
+
+У устройства, приложения и пользователя разные идентификаторы. Æther назначает устройству endpoint UID при регистрации. Владелец приложения может выбрать parent UID для новых установок. Для Google владелец указывает зарегистрированный OAuth client ID отдельно для desktop и Web. После входа сервис проверяет ID token и связывает внутреннюю учётную запись с парой `iss` и `sub`.
+
+```sh
+simplenote_cli "$ACCOUNT_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-set desktop "$GOOGLE_DESKTOP_CLIENT_ID"
+simplenote_cli "$ACCOUNT_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-status desktop
+simplenote_cli "$ACCOUNT_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" registration-export registration.json
+```
+
+Для push владелец загружает в сервис учётные данные FCM, APNs или Web Push. Устройство отдельно регистрирует адрес доставки, полученный от SDK провайдера. Сервис проверяет право на эту операцию для конкретного приложения и UID отправителя. Пароль запрашивается в терминале. Для автоматизации оба значения можно передать через закрытые файлы. Команда статуса возвращает сведения о настройке без ключей. [Операции push и примеры](../services/push/SCOPED_DEPLOYMENT.md)
+
+```sh
+shared_editor_push_cli --operation configure --app shared-editor --profile "$ADMIN_PROFILE" --email "$OWNER_EMAIL" --accounts-service "$ACCOUNT_UID" --push-service "$PUSH_UID" --provider fcm --input-file "$FCM_CREDENTIAL_FILE"
+shared_editor_push_cli --operation register --app shared-editor --profile "$DEVICE_PROFILE" --email "$USER_EMAIL" --accounts-service "$ACCOUNT_UID" --push-service "$PUSH_UID" --provider fcm --password-file "$PASSWORD_FILE" --input-stdin
+```
+
+Второй вызов читает токен устройства из stdin, а пароль берёт из файла. Варианты ввода, ротация, экспорт публичного ключа сервиса аккаунтов и настройка доверия на push-сервисе описаны в инструкции. [Развёртывание push](../services/push/SCOPED_DEPLOYMENT.md) · [Настройка Google и регистрации](../services/release_diagnostics/README.md)
+
 ### Панель и CLI
 
 В панели релизов выберите приложение, платформу и выпуск. Сводка показывает количества записей журнала, ошибок, предупреждений, измерений и источников за период. У записей без подтверждённой привязки к выпуску нет влияния на эти счётчики. Подробности получает нативный клиент Æther. Для сводки достаточно роли viewer, для подробностей требуется developer или owner. [Протокол и настройка](../services/release_diagnostics/README.md)

@@ -14,6 +14,14 @@ std::string BitmapHelperName() {
   return "update_lab_bitmap_cache";
 #endif
 }
+std::string BitmapHelperName(std::string_view basename) {
+  if (basename.empty()) return BitmapHelperName();
+#ifdef _WIN32
+  return std::string{basename} + "_bitmap_cache.exe";
+#else
+  return std::string{basename} + "_bitmap_cache";
+#endif
+}
 fs::path ExecutableDirectory() {
 #ifdef _WIN32
   std::wstring value(32768, 0);
@@ -64,7 +72,7 @@ bool InstallExecutableFiles(fs::path const& directory, Bytes const& bytes, unsig
   if (package.kind == 2) return InstallFile(directory / BinaryName(binary_basename), raw);
   ExecutableBundle bundle;
   return package.kind == 3 && Decode(raw, bundle) && !bundle.application.empty() && !bundle.bitmap_helper.empty() &&
-      InstallFile(directory / BitmapHelperName(), bundle.bitmap_helper) &&
+      InstallFile(directory / BitmapHelperName(binary_basename), bundle.bitmap_helper) &&
       InstallFile(directory / BinaryName(binary_basename), bundle.application);
 }
 bool PrepareBitmapCache(fs::path const& profile, InstalledImage const& image, fs::path const& helper) {
