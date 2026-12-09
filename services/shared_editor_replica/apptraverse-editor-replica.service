@@ -1,0 +1,18 @@
+[Unit]
+Description=User-owned always-on AppTraverse editor replica
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/apptraverse-editor/replica.env
+ExecStart=/opt/apptraverse/shared_editor_headless --profile "${EDITOR_PROFILE}" --replica-store "${EDITOR_REPLICA_STORE}" --accounts "${EDITOR_ACCOUNTS_UID}" --mailbox "${EDITOR_MAILBOX_UID}" --serve
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

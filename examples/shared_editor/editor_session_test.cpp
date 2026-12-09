@@ -1,0 +1,637 @@
+#include "editor_session.h"
+#include "editor_mailbox.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <deque>
+#include <filesystem>
+#include <future>
+#include <iostream>
+#include <map>
+#include <mutex>
+#include <set>
+#include <thread>
+
+#include "apptraverse/noninteractive_crt.h"
+#ifdef _WIN32
+#  include <windows.h>
+#else
+#  include <sys/wait.h>
+#  include <unistd.h>
+#endif
+
+using namespace apptraverse;
+using namespace apptraverse::example::shared_editor;
+using namespace std::chrono_literals;
+
+namespace {
+#define CHECK(condition)                                                       \
+  do {                                                                         \
+    if (!(condition)) {                                                        \
+      std::cerr << "CHECK failed: " #condition << " at " << __FILE__ << ':'     \
+                << __LINE__ << '\n';                                           \
+      std::exit(1);                                                            \
+    }                                                                          \
+  } while (false)
+
+template <class F>
+void Until(F ready) {
+  auto const limit = std::chrono::steady_clock::now() + 15s;
+  while (!ready()) {
+    CHECK(std::chrono::steady_clock::now() < limit);
+    std::this_thread::sleep_for(5ms);
+  }
+}
+
+// The same worker-affine transport contract used by the real SDK adapter.
+// Frames cross queues as owned bytes; no document or session pointers travel.
+struct Hub {
+  struct Packet { std::string source; std::vector<std::uint8_t> bytes; };
+  std::mutex mutex;
+  std::map<std::string, std::deque<Packet>> inbox;
+  std::set<std::string> blocked;
+  std::set<std::string> dormant;
+  bool hold{}, reverse{}, duplicate{};
+  void Hold(bool value) { std::lock_guard lock{mutex}; hold = value; }
+  void Block(std::string uid, bool value) {
+    std::lock_guard lock{mutex};
+    if (value) blocked.insert(std::move(uid)); else blocked.erase(uid);
+  }
+};
+class Transport final : public IConnectionTransport {
+ public:
+  Transport(Hub& hub, std::string uid) : hub_{hub}, uid_{std::move(uid)} {}
+  void SetReceiver(Receiver receiver) override { receiver_ = std::move(receiver); }
+  bool Send(std::string const& destination,
+            std::vector<std::uint8_t> const& bytes) override {
+    std::lock_guard lock{hub_.mutex};
+    if (hub_.blocked.contains(uid_) || hub_.blocked.contains(destination)) return false;
+    hub_.inbox[destination].push_back({uid_, bytes});
+    if (hub_.duplicate) hub_.inbox[destination].push_back({uid_, bytes});
+    return true;
+  }
+  LinkAvailability Availability(std::string const&) const override {
+    return LinkAvailability::Unknown;
+  }
+  void Service(ConnectionTime) override {
+    std::deque<Hub::Packet> pending;
+    bool reverse;
+    {
+      std::lock_guard lock{hub_.mutex};
+      if (hub_.hold || hub_.blocked.contains(uid_) || hub_.dormant.contains(uid_)) return;
+      pending.swap(hub_.inbox[uid_]); reverse = hub_.reverse;
+    }
+    while (!pending.empty()) {
+      auto packet = reverse ? std::move(pending.back()) : std::move(pending.front());
+      if (reverse) pending.pop_back(); else pending.pop_front();
+      if (receiver_) receiver_(packet.source, packet.bytes);
+    }
+  }
+  void NetworkChanged(NetworkObservation) override {}
+  bool Ready() const override {
+    std::lock_guard lock{hub_.mutex}; return !hub_.dormant.contains(uid_);
+  }
+  TransportPhase Phase() const override {
+    return Ready() ? TransportPhase::Connected : TransportPhase::Starting;
+  }
+  std::string const& EndpointId() const override { return uid_; }
+  std::string Name() const override { return "editor-memory-test"; }
+  bool WatchPeer(std::string const& uid) override { return !uid.empty(); }
+ private:
+  Hub& hub_;
+  std::string uid_;
+  Receiver receiver_;
+};
+class Presence final : public IPresenceSource {
+ public:
+  void Service(ConnectionTime) override {}
+  void NetworkChanged(NetworkObservation) override {}
+  void Watch(PresenceTarget) override {}
+  void Unwatch(PresenceTarget const&) override {}
+  std::vector<PresenceReading> Observations() const override { return {}; }
+};
+
+// Explicit isolated authority dependency. Production always uses the account
+// service's endpoint/app-scoped verifier; no environment or test-admin bypass.
+struct Authority {
+  struct Identity { std::string uid, email; };
+  struct Invite { ae::ObjId document; std::string email; };
+  struct Grant { ae::ObjId document; Identity identity; };
+  std::mutex mutex;
+  unsigned sequence{};
+  std::map<std::string, Identity> tokens;
+  std::map<ae::ObjId, std::string> owners;
+  std::map<std::string, Invite> invites;
+  std::map<std::string, Grant> grants;
+};
+class Accounts final : public IEditorAccounts {
+ public:
+  Accounts(Authority& authority, std::string uid) : authority_{authority}, uid_{std::move(uid)} {}
+  void Service(std::uint64_t) override {}
+  void Authenticate(bool, std::string email, std::string password, Completion done) override {
+    AccountResult result;
+    {
+      std::lock_guard lock{authority_.mutex};
+      if (password == "isolated-test-password") {
+        result = {true, "test-session-" + uid_, {}};
+        authority_.tokens[result.value] = {uid_, std::move(email)};
+      } else result.error = "Invalid email or password";
+    }
+    done(std::move(result));
+  }
+  void Identity(std::string token, Completion done) override {
+    AccountResult result;
+    {
+      std::lock_guard lock{authority_.mutex};
+      auto found = authority_.tokens.find(token);
+      if (found != authority_.tokens.end() && found->second.uid == uid_)
+        result = {true, found->second.email, {}};
+      else result.error = "Sign in required";
+    }
+    done(std::move(result));
+  }
+  void OwnDocument(std::string token, ae::ObjId document, Completion done) override {
+    AccountResult result;
+    {
+      std::lock_guard lock{authority_.mutex};
+      auto found = authority_.tokens.find(token);
+      if (found != authority_.tokens.end() && found->second.uid == uid_ &&
+          (!authority_.owners.contains(document) || authority_.owners[document] == uid_)) {
+        authority_.owners[document] = uid_; result.ok = true;
+      } else result.error = "Document ownership rejected";
+    }
+    done(std::move(result));
+  }
+  void Invite(std::string token, ae::ObjId document, std::string email, Completion done) override {
+    AccountResult result;
+    {
+      std::lock_guard lock{authority_.mutex};
+      if (authority_.tokens.contains(token) && authority_.tokens[token].uid == uid_ &&
+          authority_.owners[document] == uid_) {
+        result = {true, "invite-" + std::to_string(++authority_.sequence), {}};
+        authority_.invites[result.value] = {document, std::move(email)};
+      } else result.error = "Invitation rejected";
+    }
+    done(std::move(result));
+  }
+  void Claim(std::string token, ae::ObjId document, std::string host,
+             std::string invitation, Completion done) override {
+    AccountResult result;
+    {
+      std::lock_guard lock{authority_.mutex};
+      auto account = authority_.tokens.find(token);
+      auto invite = authority_.invites.find(invitation);
+      if (account != authority_.tokens.end() && account->second.uid == uid_ &&
+          invite != authority_.invites.end() && invite->second.document == document &&
+          invite->second.email == account->second.email && authority_.owners[document] == host) {
+        result = {true, "grant-" + std::to_string(++authority_.sequence), {}};
+        authority_.grants[result.value] = {document, account->second};
+      } else result.error = "Invitation rejected";
+    }
+    done(std::move(result));
+  }
+  void Admit(std::string token, ae::ObjId document, std::string peer,
+             std::string grant, Completion done) override {
+    AccountResult result;
+    {
+      std::lock_guard lock{authority_.mutex};
+      auto found = authority_.grants.find(grant);
+      if (authority_.tokens.contains(token) && authority_.tokens[token].uid == uid_ &&
+          authority_.owners[document] == uid_ && found != authority_.grants.end() &&
+          found->second.document == document && found->second.identity.uid == peer)
+        result = {true, found->second.identity.email, {}};
+      else result.error = "Admission rejected";
+    }
+    done(std::move(result));
+  }
+ private:
+  Authority& authority_;
+  std::string uid_;
+};
+
+void Checkpoint(EditorSession& session) {
+  std::promise<bool> completed;
+  auto ready = completed.get_future();
+  session.Checkpoint([&](bool ok) { completed.set_value(ok); });
+  CHECK(ready.wait_for(15s) == std::future_status::ready && ready.get());
+}
+
+struct Fixture {
+  Hub hub;
+  Authority authority;
+  std::filesystem::path directory;
+  bool use_mailbox{};
+  std::mutex mailbox_mutex;
+  std::unique_ptr<Transport> mailbox_transport;
+  std::unique_ptr<EditorMailboxService> mailbox;
+  std::atomic<bool> stop_mailbox{};
+  std::thread mailbox_worker;
+  std::atomic<unsigned> notifications{};
+  std::unique_ptr<EditorSession> a, b, c;
+  explicit Fixture(bool enable_mailbox = false) : use_mailbox{enable_mailbox} {
+    auto const temporary = std::filesystem::absolute(std::filesystem::temp_directory_path());
+    directory = temporary / ("apptraverse-editor-session-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    CHECK(directory.is_absolute() &&
+          std::filesystem::equivalent(directory.parent_path(), temporary));
+    CHECK(!std::filesystem::exists(directory));
+    if (use_mailbox) {
+      mailbox_transport = std::make_unique<Transport>(hub, "MAILBOX");
+      RestartMailbox();
+      mailbox_worker = std::thread{[this] {
+        while (!stop_mailbox.load()) {
+          auto const time = ReadConnectionTime();
+          {
+            std::lock_guard lock{mailbox_mutex};
+            mailbox_transport->Service(time);
+            mailbox->Service(time.monotonic_us);
+            CHECK(!mailbox->failed());
+          }
+          std::this_thread::sleep_for(5ms);
+        }
+      }};
+    }
+    a = Make("A", "Alice"); b = Make("B", "Bob"); c = Make("C", "Carol");
+    a->Start(); b->Start(); c->Start();
+    Until([&] { return a->View().ready && b->View().ready && c->View().ready; });
+    Login(*a, "a@example.test"); Login(*b, "b@example.test"); Login(*c, "c@example.test");
+    a->CreateRoom();
+    Until([&] { return a->View().in_room; });
+    b->JoinRoom(Invite("b@example.test"));
+    Until([&] { return b->View().in_room; });
+    c->JoinRoom(Invite("c@example.test"));
+    Until([&] { return c->View().in_room; });
+    Until([&] {
+      return a->View().carets.size() == 3 && b->View().carets.size() == 3 &&
+             c->View().carets.size() == 3;
+    });
+  }
+  ~Fixture() {
+    c->Stop(); b->Stop(); a->Stop();
+    stop_mailbox.store(true);
+    if (mailbox_worker.joinable()) mailbox_worker.join();
+    mailbox.reset(); mailbox_transport.reset();
+    // Only remove this fixture's unique, verified absolute temporary directory.
+    auto const temporary = std::filesystem::absolute(std::filesystem::temp_directory_path());
+    CHECK(directory.is_absolute() &&
+          std::filesystem::equivalent(directory.parent_path(), temporary));
+    CHECK(directory.filename().string().starts_with("apptraverse-editor-session-"));
+    std::filesystem::remove_all(directory);
+  }
+  std::unique_ptr<EditorSession> Make(std::string uid, std::string name) {
+    auto session = std::make_unique<EditorSession>(directory / uid, std::move(name),
+        [&] { ++notifications; }, EditorSession::PrepareProfile{},
+        EditorSession::FlushProfile{}, [this, uid](auto const&) {
+          return ConnectionAdapters{std::make_unique<Transport>(hub, uid),
+                                      std::make_unique<Presence>()};
+        });
+    if (use_mailbox) session->ConfigureMailbox("MAILBOX");
+    session->SetAccountsFactory([this](IConnectionTransport& transport, auto const&) {
+      return std::make_unique<Accounts>(authority, transport.EndpointId());
+    });
+    return session;
+  }
+  void Login(EditorSession& session, std::string email) {
+    session.Authenticate(false, std::move(email), "isolated-test-password");
+    Until([&] { return session.View().signed_in; });
+  }
+  std::string Invite(std::string email) {
+    auto const previous = a->View().invite;
+    a->CreateInvite(std::move(email));
+    Until([&] { return !a->View().invite.empty() && a->View().invite != previous; });
+    return a->View().invite;
+  }
+  void RestartMailbox() {
+    std::lock_guard lock{mailbox_mutex};
+    bool const restoring = static_cast<bool>(mailbox);
+    auto const previous = restoring ? mailbox->Stats() : MailboxStats{};
+    mailbox.reset();
+    mailbox = std::make_unique<EditorMailboxService>(*mailbox_transport,
+                                                     directory / "mailbox-store");
+    CHECK(!mailbox->failed());
+    if (restoring) CHECK(mailbox->Stats() == previous);
+  }
+  MailboxStats ServiceStats() {
+    std::lock_guard lock{mailbox_mutex};
+    return mailbox->Stats();
+  }
+  void Equal(std::string const& text) {
+    Until([&] { return a->View().text == text && b->View().text == text &&
+                       c->View().text == text; });
+  }
+};
+
+void TestThreeParticipantsRapidEditsAndCarets() {
+  Fixture fixture;
+  fixture.hub.Hold(true);
+  auto const initial = fixture.a->View().revision;
+  fixture.a->EditText(initial, "a", 1);
+  fixture.a->EditText(initial, "ab", 2);
+  fixture.a->EditText(initial, "abc", 3);
+  Checkpoint(*fixture.a);
+  CHECK(fixture.a->View().text == "abc");
+  CHECK(fixture.a->View().edit_sequence == 3);
+  {
+    std::lock_guard lock{fixture.hub.mutex};
+    fixture.hub.reverse = fixture.hub.duplicate = true;
+  }
+  fixture.hub.Hold(false);
+  fixture.Equal("abc");
+  fixture.b->MoveCaret(fixture.b->View().revision, 1, 2);
+  Until([&] {
+    auto const view = fixture.a->View();
+    return std::any_of(view.carets.begin(), view.carets.end(), [](auto const& caret) {
+      return caret.uid == "B" && caret.name == "Bob" && caret.start == 1 && caret.end == 2;
+    });
+  });
+  fixture.c->MoveCaret(fixture.c->View().revision, 3, 3);
+  Until([&] {
+    auto const view = fixture.b->View();
+    return std::any_of(view.carets.begin(), view.carets.end(), [](auto const& caret) {
+      return caret.uid == "C" && caret.name == "Carol" && caret.start == 3;
+    });
+  });
+  std::cout << "PASS three-participant admission, rapid edits, duplicate/reverse wire and named carets\n";
+}
+
+void TestStaleNativeObservationAndSelectiveUndo() {
+  Fixture fixture;
+  fixture.a->EditText(fixture.a->View().revision, "xy");
+  fixture.Equal("xy");
+  fixture.hub.Hold(true);
+  auto const original_b = fixture.b->View().revision;
+  fixture.b->EditText(original_b, "xBy");
+  Checkpoint(*fixture.b);
+  fixture.a->Undo();
+  Checkpoint(*fixture.a);
+  CHECK(fixture.a->View().text.empty());
+  fixture.hub.Hold(false);
+  fixture.Equal("B");
+  fixture.a->Redo();
+  fixture.Equal("xBy");
+
+  // B's old native control has not observed A's later remote insertion. Editing
+  // its own previous input must keep that remote insertion in the document.
+  fixture.hub.Hold(true);
+  auto const old_a = fixture.a->View().revision;
+  auto const old_c = fixture.c->View().revision;
+  fixture.a->EditText(old_a, "xABy");
+  fixture.c->EditText(old_c, "xBCy");
+  Checkpoint(*fixture.a); Checkpoint(*fixture.c);
+  fixture.hub.Hold(false);
+  Until([&] { return fixture.a->View().text == fixture.b->View().text &&
+                     fixture.a->View().text == fixture.c->View().text; });
+  auto const merged = fixture.a->View().text;
+  CHECK(merged.find('A') != std::string::npos && merged.find('C') != std::string::npos);
+  fixture.b->EditText(original_b, "xBDy");
+  Until([&] { return fixture.a->View().text == fixture.b->View().text &&
+                     fixture.a->View().text == fixture.c->View().text &&
+                     fixture.a->View().text.find('D') != std::string::npos; });
+  CHECK(fixture.a->View().text.find('A') != std::string::npos);
+  CHECK(fixture.a->View().text.find('C') != std::string::npos);
+  std::cout << "PASS selective author undo/redo and stale native observations retain remote edits\n";
+}
+
+void TestDurableOfflineRestoreAndJoinSnapshot() {
+  Fixture fixture;
+  fixture.a->EditText(fixture.a->View().revision, "base");
+  fixture.Equal("base");
+  fixture.hub.Block("B", true);
+  fixture.b->EditText(fixture.b->View().revision, "base\xF0\x9F\x98\x80");
+  Checkpoint(*fixture.b);
+  CHECK(fixture.a->View().text == "base");
+  fixture.b->Stop();
+  fixture.b.reset();
+  CHECK(std::filesystem::is_regular_file(fixture.directory / "B/replica/user.bin"));
+  fixture.b = fixture.Make("B", "Bob");
+  fixture.b->Start();
+  Until([&] { return fixture.b->View().ready && fixture.b->View().in_room; });
+  CHECK(fixture.b->View().text == "base\xF0\x9F\x98\x80");
+  CHECK(fixture.b->View().can_undo);
+  fixture.hub.Block("B", false);
+  fixture.Equal("base\xF0\x9F\x98\x80");
+  fixture.b->Undo();
+  fixture.Equal("base");
+  fixture.b->Redo();
+  fixture.Equal("base\xF0\x9F\x98\x80");
+  fixture.c->Stop();
+  fixture.c.reset();
+  // A fresh replica of an existing identity receives a current native snapshot;
+  // historical content must not subsequently be replayed twice.
+  auto returning = fixture.Make("C", "Carol");
+  returning->SetReplicaStore(fixture.directory / "C/fresh-replica");
+  fixture.c = std::move(returning);
+  fixture.c->Start();
+  Until([&] { return fixture.c->View().ready; });
+  CHECK(!fixture.c->View().in_room);
+  fixture.Login(*fixture.c, "c@example.test");
+  fixture.c->JoinRoom(fixture.Invite("c@example.test"));
+  Until([&] { return fixture.c->View().in_room; });
+  fixture.Equal("base\xF0\x9F\x98\x80");
+  fixture.a->EditText(fixture.a->View().revision, "base\xF0\x9F\x98\x80!");
+  fixture.Equal("base\xF0\x9F\x98\x80!");
+  fixture.c->Stop(); fixture.b->Stop(); fixture.a->Stop();
+  fixture.a->Start(); fixture.b->Start(); fixture.c->Start();
+  Until([&] { return fixture.a->View().ready && fixture.b->View().ready &&
+                     fixture.c->View().ready; });
+  fixture.Equal("base\xF0\x9F\x98\x80!");
+  std::cout << "PASS durable offline packet restore, undo history and returning snapshot\n";
+}
+
+void TestMailboxStoredThenDeliveredWithSenderAbsent() {
+  Fixture fixture{true};
+  fixture.a->EditText(fixture.a->View().revision, "base");
+  fixture.Equal("base");
+  Until([&] { return fixture.ServiceStats().pending == 0; });
+  auto const before = fixture.a->View().mailbox_stored;
+  fixture.hub.Block("B", true);
+  fixture.a->EditText(fixture.a->View().revision, "base-mailbox");
+  Checkpoint(*fixture.a);
+  Until([&] { return fixture.a->View().mailbox_stored > before &&
+                     fixture.ServiceStats().pending > 0; });
+  CHECK(fixture.b->View().text == "base");
+  auto const stored = fixture.ServiceStats().stored;
+  auto const delivered = fixture.ServiceStats().delivered;
+  // Both sender and service restart while recipient remains unavailable.
+  fixture.a->Stop();
+  fixture.RestartMailbox();
+  CHECK(fixture.ServiceStats().stored >= stored);
+  CHECK(fixture.ServiceStats().delivered >= delivered);
+  CHECK(fixture.ServiceStats().pending > 0);
+  fixture.hub.Block("B", false);
+  Until([&] { return fixture.b->View().text == "base-mailbox"; });
+  // Sender is still stopped. This can only arrive through the durable service.
+  Until([&] { return fixture.ServiceStats().delivered > delivered; });
+  CHECK(!fixture.a->View().ready);
+  fixture.a->Start();
+  Until([&] { return fixture.a->View().ready; });
+  fixture.Equal("base-mailbox");
+  Until([&] { return fixture.ServiceStats().pending == 0; });
+  CHECK(fixture.a->View().mailbox_delivered > 0);
+  fixture.a->Undo();
+  fixture.Equal("base");
+  fixture.a->Redo();
+  fixture.Equal("base-mailbox");
+  std::cout << "PASS mailbox stored/delivered distinction, service restart and absent-sender delivery\n";
+}
+
+void TestOwnedDocumentBeforeTransportReadyAndSingleWriter() {
+  Fixture fixture;
+  fixture.a->EditText(fixture.a->View().revision, "owned");
+  fixture.Equal("owned");
+  auto duplicate = fixture.Make("A", "Duplicate");
+  duplicate->Start();
+  Until([&] { return duplicate->View().status.find("already open") != std::string::npos; });
+  CHECK(!duplicate->View().ready);
+  std::promise<bool> rejected;
+  auto result = rejected.get_future();
+  duplicate->Checkpoint([&](bool ok) { rejected.set_value(ok); });
+  CHECK(result.wait_for(5s) == std::future_status::ready && !result.get());
+  duplicate->Stop();
+  fixture.a->Stop();
+  {
+    std::lock_guard lock{fixture.hub.mutex}; fixture.hub.dormant.insert("A");
+  }
+  fixture.a->Start();
+  Until([&] { return fixture.a->View().ready && fixture.a->View().in_room; });
+  CHECK(fixture.a->View().signed_in && fixture.a->View().text == "owned");
+  fixture.a->EditText(fixture.a->View().revision, "owned offline");
+  Checkpoint(*fixture.a);
+  CHECK(fixture.a->View().text == "owned offline");
+  CHECK(fixture.b->View().text == "owned");
+  {
+    std::lock_guard lock{fixture.hub.mutex}; fixture.hub.dormant.erase("A");
+  }
+  fixture.Equal("owned offline");
+  std::cout << "PASS owned local editing before transport readiness and rejected second writer\n";
+}
+
+void TestAccountGateAndRejectedInvite() {
+  Fixture fixture;
+  fixture.a->EditText(fixture.a->View().revision, "protected");
+  fixture.Equal("protected");
+  fixture.b->SignOut();
+  Until([&] { return !fixture.b->View().signed_in; });
+  fixture.b->EditText(fixture.b->View().revision, "unauthorized edit");
+  Checkpoint(*fixture.b);
+  CHECK(fixture.b->View().text == "protected");
+  fixture.b->Authenticate(false, "b@example.test", "wrong-password");
+  Until([&] { return fixture.b->View().account_status == "Invalid email or password"; });
+  CHECK(!fixture.b->View().signed_in);
+  fixture.Login(*fixture.b, "b@example.test");
+  auto intruder = fixture.Make("D", "Intruder");
+  intruder->Start(); Until([&] { return intruder->View().ready; });
+  fixture.Login(*intruder, "intruder@example.test");
+  intruder->JoinRoom(fixture.Invite("b@example.test"));
+  Until([&] { return intruder->View().status.find("invitation was rejected") != std::string::npos; });
+  CHECK(!intruder->View().in_room);
+  CHECK(fixture.a->View().carets.size() == 3);
+  intruder->Stop();
+  std::cout << "PASS account-gated edits, wrong credentials and account-specific invitation rejection\n";
+}
+
+void TestFailedRecipientCheckpointDoesNotConfirmDelivery() {
+  Fixture fixture{true};
+  fixture.a->EditText(fixture.a->View().revision, "durable base");
+  fixture.Equal("durable base");
+  Until([&] { return fixture.ServiceStats().pending == 0; });
+  // An empty directory at the writer's exact temporary-file path forces the
+  // actual native save to fail on every backend, without altering user.bin.
+  auto const obstruction = fixture.directory / "B/replica/user.bin.pending";
+  CHECK(std::filesystem::create_directory(obstruction));
+  fixture.a->EditText(fixture.a->View().revision, "durable base changed");
+  Checkpoint(*fixture.a);
+  Until([&] { return !fixture.b->View().ready &&
+      fixture.b->View().status == "Shared document synchronization failed"; });
+  Until([&] { return fixture.ServiceStats().pending > 0 &&
+                     fixture.c->View().text == "durable base changed"; });
+  std::promise<bool> rejected;
+  auto completed = rejected.get_future();
+  fixture.b->Checkpoint([&](bool ok) { rejected.set_value(ok); });
+  CHECK(completed.wait_for(5s) == std::future_status::ready && !completed.get());
+  fixture.b->Stop();
+  CHECK(std::filesystem::remove(obstruction));  // Verified, owned empty directory.
+  fixture.b->Start();
+  fixture.Equal("durable base changed");
+  Until([&] { return fixture.ServiceStats().pending == 0; });
+  std::cout << "PASS actual failed recipient checkpoint withholds delivery and restart retries\n";
+}
+
+void WriteLegacyProfile(std::filesystem::path const& executable,
+                         std::filesystem::path const& store) {
+#ifdef _WIN32
+  auto command = L"\"" + executable.wstring() + L"\" \"" + store.wstring() + L"\"";
+  STARTUPINFOW startup{}; startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  CHECK(CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE,
+                       CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process));
+  CHECK(WaitForSingleObject(process.hProcess, 30000) == WAIT_OBJECT_0);
+  DWORD code{}; CHECK(GetExitCodeProcess(process.hProcess, &code));
+  CloseHandle(process.hThread); CloseHandle(process.hProcess);
+  CHECK(code == 0);
+#else
+  auto const child = fork(); CHECK(child >= 0);
+  if (child == 0) {
+    auto const program = executable.string(), destination = store.string();
+    execl(program.c_str(), program.c_str(), destination.c_str(), static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  int status{}; CHECK(waitpid(child, &status, 0) == child);
+  CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+#endif
+}
+void TestPreAccountNativeMigration(std::filesystem::path const& writer) {
+  auto const base = std::filesystem::absolute(std::filesystem::temp_directory_path());
+  auto const profile = base / ("apptraverse-editor-session-migration-" + std::to_string(
+      std::chrono::steady_clock::now().time_since_epoch().count()));
+  CHECK(profile.is_absolute() && std::filesystem::equivalent(profile.parent_path(), base));
+  CHECK(!std::filesystem::exists(profile));
+  WriteLegacyProfile(writer, profile / "replica");
+  Hub hub;
+  hub.dormant.insert("A");
+  {
+    EditorSession session{profile, "Legacy owner", {}, {}, {}, [&](auto const&) {
+      return ConnectionAdapters{std::make_unique<Transport>(hub, "A"),
+                                  std::make_unique<Presence>()};
+    }};
+    session.Start();
+    Until([&] { return session.View().ready && session.View().in_room; });
+    CHECK(session.View().text == "legacy \xF0\x9F\x8C\x8D");
+    CHECK(!session.View().signed_in);
+    session.EditText(session.View().revision, "legacy \xF0\x9F\x8C\x8D updated");
+    Checkpoint(session);
+    CHECK(session.View().text == "legacy \xF0\x9F\x8C\x8D updated");
+    session.Stop();
+    session.Start();
+    Until([&] { return session.View().ready && session.View().in_room; });
+    CHECK(session.View().text == "legacy \xF0\x9F\x8C\x8D updated");
+    session.Undo(); Checkpoint(session);
+    CHECK(session.View().text == "legacy \xF0\x9F\x8C\x8D");
+    session.Redo(); Checkpoint(session);
+    CHECK(session.View().text == "legacy \xF0\x9F\x8C\x8D updated");
+    session.CreateInvite("new@example.test"); Checkpoint(session);
+    CHECK(session.View().invite.empty());  // Explicit account reauth for sharing.
+    CHECK(hub.inbox.empty());
+    session.Stop();
+  }
+  CHECK(profile.is_absolute() && std::filesystem::equivalent(profile.parent_path(), base));
+  CHECK(profile.filename().string().starts_with("apptraverse-editor-session-migration-"));
+  std::filesystem::remove_all(profile);
+  std::cout << "PASS actual S0 writer to S1 reader, Unicode/undo cold restore and sharing reauth\n";
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  EnableNoninteractiveCrt();
+  TestThreeParticipantsRapidEditsAndCarets();
+  TestStaleNativeObservationAndSelectiveUndo();
+  TestDurableOfflineRestoreAndJoinSnapshot();
+  TestMailboxStoredThenDeliveredWithSenderAbsent();
+  TestOwnedDocumentBeforeTransportReadyAndSingleWriter();
+  TestAccountGateAndRejectedInvite();
+  TestFailedRecipientCheckpointDoesNotConfirmDelivery();
+  if (argc == 2) TestPreAccountNativeMigration(std::filesystem::u8path(argv[1]));
+  std::cout << "PASS shared editor worker/transport session regression suite\n";
+}

@@ -30,6 +30,8 @@ endif()
 
 option(APPTRAVERSE_BUILD_SHARED_NODE_CHAT
   "Build the native SharedNode chat over Aether" OFF)
+option(APPTRAVERSE_BUILD_SHARED_EDITOR
+  "Build the native SharedNode collaborative editor model and headless acceptance" OFF)
 # Chat exercises many native text updates; verbose per-object Debug diagnostics
 # are opt-in. Preserve an explicit consumer override and all Debug codegen flags.
 if(APPTRAVERSE_BUILD_SHARED_NODE_CHAT AND NOT DEFINED AE_NO_DEBUG_LOG)
@@ -573,6 +575,9 @@ if(APPTRAVERSE_BUILD_EXAMPLES OR BUILD_TESTING)
 endif()
 
 include(CTest)
+if(APPTRAVERSE_BUILD_SHARED_EDITOR)
+  add_subdirectory(examples/shared_editor)
+endif()
 if(APPTRAVERSE_BUILD_UPDATE_LAB)
   if(NOT APPTRAVERSE_BUILD_AETHER_LINK)
     message(FATAL_ERROR "UpdateLab requires APPTRAVERSE_BUILD_AETHER_LINK")

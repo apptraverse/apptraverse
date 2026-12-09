@@ -1,0 +1,364 @@
+--- a/native/protocol.h
++++ b/native/protocol.h
+@@ -13,6 +13,8 @@
+ enum Command : unsigned {
+   Register = 10, Login, Sync, Profile, RecordInstall, Dashboard, CreateApp,
+   Grant, PublishBegin, PublishChunk, PublishFinish, Promote, Latest, Download,
++  DiagnosticsSummary, DiagnosticsDetails, DeclareTelemetryBuild,
++  EditorDocument = 70, EditorInvite, EditorClaim, EditorAdmission, AccountIdentity,
+   Reply = 90, Error
+ };
+ 
+--- a/native/service.h
++++ b/native/service.h
+@@ -5,7 +5,8 @@
+ namespace note {
+ class Service {
+  public:
+-  Service(fs::path root, std::vector<fs::path> replicas, fs::path bootstrap);
++  Service(fs::path root, std::vector<fs::path> replicas, fs::path bootstrap,
++          fs::path diagnostics = {});
+   ~Service();
+   Frame Handle(std::string const& uid, Frame request);
+   bool Backup(fs::path const& destination, std::size_t keep = 8);
+--- a/native/cli.cpp
++++ b/native/cli.cpp
+@@ -9,7 +9,10 @@
+   if (argc < 6) {
+     std::cerr << "Usage: simplenote_cli UID PROFILE APP EMAIL command [arguments...]\n"
+                  "Commands: create APP, grant EMAIL ROLE, dashboard, write TEXT, read,\n"
+-                 "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT.\n"
++                 "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT,\n"
++                 "diagnostics PLATFORM VERSION, logs PLATFORM VERSION [OUTPUT_JSON].\n"
++                 "declare-telemetry-build PLATFORM VERSION PRODUCT COMMIT,\n"
++                 "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT.\n"
+                  "Set SIMPLENOTE_PASSWORD in the process environment.\n";
+     return 2;
+   }
+@@ -45,6 +48,12 @@
+     return result;
+   };
+   if (command == "register") return 0;
++  if ((command == "declare-telemetry-build" || command == "enroll-telemetry") && argc == 10) {
++    auto data = request();
++    data.Text(argv[6]); data.Text(argv[7]); data.Text(argv[8]); data.Text(argv[9]);
++    return !call(command == "declare-telemetry-build" ? DeclareTelemetryBuild : RecordInstall,
++                 std::move(data));
++  }
+   if (command == "create" && argc == 7) {
+     auto data = request(); data.Text(argv[6]);
+     return !call(CreateApp, std::move(data));
+@@ -64,6 +73,47 @@
+       std::cout << platform << '\t' << version << '\t' << total << '\t' << active << '\n';
+     }
+     return 0;
++  }
++  if ((command == "diagnostics" && argc == 8) ||
++      (command == "logs" && (argc == 8 || argc == 9))) {
++    auto scoped = [&] {
++      auto data = request();
++      data.Text(argv[6]); data.Text(argv[7]);
++      return data;
++    };
++    if (command == "diagnostics") {
++      if (!call(DiagnosticsSummary, scoped())) return 1;
++      Reader result{response};
++      auto json = result.Text(48 * 1024);
++      if (!result.Done()) return 1;
++      std::cout << json << '\n';
++      return 0;
++    }
++    Bytes details;
++    std::uint64_t total = 0;
++    std::string generation;
++    do {
++      auto data = scoped();
++      data.Number(details.size());
++      data.Text(generation);
++      if (!call(DiagnosticsDetails, std::move(data))) return 1;
++      Reader result{response};
++      auto received_generation = result.Text(36);
++      auto size = result.Number();
++      auto chunk = result.Blob(artifact_chunk);
++      if (!result.Done() || received_generation.size() != 36 ||
++          (!generation.empty() && generation != received_generation) ||
++          size > 2 * 1024 * 1024 || size < details.size() ||
++          chunk.size() > size - details.size() ||
++          (total && size != total) || (chunk.empty() && details.size() < size)) return 1;
++      total = size;
++      generation = std::move(received_generation);
++      details.insert(details.end(), chunk.begin(), chunk.end());
++    } while (details.size() < total);
++    if (argc == 9) return !update_lab::AtomicWrite(argv[8], details);
++    std::cout.write(reinterpret_cast<char const*>(details.data()), details.size());
++    std::cout << '\n';
++    return !std::cout;
+   }
+   if (command == "publish" && argc == 11) {
+     Bytes artifact;
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -36,11 +36,11 @@
+   target_link_libraries(simplenote_cli PRIVATE simplenote_core)
+ elseif(NOT EMSCRIPTEN)
+   find_package(OpenSSL REQUIRED)
+-  set_source_files_properties(service.cpp service_main.cpp test.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
+-  add_executable(simplenote_service service.cpp service_main.cpp)
++  set_source_files_properties(service.cpp service_main.cpp test.cpp editor_access.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
++  add_executable(simplenote_service service.cpp service_main.cpp editor_access.cpp)
+   target_link_libraries(simplenote_service PRIVATE simplenote_core OpenSSL::Crypto)
+   add_executable(simplenote_cli cli.cpp)
+   target_link_libraries(simplenote_cli PRIVATE simplenote_core)
+-  add_executable(simplenote_test test.cpp service.cpp)
++  add_executable(simplenote_test test.cpp service.cpp editor_access.cpp)
+   target_link_libraries(simplenote_test PRIVATE simplenote_core OpenSSL::Crypto)
+ endif()
+--- /dev/null
++++ b/native/editor_access.h
+@@ -0,0 +1,16 @@
++#pragma once
++#include "protocol.h"
++#include <functional>
++
++namespace note {
++struct EditorAccountResult {
++  bool ok{};
++  Writer payload;
++  std::string error;
++};
++using AccountSave = std::function<void(fs::path const&, Bytes const&)>;
++bool IsEditorAccountCommand(unsigned);
++EditorAccountResult HandleEditorAccountCommand(unsigned, std::string const& app,
++    std::string const& email, std::string const& source_uid, Reader&,
++    fs::path const& root, AccountSave const& save);
++}
+--- /dev/null
++++ b/native/editor_access.cpp
+@@ -0,0 +1,149 @@
++#include "editor_access.h"
++#include <openssl/rand.h>
++#include <algorithm>
++#include <chrono>
++#include <optional>
++#include <stdexcept>
++
++namespace note {
++namespace {
++std::uint64_t Now() {
++  return std::chrono::duration_cast<std::chrono::seconds>(
++      std::chrono::system_clock::now().time_since_epoch()).count();
++}
++bool Email(std::string const& value) {
++  auto at = value.find('@');
++  return at != value.npos && at > 0 && at + 1 < value.size() && at == value.rfind('@') &&
++      std::all_of(value.begin(), value.end(), [](unsigned char c) { return c > 32 && c < 127; });
++}
++bool Hex(std::string const& value, std::size_t size) {
++  return value.size() == size && value.find_first_not_of("0123456789abcdef") == value.npos;
++}
++bool Uid(std::string const& value) {
++  if (value.size() != 36) return false;
++  auto compact = value;
++  for (auto index : {23, 18, 13, 8}) {
++    if (compact[index] != '-') return false;
++    compact.erase(compact.begin() + index);
++  }
++  return Hex(compact, 32);
++}
++std::string Secret() {
++  unsigned char raw[32];
++  if (RAND_bytes(raw, sizeof raw) != 1) return {};
++  constexpr char hex[] = "0123456789abcdef";
++  std::string result;
++  for (auto byte : raw) { result += hex[byte >> 4]; result += hex[byte & 15]; }
++  return result;
++}
++std::optional<Bytes> Load(fs::path const& path) {
++  if (!fs::exists(path)) return {};
++  Bytes bytes;
++  if (!update_lab::ReadFile(path, bytes, 4096)) throw std::runtime_error("Account admission storage unavailable");
++  return bytes;
++}
++struct Owner { std::string email, host; };
++std::optional<Owner> ReadOwner(fs::path const& path) {
++  auto data = Load(path);
++  if (!data) return {};
++  Reader record{*data};
++  auto schema = record.Number();
++  Owner owner{record.Text(254), record.Text(36)};
++  if (schema != 1 || !record.Done() || !Email(owner.email) || !Uid(owner.host))
++    throw std::runtime_error("Invalid stored editor owner");
++  return owner;
++}
++EditorAccountResult Reject(std::string text) { return {false, {}, std::move(text)}; }
++EditorAccountResult Text(std::string text) {
++  EditorAccountResult result{true, {}, {}};
++  result.payload.Text(text);
++  return result;
++}
++}
++
++bool IsEditorAccountCommand(unsigned command) {
++  return command >= EditorDocument && command <= AccountIdentity;
++}
++
++EditorAccountResult HandleEditorAccountCommand(unsigned command, std::string const& app,
++    std::string const& email, std::string const& source, Reader& request,
++    fs::path const& root, AccountSave const& save) {
++  if (!Email(email) || !Uid(source)) return Reject("A real authenticated account is required");
++  if (command == AccountIdentity) {
++    if (!request.Done()) return Reject("Invalid account identity request");
++    return Text(email);
++  }
++  if (app != "shared-editor") return Reject("Invalid editor application");
++  auto document = request.Number();
++  if (!document || document > UINT32_MAX) return Reject("Invalid document identity");
++  auto application = fs::path{"apps"} / app;
++  auto owner_path = application / "editor-documents" / std::to_string(document);
++  auto owner = ReadOwner(root / owner_path);
++  if (command == EditorDocument) {
++    if (!request.Done()) return Reject("Invalid document ownership request");
++    if (owner) {
++      if (owner->email != email || owner->host != source) return Reject("Document belongs to another account or endpoint");
++    } else {
++      Writer record;
++      record.Number(1); record.Text(email); record.Text(source);
++      save(owner_path, record.bytes);
++    }
++    return Text("");
++  }
++  if (!owner) return Reject("Document owner is not registered");
++  if (command == EditorInvite) {
++    auto allowed = request.Text(254);
++    std::transform(allowed.begin(), allowed.end(), allowed.begin(), [](unsigned char c) {
++      return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : static_cast<char>(c);
++    });
++    if (!request.Done() || !Email(allowed) || owner->email != email || owner->host != source)
++      return Reject("Only the document owner can invite that account");
++    auto invite = Secret();
++    if (invite.empty()) return Reject("Invitation generator unavailable");
++    Writer record;
++    record.Number(1); record.Number(document); record.Text(owner->email);
++    record.Text(source); record.Text(allowed); record.Number(Now() + 86400);
++    save(application / "editor-invites" / invite, record.bytes);
++    return Text(std::move(invite));
++  }
++  if (command == EditorClaim) {
++    auto host = request.Text(36), invite = request.Text(64);
++    if (!request.Done() || !Uid(host) || !Hex(invite, 64) || host != owner->host || source == host)
++      return Reject("Invalid account invitation");
++    auto data = Load(root / application / "editor-invites" / invite);
++    if (!data) return Reject("Invitation unavailable");
++    Reader record{*data};
++    auto schema = record.Number(), invited_document = record.Number();
++    auto invited_owner = record.Text(254), invited_host = record.Text(36), allowed = record.Text(254);
++    auto expires = record.Number();
++    if (!record.Done() || schema != 1 || invited_document != document ||
++        invited_owner != owner->email || invited_host != host || allowed != email || expires < Now())
++      return Reject("Invitation does not authorize this account and document");
++    auto grant = Secret();
++    if (grant.empty()) return Reject("Admission generator unavailable");
++    Writer admission;
++    admission.Number(1); admission.Number(document); admission.Text(host);
++    admission.Text(source); admission.Text(email); admission.Number(Now() + 600);
++    save(application / "editor-grants" / grant, admission.bytes);
++    return Text(std::move(grant));
++  }
++  if (command == EditorAdmission) {
++    auto peer = request.Text(36), grant = request.Text(64);
++    if (!request.Done() || !Uid(peer) || !Hex(grant, 64) ||
++        owner->email != email || owner->host != source)
++      return Reject("Only the document host can approve an admission");
++    auto data = Load(root / application / "editor-grants" / grant);
++    if (!data) return Reject("Admission grant unavailable");
++    Reader record{*data};
++    auto schema = record.Number(), granted_document = record.Number();
++    auto host = record.Text(36), endpoint = record.Text(36), account = record.Text(254);
++    auto expires = record.Number();
++    if (!record.Done() || schema != 1 || granted_document != document || host != source ||
++        endpoint != peer || !Email(account) || expires < Now())
++      return Reject("Admission grant does not match this endpoint and document");
++    save(application / "editor-members" / std::to_string(document) / peer, *data);
++    return Text(std::move(account));
++  }
++  return Reject("Unknown editor account command");
++}
++}
+--- a/web/panel.js
++++ b/web/panel.js
+@@ -130,6 +130,9 @@
+ }
+ form('signin', async fields => {
+   $('workspace').hidden = $('bootstrap').hidden = true;
++  $('diagnostics-summary').replaceChildren();
++  $('diagnostics-status').textContent = 'Choose a release to load its explicitly attributed telemetry.';
++  $('diagnostics-time').textContent = '';
+   app = fields.get('app');
+   session = '';
+   $('signin').elements.password.value = '';
+@@ -139,6 +142,35 @@
+     $('bootstrap').hidden = false;
+     notify('Signed into the console.');
+   } else await refresh();
++});
++form('diagnostics', async fields => {
++  $('diagnostics-summary').replaceChildren();
++  $('diagnostics-status').textContent = 'Loading this application and release through Æthernet…';
++  $('diagnostics-time').textContent = '';
++  const platform = fields.get('platform'), version = fields.get('version');
++  try {
++    const reply = await call(24, request().text(platform).text(version));
++    const summary = JSON.parse(reply.text());
++    if (summary.schema !== 1 || summary.application !== app ||
++        summary.platform !== platform || summary.release !== version) {
++      throw new Error('The service returned a different diagnostics scope.');
++    }
++    const row = $('diagnostics-summary').insertRow();
++    for (const key of ['log_records', 'error_records', 'warning_records', 'metric_samples', 'emitter_count']) {
++      if (!Number.isSafeInteger(summary[key]) || summary[key] < 0) throw new Error('Invalid diagnostics aggregate.');
++      row.insertCell().textContent = summary[key];
++    }
++    $('diagnostics-status').textContent = summary.status === 'ready' ?
++      'Matched explicit product, emitter UID and build commit bindings for ' + app + ' / ' + platform + ' / ' + version + '.' :
++      'No matching telemetry has been captured for this explicitly configured release.';
++    $('diagnostics-time').textContent = 'Keeper receipt window: ' + summary.receipt_from + ' — ' + summary.receipt_to +
++      '. Exported: ' + summary.generated_at + '. Latest receipt: ' + (summary.latest_received || 'none') + '.';
++    notify('Release diagnostics loaded.');
++  } catch (error) {
++    $('diagnostics-summary').replaceChildren();
++    $('diagnostics-status').textContent = 'Release diagnostics unavailable: ' + error.message;
++    throw error;
++  }
+ });
+ form('create', async fields => {
+   await call(16, request().text(fields.get('app')));
+--- a/web/index.html
++++ b/web/index.html
+@@ -7,7 +7,7 @@
+ *{box-sizing:border-box}body{max-width:54rem;margin:3rem auto;padding:0 1rem;background:#f7f8fa;color:#192235;font:16px/1.5 system-ui}header{border-bottom:1px solid #dbe0e8;margin-bottom:1.5rem}h1{font-size:1.8rem}h2{font-size:1.15rem}section,form{margin-bottom:1.5rem}label{display:inline-flex;flex-direction:column;gap:.25rem;margin:.3rem .5rem .4rem 0}input,select,button{font:inherit;padding:.45rem .65rem;border:1px solid #aab4c5;border-radius:.4rem;background:white;color:inherit}button{cursor:pointer;background:#163b75;color:white;border-color:#163b75}button:disabled{opacity:.55}table{border-collapse:collapse;width:100%;background:white}th,td{text-align:left;padding:.45rem;border-bottom:1px solid #dbe0e8}#message{min-height:1.5rem;white-space:pre-wrap}.release input[type=text]{min-width:min(25rem,100%)}input[type=file]{max-width:100%}
+ </style>
+ <script src="note-aether.js" defer></script>
+-<script src="panel.js?v=2" type="module"></script>
++<script src="panel.js?v=3" type="module"></script>
+ <body>
+ <header><h1>AppTraverse release console</h1></header>
+ <form id="signin">
+@@ -27,6 +27,18 @@
+   <table><thead><tr><th>Platform</th><th>Version</th><th>Reported</th><th>Active in 30 days</th></tr></thead><tbody id="installations"></tbody></table>
+   <p id="channels"></p>
+   <button id="refresh" type="button">Refresh</button>
++  <section aria-labelledby="diagnostics-title">
++    <h2 id="diagnostics-title">Release diagnostics</h2>
++    <form id="diagnostics">
++      <label>Platform<select name="platform"><option>windows</option><option>android</option><option>linux</option><option>web</option><option>macos</option><option>ios</option></select></label>
++      <label>Release<input name="version" required pattern="[a-z0-9_-]{1,64}" placeholder="1-0-0"></label>
++      <button>Load summary</button>
++    </form>
++    <p id="diagnostics-status">Choose a release to load its explicitly attributed telemetry.</p>
++    <table><thead><tr><th>Logs</th><th>Errors</th><th>Warnings</th><th>Metric samples</th><th>Emitters</th></tr></thead><tbody id="diagnostics-summary"></tbody></table>
++    <p id="diagnostics-time"></p>
++    <p>Detailed records are available to developers and owners through the authenticated Æthernet CLI: <code>diagnostics PLATFORM VERSION</code> and <code>logs PLATFORM VERSION OUTPUT_JSON</code>.</p>
++  </section>
+   <form id="grant" hidden><h2>Workspace access</h2>
+     <label>Email<input name="email" type="email" required></label>
+     <label>Role<select name="role"><option>developer</option><option>viewer</option><option>owner</option></select></label>
