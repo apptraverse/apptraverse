@@ -2,6 +2,8 @@
 #include "editor_model.h"
 #include "editor_mailbox.h"
 #include "editor_transfer.h"
+#include "editor_push.h"
+#include "editor_push_local.h"
 
 #include <algorithm>
 #include <atomic>
@@ -226,6 +228,11 @@ struct EditorSession::Impl {
   std::string name, status{"Starting connection..."}, joining_host, mailbox_uid;
   std::string accounts_uid, account_token, account_email, account_status{"Sign in to collaborate"};
   std::string local_uid;
+  std::string push_uid;
+  std::unique_ptr<EditorPush> push;
+  std::unique_ptr<EditorPushLocal> push_local;
+  bool push_busy{};
+  std::uint64_t push_generation{},next_push{};
   std::string invitation, admission_grant, public_invite;
   bool signed_in{}, account_busy{}, creating{}, claiming{}, legacy_local{}, account_validated{};
   std::set<std::string> pending_admissions;
@@ -340,6 +347,7 @@ struct EditorSession::Impl {
         });
   }
   void SignOut() {
+    ++push_generation; push_busy = false;
     cancel_google.store(true); ++google_generation; google_pending = false;
     std::fill(account_token.begin(), account_token.end(), '\0');
     account_token.clear(); signed_in = account_validated = false;
@@ -350,7 +358,7 @@ struct EditorSession::Impl {
     dirty = true;
   }
   void Google(bool link_account) {
-    if (!accounts || account_busy || google_pending || google_options.client_id.empty() ||
+    if (!accounts || account_busy || google_pending ||
         google_options.python.empty() || google_options.helper.empty()) {
       account_status = "Google sign-in is not configured"; dirty = true; return;
     }
@@ -362,6 +370,15 @@ struct EditorSession::Impl {
     auto const generation = ++google_generation;
     account_status = link_account ? "Linking Google account..." : "Opening Google sign-in...";
     dirty = true;
+    accounts->GooglePublicConfig([this, link_account, generation](AccountResult published) {
+      if (generation != google_generation) return;
+      auto client_id = published.ok ? PublishedGoogleDesktopClient(published.value) : std::string{};
+      if (client_id.empty()) {
+        google_pending = account_busy = false;
+        account_status = published.ok ? "Google desktop sign-in is not configured by the application owner" : published.error;
+        dirty = true; return;
+      }
+      google_options.client_id = std::move(client_id);
     accounts->GoogleChallenge(link_account, account_token,
         [this, link_account, generation](AccountResult challenge) {
           if (generation != google_generation) return;
@@ -405,6 +422,7 @@ struct EditorSession::Impl {
             }, erase);
           }};
         });
+    });
   }
   void CreateInvite(std::string allowed_email) {
     if (!accounts || !signed_in || !document.is_valid() || document->host_uid != Uid()) {
@@ -738,6 +756,37 @@ struct EditorSession::Impl {
         })) dirty = true;
   }
 
+  void UpdatePush(std::string provider,std::string address,bool remove) {
+    if(!push_local||push_uid.empty())return;
+    if(remove){provider=push_local->Provider();address.clear();}
+    if(provider!="fcm"&&provider!="apns"&&provider!="web")return;
+    if(!remove&&(address.empty()||address.size()>2048))return;
+    ++push_generation;push_busy=false;next_push=0;
+    if(!push_local->Set(push_uid,std::move(provider),std::move(address),remove))
+      Error("Could not persist private push registration");
+  }
+  void ServicePush() {
+    if(push)push->Service(now);
+    if(!push||!accounts||!push_local||!signed_in||!account_validated||push_busy||
+        !push_local->Pending()||now<next_push)return;
+    push_busy=true;auto generation=push_generation;
+    next_push=now+30000000;
+    accounts->ProviderGrant(account_token,"push-device",push_uid,[this,generation](AccountResult grant){
+      if(generation!=push_generation)return;
+      if(!grant.ok){push_busy=false;return;}
+      push->Authorize(std::move(grant.value),[this,generation](PushResult authorized){
+        if(generation!=push_generation)return;
+        if(!authorized.ok){push_busy=false;return;}
+        auto accepted=[this,generation](PushResult registered){
+          if(generation!=push_generation)return;push_busy=false;
+          if(registered.ok&&!push_local->Confirm())Error("Could not persist push registration receipt");
+        };
+        if(push_local->Removing())push->Remove(push_local->Provider(),accepted);
+        else push->Register(push_local->Provider(),push_local->Address(),accepted);
+      });
+    });
+  }
+
   void DrainCommands() {
     std::deque<Command> pending;
     { std::lock_guard lock{commands_mutex}; pending.swap(commands); }
@@ -810,6 +859,13 @@ struct EditorSession::Impl {
       root = SessionRoot::ptr::Create(ae::CreateWith{*domain}.with_id(kSessionId));
       root->endpoint = Uid(); InitializeRuntimeNode(*root);
     }
+    if(!push_uid.empty()) {
+      push=std::make_unique<EditorPush>(*native,push_uid,"shared-editor");
+      // A new connection loses the short-lived service authorization. Reapply
+      // the latest device address from LOCAL, without copying it into USER.
+      if(!push_local->Provider().empty()&&!push_local->Pending()&&
+          !push_local->Set(push_uid,push_local->Provider(),push_local->Address(),false))return false;
+    }
     root->SetImmediateEventCompaction(true);
     if (accounts_factory) accounts = accounts_factory(*native, accounts_uid);
     else if (!accounts_uid.empty()) accounts = MakeEditorAccounts(*native, accounts_uid);
@@ -852,6 +908,7 @@ struct EditorSession::Impl {
     return true;
   }
   void DetachNetwork() {
+    ++push_generation;push_busy=false;push.reset();next_push=0;
     accounts.reset();
     if (deferred) deferred->Bind(nullptr);
     mailbox.reset(); link.reset(); native = nullptr; connection.reset();
@@ -909,6 +966,8 @@ struct EditorSession::Impl {
       profile_lock.reset(); replica_lock.reset(); return;
     }
     if (!LoadLocal()) { Error("Could not load the native editor replica"); Publish(); return; }
+    push_local=std::make_unique<EditorPushLocal>(profile/"local"/"push",flush);
+    if(!push_local->Open()){Error("Could not load private push LOCAL");Publish();return;}
     // Publish the owned local graph before constructing or servicing the SDK.
     // Dormant registration cannot hold the local document behind a network wait.
     if (dirty) Publish();
@@ -934,6 +993,7 @@ struct EditorSession::Impl {
       if (sync && !failed) {
         if (accounts) accounts->Service(now);
         DrainCommands();
+        ServicePush();
         if (networking_ready) ServiceRouting();
         sync->Service(now);
         if (sync->failed()) Error("Shared document synchronization failed");
@@ -952,6 +1012,7 @@ struct EditorSession::Impl {
     if (google_worker.joinable()) google_worker.join();
     if (document.is_valid()) document->ClearMaterializedChangeNotifier();
     DetachNetwork(); sync.reset(); deferred.reset(); document.Reset(); root.Reset(); domain.reset();
+    push_local.reset();
     profile_lock.reset(); replica_lock.reset();
   }
 };
@@ -984,6 +1045,18 @@ void EditorSession::SetReplicaStore(std::filesystem::path directory) {
 void EditorSession::ConfigureMailbox(std::string service_uid) {
   std::lock_guard lock{impl_->lifecycle_mutex};
   if (!impl_->thread.joinable()) impl_->mailbox_uid = std::move(service_uid);
+}
+void EditorSession::ConfigurePush(std::string service_uid) {
+  std::lock_guard lock{impl_->lifecycle_mutex};
+  if(!impl_->thread.joinable())impl_->push_uid=std::move(service_uid);
+}
+void EditorSession::UpdatePushToken(std::string provider,std::string address) {
+  impl_->proxy.EnqueueModelWork([owner=impl_.get(),provider=std::move(provider),address=std::move(address)](ae::Domain&)mutable{
+    owner->UpdatePush(std::move(provider),std::move(address),false);
+  });
+}
+void EditorSession::RemovePushToken() {
+  impl_->proxy.EnqueueModelWork([owner=impl_.get()](ae::Domain&){owner->UpdatePush({},{},true);});
 }
 void EditorSession::ConfigureAccounts(std::string service_uid) {
   std::lock_guard lock{impl_->lifecycle_mutex};

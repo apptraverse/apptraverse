@@ -13,14 +13,20 @@ inline constexpr ae::ObjId kEditorReleaseId{0x7e200100}, kEditorImageControlId{0
 inline constexpr ae::ObjId kEditorControlPrefabId{0x7e203001};
 inline constexpr ae::ObjId kEditorDeploymentId{0x7e200102};
 class ReleaseDeployment : public ae::Obj {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::ReleaseDeployment", ReleaseDeployment, ae::Obj, 0)
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::ReleaseDeployment", ReleaseDeployment, ae::Obj, 2)
  protected: ReleaseDeployment() = default;
  public:
   explicit ReleaseDeployment(ae::ObjProp p) : Obj{p} {}
-  std::string accounts_uid, provider_uid, mailbox_uid;
-  AE_OBJECT_REFLECT(AE_MMBR(accounts_uid), AE_MMBR(provider_uid), AE_MMBR(mailbox_uid))
-  template<class D> void Load(ae::Version<0>, D& d) { d(base_, accounts_uid, provider_uid, mailbox_uid); }
+  std::string accounts_uid, provider_uid, mailbox_uid, push_uid;
+  std::string registration_parent_uid{"3ac93165-3d37-4970-87a6-fa4ee27744e4"};
+  AE_OBJECT_REFLECT(AE_MMBR(accounts_uid), AE_MMBR(provider_uid), AE_MMBR(mailbox_uid), AE_MMBR(registration_parent_uid), AE_MMBR(push_uid))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, accounts_uid, provider_uid, mailbox_uid); push_uid.clear(); registration_parent_uid = "3ac93165-3d37-4970-87a6-fa4ee27744e4"; }
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, accounts_uid, provider_uid, mailbox_uid); }
+  template<class D> void Load(ae::Version<1>, D& d) { d(registration_parent_uid); }
+  template<class D> void Save(ae::Version<1>, D& d) const { d(registration_parent_uid); }
+  template<class D> void Load(ae::Version<2>, D& d) { d(push_uid); }
+  template<class D> void Save(ae::Version<2>, D& d) const { d(push_uid); }
+  bool ShouldSaveVersion(ae::Version<2>) const { return !push_uid.empty(); }
 };
 class ReleaseControlPrefab : public ae::Obj {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::ReleaseControlPrefab", ReleaseControlPrefab, ae::Obj, 1)
@@ -159,7 +165,8 @@ ReleaseDeployment::ptr BuildEditorDeployment(ae::Domain&,
 ae::ObjId EditorLocaleId(std::string const& locale);
 // Producer graph and native package publishing, deliberately independent of the
 // collaborative editor's USER/SharedNode state.
-ae::RamDomainStorage BuildEditorRelease(unsigned release, std::filesystem::path const& assets);
+ae::RamDomainStorage BuildEditorRelease(unsigned release, std::filesystem::path const& assets,
+    std::string registration_parent_uid = {});
 ae::RamDomainStorage BuildEditorLocale(std::string const& locale, unsigned release = 0);
 ReleaseControlPrefab::ptr CloneEditorControlPrefab(ae::Domain&);
 bool UpgradeEditorControlClone(ae::Domain&, ReleaseControlPrefab&);

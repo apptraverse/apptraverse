@@ -12,9 +12,41 @@ common=(-G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_POLICY_VERSION_MINIMUM=3.5
   -DAPPTRAVERSE_BUILD_SHARED_EDITOR=ON -DAPPTRAVERSE_BUILD_AETHER_LINK=ON
   -DAPPTRAVERSE_BUILD_EXAMPLES=OFF -DAPPTRAVERSE_BUILD_LEGACY_EXAMPLES=OFF
   -DAE_NO_DEBUG_LOG=ON)
+startup_failure() {
+  # Never upload SDK output or full Apple crash reports. Extract only bounded
+  # exit/exception categories and an exact allowlist of known SDK startup errors.
+  python3 - "$output/$platform-startup.json" "${1:-}" "${2:-unknown}" <<'PY'
+import json,pathlib,re,sys
+value=dict(result="FAIL",stage="native-application-startup",exit_status=sys.argv[3])
+allowed=["A telemetry participant requires an initialized process owner",
+"A process already has a telemetry owner; use TelemetryOwner(false) for additional AetherApp contexts",
+"The telemetry owner must outlive all participant AetherApp contexts",
+"Telemetry checkpoint or backend initialization failed"]
+try:
+    text=pathlib.Path(sys.argv[2]).read_text(errors="replace")[-65536:]
+    value["reason"]=next((reason for reason in allowed if reason in text),"No loaded UI projection")
+except OSError:value["reason"]="No loaded UI projection"
+reports=pathlib.Path.home()/"Library/Logs/DiagnosticReports"
+for report in sorted(reports.glob("shared_editor*.ips"),key=lambda p:p.stat().st_mtime,reverse=True)[:1]:
+    try:
+        raw=report.read_text()[:16777216]; decoder=json.JSONDecoder(); first,end=decoder.raw_decode(raw)
+        data=decoder.raw_decode(raw[end:].lstrip())[0]
+        for key in ("exception","termination"):
+            for field in ("type","signal","namespace","code"):
+                item=data.get(key,{}).get(field)
+                if isinstance(item,int) or isinstance(item,str) and re.fullmatch(r"[A-Za-z0-9_ -]{1,80}",item):
+                    value[key+"_"+field]=item
+    except (OSError,ValueError,TypeError):pass
+pathlib.Path(sys.argv[1]).write_text(json.dumps(value,indent=2))
+print(json.dumps(value))
+PY
+}
 wait_snapshot() {
   local file="$1"
   for ((attempt=0;attempt<90;attempt++)); do
+    if [[ -n "${2:-}" ]] && ! kill -0 "$2" 2>/dev/null; then
+      echo 'Native editor exited before its first loaded projection' >&2; return 1
+    fi
     if python3 - "$file" <<'PY'
 import json, pathlib, sys
 p=pathlib.Path(sys.argv[1])
@@ -34,14 +66,22 @@ if [[ "$platform" == macos ]]; then
     -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)" \
     -DAPPTRAVERSE_EDITOR_BUNDLE_IDENTIFIER=org.apptraverse.SharedNodeEditor.acceptance.macos
   cmake --build "$build" --target shared_editor apptraverse_shared_editor_ui_model_test --parallel 2
-  ctest --test-dir "$build" -R '^apptraverse_shared_editor_ui_model_test$' --output-on-failure | tee "$output/macos-model.txt"
+  ctest --test-dir "$build" -C Debug --no-tests=error -R '^apptraverse_shared_editor_ui_model_test$' --output-on-failure | tee "$output/macos-model.txt"
   app="$build/examples/shared_editor/apple/shared_editor.app"
   profile="$output/macos-profile"; mkdir -p "$profile"
   "$app/Contents/MacOS/shared_editor" --host --name MacAcceptance --profile "$profile" \
     --capture-ui "$profile/ui.json" >"$output/macos.log" 2>&1 &
   editor_pid=$!
-  trap 'kill -TERM "$editor_pid" 2>/dev/null || true' EXIT
-  wait_snapshot "$profile/ui.json"
+  mac_cleanup() {
+    local result=$? code=unknown
+    if ! kill -0 "$editor_pid" 2>/dev/null; then
+      if wait "$editor_pid"; then code=0; else code=$?; fi
+    fi
+    if [[ "$result" != 0 ]]; then startup_failure "$output/macos.log" "$code" || true; fi
+    kill -TERM "$editor_pid" 2>/dev/null || true
+  }
+  trap mac_cleanup EXIT
+  wait_snapshot "$profile/ui.json" "$editor_pid"
   cp "$profile/ui.json" "$output/macos-ui.json"
   sleep 2
   screencapture -x "$output/macos.png"
@@ -62,6 +102,8 @@ elif [[ "$platform" == ios ]]; then
   simulator="$(xcrun simctl create SharedEditorAcceptance com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")"
   container=""
   cleanup() {
+    local result=$?
+    if [[ "$result" != 0 ]]; then startup_failure "" unknown || true; fi
     # Copy evidence before uninstall, on both success and failure.
     if [[ -n "$container" && -f "$container/Documents/editor-acceptance/ui.json" ]]; then
       cp "$container/Documents/editor-acceptance/ui.json" "$output/ios-ui.json"

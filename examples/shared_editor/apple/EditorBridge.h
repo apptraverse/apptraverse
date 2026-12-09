@@ -1,4 +1,8 @@
 #import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
+#if TARGET_OS_IOS
+#import "apptraverse/platform/ios/ATIosApplicationBridge.h"
+#endif
 NS_ASSUME_NONNULL_BEGIN
 @interface ATEditorBridge : NSObject
 - (instancetype)initWithProfile:(NSString*)profile name:(NSString*)name host:(BOOL)host invite:(NSString*)invite changed:(void (^)(void))changed;
@@ -20,6 +24,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)submitPrivateJoin:(NSString*)invitation;
 - (void)copyPrivateInvitation;
 - (void)action:(unsigned)action;
+#if TARGET_OS_OSX
+- (void)attachWindow:(id)window;
+- (void)observeEnvironment;
+#else
+- (void)observeMobileSettings:(ATIosDeviceSettings)settings;
+- (void)reportMobileViewportWidth:(int)width height:(int)height NS_SWIFT_NAME(reportMobileViewport(width:height:));
+#endif
 - (NSArray<NSDictionary*>*)layoutWidth:(double)width height:(double)height measurements:(NSArray<NSDictionary*>*)measurements;
 @end
 NS_ASSUME_NONNULL_END

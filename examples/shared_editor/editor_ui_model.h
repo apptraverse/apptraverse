@@ -69,9 +69,11 @@ class EditorText : public NodeFor<EditorText, ui::UiTextControl> {
   EditorView document;
   std::uint64_t credential_request{};
   unsigned credential_mode{};
-  AE_OBJECT_REFLECT(AE_MMBR(owner), AE_MMBR(role), AE_MMBR(document), AE_MMBR(credential_request), AE_MMBR(credential_mode))
-  template<class D> void Load(ae::Version<0>, D& d) { d(base_, owner, role, document, credential_request, credential_mode); }
-  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, owner, role, document, credential_request, credential_mode); }
+  // Graph reflection exposes links; native Load/Save below owns the complete
+  // scalar schema without one excessively nested MSVC reflection initializer.
+  AE_OBJECT_REFLECT(AE_MMBR(owner))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_,owner,role);d(document);d(credential_request,credential_mode); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_,owner,role);d(document);d(credential_request,credential_mode); }
   void CollectHistoricalCaptureLiveReferenceIds(std::set<ae::ObjId>& ids) const override { ids.insert(owner.id()); }
   void HandleTextEdited() override;
   void HandleTextAccepted() override;
@@ -117,9 +119,17 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   std::vector<EditorButton::ptr> buttons;
   std::vector<EditorChoice::ptr> choices;
   std::vector<Presenter::ptr> presenters;
-  AE_OBJECT_REFLECT(AE_MMBR(view), AE_MMBR(invite), AE_MMBR(account_input), AE_MMBR(credential_request), AE_MMBR(credential_mode),AE_MMBR(update),AE_MMBR(release_definition),AE_MMBR(deployment),AE_MMBR(logo),AE_MMBR(locale_input),AE_MMBR(release_input),AE_MMBR(updates_enabled),AE_MMBR(invitation_ready),AE_MMBR(copy_request),AE_MMBR(join_request),AE_MMBR(feedback), AE_MMBR(texts), AE_MMBR(buttons),AE_MMBR(choices), AE_MMBR(presenters))
-  template<class D> void Load(ae::Version<0>, D& d) { d(base_, view, invite, account_input, credential_request, credential_mode,update,release_definition,deployment,logo,locale_input,release_input,updates_enabled,invitation_ready,copy_request,join_request,feedback, texts, buttons,choices, presenters); }
-  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, view, invite, account_input, credential_request, credential_mode,update,release_definition,deployment,logo,locale_input,release_input,updates_enabled,invitation_ready,copy_request,join_request,feedback, texts, buttons,choices, presenters); }
+  AE_OBJECT_REFLECT(AE_MMBR(release_definition),AE_MMBR(deployment),AE_MMBR(logo),AE_MMBR(texts),AE_MMBR(buttons),AE_MMBR(choices),AE_MMBR(presenters))
+  template<class D> void Load(ae::Version<0>, D& d) {
+    d(base_,view,invite,account_input,credential_request,credential_mode);
+    d(update,release_definition,deployment,logo);d(locale_input,release_input,updates_enabled,invitation_ready);
+    d(copy_request,join_request,feedback);d(texts,buttons,choices,presenters);
+  }
+  template<class D> void Save(ae::Version<0>, D& d) const {
+    d(base_,view,invite,account_input,credential_request,credential_mode);
+    d(update,release_definition,deployment,logo);d(locale_input,release_input,updates_enabled,invitation_ready);
+    d(copy_request,join_request,feedback);d(texts,buttons,choices,presenters);
+  }
   void Accept(EditorView value);
   void EditInvite(std::string value);
   void EditAccount(std::string value);
@@ -158,7 +168,9 @@ class EditorUiEvent : public EventFor<EditorUi, EditorUiEvent> {
   unsigned command{};
   EditorUpdateView update;
   ReleaseDefinition::ptr definition;
-  AE_OBJECT_REFLECT(AE_MMBR(action), AE_MMBR(view), AE_MMBR(text), AE_MMBR(revision), AE_MMBR(start), AE_MMBR(end), AE_MMBR(command),AE_MMBR(update),AE_MMBR(definition))
+  AE_OBJECT_REFLECT(AE_MMBR(definition))
+  template<class D>void Load(ae::Version<0>,D& d){d(base_,action,view);d(text,revision,start,end,command);d(update,definition);}
+  template<class D>void Save(ae::Version<0>,D& d)const{d(base_,action,view);d(text,revision,start,end,command);d(update,definition);}
 };
 struct UiFactories {
   std::function<ui::UiDesktopWindowPresenter::ptr(ae::Domain&)> window;

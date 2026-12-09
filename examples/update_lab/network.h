@@ -5,7 +5,7 @@
 namespace update_lab {
 class AetherPeer {
  public:
-  explicit AetherPeer(fs::path profile, std::string name);
+  explicit AetherPeer(fs::path profile, std::string name, bool telemetry_owner = true);
   ~AetherPeer();
   void Tick();
   std::string Endpoint() const;
