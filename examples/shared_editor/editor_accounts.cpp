@@ -1,0 +1,164 @@
+#include "editor_accounts.h"
+
+#include <algorithm>
+#include <deque>
+#include <optional>
+#include <span>
+#include <utility>
+
+#include "../update_lab/wire.h"
+
+namespace apptraverse::example::shared_editor {
+namespace {
+constexpr std::uint32_t kProtocol = 0x534e0001;
+constexpr char kApplication[] = "shared-editor";
+enum Command : unsigned {
+  Register = 10, Login = 11,
+  Document = 70, Invitation = 71, ClaimInvitation = 72,
+  Admission = 73, Identify = 74, Reply = 90, Error = 91
+};
+using Bytes = std::vector<std::uint8_t>;
+struct Fields {
+  Bytes bytes;
+  void Number(std::uint64_t value) {
+    for (unsigned i = 0; i < 8; ++i) bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
+  }
+  void Text(std::string const& text) {
+    Number(text.size()); bytes.insert(bytes.end(), text.begin(), text.end());
+  }
+};
+std::optional<std::string> ReadText(Bytes const& bytes, std::size_t maximum) {
+  if (bytes.size() < 8) return {};
+  std::uint64_t size = 0;
+  for (unsigned i = 0; i < 8; ++i) size |= std::uint64_t{bytes[i]} << (i * 8);
+  if (size > maximum || size != bytes.size() - 8) return {};
+  return std::string{bytes.begin() + 8, bytes.end()};
+}
+void Wipe(Bytes& bytes) { std::fill(bytes.begin(), bytes.end(), 0); bytes.clear(); }
+
+class Accounts final : public IEditorAccounts {
+ public:
+  Accounts(IConnectionTransport& transport, std::string service)
+      : transport_{transport}, service_{std::move(service)} {
+    configured_ = transport_.ConfigureRawService(service_,
+        [this](auto const& source, auto const& bytes) {
+          if (source != service_ || pending_.empty()) return;
+          update_lab::FramePiece piece;
+          if (!update_lab::Decode(bytes, piece)) return;
+          auto frame = incoming_.Receive(piece);
+          if (!frame || frame->protocol != kProtocol ||
+              frame->request != pending_.front().frame.request ||
+              (frame->kind != Reply && frame->kind != Error)) return;
+          auto value = ReadText(frame->payload, 1024);
+          auto callback = std::move(pending_.front().completion);
+          bool const ok = frame->kind == Reply && value.has_value();
+          Wipe(pending_.front().frame.payload); Wipe(pending_.front().encoded);
+          pending_.pop_front();
+          Wipe(frame->payload);
+          if (callback) callback({ok, ok ? *value : std::string{},
+              ok ? std::string{} : value.value_or("Invalid account service reply")});
+        }, [this] { incoming_.Clear(); });
+  }
+  ~Accounts() override {
+    // The SDK connection is still alive; cancel callbacks before this owner.
+    (void)transport_.ConfigureRawService(service_, {}, {});
+    for (auto& pending : pending_) { Wipe(pending.frame.payload); Wipe(pending.encoded); }
+  }
+  void Service(std::uint64_t now) override {
+    now_ = now;
+    if (pending_.empty()) return;
+    auto& first = pending_.front();
+    if (!configured_ || now >= first.deadline) {
+      auto callback = std::move(first.completion);
+      Wipe(first.frame.payload); Wipe(first.encoded); pending_.pop_front();
+      if (callback) callback({false, {}, configured_ ? "Account service unavailable" : "Account transport unavailable"});
+      return;
+    }
+    if (now < first.next) return;
+    if (first.encoded.empty()) first.encoded = update_lab::Encode(first.frame);
+    auto const count = std::min<std::size_t>(256, first.encoded.size() - first.offset);
+    update_lab::FramePiece piece{first.frame.request,
+        static_cast<std::uint32_t>(first.encoded.size()),
+        static_cast<std::uint32_t>(first.offset),
+        Bytes{first.encoded.begin() + first.offset,
+              first.encoded.begin() + first.offset + count}};
+    auto bytes = update_lab::Encode(piece);
+    auto const request = first.frame.request;
+    if (transport_.Send(service_, bytes) && !pending_.empty() &&
+        pending_.front().frame.request == request) {
+      auto& current = pending_.front();
+      current.offset += count;
+      if (current.offset == current.encoded.size()) {
+        current.offset = 0; current.next = now + 2000000;
+      }
+    }
+    Wipe(bytes); Wipe(piece.bytes);
+  }
+  void Authenticate(bool create, std::string email, std::string password, Completion callback) override {
+    if (email.empty() || email.size() > 254 || password.empty() || password.size() > 256) {
+      callback({false, {}, "Invalid email or password"}); return;
+    }
+    std::transform(email.begin(), email.end(), email.begin(), [](unsigned char c) {
+      return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : static_cast<char>(c);
+    });
+    Fields fields; fields.Text(kApplication); fields.Text(email); fields.Text(password);
+    std::fill(password.begin(), password.end(), '\0');
+    Queue(create ? Register : Login, std::move(fields), std::move(callback));
+  }
+  void Identity(std::string token, Completion callback) override {
+    Fields fields; Prefix(fields, token); Queue(Identify, std::move(fields), std::move(callback));
+  }
+  void OwnDocument(std::string token, ae::ObjId document, Completion callback) override {
+    Fields fields; Prefix(fields, token); fields.Number(document.id());
+    Queue(Document, std::move(fields), std::move(callback));
+  }
+  void Invite(std::string token, ae::ObjId document, std::string email, Completion callback) override {
+    Fields fields; Prefix(fields, token); fields.Number(document.id()); fields.Text(email);
+    Queue(Invitation, std::move(fields), std::move(callback));
+  }
+  void Claim(std::string token, ae::ObjId document, std::string host,
+             std::string invitation, Completion callback) override {
+    Fields fields; Prefix(fields, token); fields.Number(document.id());
+    fields.Text(host); fields.Text(invitation);
+    Queue(ClaimInvitation, std::move(fields), std::move(callback));
+  }
+  void Admit(std::string token, ae::ObjId document, std::string peer,
+             std::string grant, Completion callback) override {
+    Fields fields; Prefix(fields, token); fields.Number(document.id());
+    fields.Text(peer); fields.Text(grant);
+    Queue(Admission, std::move(fields), std::move(callback));
+  }
+ private:
+  struct Pending {
+    update_lab::Frame frame;
+    Completion completion;
+    Bytes encoded;
+    std::size_t offset{};
+    std::uint64_t deadline{}, next{};
+  };
+  IConnectionTransport& transport_;
+  std::string service_;
+  update_lab::FrameAssembler incoming_;
+  std::deque<Pending> pending_;
+  bool configured_{};
+  std::uint64_t now_{ReadConnectionTime().monotonic_us}, sequence_{};
+  void Prefix(Fields& fields, std::string const& token) {
+    fields.Text(kApplication); fields.Text(token);
+  }
+  void Queue(unsigned command, Fields fields, Completion callback) {
+    if (pending_.size() >= 32) {
+      Wipe(fields.bytes); callback({false, {}, "Account request queue is full"}); return;
+    }
+    // Native random identity avoids reusing service receipt IDs after restart.
+    auto const unique = ae::ObjId::GenerateUnique().id();
+    auto const request = (std::uint64_t{unique} << 32) | ++sequence_;
+    pending_.push_back({{kProtocol, command, {}, 0, std::move(fields.bytes), request},
+        std::move(callback), {}, 0, now_ + 120000000, 0});
+  }
+};
+}  // namespace
+std::unique_ptr<IEditorAccounts> MakeEditorAccounts(
+    IConnectionTransport& transport, std::string service_uid) {
+  return std::make_unique<Accounts>(transport, std::move(service_uid));
+}
+}  // namespace apptraverse::example::shared_editor

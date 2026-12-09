@@ -1,0 +1,22 @@
+[Unit]
+Description=AppTraverse editor durable addressed mailbox
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=apptraverse-editor-mailbox
+WorkingDirectory=/var/lib/apptraverse-editor-mailbox
+ExecStart=/opt/apptraverse/shared_editor_mailbox_headless --profile /var/lib/apptraverse-editor-mailbox/profile --store /var/lib/apptraverse-editor-mailbox/queue
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

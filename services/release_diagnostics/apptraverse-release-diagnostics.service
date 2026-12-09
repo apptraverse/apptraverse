@@ -1,0 +1,35 @@
+[Unit]
+Description=Export authenticated app and release scoped telemetry summaries
+After=aether-services-dashboard.service simplenote.service
+
+[Service]
+Type=oneshot
+User=apptraverse-diagnostics
+Group=simplenote-service
+SupplementaryGroups=apptraverse-lifecycle apptraverse-diagnostics
+EnvironmentFile=-/etc/apptraverse-release-diagnostics/export.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/apptraverse-release-diagnostics/run_export.py
+StateDirectory=apptraverse-release-diagnostics
+StateDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateNetwork=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/var/lib/aether-services /var/lib/apptraverse-diagnostic-attribution
+ReadWritePaths=/var/lib/apptraverse-release-diagnostics
+InaccessiblePaths=-/var/lib/simplenote-service -/etc/simplenote
+InaccessiblePaths=-/var/lib/aether-services/keeper-profile -/var/lib/aether-services/received
+InaccessiblePaths=-/var/lib/aether-services/catalogs -/var/lib/aether-services/uploads
+InaccessiblePaths=-/var/lib/apptraverse-lifecycle-store
+

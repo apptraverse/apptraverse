@@ -1,0 +1,37 @@
+name: Shared editor Apple opt-in acceptance
+on:
+  push:
+    branches: [codex/editor-release-method, codex/shared-editor-apple-acceptance]
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        options: [macos, ios]
+        default: macos
+        description: Actual app launch and UI projection scope
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.platform) || '["macos","ios"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and launch only the shared editor
+        run: bash examples/shared_editor/apple/acceptance.sh '${{ matrix.platform }}' artifacts/shared-editor-apple
+      - name: Preserve bounded evidence without SDK/profile credentials
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shared-editor-${{ matrix.platform }}-launch-evidence
+          path: |
+            artifacts/shared-editor-apple/*-evidence.json
+            artifacts/shared-editor-apple/*-ui.json
+            artifacts/shared-editor-apple/*.png
+            artifacts/shared-editor-apple/*-model.txt
+            artifacts/shared-editor-apple/*-launch.txt
+          if-no-files-found: warn
