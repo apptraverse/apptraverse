@@ -1,0 +1,66 @@
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+#include "aether-miscpp/reflect/reflect.h"
+#include "apptraverse/connection_runtime.h"
+#include "editor_accounts.h"
+
+namespace apptraverse::example::shared_editor {
+struct EditorCaretView {
+  std::string uid, name;
+  std::uint64_t start{}, end{}; // Unicode scalar offsets in this publication.
+  AE_REFLECT_MEMBERS(uid, name, start, end)
+  bool operator==(EditorCaretView const&) const = default;
+};
+struct EditorView {
+  std::string local_uid, text, status, account_email, account_status, invite;
+  std::vector<EditorCaretView> carets;
+  std::uint64_t revision{}, edit_sequence{};
+  std::uint64_t mailbox_stored{}, mailbox_delivered{};
+  bool ready{}, in_room{}, can_undo{}, can_redo{}, signed_in{}, account_busy{};
+  AE_REFLECT_MEMBERS(local_uid, text, status, account_email, account_status, invite,
+                     carets, revision, edit_sequence,
+                     mailbox_stored, mailbox_delivered, ready, in_room,
+                     can_undo, can_redo, signed_in, account_busy)
+  bool operator==(EditorView const&) const = default;
+};
+// All commands enqueue model-worker work. UI consumers receive value-only
+// publications; no native control or UI mirror owns a Document pointer.
+class EditorSession {
+ public:
+  using Changed = std::function<void()>;
+  using PrepareProfile = std::function<bool()>;
+  using FlushProfile = std::function<bool()>;
+  using AdaptersFactory = std::function<ConnectionAdapters(std::filesystem::path const&)>;
+  EditorSession(std::filesystem::path profile, std::string name, Changed changed,
+                PrepareProfile prepare, FlushProfile flush, AdaptersFactory adapters);
+  ~EditorSession();
+  EditorSession(EditorSession const&) = delete;
+  void Start();
+  void ConfigureMailbox(std::string service_uid);
+  void ConfigureAccounts(std::string service_uid);
+  void SetAccountsFactory(EditorAccountsFactory factory);
+  void Authenticate(bool register_account, std::string email, std::string password);
+  void SignOut();
+  void CreateInvite(std::string allowed_email);
+  void Stop();
+  void SetReplicaStore(std::filesystem::path directory);
+  void Checkpoint(std::function<void(bool)> completion);
+  void CreateRoom();
+  void JoinRoom(std::string host_uid);
+  // revision identifies the exact observed text/AtomIds. Resolve the native
+  // text diff against that observation before committing stable-ID Events.
+  void EditText(std::uint64_t revision, std::string text, std::uint64_t sequence = 0);
+  void MoveCaret(std::uint64_t revision, std::uint64_t start, std::uint64_t end);
+  void Undo();
+  void Redo();
+  EditorView View() const;
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+} // namespace apptraverse::example::shared_editor

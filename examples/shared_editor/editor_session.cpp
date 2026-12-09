@@ -1,0 +1,960 @@
+#include "editor_session.h"
+#include "editor_model.h"
+#include "editor_mailbox.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <deque>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <utility>
+
+#include "aether-miscpp/serialization/binary_archive.h"
+#include "apptraverse/model_object_proxy.h"
+#include "apptraverse/object_serialization.h"
+#include "apptraverse/runtime_node.h"
+#include "apptraverse/shared_sync.h"
+#include "apptraverse/single_file_user_storage.h"
+#include "../update_lab/wire.h"
+
+namespace apptraverse::example::shared_editor {
+namespace {
+constexpr ae::ObjId kSessionId{0x7e000001};
+class SessionStateEvent;
+class SessionRoot : public NodeFor<SessionRoot> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::SessionRoot",
+                           SessionRoot, Node, 1)
+ protected:
+  SessionRoot() = default;
+ public:
+  explicit SessionRoot(ae::ObjProp prop) : NodeFor{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(endpoint), AE_MMBR(document), AE_MMBR(joining_host),
+                    AE_MMBR(expected), AE_MMBR(undo), AE_MMBR(redo),
+                    AE_MMBR(account_token), AE_MMBR(account_email), AE_MMBR(invitation))
+  template <typename Dnv>
+  void Load(ae::Version<0>, Dnv& d) {
+    d(base_, endpoint, document, joining_host, expected, undo, redo);
+    account_token.clear(); account_email.clear(); invitation.clear();
+    legacy_accountless = true;
+  }
+  template <typename Dnv>
+  void Load(ae::Version<1>, Dnv& d) {
+    d(base_, endpoint, document, joining_host, expected, undo, redo,
+       account_token, account_email, invitation);
+    legacy_accountless = account_token.empty() && account_email.empty();
+  }
+  template <typename Dnv>
+  void Save(ae::Version<1>, Dnv& d) const {
+    d(base_, endpoint, document, joining_host, expected, undo, redo,
+       account_token, account_email, invitation);
+  }
+  void Apply(SessionStateEvent const& event);
+  std::string endpoint, joining_host;
+  Document::ptr document;
+  ae::ObjId expected;
+  std::vector<ae::ObjId> undo, redo;
+  // Private endpoint-bound replica state; never included in EditorView or
+  // portable document export. Credentials arrive through runtime capability.
+  std::string account_token, account_email, invitation;
+  bool legacy_accountless{};  // Runtime interpretation of an older local root.
+};
+class SessionStateEvent : public EventFor<SessionRoot, SessionStateEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::SessionStateEvent",
+                           SessionStateEvent, Event, 1)
+ protected:
+  SessionStateEvent() = default;
+ public:
+  explicit SessionStateEvent(ae::ObjProp prop) : EventFor{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(document), AE_MMBR(joining_host), AE_MMBR(expected),
+                    AE_MMBR(undo), AE_MMBR(redo), AE_MMBR(account_token),
+                    AE_MMBR(account_email), AE_MMBR(invitation))
+  template <typename Dnv>
+  void Load(ae::Version<0>, Dnv& d) {
+    d(base_, document, joining_host, expected, undo, redo);
+    account_token.clear(); account_email.clear(); invitation.clear();
+  }
+  template <typename Dnv>
+  void Load(ae::Version<1>, Dnv& d) {
+    d(base_, document, joining_host, expected, undo, redo,
+       account_token, account_email, invitation);
+  }
+  template <typename Dnv>
+  void Save(ae::Version<1>, Dnv& d) const {
+    d(base_, document, joining_host, expected, undo, redo,
+       account_token, account_email, invitation);
+  }
+  Document::ptr document;
+  std::string joining_host;
+  ae::ObjId expected;
+  std::vector<ae::ObjId> undo, redo;
+  std::string account_token, account_email, invitation;
+};
+void SessionRoot::Apply(SessionStateEvent const& event) {
+  document = event.document; joining_host = event.joining_host;
+  expected = event.expected; undo = event.undo; redo = event.redo;
+  account_token = event.account_token; account_email = event.account_email;
+  invitation = event.invitation;
+  NoteMaterializedChange();
+}
+APPTRAVERSE_REGISTER(SessionRoot);
+APPTRAVERSE_REGISTER(SessionStateEvent);
+
+enum class Kind : std::uint8_t { Sync = 1, Discover, Offer, Join, Caret, Denied };
+struct Frame {
+  std::uint32_t protocol{0x45444931};
+  Kind kind{Kind::Sync};
+  ae::ObjId document, request;
+  std::string name, authorization;
+  std::uint64_t sequence{};
+  CaretAnchor start, end;
+  std::vector<std::uint8_t> payload;
+  AE_REFLECT_MEMBERS(protocol, kind, document, request, name, authorization, sequence, start,
+                     end, payload)
+};
+
+bool Encode(Frame const& frame, std::vector<std::uint8_t>& bytes) {
+  ae::seri::BinaryVectorBuffer buffer{bytes};
+  ae::seri::BinaryArchive archive{buffer};
+  return archive.Save(frame).IsOk();
+}
+bool Decode(std::vector<std::uint8_t> const& bytes, Frame& frame) {
+  auto copy = bytes;
+  ae::seri::BinaryVectorBuffer buffer{copy};
+  ae::seri::BinaryArchive archive{buffer};
+  return archive.Load(frame).IsOk() &&
+         archive.buffer().read_position() == copy.size() &&
+         frame.protocol == 0x45444931 && frame.kind >= Kind::Sync &&
+         frame.kind <= Kind::Denied && frame.name.size() <= 256 && frame.authorization.size() <= 128;
+}
+
+// Application routing shares the existing transport. Graph/Event payloads
+// remain the unmodified native SharedSync messages; carets have no journal.
+class EditorLink final : public IByteLink {
+ public:
+  using Incoming = std::function<void(std::string const&, Frame const&)>;
+  using Accept = std::function<bool(std::string const&,
+                                     std::vector<std::uint8_t> const&)>;
+  EditorLink(IByteLink& transport, Incoming incoming, Accept accept, Accept control)
+      : transport_{transport}, incoming_{std::move(incoming)},
+        accept_{std::move(accept)}, control_{std::move(control)} {
+    transport_.SetReceiver([this](auto const& source, auto const& bytes) {
+      if (control_ && control_(source, bytes)) return;
+      Frame frame;
+      if (!Decode(bytes, frame)) return;
+      if (frame.kind == Kind::Sync) {
+        if (receiver_ && accept_(source, frame.payload))
+          receiver_(source, frame.payload);
+      } else incoming_(source, frame);
+    });
+  }
+  ~EditorLink() override { transport_.SetReceiver({}); }
+  void SetReceiver(Receiver receiver) override { receiver_ = std::move(receiver); }
+  bool Send(std::string const& destination,
+            std::vector<std::uint8_t> const& bytes) override {
+    Frame frame;
+    frame.payload = bytes;
+    return SendFrame(destination, frame);
+  }
+  LinkAvailability Availability(std::string const& destination) const override {
+    return transport_.Availability(destination);
+  }
+  bool SendFrame(std::string const& destination, Frame const& frame) {
+    std::vector<std::uint8_t> bytes;
+    return Encode(frame, bytes) && transport_.Send(destination, bytes);
+  }
+ private:
+  IByteLink& transport_;
+  Incoming incoming_;
+  Accept accept_;
+  Accept control_;
+  Receiver receiver_;
+};
+
+struct Observation {
+  std::vector<std::uint32_t> scalars;
+  std::vector<AtomId> ids;
+};
+struct RemoteCaret {
+  CaretAnchor start, end;
+  ae::ObjId incarnation;
+  std::uint64_t sequence{}, seen{};
+};
+// Local commits and native pending packets do not depend on SDK readiness.
+// This link binds the real transport later; it never fabricates a delivery.
+class DeferredLink final : public IByteLink {
+ public:
+  void Bind(IByteLink* target) {
+    if (target_) target_->SetReceiver({});
+    target_ = target;
+    if (target_) target_->SetReceiver(receiver_);
+  }
+  void SetReceiver(Receiver receiver) override {
+    receiver_ = std::move(receiver);
+    if (target_) target_->SetReceiver(receiver_);
+  }
+  bool Send(std::string const& destination, std::vector<std::uint8_t> const& bytes) override {
+    return target_ && target_->Send(destination, bytes);
+  }
+  LinkAvailability Availability(std::string const& destination) const override {
+    return target_ ? target_->Availability(destination) : LinkAvailability::Unknown;
+  }
+ private:
+  IByteLink* target_{};
+  Receiver receiver_;
+};
+}  // namespace
+
+struct EditorSession::Impl {
+  Impl(std::filesystem::path directory, std::string user_name, Changed changed,
+       PrepareProfile prepare, FlushProfile flush, AdaptersFactory factory)
+      : profile{std::move(directory)}, name{std::move(user_name)},
+        changed{std::move(changed)}, prepare{std::move(prepare)},
+        flush{std::move(flush)}, factory{std::move(factory)},
+        proxy{[this](ModelObjectProxy::ModelWork work) {
+          Enqueue(std::move(work));
+        }} {
+    if (name.empty()) name = "Editor";
+    view.status = "Starting connection...";
+  }
+
+  std::filesystem::path profile, replica_store;
+  std::string name, status{"Starting connection..."}, joining_host, mailbox_uid;
+  std::string accounts_uid, account_token, account_email, account_status{"Sign in to collaborate"};
+  std::string local_uid;
+  std::string invitation, admission_grant, public_invite;
+  bool signed_in{}, account_busy{}, creating{}, claiming{}, legacy_local{}, account_validated{};
+  std::set<std::string> pending_admissions;
+  EditorAccountsFactory accounts_factory;
+  Changed changed;
+  PrepareProfile prepare;
+  FlushProfile flush;
+  AdaptersFactory factory;
+  mutable std::mutex view_mutex;
+  EditorView view;
+  std::mutex lifecycle_mutex, commands_mutex;
+  struct Command {
+    ModelObjectProxy::ModelWork work;
+    std::function<void()> reject;
+  };
+  std::deque<Command> commands;
+  bool accepting{}, dirty{true}, failed{}, finished{};
+  std::atomic<bool> stopping{};
+  std::thread thread;
+  ModelObjectProxy proxy;
+  ae::RamDomainStorage storage;
+  std::unique_ptr<ae::Domain> domain;
+  SessionRoot::ptr root;
+  Document::ptr document;
+  std::unique_ptr<ConnectionRuntime> connection;
+  IConnectionTransport* native{};
+  std::unique_ptr<EditorLink> link;
+  std::unique_ptr<EditorMailboxClient> mailbox;
+  std::unique_ptr<IEditorAccounts> accounts;
+  std::unique_ptr<update_lab::FileLock> profile_lock, replica_lock;
+  std::unique_ptr<SharedSyncRuntime> sync;
+  std::unique_ptr<DeferredLink> deferred;
+  bool networking_ready{};
+  ae::ObjId expected, join_request, incarnation;
+  std::uint64_t now{}, next_join{}, next_caret{}, caret_sequence{}, revision{}, edit_sequence{};
+  std::map<std::string, ae::ObjId> offers;
+  std::map<std::string, std::set<ae::ObjId>> admitted_requests;
+  std::map<std::string, RemoteCaret> carets;
+  std::map<std::string, std::uint64_t> sent_caret;
+  std::map<std::uint64_t, Observation> observations;
+  std::vector<ae::ObjId> undo, redo;
+  CaretAnchor local_start, local_end;
+  bool caret_set{};
+
+  std::string const& Uid() const { return local_uid; }
+  void Status(std::string value) { status = std::move(value); dirty = true; }
+  void Error(std::string value) {
+    failed = true; Status(std::move(value)); RejectCommands();
+  }
+  bool Member(std::string const& uid) const {
+    return document.is_valid() && std::any_of(
+        document->members.begin(), document->members.end(),
+        [&](auto const& member) { return member.uid == uid; });
+  }
+  bool Persist() {
+    if (!root.is_valid()) return false;
+    if (root->document.id() != document.id() || root->joining_host != joining_host ||
+        root->expected != expected || root->undo != undo || root->redo != redo ||
+        root->account_token != account_token || root->account_email != account_email ||
+        root->invitation != invitation) {
+      auto event = SessionStateEvent::ptr::Create(ae::CreateWith{*domain});
+      event->document = document; event->joining_host = joining_host;
+      event->expected = expected; event->undo = undo; event->redo = redo;
+      event->account_token = account_token; event->account_email = account_email;
+      event->invitation = invitation;
+      root->Commit(std::move(event));
+    }
+    ae::RamDomainStorage checkpoint;
+    SavePersistedObjectGraphToRam(*root, checkpoint);
+    if (!SaveUserStorageFile(checkpoint, replica_store)) return false;
+    storage = std::move(checkpoint);
+    return true;
+  }
+  void Observe() {
+    document->BindMaterializedChangeNotifier(this, [](void* owner, Node&) {
+      static_cast<Impl*>(owner)->dirty = true;
+    });
+    dirty = true;
+  }
+  void Authenticate(bool create, std::string email, std::string password) {
+    if (!accounts || account_busy) {
+      std::fill(password.begin(), password.end(), '\0');
+      account_status = accounts ? "Account request pending" : "Account service is not configured";
+      dirty = true; return;
+    }
+    std::transform(email.begin(), email.end(), email.begin(), [](unsigned char c) {
+      return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : static_cast<char>(c);
+    });
+    if (document.is_valid() && !account_email.empty() && email != account_email) {
+      std::fill(password.begin(), password.end(), '\0');
+      account_status = "Sign in with this replica's account"; dirty = true; return;
+    }
+    account_busy = true; account_status = "Signing in..."; dirty = true;
+    accounts->Authenticate(create, email, std::move(password),
+        [this, email](AccountResult result) {
+          account_busy = false;
+          if (!result.ok) { account_status = result.error; dirty = true; return; }
+          account_token = std::move(result.value); account_email = email;
+          signed_in = account_validated = true; legacy_local = false; account_status = "Signed in";
+          if (!Persist()) Error("Could not store account session");
+          BindAuthorizedLink();
+          dirty = true;
+        });
+  }
+  void SignOut() {
+    std::fill(account_token.begin(), account_token.end(), '\0');
+    account_token.clear(); signed_in = account_validated = false;
+    legacy_local = false;
+    if (deferred) deferred->Bind(nullptr);
+    account_status = "Signed out"; public_invite.clear();
+    if (!Persist()) Error("Could not store account sign-out");
+    dirty = true;
+  }
+  void CreateInvite(std::string allowed_email) {
+    if (!accounts || !signed_in || !document.is_valid() || document->host_uid != Uid()) {
+      Status("Sign in as the document owner to invite an account"); return;
+    }
+    account_busy = true; dirty = true;
+    accounts->Invite(account_token, document.id(), std::move(allowed_email),
+        [this](AccountResult result) {
+          account_busy = false;
+          if (result.ok) public_invite = Uid() + "#" + result.value;
+          else account_status = result.error;
+          dirty = true;
+        });
+  }
+
+  // The authenticated transport endpoint owns its edits and undo operations.
+  // Snapshot/admission authority remains the explicitly selected room host.
+  bool Accept(std::string const& source,
+               std::vector<std::uint8_t> const& bytes) {
+    SharedSyncMessage message;
+    if (!DeserializeSharedSyncMessage(bytes, message)) return false;
+    if (message.kind != SharedSyncKind::Event) return true;
+    if (!Member(source)) return false;
+    if (!ValidateSharedGraphSnapshot(message.graph, Event::kClassId)) return false;
+    ae::RamDomainStorage temporary;
+    temporary.state = message.graph.layers;
+    ae::Domain temporary_domain{temporary};
+    ae::DomainGraph graph{&temporary_domain,
+                          ae::GraphSerializationScope::NetworkShared};
+    auto held = graph.LoadRoot(message.graph.root_id);
+    if (!held) return false;
+    if (held->GetClassId() == ReplaceEvent::kClassId)
+      return held.as<ReplaceEvent>()->author_uid == source;
+    if (held->GetClassId() == SetEditEnabledEvent::kClassId)
+      return held.as<SetEditEnabledEvent>()->author_uid == source;
+    return held->GetClassId() == AdmitEditorPeerEvent::kClassId &&
+           source == document->host_uid;
+  }
+
+  SharedLinkDescriptor::ptr Descriptor(std::string uid) {
+    auto descriptor = SharedLinkDescriptor::ptr::Create(ae::CreateWith{*domain});
+    descriptor->endpoint_uid = std::move(uid);
+    InitializeRuntimeNode(*descriptor);
+    return descriptor;
+  }
+  void Create() {
+    if (failed || !sync || document.is_valid() || !joining_host.empty()) return;
+    if (!accounts || !signed_in) { Status("Sign in to create a document"); return; }
+    if (creating) return;
+    creating = account_busy = true;
+    auto pending = CreateDocument(*domain, {Descriptor(Uid())}, Uid(), name);
+    accounts->OwnDocument(account_token, pending.id(),
+        [this, pending](AccountResult result) {
+          creating = account_busy = false;
+          if (!result.ok) { account_status = result.error; dirty = true; return; }
+          document = pending; Observe(); sync->RegisterNode(document);
+          if (!Persist()) { Error("Could not commit the document"); return; }
+          Status("Document created. Create an account invitation");
+        });
+  }
+  void Join(std::string host) {
+    if (failed || !sync || document.is_valid() || host.empty() || host == Uid())
+      return;
+    if (!accounts || !signed_in) { Status("Sign in to join a document"); return; }
+    auto const separator = host.find('#');
+    if (separator == std::string::npos || separator + 1 == host.size()) {
+      Status("Enter an account invitation"); return;
+    }
+    invitation = host.substr(separator + 1);
+    host.resize(separator);
+    if (host.empty() || host == Uid() || !native->WatchPeer(host)) {
+      Status("Invalid host ID"); return;
+    }
+    joining_host = std::move(host);
+    next_join = 0;
+    if (!Persist()) { Error("Could not save the host selection"); return; }
+    Status("Finding the host document...");
+  }
+  void Attach(SharedNode::ptr imported) {
+    auto held = domain->Find(imported.id());
+    document = Document::ptr{domain.get(), imported.id(), {}, held};
+    Observe();
+    expected = {};
+    joining_host.clear();
+    invitation.clear(); admission_grant.clear();
+    Status("Connected");
+  }
+  void Incoming(std::string const& source, Frame const& frame) {
+    if (failed || !sync) return;
+    if (frame.kind == Kind::Discover) {
+      if (document.is_valid() && document->host_uid == Uid())
+        offers[source] = document.id();
+    } else if (frame.kind == Kind::Offer) {
+      if (source != joining_host || document.is_valid() || expected.is_valid() ||
+          !frame.document.is_valid()) return;
+      expected = frame.document;
+      if (!Persist()) { Error("Could not save the document selection"); return; }
+      sync->ExpectInitialState(expected, source, Document::kClassId,
+          [this](SharedNode::ptr imported) { Attach(std::move(imported)); });
+      next_join = 0;
+    } else if (frame.kind == Kind::Join) {
+      if (!document.is_valid() || document->host_uid != Uid() ||
+          frame.document != document.id() || !frame.request.is_valid() ||
+          frame.name.empty() || frame.authorization.empty() ||
+          admitted_requests[source].contains(frame.request) ||
+          pending_admissions.contains(source) || !accounts || !signed_in)
+        return;
+      if (!native->WatchPeer(source)) return;
+      pending_admissions.insert(source);
+      accounts->Admit(account_token, document.id(), source, frame.authorization,
+          [this, source, frame](AccountResult result) {
+            pending_admissions.erase(source);
+            if (!result.ok) {
+              Frame denied; denied.kind = Kind::Denied; denied.document = document.id();
+              (void)link->SendFrame(source, denied);
+              Status("Participant account authorization rejected"); return;
+            }
+            bool accepted;
+            if (Member(source)) accepted = sync->QueueInitialState(document.id(), source, true);
+            else {
+              auto event = AdmitEditorPeerEvent::ptr::Create(ae::CreateWith{*domain});
+              event->link = Descriptor(source); event->name = frame.name;
+              accepted = sync->AdmitPeer(document.id(), event, source);
+            }
+            if (accepted) admitted_requests[source].insert(frame.request);
+            else Error("Could not admit the participant");
+          });
+    } else if (frame.kind == Kind::Denied) {
+      if (source == joining_host) {
+        admission_grant.clear(); Status("The account invitation was rejected");
+      }
+    } else if (frame.kind == Kind::Caret) {
+      if (!document.is_valid() || frame.document != document.id() ||
+          !Member(source) || source == Uid() || !frame.request.is_valid() ||
+          frame.sequence == 0) return;
+      auto found = carets.find(source);
+      if (found != carets.end() && found->second.incarnation == frame.request &&
+          frame.sequence <= found->second.sequence) return;
+      carets[source] = {frame.start, frame.end, frame.request,
+                         frame.sequence, now};
+      dirty = true;
+    }
+  }
+
+  void Edit(std::uint64_t observed_revision, std::string const& text, std::uint64_t sequence) {
+    edit_sequence = std::max(edit_sequence, sequence);
+    dirty = true;
+    if (failed || !document.is_valid()) return;
+    if (!signed_in && !legacy_local) { Status("Sign in to edit this document"); return; }
+    auto found = observations.find(observed_revision);
+    if (found == observations.end()) { Status("Edit observation expired"); return; }
+    std::vector<std::uint32_t> next;
+    if (!DecodeTextUtf8(text, next)) { Status("Invalid Unicode text"); return; }
+    auto& prior = found->second;
+    std::size_t prefix = 0;
+    while (prefix < prior.scalars.size() && prefix < next.size() &&
+           prior.scalars[prefix] == next[prefix]) ++prefix;
+    auto old_end = prior.scalars.size(), new_end = next.size();
+    while (old_end > prefix && new_end > prefix &&
+           prior.scalars[old_end - 1] == next[new_end - 1]) {
+      --old_end; --new_end;
+    }
+    if (old_end == prefix && new_end == prefix) return;
+    if (document->max_lamport == std::numeric_limits<std::uint64_t>::max()) {
+      Error("Document logical clock exhausted"); return;
+    }
+    auto event = ReplaceEvent::ptr::Create(ae::CreateWith{*domain});
+    event->anchor = prefix == 0 ? AtomId{} : prior.ids[prefix - 1];
+    event->erased.assign(prior.ids.begin() + prefix, prior.ids.begin() + old_end);
+    event->inserted.assign(next.begin() + prefix, next.begin() + new_end);
+    event->lamport = document->max_lamport + 1;
+    event->author_uid = Uid();
+    auto const id = event.id();
+    undo.push_back(id);
+    redo.clear();
+    if (!sync->CommitLocal(document.id(), event)) {
+      Error("Could not commit the edit"); return;
+    }
+    // Subsequent native input may retain the same observed UI revision.
+    // Advance only that input's basis, preserving remote-only IDs in Document.
+    prior.ids.erase(prior.ids.begin() + prefix, prior.ids.begin() + old_end);
+    std::vector<AtomId> inserted;
+    for (std::size_t i = 0; i < event->inserted.size(); ++i)
+      inserted.push_back({id, static_cast<std::uint32_t>(i)});
+    prior.ids.insert(prior.ids.begin() + prefix, inserted.begin(), inserted.end());
+    prior.scalars = std::move(next);
+    auto const position = new_end;
+    local_start = local_end = {position == 0 ? AtomId{} : prior.ids[position - 1]};
+    caret_set = true;
+    ++caret_sequence;
+    dirty = true;
+  }
+  void Move(std::uint64_t observed_revision, std::uint64_t start,
+            std::uint64_t end) {
+    auto found = observations.find(observed_revision);
+    if (!document.is_valid() || found == observations.end() ||
+        start > found->second.ids.size() || end > found->second.ids.size()) return;
+    auto anchor = [&](std::uint64_t position) {
+      return CaretAnchor{position == 0 ? AtomId{} : found->second.ids[position - 1]};
+    };
+    auto const next_start = anchor(start), next_end = anchor(end);
+    if (caret_set && local_start == next_start && local_end == next_end) return;
+    local_start = next_start;
+    local_end = next_end;
+    caret_set = true;
+    ++caret_sequence;
+    dirty = true;
+  }
+  void Toggle(bool enabled) {
+    if (!document.is_valid() || failed || (!signed_in && !legacy_local)) return;
+    auto& source = enabled ? redo : undo;
+    auto& destination = enabled ? undo : redo;
+    if (source.empty()) return;
+    auto event = SetEditEnabledEvent::ptr::Create(ae::CreateWith{*domain});
+    auto const edit = source.back();
+    if (!document->PrepareSetEditEnabled(*event, edit, Uid(), enabled)) return;
+    source.pop_back();
+    destination.push_back(edit);
+    if (!sync->CommitLocal(document.id(), event)) {
+      Error("Could not commit undo/redo"); return;
+    }
+    dirty = true;
+  }
+
+  void Publish() {
+    dirty = false;
+    EditorView next;
+    next.local_uid = Uid();
+    next.status = status;
+    next.ready = sync && !failed && !finished;
+    next.in_room = document.is_valid();
+    next.can_undo = next.ready && !undo.empty();
+    next.can_redo = next.ready && !redo.empty();
+    next.edit_sequence = edit_sequence;
+    next.account_email = account_email; next.account_status = account_status;
+    next.signed_in = signed_in; next.account_busy = account_busy;
+    next.invite = public_invite;
+    if (mailbox) {
+      auto const stats = mailbox->Stats();
+      next.mailbox_stored = stats.stored;
+      next.mailbox_delivered = stats.delivered;
+    }
+    Observation observation;
+    if (document.is_valid()) {
+      next.text = document->TextUtf8();
+      observation.ids = document->VisibleIds();
+      bool const decoded = DecodeTextUtf8(next.text, observation.scalars);
+      if (!decoded) { Error("Invalid materialized Unicode"); return; }
+      for (auto const& member : document->members) {
+        CaretAnchor start, end;
+        if (member.uid == Uid()) {
+          start = local_start; end = local_end;
+        } else {
+          auto found = carets.find(member.uid);
+          if (found == carets.end()) continue;
+          start = found->second.start; end = found->second.end;
+        }
+        auto const first = document->ResolveCaret(start);
+        auto const last = document->ResolveCaret(end);
+        if (first && last)
+          next.carets.push_back({member.uid, member.name, *first, *last});
+      }
+    }
+    {
+      std::lock_guard lock{view_mutex};
+      next.revision = view.revision;
+      if (next == view) return;
+      next.revision = ++revision;
+      observations[revision] = std::move(observation);
+      // Keep recent value observations for queued native edits. All entries
+      // own scalar IDs, never model pointers or historical graph snapshots.
+      while (observations.size() > 256) observations.erase(observations.begin());
+      view = std::move(next);
+    }
+    if (changed) changed();
+  }
+
+  void ServiceRouting() {
+    std::erase_if(offers, [this](auto const& offer) {
+      Frame frame; frame.kind = Kind::Offer; frame.document = offer.second;
+      return link->SendFrame(offer.first, frame);
+    });
+    if (!joining_host.empty() && !document.is_valid() && now >= next_join) {
+      Frame frame;
+      if (expected.is_valid() && admission_grant.empty()) {
+        if (!claiming && accounts && signed_in) {
+          claiming = true;
+          accounts->Claim(account_token, expected, joining_host, invitation,
+              [this](AccountResult result) {
+                claiming = false;
+                if (result.ok) { admission_grant = std::move(result.value); next_join = 0; }
+                else Status("The account invitation was rejected");
+              });
+        }
+        next_join = now + 1000000;
+        return;
+      }
+      frame.kind = expected.is_valid() ? Kind::Join : Kind::Discover;
+      frame.document = expected;
+      frame.name = expected.is_valid() ? name : std::string{};
+      frame.request = join_request;
+      frame.authorization = admission_grant;
+      link->SendFrame(joining_host, frame);
+      next_join = now + 1000000;
+    }
+    if (mailbox) {
+      std::vector<std::string> members;
+      if (document.is_valid())
+        for (auto const& member : document->members) members.push_back(member.uid);
+      mailbox->SetScope(document.is_valid() ? document.id() : expected,
+          document.is_valid() ? document->host_uid : joining_host, std::move(members));
+      mailbox->Service(now);
+    }
+    if (!document.is_valid()) return;
+    if (now >= next_caret) {
+      ++caret_sequence;
+      next_caret = now + 1000000;
+    }
+    for (auto const& member : document->members) {
+      if (member.uid == Uid()) continue;
+      native->WatchPeer(member.uid);
+      if (sent_caret[member.uid] == caret_sequence) continue;
+      Frame frame;
+      frame.kind = Kind::Caret; frame.document = document.id();
+      frame.request = incarnation; frame.sequence = caret_sequence;
+      frame.start = local_start; frame.end = local_end;
+      if (link->SendFrame(member.uid, frame)) sent_caret[member.uid] = caret_sequence;
+    }
+    if (std::erase_if(carets, [this](auto const& item) {
+          return now >= item.second.seen && now - item.second.seen > 5000000;
+        })) dirty = true;
+  }
+
+  void DrainCommands() {
+    std::deque<Command> pending;
+    { std::lock_guard lock{commands_mutex}; pending.swap(commands); }
+    for (auto& command : pending) {
+      if (failed) { if (command.reject) command.reject(); }
+      else command.work(*domain);
+    }
+  }
+  void Enqueue(ModelObjectProxy::ModelWork work, std::function<void()> reject = {}) {
+    {
+      std::lock_guard lock{commands_mutex};
+      if (accepting && !stopping.load()) {
+        commands.push_back({std::move(work), std::move(reject)});
+        return;
+      }
+    }
+    if (reject) reject();
+  }
+  void RejectCommands() {
+    std::deque<Command> pending;
+    {
+      std::lock_guard lock{commands_mutex};
+      accepting = false; pending.swap(commands);
+    }
+    for (auto& command : pending) if (command.reject) command.reject();
+  }
+  void InitializeSync() {
+    deferred = std::make_unique<DeferredLink>();
+    sync = std::make_unique<SharedSyncRuntime>(*domain, storage, *deferred,
+        Uid(), [this] { return Persist(); });
+    if (document.is_valid()) {
+      Observe(); sync->RegisterNode(document); Status("Document restored locally");
+    } else if (expected.is_valid()) {
+      sync->ExpectInitialState(expected, joining_host, Document::kClassId,
+          [this](SharedNode::ptr imported) { Attach(std::move(imported)); });
+      Status("Waiting for the host document...");
+    }
+  }
+  void BindAuthorizedLink() {
+    if (!networking_ready || !deferred || !signed_in || !account_validated) return;
+    IByteLink& sync_link = mailbox ? static_cast<IByteLink&>(*mailbox) : *link;
+    deferred->Bind(&sync_link);
+  }
+  bool LoadLocal() {
+    if (!LoadUserStorageFile(storage, replica_store)) return false;
+    domain = std::make_unique<ae::Domain>(storage);
+    if (!storage.state.empty()) {
+      ae::DomainGraph graph{domain.get()};
+      auto held = graph.LoadRoot(kSessionId);
+      if (!held || held->GetClassId() != SessionRoot::kClassId) return false;
+      root = SessionRoot::ptr{domain.get(), kSessionId, {}, held};
+      local_uid = root->endpoint;
+      if (local_uid.empty()) return false;
+      document = root->document; joining_host = root->joining_host;
+      expected = root->expected; undo = root->undo; redo = root->redo;
+      account_token = root->account_token; account_email = root->account_email;
+      invitation = root->invitation;
+      root->SetImmediateEventCompaction(true);
+      signed_in = !account_token.empty();
+      legacy_local = document.is_valid() && root->legacy_accountless;
+      account_status = signed_in ? "Local account session restored" : "Sign in to collaborate";
+      InitializeSync();
+    }
+    return true;
+  }
+  bool InitializeModel() {
+    if (!local_uid.empty() && local_uid != native->EndpointId()) return false;
+    local_uid = native->EndpointId();
+    if (!root.is_valid()) {
+      root = SessionRoot::ptr::Create(ae::CreateWith{*domain}.with_id(kSessionId));
+      root->endpoint = Uid(); InitializeRuntimeNode(*root);
+    }
+    root->SetImmediateEventCompaction(true);
+    if (accounts_factory) accounts = accounts_factory(*native, accounts_uid);
+    else if (!accounts_uid.empty()) accounts = MakeEditorAccounts(*native, accounts_uid);
+    signed_in = !account_token.empty();
+    if (accounts && signed_in) {
+      accounts->Identity(account_token, [this](AccountResult result) {
+        account_validated = result.ok;
+        if (result.ok) {
+          account_email = result.value; account_status = "Signed in"; BindAuthorizedLink();
+        } else {
+          if (result.error == "Sign in required") signed_in = false;
+          legacy_local = document.is_valid();
+          if (deferred) deferred->Bind(nullptr);
+          account_status = "Account validation unavailable; local replica retained";
+        }
+        dirty = true;
+      });
+    }
+    link = std::make_unique<EditorLink>(*native,
+        [this](auto const& source, Frame const& frame) { Incoming(source, frame); },
+        [this](auto const& source, auto const& bytes) { return Accept(source, bytes); },
+        [this](auto const& source, auto const& bytes) {
+          return mailbox && mailbox->OnBytes(source, bytes);
+        });
+    if (!mailbox_uid.empty()) {
+      if (!native->WatchPeer(mailbox_uid)) return false;
+      mailbox = std::make_unique<EditorMailboxClient>(*link, *native, Uid(), mailbox_uid,
+          [this](auto const& source, auto const& bytes, IByteLink::Receiver const& receiver) {
+            if (!sync || sync->failed() || !Accept(source, bytes)) return false;
+            auto const rejected = sync->rejected_messages();
+            receiver(source, bytes);
+            return !sync->failed() && sync->rejected_messages() == rejected;
+          }, [this] { dirty = true; });
+    }
+    if (!sync) InitializeSync();
+    networking_ready = true;
+    BindAuthorizedLink();
+    if (!document.is_valid() && !expected.is_valid()) Status("Create a document or join a host");
+    return Persist();
+  }
+  void Run() {
+    struct FinishCommands {
+      Impl& owner;
+      ~FinishCommands() {
+        owner.RejectCommands();
+        owner.Cleanup();
+      }
+    } finish{*this};
+    failed = finished = false;
+    dirty = true;
+    status = "Connecting...";
+    storage = {};
+    profile_lock.reset(); replica_lock.reset();
+    if (replica_store.empty()) replica_store = profile / "replica";
+    observations.clear(); undo.clear(); redo.clear(); carets.clear();
+    offers.clear(); admitted_requests.clear(); sent_caret.clear();
+    pending_admissions.clear(); account_busy = creating = claiming = false;
+    account_token.clear(); account_email.clear(); signed_in = legacy_local = account_validated = false;
+    local_uid.clear(); networking_ready = false;
+    admission_grant.clear(); invitation.clear(); public_invite.clear();
+    joining_host.clear(); expected = {};
+    caret_set = false; local_start = {}; local_end = {};
+    next_caret = next_join = caret_sequence = edit_sequence = 0;
+    incarnation = ae::ObjId::GenerateUnique();
+    join_request = ae::ObjId::GenerateUnique();
+    EnsureEditorRegistration();
+    if (name.size() > 256 || (prepare && !prepare())) {
+      Error("Could not prepare the editor profile"); Publish(); return;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(profile, error);
+    if (error) { Error("Could not create the editor profile"); Publish(); return; }
+    std::filesystem::create_directories(replica_store, error);
+    if (error) { Error("Could not create the replica store"); Publish(); return; }
+    profile_lock = std::make_unique<update_lab::FileLock>(profile / "editor-session.lock");
+    replica_lock = std::make_unique<update_lab::FileLock>(replica_store / "editor-replica.lock");
+    if (!profile_lock->acquired() || !replica_lock->acquired()) {
+      Error("Editor profile or replica is already open"); Publish();
+      profile_lock.reset(); replica_lock.reset(); return;
+    }
+    if (!LoadLocal()) { Error("Could not load the native editor replica"); Publish(); return; }
+    // Publish the owned local graph before constructing or servicing the SDK.
+    // Dormant registration cannot hold the local document behind a network wait.
+    if (dirty) Publish();
+    auto adapters = factory ? factory(profile / "sdk") : ConnectionAdapters{};
+    if (!adapters.transport || !adapters.presence) {
+      Error("Connection adapters are unavailable"); Publish(); return;
+    }
+    connection = std::make_unique<ConnectionRuntime>(std::move(adapters));
+    native = &connection->Transport();
+    while (!stopping.load()) {
+      auto const time = ReadConnectionTime();
+      now = time.monotonic_us;
+      connection->Service(time);
+      if (!failed && native->Phase() == TransportPhase::Failed && !document.is_valid())
+        Error("Connection failed");
+      if (!networking_ready && !failed && native->Ready()) {
+        if (flush && !flush()) Error("Could not store SDK identity");
+        if (!failed) {
+          if (!InitializeModel()) Error("Could not restore the native editor replica");
+        }
+      }
+      if (sync && !failed) {
+        if (accounts) accounts->Service(now);
+        DrainCommands();
+        if (networking_ready) ServiceRouting();
+        sync->Service(now);
+        if (sync->failed()) Error("Shared document synchronization failed");
+      }
+      if (dirty) Publish();
+      std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    if (sync && !failed) DrainCommands();
+    finished = true;
+    Status("Stopped");
+    Publish();
+    if (flush) (void)flush();
+  }
+  void Cleanup() {
+    if (document.is_valid()) document->ClearMaterializedChangeNotifier();
+    accounts.reset(); sync.reset();
+    if (deferred) deferred->Bind(nullptr);
+    deferred.reset(); mailbox.reset(); link.reset(); document.Reset(); root.Reset(); domain.reset();
+    native = nullptr; connection.reset();
+    profile_lock.reset(); replica_lock.reset();
+  }
+};
+
+EditorSession::EditorSession(std::filesystem::path profile, std::string name,
+    Changed changed, PrepareProfile prepare, FlushProfile flush,
+    AdaptersFactory adapters)
+    : impl_{std::make_unique<Impl>(std::move(profile), std::move(name),
+          std::move(changed), std::move(prepare), std::move(flush),
+          std::move(adapters))} {}
+EditorSession::~EditorSession() { Stop(); }
+void EditorSession::Start() {
+  std::lock_guard lock{impl_->lifecycle_mutex};
+  if (impl_->thread.joinable()) return;
+  impl_->stopping.store(false);
+  { std::lock_guard commands_lock{impl_->commands_mutex}; impl_->accepting = true; }
+  impl_->thread = std::thread{[owner = impl_.get()] { owner->Run(); }};
+}
+void EditorSession::Stop() {
+  std::lock_guard lock{impl_->lifecycle_mutex};
+  { std::lock_guard commands_lock{impl_->commands_mutex}; impl_->accepting = false; }
+  impl_->stopping.store(true);
+  if (impl_->thread.joinable()) impl_->thread.join();
+  impl_->RejectCommands();
+}
+void EditorSession::SetReplicaStore(std::filesystem::path directory) {
+  std::lock_guard lock{impl_->lifecycle_mutex};
+  if (!impl_->thread.joinable()) impl_->replica_store = std::move(directory);
+}
+void EditorSession::ConfigureMailbox(std::string service_uid) {
+  std::lock_guard lock{impl_->lifecycle_mutex};
+  if (!impl_->thread.joinable()) impl_->mailbox_uid = std::move(service_uid);
+}
+void EditorSession::ConfigureAccounts(std::string service_uid) {
+  std::lock_guard lock{impl_->lifecycle_mutex};
+  if (!impl_->thread.joinable()) impl_->accounts_uid = std::move(service_uid);
+}
+void EditorSession::SetAccountsFactory(EditorAccountsFactory factory) {
+  std::lock_guard lock{impl_->lifecycle_mutex};
+  if (!impl_->thread.joinable()) impl_->accounts_factory = std::move(factory);
+}
+void EditorSession::Authenticate(bool create, std::string email, std::string password) {
+  impl_->proxy.EnqueueModelWork([owner = impl_.get(), create, email = std::move(email),
+      password = std::move(password)](ae::Domain&) mutable {
+    owner->Authenticate(create, std::move(email), std::move(password));
+  });
+}
+void EditorSession::SignOut() {
+  impl_->proxy.EnqueueModelWork([owner = impl_.get()](ae::Domain&) { owner->SignOut(); });
+}
+void EditorSession::CreateInvite(std::string email) {
+  impl_->proxy.EnqueueModelWork([owner = impl_.get(), email = std::move(email)](ae::Domain&) {
+    owner->CreateInvite(email);
+  });
+}
+void EditorSession::Checkpoint(std::function<void(bool)> completion) {
+  auto reject = [completion] { if (completion) completion(false); };
+  impl_->Enqueue([owner = impl_.get(), completion = std::move(completion)](ae::Domain&) {
+    bool const saved = owner->Persist();
+    if (!saved) owner->Error("Could not checkpoint the editor replica");
+    if (owner->dirty) owner->Publish();
+    if (completion) completion(saved);
+  }, std::move(reject));
+}
+void EditorSession::CreateRoom() {
+  impl_->proxy.EnqueueModelWork([owner = impl_.get()](ae::Domain&) { owner->Create(); });
+}
+void EditorSession::JoinRoom(std::string host) {
+  impl_->proxy.EnqueueModelWork([owner = impl_.get(), host = std::move(host)](ae::Domain&) {
+    owner->Join(host);
+  });
+}
+void EditorSession::EditText(std::uint64_t revision, std::string text, std::uint64_t sequence) {
+  impl_->proxy.EnqueueModelWork([owner = impl_.get(), revision, sequence, text = std::move(text)](ae::Domain&) {
+    owner->Edit(revision, text, sequence);
+  });
+}
+void EditorSession::MoveCaret(std::uint64_t revision, std::uint64_t start, std::uint64_t end) {
+  impl_->proxy.EnqueueModelWork([owner = impl_.get(), revision, start, end](ae::Domain&) {
+    owner->Move(revision, start, end);
+  });
+}
+void EditorSession::Undo() {
+  impl_->proxy.EnqueueModelWork([owner = impl_.get()](ae::Domain&) { owner->Toggle(false); });
+}
+void EditorSession::Redo() {
+  impl_->proxy.EnqueueModelWork([owner = impl_.get()](ae::Domain&) { owner->Toggle(true); });
+}
+EditorView EditorSession::View() const {
+  std::lock_guard lock{impl_->view_mutex}; return impl_->view;
+}
+}  // namespace apptraverse::example::shared_editor

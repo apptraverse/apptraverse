@@ -1,0 +1,37 @@
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
+#include "aether-objects/obj/obj_id.h"
+#include "apptraverse/connection_runtime.h"
+
+namespace apptraverse::example::shared_editor {
+struct AccountResult {
+  bool ok{};
+  std::string value, error;
+};
+// Worker-affine authority capability. Production uses the scoped account
+// service; isolated tests supply an explicit authority implementation.
+class IEditorAccounts {
+ public:
+  using Completion = std::function<void(AccountResult)>;
+  virtual ~IEditorAccounts() = default;
+  virtual void Service(std::uint64_t now_us) = 0;
+  virtual void Authenticate(bool register_account, std::string email,
+                            std::string password, Completion) = 0;
+  virtual void Identity(std::string token, Completion) = 0;
+  virtual void OwnDocument(std::string token, ae::ObjId document, Completion) = 0;
+  virtual void Invite(std::string token, ae::ObjId document,
+                      std::string allowed_email, Completion) = 0;
+  virtual void Claim(std::string token, ae::ObjId document, std::string host_uid,
+                     std::string invitation, Completion) = 0;
+  virtual void Admit(std::string token, ae::ObjId document, std::string peer_uid,
+                     std::string grant, Completion) = 0;
+};
+using EditorAccountsFactory = std::function<std::unique_ptr<IEditorAccounts>(
+    IConnectionTransport&, std::string const&)>;
+std::unique_ptr<IEditorAccounts> MakeEditorAccounts(
+    IConnectionTransport& transport, std::string service_uid);
+}  // namespace apptraverse::example::shared_editor

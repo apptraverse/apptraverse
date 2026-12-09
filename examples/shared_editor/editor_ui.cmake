@@ -1,0 +1,37 @@
+# UI and live transport are opt-in; pure native-model tests need no SDK.
+if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN AND
+   (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug"))
+  add_executable(apptraverse_shared_editor_supply_exporter EXCLUDE_FROM_ALL
+    export_ui_supply.cpp editor_ui_model.cpp editor_supply_presenters.cpp)
+  target_compile_definitions(apptraverse_shared_editor_supply_exporter PRIVATE
+    APPTRAVERSE_EDITOR_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
+  target_link_libraries(apptraverse_shared_editor_supply_exporter PRIVATE apptraverse_shared_editor)
+endif()
+if(BUILD_TESTING AND (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug"))
+  add_executable(apptraverse_shared_editor_ui_model_test
+    editor_ui_model_test.cpp editor_ui_model.cpp editor_supply_presenters.cpp)
+  target_compile_definitions(apptraverse_shared_editor_ui_model_test PRIVATE
+    APPTRAVERSE_EDITOR_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
+  target_link_libraries(apptraverse_shared_editor_ui_model_test PRIVATE apptraverse_shared_editor)
+  add_test(NAME apptraverse_shared_editor_ui_model_test
+    COMMAND apptraverse_shared_editor_ui_model_test CONFIGURATIONS Debug)
+endif()
+if(APPTRAVERSE_BUILD_AETHER_LINK)
+  add_library(apptraverse_shared_editor_ui STATIC
+    editor_ui_model.cpp editor_ui_session.cpp)
+  target_include_directories(apptraverse_shared_editor_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(apptraverse_shared_editor_ui PUBLIC
+    apptraverse_shared_editor_session PRIVATE apptraverse_shared_aether)
+  target_compile_definitions(apptraverse_shared_editor_ui PUBLIC
+    "$<$<CONFIG:Debug>:APPTRAVERSE_EDITOR_UI_PRODUCER>"
+    "$<$<CONFIG:Debug>:APPTRAVERSE_ENABLE_DISTILLATION>")
+  if(EMSCRIPTEN)
+    add_subdirectory(web)
+  elseif(WIN32)
+    add_subdirectory(windows)
+  elseif(APPLE)
+    add_subdirectory(apple)
+  elseif(UNIX AND NOT APPLE AND NOT ANDROID)
+    add_subdirectory(linux)
+  endif()
+endif()

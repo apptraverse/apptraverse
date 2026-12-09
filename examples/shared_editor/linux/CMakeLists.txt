@@ -1,0 +1,2 @@
+add_executable(shared_editor main.cpp editor_linux_presenter.cpp)
+target_link_libraries(shared_editor PRIVATE apptraverse_shared_editor_ui apptraverse_ui_linux)

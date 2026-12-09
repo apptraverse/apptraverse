@@ -1,3 +1,7 @@
+## Shared editor — 2026-12-09
+
+The opt-in editor model ran its native SharedNode regression tests on Windows x64, Linux x64 under WSL, Android API 31 on an armeabi-v7a device, and as WebAssembly in Node.js and Chrome. Windows Debug session tests exercised three replicas, named caret publications, cold startup, and sender/receiver restarts. A separate Windows test exercised the offline mailbox with lost confirmations, service restart, and application isolation. These executions cover model and protocol behavior. Platform UI acceptance and release testing are tracked separately in the [editor methodology](../shared_editor.md).
+
 ## UpdateLab placement and Bitmap cache — 2026-11-28
 
 UpdateLab distills ownership roots into compiled state, an installation file or a downloadable component. A separate tool prepares versioned BMPs from direct Image references before activation. Windows and Linux each passed 15 process cases, including offline regeneration and rollback. The native Windows check observed one or two HBITMAPs as the selected language and installed resources changed. [Evidence and scoped Canon audit](../validation/update-lab-bitmap-2026-11-28.md)
