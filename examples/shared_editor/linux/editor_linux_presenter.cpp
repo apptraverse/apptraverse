@@ -6,6 +6,7 @@
 #include "apptraverse/platform/linux/linux_ui_registration.h"
 #include "apptraverse/platform/linux/linux_ui_text_control_presenter.h"
 #include "apptraverse/platform/linux/linux_ui_window_presenter.h"
+#include "apptraverse/platform/linux/linux_ui_list_presenter.h"
 namespace apptraverse::example::shared_editor::gui {
 APPTRAVERSE_REGISTER(EditorLinuxPresenter);
 class EditorLinuxCredentials : public ui::UiTextControlPresenter {
@@ -21,6 +22,18 @@ class EditorLinuxCredentials : public ui::UiTextControlPresenter {
  private:GtkWidget* input_{};std::uint64_t request_{};
 };
 APPTRAVERSE_REGISTER(EditorLinuxCredentials);
+class EditorLinuxChoice:public ui::linux::LinuxListContainerPresenter{
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::NativeChoicePresenter",EditorLinuxChoice,ui::linux::LinuxListContainerPresenter,0)
+ protected:EditorLinuxChoice()=default;
+ public:
+  explicit EditorLinuxChoice(ae::ObjProp p):LinuxListContainerPresenter{p}{}
+  template<class D>void Load(ae::Version<0>,D& d){d(base_);}
+  template<class D>void Save(ae::Version<0>,D& d)const{d(base_);}
+  bool EnabledForPresentation()const override{return static_cast<EditorChoice const&>(*container).shown;}
+  void OnLoad()override{LinuxListContainerPresenter::OnLoad();atk_object_set_name(gtk_widget_get_accessible(ListWidget()),static_cast<EditorChoice const&>(*container).label->Resolve(0).c_str());}
+  void OnModelChanged()override{LinuxListContainerPresenter::OnModelChanged();atk_object_set_name(gtk_widget_get_accessible(ListWidget()),static_cast<EditorChoice const&>(*container).label->Resolve(0).c_str());}
+};
+APPTRAVERSE_REGISTER(EditorLinuxChoice);
 void ConfigureLinuxUi() {
   using namespace ui::linux;
   EnsureLinuxUiPresenterRegistration();
@@ -32,7 +45,9 @@ void ConfigureLinuxUi() {
       [](ae::Domain& d) { return EditorLinuxPresenter::ptr::Create(ae::CreateWith{d}); },
       [](ae::Domain& d) { return LinuxPushButtonPresenter::ptr::Create(ae::CreateWith{d}); },
       [baseline](ui::UiDeviceState& device) { device.ObserveEnvironment(baseline, ui::UiEnvironmentReason::kStartup); },
-      [](ae::Domain& d) { return EditorLinuxCredentials::ptr::Create(ae::CreateWith{d}); }});
+      [](ae::Domain& d) { return EditorLinuxCredentials::ptr::Create(ae::CreateWith{d}); },
+      [](ae::Domain& d) { return CreateLinuxLogo(d); },
+      [](ae::Domain& d) { return EditorLinuxChoice::ptr::Create(ae::CreateWith{d}); }});
 }
 void EditorLinuxCredentials::OnLoad(){
   input_=gtk_entry_new();gtk_entry_set_visibility(GTK_ENTRY(input_),FALSE);
@@ -41,7 +56,7 @@ void EditorLinuxCredentials::OnLoad(){
   g_signal_connect(input_,"activate",G_CALLBACK(+[](GtkEntry*,gpointer opaque){
     auto& self=*static_cast<EditorLinuxCredentials*>(opaque);
     auto const& model=static_cast<EditorText const&>(*self.control);
-    self.model_proxy->Invoke(model.owner.id(),&EditorUi::Action,kLogin);
+    self.model_proxy->Invoke(model.owner.id(),&EditorUi::Action,model.role==kInvite?kJoin:kLogin);
   }),this);
   gtk_fixed_put(GTK_FIXED(window_presenter->NativeChildParentHandle()),input_,0,0);
   static_cast<ui::linux::LinuxDesktopWindowPresenter*>(window_presenter.operator->())->RegisterChildControl(input_,control_id);
@@ -50,13 +65,15 @@ void EditorLinuxCredentials::OnLoad(){
 }
 void EditorLinuxCredentials::OnModelChanged(){
   auto const& model=static_cast<EditorText const&>(*control);
-  gtk_widget_set_sensitive(input_,!model.document.account_busy);gtk_widget_set_visible(input_,model.visible);
+  atk_object_set_name(gtk_widget_get_accessible(input_),model.accessible_label.c_str());
+  gtk_widget_set_sensitive(input_,model.role==kInvite?!model.read_only:!model.document.account_busy);gtk_widget_set_visible(input_,model.visible);
   if(model.credential_request!=request_){
     request_=model.credential_request;
-    std::string password=model.credential_mode==kInviteUser?"":gtk_entry_get_text(GTK_ENTRY(input_));
-    model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitCredentials,model.credential_mode,std::move(password));
+    std::string password=gtk_entry_get_text(GTK_ENTRY(input_));
+    if(model.role==kInvite)model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitPrivateJoin,std::move(password));
+    else model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitCredentials,model.credential_mode,std::move(password));
   }
-  if(model.document.signed_in)gtk_entry_set_text(GTK_ENTRY(input_),"");
+  if(model.role==kInvite?model.document.in_room:model.document.signed_in)gtk_entry_set_text(GTK_ENTRY(input_),"");
   auto frame=window_presenter->ResolveChildLayout({0,0,1,1,control_id});
   ui::linux::SetClientMountChildFrameIfChanged(input_,frame.x,frame.y,frame.width,frame.height);
 }
@@ -86,6 +103,7 @@ void EditorLinuxPresenter::OnLoad() {
 }
 void EditorLinuxPresenter::OnModelChanged() {
   auto const& model = static_cast<EditorText const&>(*control);
+  atk_object_set_name(gtk_widget_get_accessible(input_),model.accessible_label.c_str());
   applying_ = true;
   auto* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(input_));
   if (model.document.edit_sequence >= edit_sequence_) {

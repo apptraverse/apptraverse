@@ -44,6 +44,10 @@ bool InstallFile(fs::path const& path, Bytes const& bytes) {
 }
 }
 bool InstallExecutableFiles(fs::path const& directory, Bytes const& bytes, unsigned version) {
+  return InstallExecutableFiles(directory, bytes, version, {});
+}
+bool InstallExecutableFiles(fs::path const& directory, Bytes const& bytes, unsigned version,
+                             std::string_view binary_basename) {
   std::error_code ec;
   auto target = fs::weakly_canonical(directory, ec);
   if (ec) return false;
@@ -57,11 +61,11 @@ bool InstallExecutableFiles(fs::path const& directory, Bytes const& bytes, unsig
   } else if (ec) return false;
   StatePackage package; Bytes raw;
   if (!UnpackRaw(bytes, package, raw) || package.from != version || package.to != version) return false;
-  if (package.kind == 2) return InstallFile(directory / BinaryName(), raw);
+  if (package.kind == 2) return InstallFile(directory / BinaryName(binary_basename), raw);
   ExecutableBundle bundle;
   return package.kind == 3 && Decode(raw, bundle) && !bundle.application.empty() && !bundle.bitmap_helper.empty() &&
       InstallFile(directory / BitmapHelperName(), bundle.bitmap_helper) &&
-      InstallFile(directory / BinaryName(), bundle.application);
+      InstallFile(directory / BinaryName(binary_basename), bundle.application);
 }
 bool PrepareBitmapCache(fs::path const& profile, InstalledImage const& image, fs::path const& helper) {
   auto descriptor = profile / "local" / "bitmap-input.bin";
@@ -163,10 +167,14 @@ bool RestoreProfile(fs::path const& install, fs::path const& profile) {
   return AtomicWrite(profile / "local" / "rolled-back", Bytes{'1'});
 }
 bool StageExecutable(fs::path const& install, fs::path const& profile, Bytes const& bytes, unsigned version) {
+  return StageExecutable(install, profile, bytes, version, {});
+}
+bool StageExecutable(fs::path const& install, fs::path const& profile, Bytes const& bytes, unsigned version,
+                       std::string_view binary_basename) {
   Installation i;
   if (!LoadInstallation(install, i)) return false;
   auto slot = "E" + std::to_string(version);
-  if (!InstallExecutableFiles(install / "slots" / slot, bytes, version)) return false;
+  if (!InstallExecutableFiles(install / "slots" / slot, bytes, version, binary_basename)) return false;
   if (!SnapshotProfile(install, profile)) return false;
   i.previous = i.active; i.candidate = slot; i.candidate_version = version; i.phase = "staged";
   return SaveInstallation(install, i);

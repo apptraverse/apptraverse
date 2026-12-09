@@ -65,6 +65,17 @@ int main(int argc, char** argv) {
   unsigned timeout_ms = 30000;
   std::vector<std::string> forwarded;
   bool suppress_health = false;
+  std::string binary_basename;
+  auto read_binary_name = [&](fs::path const& directory) {
+    auto marker = directory / "executable-name";
+    if (!fs::exists(marker)) return;
+    Bytes bytes;
+    if (!ReadFile(marker, bytes, 64) || bytes.empty()) Fail("invalid application executable metadata");
+    std::string value{bytes.begin(), bytes.end()};
+    if (value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != value.npos)
+      Fail("invalid application executable basename");
+    binary_basename = std::move(value);
+  };
   for (int n = 1; n < argc; ++n) {
     std::string arg = argv[n];
     if (arg == "--install" && n + 1 < argc) install = fs::absolute(argv[++n]);
@@ -81,6 +92,7 @@ int main(int argc, char** argv) {
     else forwarded.push_back(std::move(arg));
   }
   if (install.empty() || profile.empty()) Fail("launcher requires --install and --profile");
+  read_binary_name(install);
   FileLock lock{install / "launcher.lock"};
   if (!lock.acquired()) Fail("this installation is already running");
   {
@@ -97,6 +109,7 @@ int main(int argc, char** argv) {
       if (fs::is_regular_file(adjacent / "release.bin")) image = adjacent;
     }
     if (!image.empty()) {
+      read_binary_name(image);
       Bytes bytes;
       InstalledImage installed;
       auto marker = image / "application-id";
@@ -108,7 +121,7 @@ int main(int argc, char** argv) {
       if (fs::exists(profile / "user.bin"))
         Fail("--image requires a fresh profile for a new installation");
       if (!ReadFile(image / "release.bin", bytes) || !Decode(bytes, installed.release)) Fail("missing image description");
-      seed = image / Platform() / BinaryName();
+      seed = image / Platform() / BinaryName(binary_basename);
       version = installed.release.executable;
       if (installed.release.supply.starts_with("supply-cache/") &&
           !fs::is_regular_file(seed.parent_path() / BitmapHelperName()))
@@ -119,11 +132,13 @@ int main(int argc, char** argv) {
       if (!fs::is_regular_file(seed) || !CopyAtomic(base, Cache(profile) / FileId(installed.release.supply)))
         Fail("incomplete installation image");
       if (!WriteInstalled(profile, installed)) Fail("cannot install image state");
+      if (!binary_basename.empty() && !AtomicWrite(install / "executable-name",
+          Bytes{binary_basename.begin(), binary_basename.end()})) Fail("cannot install executable metadata");
     }
     if (seed.empty()) Fail("first launch requires --image or --seed");
     if (!app.empty() && image.empty()) Fail("first launch of a named application requires --image");
     auto slot = "E" + std::to_string(version);
-    auto path = install / "slots" / slot / BinaryName();
+    auto path = install / "slots" / slot / BinaryName(binary_basename);
     if (!CopyAtomic(seed, path)) Fail("seed installation failed");
     auto helper = seed.parent_path() / BitmapHelperName();
     if (fs::is_regular_file(helper) && !CopyAtomic(helper, path.parent_path() / BitmapHelperName()))
@@ -162,7 +177,7 @@ int main(int argc, char** argv) {
     if (no_action) args.push_back("--no-action");
     if (trial && suppress_health) args.push_back("--suppress-health");
     Child child;
-    if (!child.Start(install / "slots" / slot / BinaryName(), args)) {
+    if (!child.Start(install / "slots" / slot / BinaryName(binary_basename), args)) {
       if (trial) { rollback(); continue; }
       Fail("application process could not be started");
     }

@@ -1,0 +1,201 @@
+#include "client.h"
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <thread>
+
+int main(int argc, char** argv) {
+  using namespace note;
+  if (argc < 6) {
+    std::cerr << "Usage: simplenote_cli UID PROFILE APP EMAIL command [arguments...]\n"
+                 "Commands: create APP, grant EMAIL ROLE, dashboard, write TEXT, read,\n"
+                 "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT,\n"
+                 "diagnostics PLATFORM VERSION, logs PLATFORM VERSION [OUTPUT_JSON].\n"
+                 "declare-telemetry-build PLATFORM VERSION PRODUCT COMMIT,\n"
+                 "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT.\n"
+                 "Set SIMPLENOTE_PASSWORD in the process environment.\n";
+    return 2;
+  }
+  auto password = std::getenv("SIMPLENOTE_PASSWORD");
+  if (!password) return 2;
+  std::string endpoint = argv[1], app = argv[3], email = argv[4], command = argv[5];
+  if (endpoint.size() != 36 || !Identifier(app)) return 2;
+  Connection client{argv[2], endpoint};
+  Bytes response;
+  bool ok{};
+  auto call = [&](unsigned signal, Writer request) {
+    client.Call(signal, std::move(request.bytes), [&](bool success, Bytes bytes) {
+      ok = success; response = std::move(bytes);
+    });
+    while (client.Busy()) {
+      client.Tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds{8});
+    }
+    if (!ok) {
+      Reader error{response};
+      std::cerr << error.Text(512) << '\n' << client.Diagnostics() << '\n';
+    }
+    return ok;
+  };
+  Writer auth;
+  auth.Text(app); auth.Text(email); auth.Text(password);
+  if (!call(command == "register" ? Register : Login, std::move(auth))) return 1;
+  Reader session{response};
+  auto token = session.Text(64);
+  auto request = [&] {
+    Writer result;
+    result.Text(app); result.Text(token);
+    return result;
+  };
+  if (command == "register") return 0;
+  if ((command == "declare-telemetry-build" || command == "enroll-telemetry") && argc == 10) {
+    auto data = request();
+    data.Text(argv[6]); data.Text(argv[7]); data.Text(argv[8]); data.Text(argv[9]);
+    return !call(command == "declare-telemetry-build" ? DeclareTelemetryBuild : RecordInstall,
+                 std::move(data));
+  }
+  if (command == "create" && argc == 7) {
+    auto data = request(); data.Text(argv[6]);
+    return !call(CreateApp, std::move(data));
+  }
+  if (command == "grant" && argc == 8) {
+    auto data = request(); data.Text(argv[6]); data.Text(argv[7]);
+    return !call(Grant, std::move(data));
+  }
+  if (command == "dashboard") {
+    if (!call(Dashboard, request())) return 1;
+    Reader info{response};
+    std::cout << "Role: " << info.Text(16) << '\n';
+    auto count = info.Number();
+    for (std::uint64_t i = 0; i < count; ++i) {
+      auto platform = info.Text(16), version = info.Text(64);
+      auto total = info.Number(), active = info.Number();
+      std::cout << platform << '\t' << version << '\t' << total << '\t' << active << '\n';
+    }
+    return 0;
+  }
+  if ((command == "diagnostics" && argc == 8) ||
+      (command == "logs" && (argc == 8 || argc == 9))) {
+    auto scoped = [&] {
+      auto data = request();
+      data.Text(argv[6]); data.Text(argv[7]);
+      return data;
+    };
+    if (command == "diagnostics") {
+      if (!call(DiagnosticsSummary, scoped())) return 1;
+      Reader result{response};
+      auto json = result.Text(48 * 1024);
+      if (!result.Done()) return 1;
+      std::cout << json << '\n';
+      return 0;
+    }
+    Bytes details;
+    std::uint64_t total = 0;
+    std::string generation;
+    do {
+      auto data = scoped();
+      data.Number(details.size());
+      data.Text(generation);
+      if (!call(DiagnosticsDetails, std::move(data))) return 1;
+      Reader result{response};
+      auto received_generation = result.Text(36);
+      auto size = result.Number();
+      auto chunk = result.Blob(artifact_chunk);
+      if (!result.Done() || received_generation.size() != 36 ||
+          (!generation.empty() && generation != received_generation) ||
+          size > 2 * 1024 * 1024 || size < details.size() ||
+          chunk.size() > size - details.size() ||
+          (total && size != total) || (chunk.empty() && details.size() < size)) return 1;
+      total = size;
+      generation = std::move(received_generation);
+      details.insert(details.end(), chunk.begin(), chunk.end());
+    } while (details.size() < total);
+    if (argc == 9) return !update_lab::AtomicWrite(argv[8], details);
+    std::cout.write(reinterpret_cast<char const*>(details.data()), details.size());
+    std::cout << '\n';
+    return !std::cout;
+  }
+  if (command == "publish" && argc == 11) {
+    Bytes artifact;
+    if (!update_lab::ReadFile(argv[8], artifact, 128UL * 1024 * 1024) || artifact.empty()) return 2;
+    auto release = [&] {
+      auto data = request();
+      data.Text(argv[6]); data.Text(argv[7]);
+      return data;
+    };
+    auto begin = release();
+    begin.Number(artifact.size()); begin.Text(argv[9]); begin.Number(1);
+    if (!call(PublishBegin, std::move(begin))) return 1;
+    Reader started{response};
+    auto offset = started.Number();
+    if (!started.Done() || offset > artifact.size()) return 1;
+    std::cout << "Uploading from byte " << offset << " of " << artifact.size() << std::endl;
+    while (offset < artifact.size()) {
+      auto block = std::span{artifact}.subspan(offset);
+      block = block.first(std::min<std::size_t>(block.size(), artifact_chunk));
+      auto chunk = release();
+      chunk.Number(offset); chunk.Blob(block);
+      if (!call(PublishChunk, std::move(chunk))) return 1;
+      Reader written{response};
+      offset += block.size();
+      if (written.Number() != offset || !written.Done()) return 1;
+      if (offset == artifact.size() || offset % (artifact_chunk * 8) == 0)
+        std::cout << "Uploaded " << offset << " of " << artifact.size() << " bytes" << std::endl;
+    }
+    if (!call(PublishFinish, release())) return 1;
+    auto deploy = release();
+    deploy.Text(argv[10]);
+    return !call(Promote, std::move(deploy));
+  }
+  if (command == "download" && argc == 9) {
+    auto channel = [&] {
+      auto data = request();
+      data.Text(argv[6]); data.Text(argv[7]);
+      return data;
+    };
+    if (!call(Latest, channel())) return 1;
+    Reader latest{response};
+    auto version = latest.Text(64);
+    auto manifest_bytes = latest.Blob(1024);
+    Reader manifest{manifest_bytes};
+    auto size = manifest.Number();
+    auto hash = manifest.Text(64);
+    auto schema = manifest.Number();
+    if (!latest.Done() || !manifest.Done() || !Identifier(version) ||
+        !size || size > 128UL * 1024 * 1024) return 1;
+    Bytes artifact;
+    artifact.reserve(size);
+    while (artifact.size() < size) {
+      auto chunk = channel();
+      chunk.Text(version); chunk.Number(artifact.size());
+      if (!call(Download, std::move(chunk))) return 1;
+      Reader data{response};
+      auto bytes = data.Blob(artifact_chunk);
+      if (!data.Done() || bytes.empty() || bytes.size() > size - artifact.size()) return 1;
+      artifact.insert(artifact.end(), bytes.begin(), bytes.end());
+    }
+    if (!update_lab::AtomicWrite(argv[8], artifact)) return 1;
+    std::cout << version << " schema=" << schema << " SHA256 " << hash << '\n';
+    return 0;
+  }
+  if (command == "read" || (command == "write" && argc == 7)) {
+    auto data = request();
+    data.Number(0); data.Number(0); data.Text(""); data.Text("");
+    if (!call(Sync, std::move(data))) return 1;
+    DocumentValue doc;
+    Reader snapshot{response};
+    if (!DecodeDocument(snapshot.Blob(96 * 1024), doc) || !snapshot.Done()) return 1;
+    if (command == "write") {
+      auto update = request();
+      update.Number(doc.revision);
+      update.Number(std::chrono::system_clock::now().time_since_epoch().count());
+      update.Text(doc.text); update.Text(argv[6]);
+      if (!call(Sync, std::move(update))) return 1;
+      Reader result{response};
+      if (!DecodeDocument(result.Blob(96 * 1024), doc) || !result.Done()) return 1;
+    }
+    std::cout << doc.text << '\n';
+    return 0;
+  }
+  return 2;
+}

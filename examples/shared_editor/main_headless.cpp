@@ -59,6 +59,7 @@ char const* Usage() {
       "  set TEXT | insert POSITION TEXT | erase START COUNT\n"
       "  replace START COUNT TEXT | caret START [END] | undo | redo\n"
       "  load FILE | save FILE | checkpoint\n"
+      "  export-user DIRECTORY | import-user DIRECTORY\n"
       "  wait-ready | wait-room | wait-text TEXT | stop\n"
       "Positions/counts use Unicode scalar values. File paths use the remainder\n"
       "of the line literally; set/replace TEXT may be empty. Commands with\n"
@@ -135,22 +136,14 @@ void Publish(EditorView const& view) {
       << ",\"uid\":" << Json(view.local_uid) << ",\"ready\":"
       << (view.ready ? "true" : "false") << ",\"in_room\":"
       << (view.in_room ? "true" : "false") << ",\"status\":" << Json(view.status)
-      << ",\"text\":" << Json(view.text) << ",\"can_undo\":"
+      << ",\"can_undo\":"
       << (view.can_undo ? "true" : "false") << ",\"can_redo\":"
       << (view.can_redo ? "true" : "false")
       << ",\"signed_in\":" << (view.signed_in ? "true" : "false")
-      << ",\"account_email\":" << Json(view.account_email)
       << ",\"account_status\":" << Json(view.account_status)
       << ",\"mailbox_stored\":" << view.mailbox_stored
-      << ",\"mailbox_delivered\":" << view.mailbox_delivered << ",\"carets\":[";
-  bool first = true;
-  for (auto const& caret : view.carets) {
-    if (!first) std::cout << ',';
-    first = false;
-    std::cout << "{\"uid\":" << Json(caret.uid) << ",\"name\":" << Json(caret.name)
-              << ",\"start\":" << caret.start << ",\"end\":" << caret.end << '}';
-  }
-  std::cout << "]}" << std::endl;
+      << ",\"mailbox_delivered\":" << view.mailbox_delivered
+      << ",\"participants\":" << view.carets.size() << "}" << std::endl;
 }
 
 struct Signals {
@@ -158,6 +151,7 @@ struct Signals {
   std::condition_variable changed;
   std::deque<std::string> commands;
   bool published{}, eof{}, checkpoint_done{}, checkpoint_ok{};
+  std::string checkpoint_error;
 };
 
 // A detached reader can outlive a signal-driven shutdown, but owns only this
@@ -244,7 +238,7 @@ int main(int argc, char** argv) {
   auto deadline = started + std::chrono::milliseconds{options.timeout_ms};
   enum class Wait { None, Ready, Room, Text, Checkpoint, SignIn, Invite };
   Wait waiting = Wait::Ready;
-  std::string expected_text;
+  std::string expected_text, previous_invite;
   bool initial_action = options.create || !options.host.empty();
   bool initial_auth = !options.email.empty();
   bool was_ready = false;
@@ -256,6 +250,7 @@ int main(int argc, char** argv) {
     {
       std::lock_guard lock{signals->mutex};
       signals->checkpoint_done = false;
+      signals->checkpoint_error.clear();
     }
     session.Checkpoint([signals](bool ok) {
       {
@@ -300,13 +295,14 @@ int main(int argc, char** argv) {
         (waiting == Wait::Ready && view.ready) ||
         (waiting == Wait::Room && view.in_room) ||
         (waiting == Wait::SignIn && view.signed_in) ||
-        (waiting == Wait::Invite && !view.invite.empty()) ||
+        (waiting == Wait::Invite && !view.invite.empty() && view.invite != previous_invite) ||
         (waiting == Wait::Text && view.text == expected_text);
     if (waiting == Wait::Checkpoint) {
       std::lock_guard lock{signals->mutex};
       ready = signals->checkpoint_done;
       if (ready && !signals->checkpoint_ok) {
-        Result("error", "Replica checkpoint failed"); exit_code = 3; break;
+        Result("error", signals->checkpoint_error.empty() ?
+            "Replica checkpoint failed" : signals->checkpoint_error); exit_code = 3; break;
       }
       if (ready) signals->checkpoint_done = false;
     }
@@ -319,9 +315,21 @@ int main(int argc, char** argv) {
       }
       continue;
     }
-    if (waiting == Wait::Invite) Result("invite", view.invite);
+    if (waiting == Wait::Invite) {
+      auto path = options.profile / "invitation.txt";
+      std::ofstream invitation{path, std::ios::binary};
+      invitation << view.invite << '\n';
+      invitation.close();
+      std::error_code permissions;
+      std::filesystem::permissions(path, std::filesystem::perms::owner_read |
+          std::filesystem::perms::owner_write, permissions);
+      if (!invitation || permissions) {
+        Result("error", "Could not save the private invitation"); exit_code = 3; break;
+      }
+      Result("invite", "Saved to the private profile invitation.txt");
+    }
     waiting = Wait::None;
-    if (initial_auth && !view.signed_in) {
+    if (initial_auth && (!view.signed_in || view.account_email != options.email)) {
       auto password = std::getenv("APPTRAVERSE_EDITOR_PASSWORD");
       if (!password || !*password || options.accounts.empty()) {
         Result("error", "Authentication requires --accounts and APPTRAVERSE_EDITOR_PASSWORD");
@@ -397,10 +405,34 @@ int main(int argc, char** argv) {
       continue;
     }
     if (verb == "checkpoint") { checkpoint(); continue; }
+    if (verb == "export-user" || verb == "import-user") {
+      auto path = Rest(line);
+      if (path.empty()) { Result("error", "USER transfer requires a directory"); exit_code = 2; break; }
+      {
+        std::lock_guard lock{signals->mutex};
+        signals->checkpoint_done = false;
+        signals->checkpoint_error.clear();
+      }
+      auto completed = [signals](bool ok, std::string error) {
+        {
+          std::lock_guard lock{signals->mutex};
+          signals->checkpoint_done = true;
+          signals->checkpoint_ok = ok;
+          signals->checkpoint_error = std::move(error);
+        }
+        signals->changed.notify_one();
+      };
+      if (verb == "export-user") session.ExportUser(std::filesystem::u8path(path), std::move(completed));
+      else session.ImportUser(std::filesystem::u8path(path), std::move(completed));
+      waiting = Wait::Checkpoint;
+      deadline = Clock::now() + std::chrono::milliseconds{options.timeout_ms};
+      continue;
+    }
     if (!view.in_room) { Result("error", "Create or join a document first"); exit_code = 2; break; }
     if (verb == "invite") {
       auto email = Rest(line);
       if (email.empty()) { Result("error", "invite requires the allowed account email"); exit_code = 2; break; }
+      previous_invite = view.invite;
       session.CreateInvite(std::move(email));
       waiting = Wait::Invite;
       deadline = Clock::now() + std::chrono::milliseconds{options.timeout_ms};

@@ -1,2 +1,6 @@
-add_executable(shared_editor main.cpp editor_linux_presenter.cpp)
+add_executable(shared_editor main.cpp editor_linux_presenter.cpp editor_linux_logo.cpp)
 target_link_libraries(shared_editor PRIVATE apptraverse_shared_editor_ui apptraverse_ui_linux)
+target_compile_definitions(shared_editor PRIVATE APPTRAVERSE_EDITOR_EXECUTABLE_VERSION=0)
+add_executable(shared_editor_e1 EXCLUDE_FROM_ALL main.cpp editor_linux_presenter.cpp editor_linux_logo.cpp)
+target_compile_definitions(shared_editor_e1 PRIVATE APPTRAVERSE_EDITOR_EXECUTABLE_VERSION=1)
+target_link_libraries(shared_editor_e1 PRIVATE apptraverse_shared_editor_ui apptraverse_ui_linux)

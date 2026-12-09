@@ -7,6 +7,7 @@
 #include "apptraverse/platform/web/web_ui_push_button_presenter.h"
 #include "apptraverse/platform/web/web_ui_text_control_presenter.h"
 #include "apptraverse/platform/web/web_ui_window_presenter.h"
+#include "apptraverse/platform/web/web_ui_list_presenter.h"
 namespace apptraverse::example::shared_editor::gui {
 APPTRAVERSE_REGISTER(EditorWebPresenter);
 class EditorWebCredentials : public ui::UiTextControlPresenter {
@@ -19,15 +20,40 @@ class EditorWebCredentials : public ui::UiTextControlPresenter {
   void OnLoad()override;
   void OnModelChanged()override;
   void OnUnload()override;
-  void Login(){auto const& model=static_cast<EditorText const&>(*control);model_proxy->Invoke(model.owner.id(),&EditorUi::Action,kLogin);}
+  void Login(){auto const& model=static_cast<EditorText const&>(*control);model_proxy->Invoke(model.owner.id(),&EditorUi::Action,model.role==kInvite?kJoin:kLogin);}
  private:emscripten::EM_VAL element_{nullptr};std::uint64_t request_{};
 };
 APPTRAVERSE_REGISTER(EditorWebCredentials);
+class EditorWebChoice:public ui::web::WebListContainerPresenter{
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::NativeChoicePresenter",EditorWebChoice,ui::web::WebListContainerPresenter,0)
+ protected:EditorWebChoice()=default;
+ public:
+  explicit EditorWebChoice(ae::ObjProp p):WebListContainerPresenter{p}{}
+  template<class D>void Load(ae::Version<0>,D& d){d(base_);}
+  template<class D>void Save(ae::Version<0>,D& d)const{d(base_);}
+  bool EnabledForPresentation()const override{return static_cast<EditorChoice const&>(*container).shown;}
+  void OnLoad()override;void OnModelChanged()override;void OnUnload()override;
+ private:emscripten::EM_VAL select_{nullptr};
+};
+APPTRAVERSE_REGISTER(EditorWebChoice);
 extern "C" {
+EMSCRIPTEN_KEEPALIVE void EditorChoiceSelection(void* self,int index){if(index>=0)static_cast<EditorWebChoice*>(self)->SubmitListRowSelectionChangedFromUi(static_cast<std::size_t>(index));}
 EMSCRIPTEN_KEEPALIVE void EditorCredentialsLogin(void* self){static_cast<EditorWebCredentials*>(self)->Login();}
 EMSCRIPTEN_KEEPALIVE void EditorNativeEdited(void* self, char const* value) {
   static_cast<EditorWebPresenter*>(self)->Edited(value);
 }
+APPTRAVERSE_EM_JS_HANDLE(CreateChoice,(unsigned id,void* self),(id,self),{
+  const el=document.createElement('select');el.size=3;el.dataset.apptraverseControlId=String(id);el.style.boxSizing='border-box';
+  el.__choice=()=>Module._EditorChoiceSelection(self,el.selectedIndex);el.addEventListener('change',el.__choice);return Emval.toHandle(el);
+});
+EM_JS(void,SyncChoice,(emscripten::EM_VAL handle,emscripten::EM_VAL values,int selected,char const* label,int x,int y,int width,int height),{
+  const el=Emval.toValue(Number(handle)),labels=Emval.toValue(Number(values));el.setAttribute('aria-label',UTF8ToString(Number(label)));
+  if(el.options.length!==labels.length||labels.some((value,index)=>el.options[index].text!==value)){
+    el.replaceChildren();for(const value of labels){const option=document.createElement('option');option.textContent=value;el.append(option);}
+  }
+  el.selectedIndex=selected;Object.assign(el.style,{position:'absolute',left:x+'px',top:y+'px',width:width+'px',height:height+'px'});
+});
+EM_JS(void,DisposeChoice,(emscripten::EM_VAL handle),{const el=Emval.toValue(Number(handle));el.removeEventListener('change',el.__choice);});
 APPTRAVERSE_EM_JS_HANDLE(CreateCredentials,(unsigned id,void* self),(id,self),{
   const el=document.createElement('input');el.type='password';el.autocomplete='off';
   el.setAttribute('aria-label','Account password');el.dataset.apptraverseControlId=String(id);
@@ -36,8 +62,9 @@ APPTRAVERSE_EM_JS_HANDLE(CreateCredentials,(unsigned id,void* self),(id,self),{
   el.addEventListener('keydown',el.__key);return Emval.toHandle(el);
 });
 EM_JS(char*,ReadCredentials,(emscripten::EM_VAL handle),{return stringToNewUTF8(Emval.toValue(Number(handle)).value);});
-EM_JS(void,SyncCredentials,(emscripten::EM_VAL handle,int busy,int signedIn,int visible,int x,int y,int width,int height),{
+EM_JS(void,SyncCredentials,(emscripten::EM_VAL handle,int busy,int signedIn,int visible,char const* name,int x,int y,int width,int height),{
   const el=Emval.toValue(Number(handle));el.disabled=!!busy;el.hidden=!visible;if(signedIn)el.value='';
+  el.setAttribute('aria-label',UTF8ToString(Number(name)));
   Object.assign(el.style,{position:'absolute',left:x+'px',top:y+'px',width:width+'px',height:height+'px'});
 });
 EM_JS(void,DisposeCredentials,(emscripten::EM_VAL handle),{const el=Emval.toValue(Number(handle));el.removeEventListener('keydown',el.__key);el.value='';});
@@ -109,8 +136,9 @@ APPTRAVERSE_EM_JS_HANDLE(CreateEditor, (unsigned id, void* self), (id, self), {
   el.addEventListener('scroll',el.__draw);
   return Emval.toHandle(el);
 });
-EM_JS(void, SyncEditor, (emscripten::EM_VAL handle, char const* value, int apply, int enabled, emscripten::EM_VAL peers, int x, int y, int width, int height), {
+EM_JS(void, SyncEditor, (emscripten::EM_VAL handle, char const* value, char const* name,int apply, int enabled, emscripten::EM_VAL peers, int x, int y, int width, int height), {
   const el=Emval.toValue(Number(handle)),text=UTF8ToString(Number(value));
+  el.setAttribute('aria-label',UTF8ToString(Number(name)));
   if(apply && el.value!==text) {
     const a=el.selectionStart,b=el.selectionEnd,d=el.selectionDirection;
     el.value=text;
@@ -138,7 +166,9 @@ void ConfigureWebUi() {
       [](ae::Domain& d) { return EditorWebPresenter::ptr::Create(ae::CreateWith{d}); },
       [](ae::Domain& d) { return WebPushButtonPresenter::ptr::Create(ae::CreateWith{d}); },
       [environment](ui::UiDeviceState& state) { state.ObserveEnvironment(environment, ui::UiEnvironmentReason::kStartup); },
-      [](ae::Domain& d) { return EditorWebCredentials::ptr::Create(ae::CreateWith{d}); }});
+      [](ae::Domain& d) { return EditorWebCredentials::ptr::Create(ae::CreateWith{d}); },
+      [](ae::Domain& d) { return CreateWebLogo(d); },
+      [](ae::Domain& d) { return EditorWebChoice::ptr::Create(ae::CreateWith{d}); }});
 }
 void EditorWebCredentials::OnLoad(){
   auto* window=static_cast<ui::web::WebDesktopWindowPresenter*>(window_presenter.operator->());
@@ -150,15 +180,30 @@ void EditorWebCredentials::OnModelChanged(){
   auto const& model=static_cast<EditorText const&>(*control);
   if(model.credential_request!=request_){
     request_=model.credential_request;char* native=ReadCredentials(element_);
-    std::string password=model.credential_mode==kInviteUser?std::string{}:std::string{native};std::free(native);
-    model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitCredentials,model.credential_mode,std::move(password));
+    std::string password{native};std::free(native);
+    if(model.role==kInvite)model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitPrivateJoin,std::move(password));
+    else model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitCredentials,model.credential_mode,std::move(password));
   }
   auto frame=window_presenter->ResolveChildLayout({0,0,1,1,control_id});
-  SyncCredentials(element_,model.document.account_busy,model.document.signed_in,model.visible,frame.x,frame.y,frame.width,frame.height);
+  SyncCredentials(element_,model.role==kInvite?model.read_only:model.document.account_busy,
+      model.role==kInvite?model.document.in_room:model.document.signed_in,model.visible,model.accessible_label.c_str(),frame.x,frame.y,frame.width,frame.height);
 }
 void EditorWebCredentials::OnUnload(){
   static_cast<ui::web::WebDesktopWindowPresenter*>(window_presenter.operator->())->UnregisterChildControl(element_);
   DisposeCredentials(element_);ui::web::RemoveDomNode(element_);ui::web::ReleaseOwnedEmvalHandle(element_);element_=nullptr;
+}
+void EditorWebChoice::OnLoad(){
+  auto* window=static_cast<ui::web::WebDesktopWindowPresenter*>(window_presenter.operator->());select_=CreateChoice(control_id,this);
+  ui::web::AppendDomChild(window->ClientMountHandle(),select_);window->RegisterChildControl(select_,control_id);OnModelChanged();
+}
+void EditorWebChoice::OnModelChanged(){
+  auto values=emscripten::val::array();for(auto const& label:ResolveListRowPrimaryTexts(0))values.call<void>("push",label);
+  auto const& model=static_cast<EditorChoice const&>(*container);auto frame=window_presenter->ResolveChildLayout({0,0,100,78,control_id});
+  auto label=model.label->Resolve(0);SyncChoice(select_,values.as_handle(),model.selection_index,label.c_str(),frame.x,frame.y,frame.width,frame.height);
+}
+void EditorWebChoice::OnUnload(){
+  static_cast<ui::web::WebDesktopWindowPresenter*>(window_presenter.operator->())->UnregisterChildControl(select_);
+  DisposeChoice(select_);ui::web::RemoveDomNode(select_);ui::web::ReleaseOwnedEmvalHandle(select_);select_=nullptr;
 }
 void EditorWebPresenter::OnLoad() {
   auto* window = static_cast<ui::web::WebDesktopWindowPresenter*>(window_presenter.operator->());
@@ -179,7 +224,7 @@ void EditorWebPresenter::OnModelChanged() {
     peers.call<void>("push", peer);
   }
   auto frame = window_presenter->ResolveChildLayout({0, 0, 1, 1, control_id});
-  SyncEditor(element_, model.text.c_str(), apply, model.enabled, peers.as_handle(), frame.x, frame.y, frame.width, frame.height);
+  SyncEditor(element_, model.text.c_str(),model.accessible_label.c_str(), apply, model.enabled, peers.as_handle(), frame.x, frame.y, frame.width, frame.height);
   static_cast<ui::web::WebDesktopWindowPresenter*>(window_presenter.operator->())->RefreshLayout();
 }
 void EditorWebPresenter::Edited(std::string value) {

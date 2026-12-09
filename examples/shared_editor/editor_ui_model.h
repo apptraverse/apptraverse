@@ -1,5 +1,6 @@
 #pragma once
 #include "editor_session.h"
+#include "editor_update.h"
 #include "apptraverse/event_for.h"
 #include "apptraverse/node_for.h"
 #include "apptraverse/ui/ui_presenters.h"
@@ -11,9 +12,52 @@ inline constexpr unsigned kUid = 201, kInvite = 202, kJoin = 203,
     kUndo = 204, kRedo = 205, kDocument = 206, kStatus = 207,
     kEmail = 208, kPassword = 209, kLogin = 210, kRegister = 211,
     kLogout = 212, kInviteUser = 213, kShareInvite = 214,
-    kEmailLabel = 215, kPasswordLabel = 216;
+    kEmailLabel = 215, kPasswordLabel = 216,kLogo=217,kLocale=218,
+    kDownloadLocale=219,kUseLocale=220,kRefreshUpdates=221,kRelease=222,
+    kDownloadRelease=223,kApplyRelease=224,kPause=225,kResume=226,
+    kRestartApply=227,kUpdateStatus=228;
 class EditorUi;
 class EditorUiEvent;
+class EditorChoiceEvent;
+class EditorChoice:public NodeFor<EditorChoice,ui::UiListContainer>{
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::EditorChoice",EditorChoice,ui::UiListContainer,0)
+ protected:EditorChoice()=default;
+ public:
+  explicit EditorChoice(ae::ObjProp p):NodeFor{p}{}
+  ae::ObjPtr<EditorUi> owner;unsigned role{};bool shown{};
+  ui::UiLocalizationString::ptr label;
+  std::vector<std::string> values;
+  AE_OBJECT_REFLECT(AE_MMBR(owner),AE_MMBR(role),AE_MMBR(shown),AE_MMBR(values),AE_MMBR(label))
+  template<class D>void Load(ae::Version<0>,D& d){d(base_,owner,role,shown,values,label);}
+  template<class D>void Save(ae::Version<0>,D& d)const{d(base_,owner,role,shown,values,label);}
+  void SetOptions(std::vector<std::string> options,std::vector<std::string> labels,std::string selected);
+  void Apply(EditorChoiceEvent const& event);
+  void HandleListRowSelectionChanged(std::size_t index)override;
+  void CollectHistoricalCaptureLiveReferenceIds(std::set<ae::ObjId>& ids)const override{ids.insert(owner.id());}
+};
+class EditorChoiceEvent:public EventFor<EditorChoice,EditorChoiceEvent>{
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::EditorChoiceEvent",EditorChoiceEvent,Event,0)
+ protected:EditorChoiceEvent()=default;
+ public:
+  explicit EditorChoiceEvent(ae::ObjProp p):EventFor{p}{}
+  std::vector<std::string> values;std::vector<ui::UiListRow::ptr> rows;int selected{-1};
+  AE_OBJECT_REFLECT(AE_MMBR(values),AE_MMBR(rows),AE_MMBR(selected))
+};
+class EditorLogoPresenter : public Presenter {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::EditorLogoPresenter",EditorLogoPresenter,Presenter,0)
+ protected:EditorLogoPresenter()=default;
+ public:
+  explicit EditorLogoPresenter(ae::ObjProp p):Presenter{p}{}
+  ReleaseImageControl::ptr control;
+  ui::UiWindowPresenter::ptr window_presenter;
+  bool active{};
+  unsigned control_id{kLogo};
+  AE_OBJECT_REFLECT(AE_MMBR(control),AE_MMBR(window_presenter),AE_MMBR(active),AE_MMBR(control_id))
+  template<class D>void Load(ae::Version<0>,D& d){d(base_,control,window_presenter,active,control_id);}
+  template<class D>void Save(ae::Version<0>,D& d)const{d(base_,control,window_presenter,active,control_id);}
+  bool ReadyForPresentation()const override{return window_presenter->presentation_loaded;}
+  bool EnabledForPresentation()const override{return active;}
+};
 class EditorText : public NodeFor<EditorText, ui::UiTextControl> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::EditorText", EditorText, ui::UiTextControl, 0)
  protected:
@@ -59,16 +103,31 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   std::string account_input;
   std::uint64_t credential_request{};
   unsigned credential_mode{};
+  EditorUpdateView update;
+  ReleaseDefinition::ptr release_definition;
+  ReleaseDeployment::ptr deployment;
+  EditorLogoPresenter::ptr logo;
+  std::string locale_input{"ru"},release_input{"1"};
+  bool updates_enabled{};
+  bool invitation_ready{};
+  std::uint64_t copy_request{};
+  std::uint64_t join_request{};
+  std::string feedback;
   std::vector<EditorText::ptr> texts;
   std::vector<EditorButton::ptr> buttons;
+  std::vector<EditorChoice::ptr> choices;
   std::vector<Presenter::ptr> presenters;
-  AE_OBJECT_REFLECT(AE_MMBR(view), AE_MMBR(invite), AE_MMBR(account_input), AE_MMBR(credential_request), AE_MMBR(credential_mode), AE_MMBR(texts), AE_MMBR(buttons), AE_MMBR(presenters))
-  template<class D> void Load(ae::Version<0>, D& d) { d(base_, view, invite, account_input, credential_request, credential_mode, texts, buttons, presenters); }
-  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, view, invite, account_input, credential_request, credential_mode, texts, buttons, presenters); }
+  AE_OBJECT_REFLECT(AE_MMBR(view), AE_MMBR(invite), AE_MMBR(account_input), AE_MMBR(credential_request), AE_MMBR(credential_mode),AE_MMBR(update),AE_MMBR(release_definition),AE_MMBR(deployment),AE_MMBR(logo),AE_MMBR(locale_input),AE_MMBR(release_input),AE_MMBR(updates_enabled),AE_MMBR(invitation_ready),AE_MMBR(copy_request),AE_MMBR(join_request),AE_MMBR(feedback), AE_MMBR(texts), AE_MMBR(buttons),AE_MMBR(choices), AE_MMBR(presenters))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, view, invite, account_input, credential_request, credential_mode,update,release_definition,deployment,logo,locale_input,release_input,updates_enabled,invitation_ready,copy_request,join_request,feedback, texts, buttons,choices, presenters); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, view, invite, account_input, credential_request, credential_mode,update,release_definition,deployment,logo,locale_input,release_input,updates_enabled,invitation_ready,copy_request,join_request,feedback, texts, buttons,choices, presenters); }
   void Accept(EditorView value);
   void EditInvite(std::string value);
   void EditAccount(std::string value);
   void SubmitCredentials(unsigned mode, std::string password);
+  void ClipboardResult(bool success);
+  void SubmitPrivateJoin(std::string invitation);
+  void EditUpdateInput(unsigned role,std::string value);
+  void AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr definition);
   void ReplaceText(std::uint64_t revision, std::string value, std::uint64_t sequence);
   void MoveCaret(std::uint64_t revision, std::uint64_t start, std::uint64_t end);
   void Action(unsigned action);
@@ -83,8 +142,9 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   std::function<void(bool, std::string, std::string)> authenticate;
   std::function<void()> sign_out;
   std::function<void(std::string)> invite_user;
+  std::function<void(unsigned,std::string)> update_action;
 };
-enum class UiAction : unsigned { View, Invite, Edit, Caret, Command, AccountInput, Authenticate };
+enum class UiAction : unsigned { View, Invite, Edit, Caret, Command, AccountInput, Authenticate,Update,UpdateInput,Clipboard };
 class EditorUiEvent : public EventFor<EditorUi, EditorUiEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::EditorUiEvent", EditorUiEvent, Event, 0)
  protected:
@@ -96,7 +156,9 @@ class EditorUiEvent : public EventFor<EditorUi, EditorUiEvent> {
   std::string text;
   std::uint64_t revision{}, start{}, end{};
   unsigned command{};
-  AE_OBJECT_REFLECT(AE_MMBR(action), AE_MMBR(view), AE_MMBR(text), AE_MMBR(revision), AE_MMBR(start), AE_MMBR(end), AE_MMBR(command))
+  EditorUpdateView update;
+  ReleaseDefinition::ptr definition;
+  AE_OBJECT_REFLECT(AE_MMBR(action), AE_MMBR(view), AE_MMBR(text), AE_MMBR(revision), AE_MMBR(start), AE_MMBR(end), AE_MMBR(command),AE_MMBR(update),AE_MMBR(definition))
 };
 struct UiFactories {
   std::function<ui::UiDesktopWindowPresenter::ptr(ae::Domain&)> window;
@@ -104,6 +166,8 @@ struct UiFactories {
   std::function<ui::UiPushButtonPresenter::ptr(ae::Domain&)> button;
   std::function<void(ui::UiDeviceState&)> prepare_device;
   std::function<ui::UiTextControlPresenter::ptr(ae::Domain&)> credentials;
+  std::function<EditorLogoPresenter::ptr(ae::Domain&)> logo;
+  std::function<ui::UiListContainerPresenter::ptr(ae::Domain&)> choice;
 };
 void ConfigureFactories(UiFactories factories);
 void EnsureUiRegistration();

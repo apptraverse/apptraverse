@@ -21,4 +21,5 @@ class EditorWebPresenter : public ui::UiTextControlPresenter {
   std::uint64_t shown_revision_{}, edit_sequence_{};
 };
 void ConfigureWebUi();
+EditorLogoPresenter::ptr CreateWebLogo(ae::Domain& domain);
 }

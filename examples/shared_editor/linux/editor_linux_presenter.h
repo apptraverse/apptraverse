@@ -24,4 +24,5 @@ class EditorLinuxPresenter : public ui::UiTextControlPresenter {
   std::uint64_t shown_revision_{}, edit_sequence_{};
 };
 void ConfigureLinuxUi();
+EditorLogoPresenter::ptr CreateLinuxLogo(ae::Domain& domain);
 }

@@ -11,7 +11,7 @@ public final class MainActivity extends Activity {
   private static WeakReference<MainActivity> current=new WeakReference<>(null);
   private static boolean queued;
   private FrameLayout surface;
-  private native void startNative(String profile,String name,boolean host,String invite,String mailbox,String accounts);
+  private native void startNative(String profile,String name,boolean host,String invite,String mailbox,String accounts,String updateProvider,String updateStore);
   private native void renderNative();
   private native boolean checkpointNative();
   private native void stopNative();
@@ -26,9 +26,12 @@ public final class MainActivity extends Activity {
     String invite=getIntent().getStringExtra("invite");if(invite==null)invite="";
     String mailbox=getIntent().getStringExtra("mailbox");if(mailbox==null)mailbox="";
     String accounts=getIntent().getStringExtra("accounts");if(accounts==null)accounts="";
-    startNative(new java.io.File(getFilesDir(),profile).getAbsolutePath(),name,getIntent().getBooleanExtra("host",true),invite,mailbox,accounts);
+    String provider=getIntent().getStringExtra("updateProvider");if(provider==null)provider="";
+    String store=getIntent().getStringExtra("updateStore");if(store==null)store="";
+    startNative(new java.io.File(getFilesDir(),profile).getAbsolutePath(),name,getIntent().getBooleanExtra("host",true),invite,mailbox,accounts,provider,store);
   }
   public android.view.ViewGroup contentRoot(){return surface;}
+  public void copyInvitation(String value){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("Private editor invitation",value));}
   @Override protected void onStop(){if(!checkpointNative())throw new IllegalStateException("Could not save editor replica");super.onStop();}
   @Override protected void onDestroy(){if(current.get()==this){current.clear();stopNative();}super.onDestroy();}
 }

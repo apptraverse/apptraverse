@@ -302,6 +302,9 @@ struct EditorSession::Impl {
     ae::RamDomainStorage checkpoint;
     SavePersistedObjectGraphToRam(*root, checkpoint);
     if (!SaveUserStorageFile(checkpoint, replica_store)) return false;
+    // A browser's native file write reaches MEMFS first. SharedSync's durable
+    // acceptance/ACK must wait for the supplied asynchronous IDBFS completion.
+    if (flush && !flush()) return false;
     storage = std::move(checkpoint);
     return true;
   }

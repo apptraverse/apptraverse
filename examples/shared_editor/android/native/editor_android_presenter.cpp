@@ -14,7 +14,7 @@ class EditorAndroidCredentials : public ui::UiTextControlPresenter {
   void OnLoad()override;
   void OnModelChanged()override;
   void OnUnload()override;
-  void Login(){auto const& model=static_cast<EditorText const&>(*control);model_proxy->Invoke(model.owner.id(),&EditorUi::Action,kLogin);}
+  void Login(){auto const& model=static_cast<EditorText const&>(*control);model_proxy->Invoke(model.owner.id(),&EditorUi::Action,model.role==kInvite?kJoin:kLogin);}
  private:jobject view_{};std::uint64_t request_{};
 };
 APPTRAVERSE_REGISTER(EditorAndroidCredentials);
@@ -38,15 +38,20 @@ void EditorAndroidCredentials::OnLoad(){
 void EditorAndroidCredentials::OnModelChanged(){
   using namespace ui::android;auto* env=RequireUiThreadEnv(Host(*this));auto cls=env->GetObjectClass(view_);
   auto const& model=static_cast<EditorText const&>(*control);
+  auto accessible=Utf8ToJstring(env,model.accessible_label);auto set_name=env->GetMethodID(cls,"setContentDescription","(Ljava/lang/CharSequence;)V");
+  CheckedJni(env,"localize credential field",[&]{env->CallVoidMethod(view_,set_name,accessible);});env->DeleteLocalRef(accessible);
   if(model.credential_request!=request_){
     request_=model.credential_request;
     auto read=env->GetMethodID(cls,"readSecret","()Ljava/lang/String;");
     auto value=static_cast<jstring>(CheckedJni(env,"read runtime credentials",[&]{return env->CallObjectMethod(view_,read);}));
-    auto password=model.credential_mode==kInviteUser?std::string{}:JstringToUtf8(env,value);env->DeleteLocalRef(value);
-    model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitCredentials,model.credential_mode,std::move(password));
+    auto password=JstringToUtf8(env,value);env->DeleteLocalRef(value);
+    if(model.role==kInvite)model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitPrivateJoin,std::move(password));
+    else model_proxy->Invoke(model.owner.id(),&EditorUi::SubmitCredentials,model.credential_mode,std::move(password));
   }
   auto sync=env->GetMethodID(cls,"sync","(ZZZ)V");
-  CheckedJni(env,"sync runtime credentials",[&]{env->CallVoidMethod(view_,sync,static_cast<jboolean>(model.document.account_busy),static_cast<jboolean>(model.document.signed_in),static_cast<jboolean>(model.visible));});
+  CheckedJni(env,"sync runtime credentials",[&]{env->CallVoidMethod(view_,sync,
+    static_cast<jboolean>(model.role==kInvite?model.read_only:model.document.account_busy),
+    static_cast<jboolean>(model.role==kInvite?model.document.in_room:model.document.signed_in),static_cast<jboolean>(model.visible));});
   env->DeleteLocalRef(cls);
 }
 void EditorAndroidCredentials::OnUnload(){
@@ -75,6 +80,8 @@ void EditorAndroidPresenter::OnModelChanged() {
   using namespace ui::android;
   auto* env=RequireUiThreadEnv(Host(*this));auto cls=NativeClass(env);
   auto const& model=static_cast<EditorText const&>(*control);
+  auto accessible=Utf8ToJstring(env,model.accessible_label);auto set_name=env->GetMethodID(cls,"setContentDescription","(Ljava/lang/CharSequence;)V");
+  CheckedJni(env,"localize document field",[&]{env->CallVoidMethod(view_,set_name,accessible);});env->DeleteLocalRef(accessible);
   bool apply=model.document.edit_sequence>=edit_sequence_;
   if(apply){shown_revision_=model.document.revision;edit_sequence_=model.document.edit_sequence;}
   auto value=Utf8ToJstring(env,model.text);
