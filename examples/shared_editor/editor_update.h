@@ -10,6 +10,32 @@
 
 namespace apptraverse::example::shared_editor {
 inline constexpr ae::ObjId kEditorReleaseId{0x7e200100}, kEditorImageControlId{0x7e200101};
+inline constexpr ae::ObjId kEditorControlPrefabId{0x7e203001};
+inline constexpr ae::ObjId kEditorDeploymentId{0x7e200102};
+class ReleaseDeployment : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::ReleaseDeployment", ReleaseDeployment, ae::Obj, 0)
+ protected: ReleaseDeployment() = default;
+ public:
+  explicit ReleaseDeployment(ae::ObjProp p) : Obj{p} {}
+  std::string accounts_uid, provider_uid, mailbox_uid;
+  AE_OBJECT_REFLECT(AE_MMBR(accounts_uid), AE_MMBR(provider_uid), AE_MMBR(mailbox_uid))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, accounts_uid, provider_uid, mailbox_uid); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, accounts_uid, provider_uid, mailbox_uid); }
+};
+class ReleaseControlPrefab : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::ReleaseControlPrefab", ReleaseControlPrefab, ae::Obj, 1)
+ protected: ReleaseControlPrefab() = default;
+ public:
+  explicit ReleaseControlPrefab(ae::ObjProp p) : Obj{p} {}
+  std::string label, badge;
+  bool source_s1{}, owns_badge{}; // Runtime ownership derived from native layers.
+  AE_OBJECT_REFLECT(AE_MMBR(label), AE_MMBR(badge))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, label); badge.clear(); source_s1 = false; }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, label); }
+  template<class D> void Load(ae::Version<1>, D& d) { d(base_, badge); source_s1 = true; }
+  template<class D> void Save(ae::Version<1>, D& d) const { d(base_, badge); }
+  bool ShouldSaveVersion(ae::Version<1>) const { return origin_id().is_valid() ? owns_badge : source_s1; }
+};
 class ReleaseImage : public ae::Obj {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::ReleaseImage", ReleaseImage, ae::Obj, 0)
  protected: ReleaseImage() = default;
@@ -43,7 +69,7 @@ class ReleaseLocalization : public ae::Obj {
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, locale, text); }
 };
 class ReleaseDefinition : public ae::Obj {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::ReleaseDefinition", ReleaseDefinition, ae::Obj, 0)
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::ReleaseDefinition", ReleaseDefinition, ae::Obj, 1)
  protected: ReleaseDefinition() = default;
  public:
   explicit ReleaseDefinition(ae::ObjProp p) : Obj{p} {}
@@ -52,14 +78,21 @@ class ReleaseDefinition : public ae::Obj {
   ReleaseImage::ptr app_icon;
   // The R2 supply adds the actual typed ImageControl -> Image graph.
   ReleaseImageControl::ptr image_control;
+  ReleaseControlPrefab::ptr control_prefab;
+  ReleaseDeployment::ptr deployment;
   AE_OBJECT_REFLECT(AE_MMBR(release), AE_MMBR(executable), AE_MMBR(locales),
-                    AE_MMBR(app_icon), AE_MMBR(image_control))
+                    AE_MMBR(app_icon), AE_MMBR(image_control), AE_MMBR(control_prefab), AE_MMBR(deployment))
   template<class D> void Load(ae::Version<0>, D& d) {
     d(base_, release, executable, locales, app_icon, image_control);
+    control_prefab.Reset();
+    deployment.Reset();
   }
   template<class D> void Save(ae::Version<0>, D& d) const {
     d(base_, release, executable, locales, app_icon, image_control);
   }
+  template<class D> void Load(ae::Version<1>, D& d) { d(base_, control_prefab, deployment); }
+  template<class D> void Save(ae::Version<1>, D& d) const { d(base_, control_prefab, deployment); }
+  bool ShouldSaveVersion(ae::Version<1>) const { return deployment.is_valid() || release >= 2; }
 };
 struct EditorDownloadView {
   std::string key, label, phase, message;
@@ -71,11 +104,13 @@ enum EditorUpdateText : unsigned {
   UpdateTitle, UpdateJoin, UpdateUndo, UpdateRedo, UpdateSignIn, UpdateRegister,
   UpdateSignOut, UpdateInvite, UpdateLanguage, UpdateDownloadLocale, UpdateCheck,
   UpdateDownloadRelease, UpdateApplyData, UpdateRestartApply, UpdatePause,
-  UpdateResume, EditorUpdateTextCount
+  UpdateResume, UpdateEmail, UpdatePassword, UpdateHostId, UpdateSharedDocument,
+  UpdateReleaseCode, UpdateUseLanguage, UpdateCopyInvite, UpdateInviteCopied,
+  UpdateInviteCopyFailed, EditorUpdateTextCount
 };
 struct EditorUpdateView {
   unsigned installed_release{}, executable{}, candidate_release{}, candidate_executable{};
-  std::string locale, status;
+  std::string locale, desired_locale, status;
   std::vector<unsigned> available_releases;
   std::vector<std::string> available_locales, installed_locales, text;
   std::vector<EditorDownloadView> downloads;
@@ -84,7 +119,7 @@ struct EditorUpdateView {
   std::vector<std::uint8_t> native_supply;
   bool ready{}, candidate_ready{}, restart_required{}, can_switch{};
   AE_REFLECT_MEMBERS(installed_release, executable, candidate_release, candidate_executable,
-      locale, status, available_releases, available_locales, installed_locales,
+      locale, desired_locale, status, available_releases, available_locales, installed_locales,
       text, downloads, native_supply, ready, candidate_ready, restart_required, can_switch)
   bool operator==(EditorUpdateView const&) const = default;
 };
@@ -92,6 +127,8 @@ struct EditorUpdateOptions {
   std::filesystem::path profile, installation, local_store;
   std::string provider_uid;
   unsigned executable{};
+  unsigned bytes_per_second{};
+  std::function<bool()> flush_profile;
 };
 class EditorUpdateSession {
  public:
@@ -104,6 +141,7 @@ class EditorUpdateSession {
   void RefreshCatalog();
   void DownloadLocale(std::string locale);
   void SelectLocale(std::string locale);
+  void ChooseLocale(std::string locale);
   void DownloadRelease(unsigned release);
   void SelectCandidate();
   void Pause();
@@ -114,11 +152,17 @@ class EditorUpdateSession {
   std::unique_ptr<Impl> impl_;
 };
 void EnsureEditorReleaseRegistration();
+ReleaseDeployment::ptr BuildEditorDeployment(ae::Domain&,
+    std::string accounts_uid = "961699f8-680d-4fa0-88fc-9e7ddff7e2ac",
+    std::string provider_uid = "a1ea11f9-68b5-4524-adbb-34ff05e595cb",
+    std::string mailbox_uid = {});
 ae::ObjId EditorLocaleId(std::string const& locale);
 // Producer graph and native package publishing, deliberately independent of the
 // collaborative editor's USER/SharedNode state.
 ae::RamDomainStorage BuildEditorRelease(unsigned release, std::filesystem::path const& assets);
-ae::RamDomainStorage BuildEditorLocale(std::string const& locale);
+ae::RamDomainStorage BuildEditorLocale(std::string const& locale, unsigned release = 0);
+ReleaseControlPrefab::ptr CloneEditorControlPrefab(ae::Domain&);
+bool UpgradeEditorControlClone(ae::Domain&, ReleaseControlPrefab&);
 bool AdoptEditorReleaseSupply(ae::RamDomainStorage& backing, ae::Domain& domain,
                               std::vector<std::uint8_t> const& native,
                               ReleaseDefinition::ptr& definition);

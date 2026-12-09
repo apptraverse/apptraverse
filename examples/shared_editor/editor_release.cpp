@@ -2,13 +2,27 @@
 #include <algorithm>
 #include "../update_lab/wire.h"
 #include "apptraverse/single_file_user_storage.h"
+#include "apptraverse/object_clone.h"
 
 namespace apptraverse::example::shared_editor {
 APPTRAVERSE_REGISTER(ReleaseImage);
 APPTRAVERSE_REGISTER(ReleaseImageControl);
 APPTRAVERSE_REGISTER(ReleaseLocalization);
 APPTRAVERSE_REGISTER(ReleaseDefinition);
+APPTRAVERSE_REGISTER(ReleaseControlPrefab);
+APPTRAVERSE_REGISTER(ReleaseDeployment);
 void EnsureEditorReleaseRegistration() { EnsureCoreObjectRegistration(); }
+ReleaseDeployment::ptr BuildEditorDeployment(ae::Domain& domain, std::string accounts,
+                                              std::string provider, std::string mailbox) {
+  EnsureEditorReleaseRegistration();
+  auto deployment = ReleaseDeployment::ptr::Create(ae::CreateWith{domain}.with_id(kEditorDeploymentId));
+  deployment->accounts_uid = std::move(accounts);
+  deployment->provider_uid = std::move(provider);
+  deployment->mailbox_uid = std::move(mailbox);
+  deployment->SetObjectScope({kEditorDeploymentId, {}, true});
+  deployment.Save();
+  return deployment;
+}
 ae::ObjId EditorLocaleId(std::string const& locale) {
   if (locale == "en") return ae::ObjId{0x7e201001};
   if (locale == "ru") return ae::ObjId{0x7e201002};
@@ -16,7 +30,7 @@ ae::ObjId EditorLocaleId(std::string const& locale) {
   return {};
 }
 
-ae::RamDomainStorage BuildEditorLocale(std::string const& locale) {
+ae::RamDomainStorage BuildEditorLocale(std::string const& locale, unsigned release) {
   EnsureEditorReleaseRegistration();
   ae::RamDomainStorage storage;
   if (!EditorLocaleId(locale).is_valid()) return storage;
@@ -28,6 +42,19 @@ ae::RamDomainStorage BuildEditorLocale(std::string const& locale) {
   if (locale == "en") object->text = {"Shared editor", "Join", "Undo", "Redo", "Sign in", "Register", "Sign out", "Invite", "Language", "Download language", "Check for updates", "Download release", "Apply data", "Restart and apply", "Pause", "Resume"};
   if (locale == "ru") object->text = {"Общий редактор", "Подключиться", "Отменить", "Повторить", "Войти", "Регистрация", "Выйти", "Пригласить", "Язык", "Загрузить язык", "Проверить обновления", "Загрузить версию", "Применить данные", "Перезапустить и применить", "Пауза", "Продолжить"};
   if (locale == "de") object->text = {"Gemeinsamer Editor", "Beitreten", "Rückgängig", "Wiederholen", "Anmelden", "Registrieren", "Abmelden", "Einladen", "Sprache", "Sprache laden", "Updates prüfen", "Version laden", "Daten anwenden", "Neu starten und anwenden", "Pause", "Fortsetzen"};
+  if (locale == "en") {
+    std::vector<std::string> labels{"Email", "Password", "Host ID", "Shared document", "Release", "Use language", "Copy invitation", "Invitation copied", "Could not copy invitation"};
+    object->text.insert(object->text.end(), labels.begin(), labels.end());
+  }
+  if (locale == "ru") {
+    std::vector<std::string> labels{"Электронная почта", "Пароль", "ID ведущего", "Общий документ", "Версия", "Выбрать язык", "Копировать приглашение", "Приглашение скопировано", "Не удалось скопировать приглашение"};
+    object->text.insert(object->text.end(), labels.begin(), labels.end());
+  }
+  if (locale == "de") {
+    std::vector<std::string> labels{"E-Mail", "Passwort", "Host-ID", "Gemeinsames Dokument", "Version", "Sprache verwenden", "Einladung kopieren", "Einladung kopiert", "Einladung konnte nicht kopiert werden"};
+    object->text.insert(object->text.end(), labels.begin(), labels.end());
+  }
+  if (locale == "ru" && release >= 2) object->text[UpdateTitle] = "Совместный редактор";
   object->SetObjectScope({object.id(), {}, true});
   object.Save();
   return storage;
@@ -40,6 +67,7 @@ ae::RamDomainStorage BuildEditorRelease(unsigned release,
   if (release > 2) return {};
   ae::Domain domain{storage};
   bool const newer = release >= 2;
+  auto deployment = BuildEditorDeployment(domain);
   auto image = ReleaseImage::ptr::Create(ae::CreateWith{domain}.with_id(
       ae::ObjId{newer ? 0x7e202002U : 0x7e202001U}));
   image->revision = newer ? 1 : 0;
@@ -47,6 +75,13 @@ ae::RamDomainStorage BuildEditorRelease(unsigned release,
     return {};
   image->SetObjectScope({kEditorReleaseId, {}, true});
   image.Save();
+  auto prefab = ReleaseControlPrefab::ptr::Create(
+      ae::CreateWith{domain}.with_id(kEditorControlPrefabId));
+  prefab->label = "Shared document";
+  prefab->badge = newer ? "S1 / R2" : "";
+  prefab->source_s1 = newer; prefab->owns_badge = false;
+  prefab->SetObjectScope({kEditorControlPrefabId, {}, true});
+  prefab.Save();
   ReleaseImageControl::ptr control;
   if (newer) {
     control = ReleaseImageControl::ptr::Create(
@@ -63,6 +98,8 @@ ae::RamDomainStorage BuildEditorRelease(unsigned release,
                                    : std::vector<std::string>{"en", "ru", "de"};
   definition->app_icon = image;
   definition->image_control = control;
+  definition->control_prefab = prefab;
+  definition->deployment = deployment;
   definition->SetObjectScope({kEditorReleaseId, {}, true});
   definition.Save();
   return storage;
@@ -81,11 +118,33 @@ bool AdoptEditorReleaseSupply(ae::RamDomainStorage& backing, ae::Domain& domain,
   if (definition.is_valid()) {
     bool const loaded = graph.LoadVersion(ae::Version<0>{}, *definition,
                                            definition.id()).IsOk();
-    return loaded;
+    if (!loaded) return false;
+    auto layer = backing.Load({kEditorReleaseId, ReleaseDefinition::kClassId, 1});
+    return layer.result != ae::DomainLoadResult::kLoaded ||
+        graph.LoadVersion(ae::Version<1>{}, *definition, definition.id()).IsOk();
   }
   auto loaded = graph.LoadRoot(kEditorReleaseId);
   if (!loaded || loaded->GetClassId() != ReleaseDefinition::kClassId) return false;
   definition = ReleaseDefinition::ptr{&domain, kEditorReleaseId, {}, loaded};
   return true;
+}
+ReleaseControlPrefab::ptr CloneEditorControlPrefab(ae::Domain& domain) {
+  auto source = ReleaseControlPrefab::ptr::Declare(ae::CreateWith{domain}.with_id(kEditorControlPrefabId));
+  auto loaded = source.Load();
+  if (!loaded) return {};
+  auto clone = CloneCanonicalRoot(domain, *loaded, domain,
+      {.stable_origin = kEditorControlPrefabId, .stable_prefab_ids = {kEditorControlPrefabId}});
+  if (!clone) return {};
+  auto result = ReleaseControlPrefab::ptr{clone.root};
+  result.Load()->owns_badge = false;
+  return result;
+}
+bool UpgradeEditorControlClone(ae::Domain& domain, ReleaseControlPrefab& clone) {
+  auto own = domain.domain_storage().Load({clone.obj_id, ReleaseControlPrefab::kClassId, 1});
+  clone.owns_badge = own.result == ae::DomainLoadResult::kLoaded;
+  auto inherited = domain.domain_storage().Load({clone.origin_id(), ReleaseControlPrefab::kClassId, 1});
+  if (!clone.owns_badge && inherited.result != ae::DomainLoadResult::kLoaded) return true;
+  ae::DomainGraph graph{&domain};
+  return graph.LoadVersion(ae::Version<1>{}, clone, clone.obj_id).IsOk();
 }
 }

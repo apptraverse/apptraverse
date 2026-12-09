@@ -3,6 +3,7 @@
 #include "../update_lab/state_package.h"
 #include <chrono>
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <iostream>
 #include <thread>
@@ -94,8 +95,56 @@ int main(int argc, char** argv) {
   }
   Bytes after;
   CHECK(ReadFile(profile / "replica/user.bin", after) && after == original);
+  // A real choice differs from prefetch: current English renders throughout
+  // an unfinished Russian transfer, then the persisted desire switches once.
+  auto desired_options = options;
+  desired_options.profile = root / "desired";
+  desired_options.bytes_per_second = 1;
+  {
+    EditorUpdateSession session{desired_options, {}};
+    session.Start(); Until([&] { return session.View().ready; });
+    session.ChooseLocale("ru");
+    Until([&] { auto v = session.View(); return !v.downloads.empty() && v.downloads.front().phase == "progress"; });
+    CHECK(session.View().locale == "en");
+    session.Stop(); // Cold resume must retain the desired locale, not a UI flag.
+  }
+  desired_options.bytes_per_second = 0;
+  std::atomic<bool> saw_old{}, saw_new{};
+  {
+    EditorUpdateSession session{desired_options, [&] {
+      auto value = session.View();
+      if (value.ready && value.locale == "en") saw_old = true;
+      if (value.ready && value.locale == "ru") saw_new = true;
+    }};
+    session.Start();
+    Until([&] { auto value = session.View(); return value.ready && value.locale == "ru"; });
+    CHECK(saw_old && saw_new);
+    session.Stop();
+  }
+  auto superseded = options;
+  superseded.profile = root / "superseded";
+  superseded.bytes_per_second = 1;
+  {
+    EditorUpdateSession session{superseded, {}};
+    session.Start(); Until([&] { return session.View().ready; });
+    session.ChooseLocale("ru");
+    Until([&] { auto value = session.View(); return !value.downloads.empty() && value.downloads.front().phase == "progress"; });
+    session.ChooseLocale("en");
+    Until([&] { auto value = session.View(); return value.locale == "en" &&
+        !value.downloads.empty() && value.downloads.front().phase == "idle"; });
+    session.Stop();
+  }
+  superseded.bytes_per_second = 0;
+  {
+    EditorUpdateSession session{superseded, {}};
+    session.Start(); Until([&] { return session.View().ready; });
+    auto value = session.View();
+    CHECK(value.locale == "en");
+    CHECK(std::find(value.installed_locales.begin(), value.installed_locales.end(), "ru") == value.installed_locales.end());
+    session.Stop();
+  }
   CHECK(root.is_absolute() && fs::canonical(root.parent_path()) == temp &&
         root.filename().string().starts_with("apptraverse-editor-update-"));
   fs::remove_all(root);
-  std::cout << "PASS real local component resolver/download/ready/cold candidate/apply/ru+de selection; independent native collaborative USER preserved\n";
+  std::cout << "PASS native resolver/download/prefetch/cold candidate/apply/ru+de; desired locale auto-switch after cold resume, old locale until ready, superseded choice stays canceled; independent native USER preserved\n";
 }

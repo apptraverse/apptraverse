@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 
 @available(macOS 15.0, iOS 18.0, *)
 final class EditorPresenter: ObservableObject {
@@ -8,11 +9,28 @@ final class EditorPresenter: ObservableObject {
     @Published var invite = "" { didSet { if !applying { bridge.editInvite(invite) } } }
     @Published var accountInput = "" { didSet { if !applying { bridge.editAccount(accountInput) } } }
     @Published var credentialRequest: UInt64 = 0
-    @Published var signedIn = false, accountBusy = false
-    @Published var shareInvite = ""
+    @Published var joinRequest: UInt64 = 0
+    @Published var signedIn = false
+    @Published var accountBusy = false
+    private var copied:UInt64=0
+    @Published var localeInput="ru" {didSet{if !applying{bridge.selectChoice(218,value:localeInput)}}}
+    @Published var releaseInput="1" {didSet{if !applying{bridge.selectChoice(222,value:releaseInput)}}}
+    @Published var title="SharedNode Editor"
+    @Published var updatesEnabled=false
+    @Published var loaded=false
+    @Published var labels:[String:String]=[:]
+    @Published var controls:[String:[String:Any]]=[:]
+    @Published var buttons:[String:[String:Any]]=[:]
+    @Published var choices:[String:[String:Any]]=[:]
+    @Published var logo:CGImage?
+    private var logoBytes=""
     private var credentialMode: UInt32 = 0
-    @Published var uid = "", status = "Opening editor…"
-    @Published var inRoom = false, ready = false, canUndo = false, canRedo = false
+    @Published var uid = ""
+    @Published var status = "Opening editor…"
+    @Published var inRoom = false
+    @Published var ready = false
+    @Published var canUndo = false
+    @Published var canRedo = false
     @Published var carets: [[String: Any]] = []
     var revision: UInt64 = 0
     private var sequence: UInt64 = 0
@@ -32,17 +50,24 @@ final class EditorPresenter: ObservableObject {
         bridge.configureAccounts(value("--accounts-service") ?? ProcessInfo.processInfo.environment["APPTRAVERSE_EDITOR_ACCOUNTS_UID"] ?? "")
         bridge.configureMailbox(value("--mailbox-service") ?? ProcessInfo.processInfo.environment["APPTRAVERSE_EDITOR_MAILBOX_UID"] ?? "")
         if let capture=value("--capture-ui"){bridge.setCapturePath(capture)}
+        bridge.configureUpdates(withInstallation:value("--install") ?? "",store:value("--store") ?? "",provider:value("--provider") ?? "")
     }
     func start() { if !bridge.start() { status = "Could not open editor profile" } }
     func stop() { bridge.stop() }
     func checkpoint() { bridge.checkpoint { [weak self] ok in if !ok { self?.status = "Could not save editor replica" } } }
     func action(_ value: UInt32) { bridge.action(value) }
     func submitCredentials(_ password: String) { bridge.submitCredentials(credentialMode,password: password) }
+    func submitPrivateJoin(_ invitation:String){bridge.submitPrivateJoin(invitation)}
+    func label(_ id:Int)->String {labels[String(id)]!}
+    func text(_ id:Int)->String {controls[String(id)]!["text"] as! String}
+    func accessible(_ id:Int)->String {controls[String(id)]!["accessible"] as! String}
+    func enabled(_ id:Int)->Bool {buttons[String(id)]!["enabled"] as! Bool}
     func select(_ value: TextSelection?) {
         guard !applying, let value else { return }
         if case let .selection(range) = value.indices {
-            bridge.selection(UInt64(text[..<range.lowerBound].unicodeScalars.count),
-                end: UInt64(text[..<range.upperBound].unicodeScalars.count), revision: revision)
+            guard let start=range.lowerBound.samePosition(in:text.unicodeScalars),let end=range.upperBound.samePosition(in:text.unicodeScalars) else{return}
+            bridge.selection(UInt64(text.unicodeScalars.distance(from:text.unicodeScalars.startIndex,to:start)),
+                end: UInt64(text.unicodeScalars.distance(from:text.unicodeScalars.startIndex,to:end)), revision: revision)
         }
     }
     func rectangles(_ size: CGSize, _ measurements: [[String: Any]]) -> [[String: Any]] {
@@ -63,10 +88,23 @@ final class EditorPresenter: ObservableObject {
         inRoom = value["inRoom"] as! Bool; ready = value["ready"] as! Bool
         canUndo = value["canUndo"] as! Bool; canRedo = value["canRedo"] as! Bool
         accountInput = value["accountInput"] as! String; signedIn = value["signedIn"] as! Bool
-        accountBusy = value["accountBusy"] as! Bool; shareInvite = value["shareInvite"] as! String
+        accountBusy = value["accountBusy"] as! Bool
         credentialMode = (value["credentialMode"] as! NSNumber).uint32Value
         credentialRequest = (value["credentialRequest"] as! NSNumber).uint64Value
+        joinRequest=(value["joinRequest"] as! NSNumber).uint64Value
+        labels=value["labels"] as! [String:String];controls=value["controls"] as! [String:[String:Any]];buttons=value["buttons"] as! [String:[String:Any]]
+        choices=value["choices"] as! [String:[String:Any]]
+        title=value["title"] as! String;updatesEnabled=value["updatesEnabled"] as! Bool
+        localeInput=value["localeInput"] as! String;releaseInput=value["releaseInput"] as! String
+        let encoded=value["logo"] as! String
+        if encoded != logoBytes {
+            logoBytes=encoded;logo=nil
+            if let bytes=Data(base64Encoded:encoded),let source=CGImageSourceCreateWithData(bytes as CFData,nil){logo=CGImageSourceCreateImageAtIndex(source,0,nil)}
+        }
+        loaded=true
         applying = false
+        let requestedCopy=(value["copyRequest"] as! NSNumber).uint64Value
+        if requestedCopy != copied{copied=requestedCopy;bridge.copyPrivateInvitation()}
     }
 }
 private struct EditorControlKey: LayoutValueKey { static let defaultValue: Int = 0 }
@@ -97,7 +135,9 @@ private struct NamedCaret: View {
     let text: String, peer: [String: Any]
     let lineHeight: CGFloat
     private var parts: [String] {
-        String(text.unicodeScalars.prefix((peer["end"] as! NSNumber).intValue)).components(separatedBy: "\n")
+        let count=min(text.unicodeScalars.count,(peer["end"] as! NSNumber).intValue)
+        let end=text.unicodeScalars.index(text.unicodeScalars.startIndex,offsetBy:count)
+        return String(text[..<end]).components(separatedBy:"\n")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -125,7 +165,7 @@ private struct EditorDocument: View {
                 ZStack(alignment: .topLeading) {
                     Text(presenter.text.isEmpty ? " " : presenter.text+" ").fixedSize().hidden()
                     TextField("", text: $presenter.text, selection: $selection, axis: .vertical)
-                        .textFieldStyle(.plain).accessibilityLabel("Shared document")
+                        .textFieldStyle(.plain).accessibilityLabel(presenter.accessible(206))
                         .onChange(of: selection) { _, value in presenter.select(value) }
                     ForEach(Array(presenter.carets.enumerated()), id: \.offset) { _, peer in
                         NamedCaret(text: presenter.text, peer: peer, lineHeight: lineHeight)
@@ -145,28 +185,52 @@ private struct EditorDocument: View {
 struct EditorPanel: View {
     @ObservedObject var presenter: EditorPresenter
     var body: some View {
-        EditorLayout(presenter: presenter) {
+        if presenter.loaded {EditorLayout(presenter: presenter) {
             Text("My ID: "+presenter.uid).textSelection(.enabled).layoutValue(key: EditorControlKey.self,value: 201)
-            TextField("Host ID",text: $presenter.invite).textFieldStyle(.roundedBorder).disabled(presenter.inRoom)
-                .layoutValue(key: EditorControlKey.self,value: 202)
-            Button("Join") { presenter.action(203) }.disabled(!presenter.ready||presenter.inRoom).layoutValue(key: EditorControlKey.self,value: 203)
-            Button("Undo") { presenter.action(204) }.disabled(!presenter.canUndo).layoutValue(key: EditorControlKey.self,value: 204)
-            Button("Redo") { presenter.action(205) }.disabled(!presenter.canRedo).layoutValue(key: EditorControlKey.self,value: 205)
+            EditorJoinField(presenter:presenter).layoutValue(key: EditorControlKey.self,value: 202)
+            Button(presenter.label(203)) { presenter.action(203) }.disabled(!presenter.enabled(203)).layoutValue(key: EditorControlKey.self,value: 203)
+            Button(presenter.label(204)) { presenter.action(204) }.disabled(!presenter.enabled(204)).layoutValue(key: EditorControlKey.self,value: 204)
+            Button(presenter.label(205)) { presenter.action(205) }.disabled(!presenter.enabled(205)).layoutValue(key: EditorControlKey.self,value: 205)
             EditorDocument(presenter: presenter).layoutValue(key: EditorControlKey.self,value: 206)
             Text(presenter.status).layoutValue(key: EditorControlKey.self,value: 207)
-            TextField("Email",text:$presenter.accountInput).textFieldStyle(.roundedBorder).layoutValue(key:EditorControlKey.self,value:208)
+            TextField(presenter.accessible(208),text:$presenter.accountInput).textFieldStyle(.roundedBorder).layoutValue(key:EditorControlKey.self,value:208)
             if !presenter.signedIn {
                 EditorCredentialsField(presenter:presenter).layoutValue(key:EditorControlKey.self,value:209)
-                Button("Sign in"){presenter.action(210)}.disabled(presenter.accountBusy).layoutValue(key:EditorControlKey.self,value:210)
-                Button("Register"){presenter.action(211)}.disabled(presenter.accountBusy).layoutValue(key:EditorControlKey.self,value:211)
-                Text("Password").layoutValue(key:EditorControlKey.self,value:216)
+                Button(presenter.label(210)){presenter.action(210)}.disabled(!presenter.enabled(210)).layoutValue(key:EditorControlKey.self,value:210)
+                Button(presenter.label(211)){presenter.action(211)}.disabled(!presenter.enabled(211)).layoutValue(key:EditorControlKey.self,value:211)
+                Text(presenter.text(216)).layoutValue(key:EditorControlKey.self,value:216)
             } else {
-                Button("Sign out"){presenter.action(212)}.disabled(presenter.accountBusy).layoutValue(key:EditorControlKey.self,value:212)
-                Button("Create invite"){presenter.action(213)}.disabled(!presenter.inRoom || presenter.accountBusy).layoutValue(key:EditorControlKey.self,value:213)
+                Button(presenter.label(212)){presenter.action(212)}.disabled(!presenter.enabled(212)).layoutValue(key:EditorControlKey.self,value:212)
+                Button(presenter.label(213)){presenter.action(213)}.disabled(!presenter.enabled(213)).layoutValue(key:EditorControlKey.self,value:213)
             }
-            Text(presenter.shareInvite).textSelection(.enabled).layoutValue(key:EditorControlKey.self,value:214)
-            Text("Email").layoutValue(key:EditorControlKey.self,value:215)
-        }.navigationTitle("SharedNode Editor")
+            Button(presenter.label(214)){presenter.action(214)}.disabled(!presenter.enabled(214)).layoutValue(key:EditorControlKey.self,value:214)
+            Text(presenter.text(215)).layoutValue(key:EditorControlKey.self,value:215)
+            if let logo=presenter.logo{Image(decorative:logo,scale:1).resizable().scaledToFit().frame(width:64,height:64).layoutValue(key:EditorControlKey.self,value:217)}
+            if presenter.updatesEnabled{
+                Picker(presenter.choices["218"]!["label"] as! String,selection:$presenter.localeInput){
+                    ForEach(Array((presenter.choices["218"]!["rows"] as! [[String:String]]).enumerated()),id:\.offset){_,row in Text(row["label"]!).tag(row["value"]!)}
+                }.layoutValue(key:EditorControlKey.self,value:218)
+                Picker(presenter.choices["222"]!["label"] as! String,selection:$presenter.releaseInput){
+                    ForEach(Array((presenter.choices["222"]!["rows"] as! [[String:String]]).enumerated()),id:\.offset){_,row in Text(row["label"]!).tag(row["value"]!)}
+                }.layoutValue(key:EditorControlKey.self,value:222)
+                ForEach([219,220,221,223,224,225,226,227],id:\.self){id in
+                    Button(presenter.label(id)){presenter.action(UInt32(id))}.disabled(!presenter.enabled(id)).layoutValue(key:EditorControlKey.self,value:id)
+                }
+                Text(presenter.text(228)).layoutValue(key:EditorControlKey.self,value:228)
+            }
+        }.navigationTitle(presenter.title)}else{ProgressView()}
+    }
+}
+@available(macOS 15.0,iOS 18.0,*)
+private struct EditorJoinField:View{
+    @ObservedObject var presenter:EditorPresenter
+    @State private var invitation=""
+    var body:some View{
+        SecureField(presenter.accessible(202),text:$invitation).textFieldStyle(.roundedBorder).disabled(presenter.inRoom)
+            .onSubmit{presenter.action(203)}
+            .onChange(of:presenter.joinRequest){_,_ in presenter.submitPrivateJoin(invitation)}
+            .onChange(of:presenter.inRoom){_,joined in if joined{invitation=""}}
+            .onDisappear{invitation=""}
     }
 }
 @available(macOS 15.0,iOS 18.0,*)
@@ -174,7 +238,7 @@ private struct EditorCredentialsField:View {
     @ObservedObject var presenter:EditorPresenter
     @State private var password=""
     var body:some View {
-        SecureField("Password",text:$password).textFieldStyle(.roundedBorder).disabled(presenter.accountBusy)
+        SecureField(presenter.accessible(209),text:$password).textFieldStyle(.roundedBorder).disabled(presenter.accountBusy)
             .onSubmit{presenter.action(210)}
             .onChange(of:presenter.credentialRequest){_,_ in presenter.submitCredentials(password)}
             .onChange(of:presenter.signedIn){_,signedIn in if signedIn {password=""}}

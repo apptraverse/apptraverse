@@ -2,6 +2,8 @@
 #include <atomic>
 #include <cstdlib>
 #include <thread>
+#include <charconv>
+#include <optional>
 #include "apptraverse/aether_connection.h"
 #include "apptraverse/application_model_runtime.h"
 #include "apptraverse/application_ui_session.h"
@@ -20,7 +22,7 @@ struct Session::Impl {
        EditorSession::PrepareProfile prepare, EditorSession::FlushProfile flush,
        EditorSession::AdaptersFactory adapters)
       : host{is_host}, invite{std::move(invited)}, display_name{name},
-        ui_profile{profile / "ui"}, changed{std::move(callback)},
+        ui_profile{profile / "ui"},session_profile{profile},flush_profile{flush},changed{std::move(callback)},
         proxy{[this](auto work) { runtime.Post(std::move(work)); }},
         editor{std::move(profile), std::move(name), [this] { Changed(); },
                std::move(prepare), std::move(flush), adapters ? std::move(adapters)
@@ -29,26 +31,34 @@ struct Session::Impl {
                    }}} {}
   bool host{}, started{}, initial_action{};
   std::string invite, display_name;
-  std::filesystem::path ui_profile;
+  std::filesystem::path ui_profile,session_profile;
+  EditorSession::FlushProfile flush_profile;
+  std::string accounts_override,mailbox_override;
+  unsigned executable_revision{};
+  std::optional<EditorUpdateOptions> update_options;
   std::function<void()> changed;
   std::atomic<bool> stopping{false};
   ApplicationModelRuntime runtime{PublicationObjectSource::CanonicalGraph};
   ModelObjectProxy proxy;
   EditorSession editor;
+  std::unique_ptr<EditorUpdateSession> updates;
   std::thread worker;
   std::unique_ptr<ApplicationUiSession> ui;
   std::function<void(std::vector<std::uint8_t> const&)> capture;
   std::function<void(std::vector<std::uint8_t>&)> fault;
   ae::RamDomainStorage* active_local{};
+  ae::RamDomainStorage* active_backing{};
+  std::vector<std::uint8_t> adopted_supply;
   std::set<ae::ObjId> local_roots;
-  bool Persist(EditorUi& root) {
+  bool SaveLocalRoots(EditorUi& root) {
     ae::DomainGraph graph{root.domain, ae::GraphSerializationScope::LocalPersistent};
     for (auto id : local_roots) {
       auto object = root.domain->Find(id);
       if (!object || !graph.SaveRoot(object, id).IsOk()) return false;
     }
-    return SaveUserStorageFile(*active_local, ui_profile / "local");
+    return true;
   }
+  bool Persist(EditorUi& root){return SaveLocalRoots(root)&&SaveUserStorageFile(*active_local,ui_profile/"local");}
   void Changed() {
     auto view = editor.View();
     if (view.ready && view.signed_in && !initial_action) {
@@ -59,6 +69,38 @@ struct Session::Impl {
     (void)runtime.TryPost([view = std::move(view)](ae::Domain& domain) mutable {
       domain.Find(RootId()).as<EditorUi>()->Accept(std::move(view));
     });
+  }
+  void UpdateOnModel(EditorUpdateView value,ae::Domain& domain){
+    auto* root=domain.Find(RootId()).as<EditorUi>();
+    auto definition=root->release_definition;
+    if(!value.native_supply.empty()&&value.native_supply!=adopted_supply){
+      if(!AdoptEditorReleaseSupply(*active_backing,domain,value.native_supply,definition)){
+        value.ready=false;value.status="Could not adopt the native editor release";
+      }else adopted_supply=value.native_supply;
+    }
+    root->AcceptUpdate(std::move(value),std::move(definition));
+    if(!root->update.text.empty()){
+      auto caption=ui::SetUiLocalizationSlotUtf8Event::ptr::Create(ae::CreateWith{domain});
+      caption->slot_index=0;caption->utf8=root->update.text.at(UpdateTitle)+" - "+display_name;
+      if(root->presenter->title->Resolve(0)!=caption->utf8)root->presenter->title->Commit(caption);
+    }
+  }
+  void UpdateChanged(){
+    auto value=updates->View();
+    (void)runtime.TryPost([this,value=std::move(value)](ae::Domain& domain)mutable{UpdateOnModel(std::move(value),domain);});
+  }
+  void UpdateAction(unsigned action,std::string argument){
+    if(!updates)return;
+    switch(action){
+      case kDownloadLocale:updates->DownloadLocale(std::move(argument));break;
+      case kUseLocale:updates->SelectLocale(std::move(argument));break;
+      case kRefreshUpdates:updates->RefreshCatalog();break;
+      case kApplyRelease:updates->SelectCandidate();break;
+      case kPause:updates->Pause();break;case kResume:updates->Resume();break;
+      case kRestartApply:updates->RestartApply();break;
+      case kDownloadRelease:{unsigned release{};auto parsed=std::from_chars(argument.data(),argument.data()+argument.size(),release);
+        if(parsed.ec==std::errc{}&&parsed.ptr==argument.data()+argument.size())updates->DownloadRelease(release);break;}
+    }
   }
   void Run() {
     ae::RamDomainStorage user, local, backing;
@@ -72,6 +114,7 @@ struct Session::Impl {
       if (backing.IsConstantObject(id)) constants.insert(id);
     if (!LoadUserStorageFile(local, ui_profile / "local")) std::abort();
     active_local = &local;
+    active_backing = &backing;
     local_roots = CollectClientLocalRoots(backing);
     ApplicationModelSessionHooks<EditorUi> hooks;
     hooks.prepare = [this](EditorUi& root) {
@@ -91,9 +134,23 @@ struct Session::Impl {
       };
       root.sign_out = [this] { editor.SignOut(); };
       root.invite_user = [this](std::string email) { editor.CreateInvite(std::move(email)); };
-      root.EditInvite(invite);
+      root.update_action=[this](unsigned action,std::string argument){UpdateAction(action,std::move(argument));};
+      // An actionable invite is runtime-only; the UI mirror carries no bearer.
+      if(invite.find('#')==std::string::npos)root.EditInvite(invite);
       root.Accept(editor.View());
       root.SyncAccountLayout();
+      editor.ConfigureAccounts(accounts_override.empty()?root.deployment->accounts_uid:accounts_override);
+      auto mailbox=mailbox_override.empty()?root.deployment->mailbox_uid:mailbox_override;
+      if(!mailbox.empty())editor.ConfigureMailbox(std::move(mailbox));
+      auto options=update_options.value_or(EditorUpdateOptions{});
+      if(options.profile.empty())options.profile=session_profile;
+      if(options.provider_uid.empty())options.provider_uid=root.deployment->provider_uid;
+      options.executable=executable_revision;
+      if(!options.flush_profile)options.flush_profile=flush_profile;
+      updates=std::make_unique<EditorUpdateSession>(std::move(options),[this]{UpdateChanged();});
+      UpdateOnModel(updates->View(),*root.domain);
+      // Required supplied deployment is configured before either SDK starts.
+      editor.Start();updates->Start();
     };
     hooks.persist = [this](EditorUi& root) { return Persist(root) ? 0 : 1; };
     // UI-local presentation state is an ordinary independent RAM partition.
@@ -102,6 +159,7 @@ struct Session::Impl {
         [this](auto) { if (!stopping.load()) changed(); }, hooks);
     if (result != 0) std::abort();
     active_local = nullptr;
+    active_backing = nullptr;
   }
 };
 Session::Session(std::filesystem::path profile, std::string name, bool host,
@@ -118,8 +176,13 @@ void Session::SetPublicationDiagnostics(
   if (impl_->started) std::abort();
   impl_->capture = std::move(capture); impl_->fault = std::move(fault);
 }
-void Session::ConfigureMailbox(std::string service_uid) { impl_->editor.ConfigureMailbox(std::move(service_uid)); }
-void Session::ConfigureAccounts(std::string service_uid) { impl_->editor.ConfigureAccounts(std::move(service_uid)); }
+void Session::ConfigureMailbox(std::string service_uid) { if(impl_->started)std::abort();impl_->mailbox_override=std::move(service_uid); }
+void Session::ConfigureAccounts(std::string service_uid) { if(impl_->started)std::abort();impl_->accounts_override=std::move(service_uid); }
+void Session::ConfigureUpdates(EditorUpdateOptions options){
+  if(impl_->started)std::abort();
+  impl_->executable_revision=options.executable;impl_->update_options=std::move(options);
+}
+void Session::SetExecutableRevision(unsigned revision){if(impl_->started)std::abort();impl_->executable_revision=revision;}
 void Session::Checkpoint(std::function<void(bool)> completion) {
   if (impl_->stopping.load() || !impl_->started) { completion(false); return; }
   auto shared = std::make_shared<std::function<void(bool)>>(std::move(completion));
@@ -133,12 +196,12 @@ void Session::Start() {
   if (impl_->started || impl_->stopping.load()) return;
   impl_->started = true;
   impl_->worker = std::thread{[this] { impl_->Run(); }};
-  impl_->editor.Start();
 }
 void Session::Stop() {
   if (impl_->stopping.exchange(true) || !impl_->started) return;
   impl_->runtime.SyncPost([](ae::Domain&) {});
   impl_->editor.Stop();
+  if(impl_->updates)impl_->updates->Stop();
   impl_->runtime.AbandonUnconsumedPublicationsForTeardown();
   impl_->worker.join();
   impl_->ui.reset();
@@ -158,4 +221,10 @@ EditorUi const* Session::Mirror() const {
   return impl_->ui ? &static_cast<EditorUi const&>(impl_->ui->root()) : nullptr;
 }
 ModelObjectProxy& Session::Proxy() { return impl_->proxy; }
+std::string Session::PrivateInvitation()const{return impl_->editor.View().invite;}
+bool Session::CaptureLocal(std::vector<std::uint8_t>& bytes,std::filesystem::path* file){
+  if(!impl_->ui||impl_->stopping.load())return false;bool saved=false;
+  impl_->runtime.SyncPost([&](ae::Domain& domain){saved=impl_->SaveLocalRoots(*domain.Find(RootId()).as<EditorUi>())&&SerializeUserStorage(*impl_->active_local,bytes);});
+  if(saved&&file)*file=impl_->ui_profile/"local"/"user.bin";return saved;
+}
 }

@@ -15,6 +15,8 @@ class Session {
   void Stop();
   void ConfigureMailbox(std::string service_uid);
   void ConfigureAccounts(std::string service_uid);
+  void ConfigureUpdates(EditorUpdateOptions options);
+  void SetExecutableRevision(unsigned revision);
   void Checkpoint(std::function<void(bool)> completion);
   void RemountPresentation();
   // Explicit diagnostic hooks, configured before Start. Captures and faults
@@ -24,6 +26,8 @@ class Session {
       std::function<void(std::vector<std::uint8_t>&)> fault = {});
   bool ApplyPublication(void* presentation_host);
   EditorUi const* Mirror() const;
+  std::string PrivateInvitation()const;
+  bool CaptureLocal(std::vector<std::uint8_t>& bytes,std::filesystem::path* file=nullptr);
   ModelObjectProxy& Proxy();
  private:
   struct Impl;

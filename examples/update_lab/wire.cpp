@@ -158,6 +158,14 @@ std::string BinaryName() {
   return "update_lab";
 #endif
 }
+std::string BinaryName(std::string_view base_name) {
+  if (base_name.empty()) return BinaryName();
+#ifdef _WIN32
+  return std::string{base_name} + ".exe";
+#else
+  return std::string{base_name};
+#endif
+}
 std::string LanguageId(unsigned r, std::string const& l) {
   return "language/" + std::to_string(r) + "/" + l;
 }

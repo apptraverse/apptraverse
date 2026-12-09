@@ -27,4 +27,5 @@ class EditorWindowsPresenter : public ui::UiTextControlPresenter {
   ui::windows::WinAccessibleName accessible_;
 };
 void ConfigureWindowsUi();
+EditorLogoPresenter::ptr CreateWindowsLogo(ae::Domain& domain);
 }
