@@ -1,4 +1,7 @@
 #include "client.h"
+#ifdef NOTE_DISTRIBUTION_CLI
+#include "distribution_cli.h"
+#endif
 #include "editor_private_input.h"
 #include <cstdlib>
 #include <charconv>
@@ -31,10 +34,14 @@ int main(int argc, char** argv) {
     usage << "Usage: " << std::filesystem::path{argv[0]}.filename().string() << " [--password-file PRIVATE_FILE | --password-stdin] [--registration-parent UID] UID PROFILE APP EMAIL command [arguments...]\n"
                  "Commands: create APP, grant EMAIL ROLE, dashboard, write TEXT, read,\n"
                  "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT,\n"
+#ifdef NOTE_DISTRIBUTION_CLI
+                 "distribution-publish PUBLICATION APP_STORE_DIR, distribution-manifest stable|beta [OUTPUT_CATALOG],\n"
+                 "distribution-select stable|beta EXPECTED_OR_none PUBLICATION, distribution-rollback CHANNEL EXPECTED PUBLICATION,\n"
+#endif
                  "diagnostics PLATFORM VERSION, logs PLATFORM VERSION [OUTPUT_JSON].\n"
-                 "declare-telemetry-build PLATFORM VERSION PRODUCT COMMIT,\n"
-                 "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT.\n"
-                 "google-set desktop|web CLIENT_ID, google-status desktop|web, google-remove desktop|web,\n"
+                 "declare-telemetry-build PLATFORM VERSION PRODUCT COMMIT [BUILD_ID],\n"
+                 "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT [BUILD_ID].\n"
+                 "google-set desktop|web|ios CLIENT_ID, google-status desktop|web|ios, google-remove desktop|web|ios,\n"
                  "registration-set PARENT_UID, registration-status, registration-reset, registration-export OUTPUT_JSON.\n"
                  "Password: private file/stdin, SIMPLENOTE_PASSWORD compatibility, otherwise hidden terminal prompt.\n"
                  "--check-private-input validates input locally without creating a network context.\n";
@@ -87,6 +94,12 @@ int main(int argc, char** argv) {
     return result;
   };
   if (command == "register") return 0;
+#ifdef NOTE_DISTRIBUTION_CLI
+  if (command.starts_with("distribution-")) {
+    std::vector<std::string> arguments(argv + 6, argv + argc);
+    return DistributionCli(command, arguments, request, call, response);
+  }
+#endif
   bool const google = command == "google-set" || command == "google-status" || command == "google-remove";
   bool const registration = command == "registration-set" || command == "registration-status" || command == "registration-reset" || command == "registration-export";
   if (google || registration) {
@@ -94,7 +107,7 @@ int main(int argc, char** argv) {
     bool const set = command == "google-set" || command == "registration-set";
     if (argc != (google ? (set ? 8 : 7) : (set || command == "registration-export" ? 7 : 6))) return 2;
     std::string type = google ? argv[6] : "";
-    if (google && type != "desktop" && type != "web") return 2;
+    if (google && type != "desktop" && type != "web" && type != "ios") return 2;
     auto query = request(); if (google) query.Text(type);
     if (!call(google ? GoogleStatus : RegistrationStatus, std::move(query))) return 1;
     Reader state{response}; auto json = state.Text(4096);
@@ -115,9 +128,10 @@ int main(int argc, char** argv) {
     std::cout << json << '\n'; return 0;
   }
 
-  if ((command == "declare-telemetry-build" || command == "enroll-telemetry") && argc == 10) {
+  if ((command == "declare-telemetry-build" || command == "enroll-telemetry") && (argc == 10 || argc == 11)) {
     auto data = request();
     data.Text(argv[6]); data.Text(argv[7]); data.Text(argv[8]); data.Text(argv[9]);
+    if (argc == 11) data.Text(argv[10]);
     return !call(command == "declare-telemetry-build" ? DeclareTelemetryBuild : RecordInstall,
                  std::move(data));
   }
