@@ -56,6 +56,7 @@ class AetherConnection {
   bool telemetry_owner{true};
   bool connect_client{false};
   std::string client_name;
+  std::string registration_parent_uid;
   std::shared_ptr<std::atomic<bool>> network_requested;
   bool selected{false}, failed{false}, presence_enabled{false};
   NetworkObservation network;
@@ -68,7 +69,7 @@ class AetherConnection {
   std::map<std::string, Confirmation> confirmations;
   explicit AetherConnection(std::filesystem::path path, std::string name,
                             std::string recipient, bool owner, bool connect,
-                            std::shared_ptr<std::atomic<bool>> requested)
+                            std::shared_ptr<std::atomic<bool>> requested, std::string registration_parent)
       : profile{std::move(path)},
         telemetry_keeper_uid{
 #if APPTRAVERSE_AETHER_TELEMETRY_UPLOAD
@@ -77,12 +78,20 @@ class AetherConnection {
         },
         telemetry_owner{owner},
         client_name{std::move(name)},
+        registration_parent_uid{registration_parent.empty()
+            ? "3ac93165-3d37-4970-87a6-fa4ee27744e4" : std::move(registration_parent)},
         network_requested{requested
                               ? std::move(requested)
                               : std::make_shared<std::atomic<bool>>(connect)} {
 #if !APPTRAVERSE_AETHER_TELEMETRY_UPLOAD
     (void)recipient;
 #endif
+    if (registration_parent_uid.size() != 36) { failed = true; return; }
+    for (std::size_t i = 0; i != registration_parent_uid.size(); ++i) {
+      auto c = registration_parent_uid[i]; bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+      if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) { failed = true; return; }
+    }
+    if (registration_parent_uid == "00000000-0000-0000-0000-000000000000") { failed = true; return; }
     if (!RegisterAppTraverseTelemetry()) {
       failed = true;
       return;
@@ -114,7 +123,7 @@ class AetherConnection {
     selection =
         sdk->aether()
             ->SelectClient(
-                ae::Uid::FromString("3ac93165-3d37-4970-87a6-fa4ee27744e4"),
+                ae::Uid::FromString(ae::UidString{registration_parent_uid}),
                 client_name)
             .result_event()
             .Subscribe([this](auto const& result) {
@@ -241,9 +250,7 @@ class Transport final : public IConnectionTransport {
   bool ConfigureRawService(std::string const& id, Receiver receiver,
                            std::function<void()> reset) override {
     if (!Ready()) return false;
-    connection_->link->ConfigureRawService(id);
-    connection_->link->SetRawServiceReceiver(std::move(receiver), std::move(reset));
-    return connection_->link->WatchPeer(id);
+    return connection_->link->ConfigureRawService(id,std::move(receiver),std::move(reset));
   }
   void SetReceiver(Receiver r) override {
     connection_->link->SetReceiver(std::move(r));
@@ -311,10 +318,10 @@ class Presence final : public IPresenceSource {
 std::shared_ptr<AetherConnection> OpenAetherConnection(
     std::filesystem::path profile, std::string name,
     std::string telemetry_keeper_uid, bool telemetry_owner, bool connect_client,
-    std::shared_ptr<std::atomic<bool>> network_requested) {
+    std::shared_ptr<std::atomic<bool>> network_requested, std::string registration_parent_uid) {
   return std::make_shared<AetherConnection>(
       std::move(profile), std::move(name), std::move(telemetry_keeper_uid),
-      telemetry_owner, connect_client, std::move(network_requested));
+      telemetry_owner, connect_client, std::move(network_requested), std::move(registration_parent_uid));
 }
 std::unique_ptr<IConnectionTransport> MakeAetherTransport(
     std::shared_ptr<AetherConnection> c) {
@@ -327,10 +334,10 @@ std::unique_ptr<IPresenceSource> MakeAetherPresence(
 ConnectionAdapters MakeAetherConnectionAdapters(
     std::filesystem::path profile, std::string name,
     std::string telemetry_keeper_uid, bool telemetry_owner, bool connect_client,
-    std::shared_ptr<std::atomic<bool>> network_requested) {
+    std::shared_ptr<std::atomic<bool>> network_requested, std::string registration_parent_uid) {
   auto c = OpenAetherConnection(
       std::move(profile), std::move(name), std::move(telemetry_keeper_uid),
-      telemetry_owner, connect_client, std::move(network_requested));
+      telemetry_owner, connect_client, std::move(network_requested), std::move(registration_parent_uid));
   return {MakeAetherTransport(c), MakeAetherPresence(c)};
 }
 }  // namespace apptraverse

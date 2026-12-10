@@ -40,15 +40,23 @@ struct Packet {
   std::string value; // FCM token / APNs address / Web endpoint; target UID for notify
   std::uint8_t status{}; // response: 0 registered/provider accepted; 1 rejected; 2 provider error
 };
+inline constexpr bool RequestMethod(std::uint8_t method) {
+  return method>=1&&method<=12;
+}
 inline void Number(Bytes& b, std::uint64_t n, unsigned size) {
   for (unsigned i=size; i>0; --i) b.push_back(static_cast<std::uint8_t>(n >> ((i-1)*8)));
 }
 inline Bytes Encode(Packet const& p) {
-  if (p.method!=1&&p.method!=2&&p.method!=3&&p.method!=4&&p.method!=0x81&&p.method!=0x82&&p.method!=0x83&&p.method!=0x84) return {};
+  if (!RequestMethod(p.method)&&!((p.method&0x80)&&RequestMethod(p.method&0x7f))) return {};
   if (p.value.size()>kMaxValue||!ValidUtf8(p.value)) return {};
   if ((p.method&0x80)&&p.status>2) return {};
+  bool const public_status=(p.method&0x80)&&(p.method&0x7f)==9;
+  if((p.method&0x80)&&!public_status&&!p.value.empty())return {};
   Bytes b{'A','T','P','N',0,0,1,p.method}; Number(b,p.request,8);
-  if (p.method & 0x80) b.push_back(p.status);
+  if (p.method & 0x80) {
+    b.push_back(p.status);
+    if(public_status){Number(b,p.value.size(),2);b.insert(b.end(),p.value.begin(),p.value.end());}
+  }
   else { Number(b,p.value.size(),2); b.insert(b.end(),p.value.begin(),p.value.end()); }
   auto n=b.size(); b[4]=static_cast<std::uint8_t>(n>>8); b[5]=static_cast<std::uint8_t>(n); return b;
 }
@@ -57,8 +65,15 @@ inline bool Decode(Bytes const& b, Packet& p) {
       ((std::size_t(b[4])<<8)|b[5])!=b.size()) return false;
   p={}; p.method=b[7];
   for (unsigned i=8;i<16;++i) p.request=(p.request<<8)|b[i];
-  if(p.method==0x81||p.method==0x82||p.method==0x83||p.method==0x84) {if(b.size()!=17||b[16]>2)return false;p.status=b[16];return true;}
-  if((p.method!=1&&p.method!=2&&p.method!=3&&p.method!=4)||b.size()<18) return false;
+  if((p.method&0x80)&&RequestMethod(p.method&0x7f)) {
+    if(b[16]>2)return false;p.status=b[16];
+    if((p.method&0x7f)!=9)return b.size()==17;
+    if(b.size()<19)return false;
+    auto n=(std::size_t(b[17])<<8)|b[18];
+    if(n>kMaxValue||n+19!=b.size())return false;
+    p.value.assign(b.begin()+19,b.end());return ValidUtf8(p.value);
+  }
+  if(!RequestMethod(p.method)||b.size()<18) return false;
   auto n=(std::size_t(b[16])<<8)|b[17];
   if(n>kMaxValue||n+18!=b.size())return false;
   p.value.assign(b.begin()+18,b.end()); return ValidUtf8(p.value);
