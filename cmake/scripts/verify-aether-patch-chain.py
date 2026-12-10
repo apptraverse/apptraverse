@@ -48,6 +48,8 @@ def main() -> int:
     parser.add_argument("--source-git-dir", type=Path, required=True)
     parser.add_argument("--output-root", type=Path)
     parser.add_argument("--apply-tool", choices=("gnu-patch", "git"), default="git")
+    parser.add_argument("--variant", choices=("default", "x86"), default="default",
+                        help="select the default or Windows IPv4-minimum Objects pin")
     args = parser.parse_args()
     root = args.source_root.resolve()
     parent = (args.output_root or root / ".artifacts" / "patch-chain-verification").resolve()
@@ -65,6 +67,7 @@ def main() -> int:
         "source_root": str(root),
         "source_git_dir": str(args.source_git_dir.resolve()),
         "apply_tool": args.apply_tool,
+        "variant": args.variant,
         "tree": str(tree),
         "commands": [],
         "patches": [],
@@ -95,7 +98,13 @@ def main() -> int:
         config_bytes = config_path.read_bytes()
         (out / "aether_version.cmake").write_bytes(config_bytes)
         config = config_bytes.decode("utf-8-sig")
-        pin_match = re.search(r'set\(APPTRAVERSE_AETHER_OBJECTS_GIT_TAG\s+"([0-9a-f]{40})"\)', config)
+        pin_config = config
+        if args.variant == "x86":
+            minimum = re.search(r'if\(APPTRAVERSE_CHAT_IPV4_MINIMUM\)(.*?)endif\(\)', config, re.S)
+            if not minimum:
+                raise RuntimeError("Windows IPv4-minimum pin section is missing")
+            pin_config = minimum.group(1)
+        pin_match = re.search(r'set\(APPTRAVERSE_AETHER_OBJECTS_GIT_TAG\s+"([0-9a-f]{40})"\)', pin_config)
         names_match = re.search(r"set\(APPTRAVERSE_AETHER_OBJECTS_PATCH_NAMES\s+(.*?)\)", config, re.S)
         if not pin_match or not names_match:
             raise RuntimeError("Pinned commit or ordered patch list is missing")
