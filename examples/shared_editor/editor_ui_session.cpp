@@ -12,7 +12,7 @@
 #include <condition_variable>
 #include "editor_debug_replay.h"
 #include "editor_ui_user.h"
-#include "editor_telemetry_aether.h"
+#include "editor_process_telemetry.h"
 #include "editor_endpoint.h"
 #include "apptraverse/aether_connection.h"
 #include "apptraverse/application_model_runtime.h"
@@ -31,36 +31,7 @@
 namespace apptraverse::example::shared_editor::gui {
 namespace {
 void StartupStage(char const* token){std::string line="EditorStartup ";line+=token;line+='\n';WriteFatalStderr(line.c_str());}
-// One process collector, independent of reconnecting SDK identities. This
-// context never selects/registers a client. Its native telemetry backend owns
-// the same registered AppTraverse/product catalogs as the functional contexts.
-class ProcessTelemetryOwner {
- public:
-  ProcessTelemetryOwner(std::filesystem::path profile,std::string parent){
-    if(!RegisterEditorTelemetryForAether())std::abort();
-    std::promise<bool> initialized;auto ready=initialized.get_future();
-    worker_=std::thread{[this,profile=std::move(profile),parent=std::move(parent),
-        initialized=std::move(initialized)]()mutable{
-      auto connection=OpenAetherConnection(profile,"shared-editor-process-telemetry",{},true,false,
-          std::make_shared<std::atomic<bool>>(false),std::move(parent));
-      auto transport=MakeAetherTransport(connection);
-      bool usable=transport->Phase()!=TransportPhase::Failed;
-      initialized.set_value(usable);
-      if(!usable)return;
-      while(!stopping_.load()){
-        transport->Service(ReadConnectionTime());
-        std::this_thread::sleep_for(std::chrono::milliseconds{20});
-      }
-      // Both adapters and the owner SDK are destroyed on their owning thread,
-      // only after the caller has joined every functional participant.
-    }};
-    if(!ready.get())std::abort();
-  }
-  ~ProcessTelemetryOwner(){stopping_=true;if(worker_.joinable())worker_.join();}
- private:
-  std::atomic<bool> stopping_{false};
-  std::thread worker_;
-};
+using ProcessTelemetryOwner = EditorProcessTelemetryOwner;
 }
 struct Session::Impl {
   Impl(std::filesystem::path profile, std::string name, bool is_host,
