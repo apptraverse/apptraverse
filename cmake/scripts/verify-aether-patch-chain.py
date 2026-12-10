@@ -202,6 +202,11 @@ def main() -> int:
                 scoped_reference_retention=bool(re.search(
                     r"else if \(meta.value.is_valid\(\) &&\s*archive.buffer\(\).domain_graph->retain_loaded_references\) \{\s*(?://[^\n]*\n\s*)*meta.value.cached_ = meta.value.domain_->Find\(meta.value.id_\);", objptr)),
             )
+        if "obj-id-thread-safe-v1" in names:
+            obj_id = (objdir / "obj_id.cpp").read_text(encoding="utf-8")
+            invariants.update(obj_id_engine_synchronized=bool(re.search(
+                r"static std::mutex rng_mutex;\s*std::lock_guard lock\{rng_mutex\};.*dist6\(rng\)",
+                obj_id, re.S)))
         metadata.update(invariants=invariants, rejects=rejects)
         if not all(invariants.values()):
             raise RuntimeError(f"Verification invariants failed: {[key for key, value in invariants.items() if not value]}")
