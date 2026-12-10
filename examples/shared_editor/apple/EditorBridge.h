@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)configureMailbox:(NSString*)service;
 - (void)configurePush:(NSString*)service;
 - (void)registerApplePushToken:(NSString*)address;
+- (void)configureGooglePython:(NSString*)python helper:(NSString*)helper;
 - (void)setCapturePath:(NSString*)path;
 - (void)configureUpdatesWithInstallation:(NSString*)installation store:(NSString*)store provider:(NSString*)provider;
 - (void)stop;
@@ -20,6 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)selection:(uint64_t)start end:(uint64_t)end revision:(uint64_t)revision;
 - (void)editInvite:(NSString*)text;
 - (void)editAccount:(NSString*)text;
+- (void)editPrefabLabel:(NSString*)text;
 - (void)submitCredentials:(unsigned)mode password:(NSString*)password;
 - (void)editUpdateInput:(unsigned)role text:(NSString*)text;
 - (void)selectChoice:(unsigned)role value:(NSString*)value;
