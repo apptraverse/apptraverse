@@ -18,6 +18,16 @@ add_library(apptraverse_editor_apple_swift STATIC EditorApp.swift EditorPush.swi
 set_target_properties(apptraverse_editor_apple_swift PROPERTIES Swift_MODULE_NAME SharedEditor)
 target_compile_options(apptraverse_editor_apple_swift PRIVATE "SHELL:-import-objc-header ${CMAKE_CURRENT_SOURCE_DIR}/EditorBridge.h")
 target_compile_options(apptraverse_editor_apple_swift PRIVATE -Xcc "-I${PROJECT_SOURCE_DIR}/include")
+if(IOS)
+  set(_editor_importer_directory "${PROJECT_SOURCE_DIR}/include/apptraverse/platform/ios")
+else()
+  set(_editor_importer_directory "${PROJECT_SOURCE_DIR}/include/apptraverse/platform/macos")
+endif()
+target_include_directories(apptraverse_editor_apple_swift PRIVATE
+  "${PROJECT_SOURCE_DIR}/include" "${_editor_importer_directory}")
+target_compile_options(apptraverse_editor_apple_swift PRIVATE
+  -Xcc "-I${_editor_importer_directory}"
+  -Xcc "-fmodule-map-file=${_editor_importer_directory}/module.modulemap")
 add_executable(shared_editor MACOSX_BUNDLE link.mm)
 target_link_libraries(shared_editor PRIVATE apptraverse_editor_apple_swift apptraverse_editor_apple_bridge "-framework ${_editor_framework}" "-framework SwiftUI" "-framework UserNotifications")
 set(APPTRAVERSE_EDITOR_APPLE_PUSH_ENVIRONMENT "" CACHE STRING "Opt-in signed APNs environment: sandbox or production")
