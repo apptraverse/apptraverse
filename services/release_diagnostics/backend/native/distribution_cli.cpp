@@ -1,0 +1,92 @@
+#include "distribution_cli.h"
+#include "distribution.h"
+#include <algorithm>
+#include <fstream>
+#include <iostream>
+
+namespace note {
+int DistributionCli(std::string const& command, std::vector<std::string> const& arguments,
+    std::function<Writer()> const& authenticated, DistributionCall const& call, Bytes const& response) {
+  if (command == "distribution-manifest" && (arguments.size() == 1 || arguments.size() == 2)) {
+    auto request = authenticated(); request.Text(arguments[0]);
+    if (!call(DistributionManifest, std::move(request))) return 1;
+    Reader reply{response}; auto publication = reply.Text(64); auto bytes = reply.Blob(artifact_chunk);
+    if (!reply.Done()) return 1;
+    if (arguments.size() == 2 && !update_lab::AtomicWrite(arguments[1], bytes)) return 1;
+    std::cout << "Publication: " << (publication.empty() ? "unmanaged-or-empty" : publication)
+              << "; native catalog bytes: " << bytes.size() << '\n';
+    return 0;
+  }
+  if ((command == "distribution-select" || command == "distribution-rollback") && arguments.size() == 3) {
+    auto request = authenticated(); request.Text(arguments[0]);
+    request.Text(arguments[1] == "none" ? "" : arguments[1]); request.Text(arguments[2]);
+    if (!call(DistributionSelect, std::move(request))) return 1;
+    Reader reply{response}; auto selected = reply.Text(64);
+    if (!reply.Done() || selected != arguments[2]) return 1;
+    std::cout << "Selected " << selected << " for " << arguments[0] << '\n'; return 0;
+  }
+  if (command != "distribution-publish" || arguments.size() != 2 || !Identifier(arguments[0]) || arguments[0] == "none") return 2;
+  fs::path root{arguments[1]};
+  std::error_code error;
+  if (fs::is_symlink(root, error) || error || !fs::is_directory(root, error) || error) return 2;
+  std::vector<DistributionFile> files;
+  auto add = [&](fs::path const& relative) {
+    auto path = root / relative;
+    if (!DistributionPath(relative.generic_string()) || fs::is_symlink(path, error) || error ||
+        !fs::is_regular_file(path, error) || error) return false;
+    auto size = fs::file_size(path, error);
+    if (error || !size || size > update_lab::kMaxBlobSize) return false;
+    files.push_back({relative.generic_string(), size}); return true;
+  };
+  if (!add("catalog.bin")) return 2;
+  for (auto name : {"images", "fixtures"}) {
+    auto directory = root / name;
+    auto exists = fs::exists(directory, error);
+    if (error) return 2;
+    if (!exists) continue;
+    if (fs::is_symlink(directory, error) || error) return 2;
+    fs::recursive_directory_iterator item{directory, error}, end;
+    for (; !error && item != end; item.increment(error)) {
+      auto status = item->symlink_status(error);
+      if (error || fs::is_symlink(status)) return 2;
+      if (fs::is_directory(status)) continue;
+      if (!fs::is_regular_file(status) || !add(item->path().lexically_relative(root))) return 2;
+    }
+    if (error) return 2;
+  }
+  std::sort(files.begin(), files.end(), [](auto const& a, auto const& b) { return a.path < b.path; });
+  auto metadata = EncodeDistributionFiles(files);
+  std::vector<DistributionFile> validated;
+  if (!DecodeDistributionFiles(metadata, validated)) return 2;
+  auto request = authenticated(); request.Text(arguments[0]); request.Blob(metadata);
+  if (!call(DistributionBegin, std::move(request))) return 1;
+  Reader begun{response}; auto count = begun.Number();
+  if (count != files.size()) return 1;
+  std::vector<std::uint64_t> offsets;
+  for (auto const& file : files) { auto offset = begun.Number(); if (offset > file.size) return 1; offsets.push_back(offset); }
+  if (!begun.Done()) return 1;
+  std::uint64_t total = 0, sent = 0;
+  for (unsigned index = 0; index < files.size(); ++index) {
+    auto const& file = files[index]; auto offset = offsets[index]; total += file.size; sent += offset;
+    std::ifstream input{root / file.path, std::ios::binary};
+    input.seekg(static_cast<std::streamoff>(offset));
+    while (offset < file.size) {
+      Bytes bytes(static_cast<std::size_t>(std::min<std::uint64_t>(artifact_chunk, file.size - offset)));
+      input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+      if (!input) return 2;
+      auto chunk = authenticated(); chunk.Text(arguments[0]); chunk.Text(file.path); chunk.Number(offset); chunk.Blob(bytes);
+      if (!call(DistributionChunk, std::move(chunk))) return 1;
+      Reader reply{response}; auto next = reply.Number();
+      if (!reply.Done() || next != offset + bytes.size()) return 1;
+      offset = next; sent += bytes.size();
+    }
+  }
+  auto commit = authenticated(); commit.Text(arguments[0]);
+  if (!call(DistributionCommit, std::move(commit))) return 1;
+  Reader reply{response}; auto id = reply.Text(64);
+  if (!reply.Done() || id != arguments[0]) return 1;
+  std::cout << "Published " << id << ": " << files.size() << " files, " << sent << '/' << total
+            << " bytes; channels unchanged\n";
+  return 0;
+}
+}

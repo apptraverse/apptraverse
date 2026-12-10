@@ -61,7 +61,7 @@ std::string RegistrationJson(RegistrationSettings const& settings, std::string c
 }
 bool ReadGoogleProvider(fs::path const& root, std::string const& app, std::string const& type,
                         GoogleProviderSettings& settings, bool& exists) {
-  if (type != "desktop" && type != "web") return false;
+  if (type != "desktop" && type != "web" && type != "ios") return false;
   std::optional<Bytes> bytes;
   if (!ReadAccountRecord(root / GooglePath(app, type), bytes)) return false;
   exists = bytes.has_value(); settings = {}; settings.client_type = type;
@@ -71,7 +71,7 @@ bool ReadGoogleProvider(fs::path const& root, std::string const& app, std::strin
   settings.client_type = in.Text(16); settings.client_id = in.Text(256);
   settings.changed_at = in.Number(); settings.verified_at = in.Number(); settings.enabled = enabled == 1;
   return in.Done() && version == 1 && enabled <= 1 && settings.client_type == type &&
-      (!settings.enabled || ((settings.client_type == "desktop" || settings.client_type == "web") && ClientId(settings.client_id)));
+      (!settings.enabled || ((settings.client_type == "desktop" || settings.client_type == "web" || settings.client_type == "ios") && ClientId(settings.client_id)));
 }
 bool MarkGoogleProviderVerified(fs::path const& root, std::string const& app,
                                  GoogleProviderSettings const& verified, AccountSave const& save) {
@@ -116,8 +116,8 @@ EditorAccountResult HandleProviderProvision(unsigned command, std::string const&
     next.generation = expected + 1; next.changed_at = Now();
     if (command == GoogleConfigure) {
       next.client_id = request.Text(256); next.enabled = true;
-      if ((next.client_type != "desktop" && next.client_type != "web") || !ClientId(next.client_id))
-        return Reject("Use a Google desktop PKCE or web GIS client ID; confidential code exchange is not enabled");
+      if ((next.client_type != "desktop" && next.client_type != "web" && next.client_type != "ios") || !ClientId(next.client_id))
+        return Reject("Use a Google desktop/iOS PKCE or web GIS client ID; no client secret is accepted");
     }
     if (!request.Done()) return Reject("Invalid provider settings; no secret is required by these sign-in flows");
     if (!save(GooglePath(app, type), Encode(next))) return Reject("Could not persist Google provider settings");

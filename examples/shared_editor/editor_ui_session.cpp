@@ -24,9 +24,7 @@
 #include "apptraverse/shared_graph.h"
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/single_file_user_storage.h"
-#ifndef APPTRAVERSE_EDITOR_UI_PRODUCER
 #include "generated/editor_ui_supply.h"
-#endif
 
 namespace apptraverse::example::shared_editor::gui {
 namespace {
@@ -281,11 +279,9 @@ struct Session::Impl {
   void Run() {
     StartupStage("model-thread-entered");
     ae::RamDomainStorage user, local, backing;
-#ifdef APPTRAVERSE_EDITOR_UI_PRODUCER
-    BuildUiBacking(backing);
-#else
+    // Ordinary executables consume the versioned host-produced native supply,
+    // including Debug. Distillation remains an explicit exporter/CLI operation.
     InstallEmbeddedDistilledBacking(backing, embedded_distilled::shared_editor_ui::kEmbeddedGraph);
-#endif
     StartupStage("ui-backing-ready");
     std::set<ae::ObjId> constants;
     for (auto id : CollectStoredObjectIds(backing))

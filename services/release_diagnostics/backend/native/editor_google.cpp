@@ -126,7 +126,7 @@ std::string GoogleProofClientType(fs::path const& root, std::string const& app, 
   (void)in.Number(); (void)in.Text(36); (void)in.Number(); (void)in.Text(254);
   (void)in.Number(); (void)in.Text(64); (void)in.Text(64);
   auto type = in.Text(16);
-  return type == "desktop" || type == "web" ? type : std::string{};
+  return type == "desktop" || type == "web" || type == "ios" ? type : std::string{};
 }
 
 EditorAccountResult HandleGoogleAccountCommand(unsigned command, unsigned mode,

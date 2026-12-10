@@ -1,6 +1,6 @@
 --- a/native/protocol.h
 +++ b/native/protocol.h
-@@ -1,42 +1,50 @@
+@@ -1,42 +1,51 @@
 -#pragma once
 -#include "network.h"
 -#include <span>
@@ -60,6 +60,7 @@
 +  Grant, PublishBegin, PublishChunk, PublishFinish, Promote, Latest, Download,
 +  DiagnosticsSummary, DiagnosticsDetails, DeclareTelemetryBuild,
 +  DebugBegin = 30, DebugChunk, DebugFinish, DebugList, DebugRead,
++  DistributionBegin = 40, DistributionChunk, DistributionCommit, DistributionSelect, DistributionManifest,
 +  EditorDocument = 70, EditorInvite, EditorClaim, EditorAdmission, AccountIdentity,
 +  GoogleChallenge = 75, GoogleFinish,
 +  GooglePublicConfig = 77, GoogleConfigure, GoogleStatus,
@@ -110,7 +111,7 @@
  
 --- a/native/cli.cpp
 +++ b/native/cli.cpp
-@@ -1,151 +1,268 @@
+@@ -1,151 +1,282 @@
 -#include "client.h"
 -#include <cstdlib>
 -#include <fstream>
@@ -263,6 +264,9 @@
 -  return 2;
 -}
 +#include "client.h"
++#ifdef NOTE_DISTRIBUTION_CLI
++#include "distribution_cli.h"
++#endif
 +#include "editor_private_input.h"
 +#include <cstdlib>
 +#include <charconv>
@@ -295,10 +299,14 @@
 +    usage << "Usage: " << std::filesystem::path{argv[0]}.filename().string() << " [--password-file PRIVATE_FILE | --password-stdin] [--registration-parent UID] UID PROFILE APP EMAIL command [arguments...]\n"
 +                 "Commands: create APP, grant EMAIL ROLE, dashboard, write TEXT, read,\n"
 +                 "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT,\n"
++#ifdef NOTE_DISTRIBUTION_CLI
++                 "distribution-publish PUBLICATION APP_STORE_DIR, distribution-manifest stable|beta [OUTPUT_CATALOG],\n"
++                 "distribution-select stable|beta EXPECTED_OR_none PUBLICATION, distribution-rollback CHANNEL EXPECTED PUBLICATION,\n"
++#endif
 +                 "diagnostics PLATFORM VERSION, logs PLATFORM VERSION [OUTPUT_JSON].\n"
-+                 "declare-telemetry-build PLATFORM VERSION PRODUCT COMMIT,\n"
-+                 "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT.\n"
-+                 "google-set desktop|web CLIENT_ID, google-status desktop|web, google-remove desktop|web,\n"
++                 "declare-telemetry-build PLATFORM VERSION PRODUCT COMMIT [BUILD_ID],\n"
++                 "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT [BUILD_ID].\n"
++                 "google-set desktop|web|ios CLIENT_ID, google-status desktop|web|ios, google-remove desktop|web|ios,\n"
 +                 "registration-set PARENT_UID, registration-status, registration-reset, registration-export OUTPUT_JSON.\n"
 +                 "Password: private file/stdin, SIMPLENOTE_PASSWORD compatibility, otherwise hidden terminal prompt.\n"
 +                 "--check-private-input validates input locally without creating a network context.\n";
@@ -351,6 +359,12 @@
 +    return result;
 +  };
 +  if (command == "register") return 0;
++#ifdef NOTE_DISTRIBUTION_CLI
++  if (command.starts_with("distribution-")) {
++    std::vector<std::string> arguments(argv + 6, argv + argc);
++    return DistributionCli(command, arguments, request, call, response);
++  }
++#endif
 +  bool const google = command == "google-set" || command == "google-status" || command == "google-remove";
 +  bool const registration = command == "registration-set" || command == "registration-status" || command == "registration-reset" || command == "registration-export";
 +  if (google || registration) {
@@ -358,7 +372,7 @@
 +    bool const set = command == "google-set" || command == "registration-set";
 +    if (argc != (google ? (set ? 8 : 7) : (set || command == "registration-export" ? 7 : 6))) return 2;
 +    std::string type = google ? argv[6] : "";
-+    if (google && type != "desktop" && type != "web") return 2;
++    if (google && type != "desktop" && type != "web" && type != "ios") return 2;
 +    auto query = request(); if (google) query.Text(type);
 +    if (!call(google ? GoogleStatus : RegistrationStatus, std::move(query))) return 1;
 +    Reader state{response}; auto json = state.Text(4096);
@@ -379,9 +393,10 @@
 +    std::cout << json << '\n'; return 0;
 +  }
 +
-+  if ((command == "declare-telemetry-build" || command == "enroll-telemetry") && argc == 10) {
++  if ((command == "declare-telemetry-build" || command == "enroll-telemetry") && (argc == 10 || argc == 11)) {
 +    auto data = request();
 +    data.Text(argv[6]); data.Text(argv[7]); data.Text(argv[8]); data.Text(argv[9]);
++    if (argc == 11) data.Text(argv[10]);
 +    return !call(command == "declare-telemetry-build" ? DeclareTelemetryBuild : RecordInstall,
 +                 std::move(data));
 +  }
@@ -556,103 +571,35 @@
    peer_.Receive([this](std::string const& source, Frame frame) {
 --- a/native/CMakeLists.txt
 +++ b/native/CMakeLists.txt
-@@ -1,46 +1,63 @@
--set(CMAKE_CXX_STANDARD 20)
--set(SIMPLENOTE_VERSION "1-0-0" CACHE STRING "Installation version reported to Æthernet")
--set(SIMPLENOTE_ENDPOINT "" CACHE STRING "Default Windows service UID")
--if(NOT DEFINED APPTRAVERSE_SOURCE)
--  set(APPTRAVERSE_SOURCE "${CMAKE_SOURCE_DIR}")
--endif()
--set(lifecycle "${APPTRAVERSE_SOURCE}/examples/update_lab")
--add_library(simplenote_lifecycle STATIC transport.cpp)
--target_include_directories(simplenote_lifecycle PUBLIC "${lifecycle}")
--target_link_libraries(simplenote_lifecycle PUBLIC apptraverse aether)
--if(NOT SIMPLENOTE_USE_UPDATE_LAB_TARGET)
--  target_sources(simplenote_lifecycle PRIVATE "${lifecycle}/wire.cpp" "${lifecycle}/resolve.cpp")
--  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
--    include(CheckCXXCompilerFlag)
--    check_cxx_compiler_flag(-frelaxed-template-template-args NOTE_HAS_RELAXED_TEMPLATES)
--    if(NOTE_HAS_RELAXED_TEMPLATES)
--      target_compile_options(aether PUBLIC -frelaxed-template-template-args)
--    endif()
--    target_compile_options(aether PRIVATE -fno-rtti -Wno-error)
--  endif()
--else()
--  target_link_libraries(simplenote_lifecycle PUBLIC update_lab_wire)
--endif()
+@@ -21,7 +21,10 @@
+ else()
+   target_link_libraries(simplenote_lifecycle PUBLIC update_lab_wire)
+ endif()
 -add_library(simplenote_core STATIC protocol.cpp document.cpp client.cpp)
--target_link_libraries(simplenote_core PUBLIC simplenote_lifecycle apptraverse_shared_node)
--target_include_directories(simplenote_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
--if(ANDROID)
--  add_library(simplenote SHARED android.cpp)
--  target_link_libraries(simplenote PRIVATE simplenote_core log)
--  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}")
--elseif(WIN32)
--  add_executable(simplenote WIN32 windows.cpp)
--  target_link_libraries(simplenote PRIVATE simplenote_core user32 shell32)
--  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}" SIMPLENOTE_ENDPOINT="${SIMPLENOTE_ENDPOINT}")
--  add_executable(simplenote_cli cli.cpp)
--  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
--elseif(NOT EMSCRIPTEN)
--  find_package(OpenSSL REQUIRED)
--  set_source_files_properties(service.cpp service_main.cpp test.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
++include("${APPTRAVERSE_SOURCE}/examples/shared_editor/editor_push_cli.cmake")
++apptraverse_add_editor_push_cli("${APPTRAVERSE_SOURCE}/examples/shared_editor" simplenote_lifecycle)
++add_library(simplenote_core STATIC protocol.cpp document.cpp client.cpp distribution_codec.cpp distribution_cli.cpp)
++target_compile_definitions(simplenote_core PUBLIC NOTE_DISTRIBUTION_CLI=1)
+ target_link_libraries(simplenote_core PUBLIC simplenote_lifecycle apptraverse_shared_node)
+ target_include_directories(simplenote_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+ if(ANDROID)
+@@ -37,10 +40,27 @@
+ elseif(NOT EMSCRIPTEN)
+   find_package(OpenSSL REQUIRED)
+   set_source_files_properties(service.cpp service_main.cpp test.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
 -  add_executable(simplenote_service service.cpp service_main.cpp)
--  target_link_libraries(simplenote_service PRIVATE simplenote_core OpenSSL::Crypto)
--  add_executable(simplenote_cli cli.cpp)
--  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
--  add_executable(simplenote_test test.cpp service.cpp)
--  target_link_libraries(simplenote_test PRIVATE simplenote_core OpenSSL::Crypto)
--endif()
-+set(CMAKE_CXX_STANDARD 20)
-+set(SIMPLENOTE_VERSION "1-0-0" CACHE STRING "Installation version reported to Æthernet")
-+set(SIMPLENOTE_ENDPOINT "" CACHE STRING "Default Windows service UID")
-+if(NOT DEFINED APPTRAVERSE_SOURCE)
-+  set(APPTRAVERSE_SOURCE "${CMAKE_SOURCE_DIR}")
-+endif()
-+set(lifecycle "${APPTRAVERSE_SOURCE}/examples/update_lab")
-+add_library(simplenote_lifecycle STATIC transport.cpp)
-+target_include_directories(simplenote_lifecycle PUBLIC "${lifecycle}")
-+target_link_libraries(simplenote_lifecycle PUBLIC apptraverse aether)
-+if(NOT SIMPLENOTE_USE_UPDATE_LAB_TARGET)
-+  target_sources(simplenote_lifecycle PRIVATE "${lifecycle}/wire.cpp" "${lifecycle}/resolve.cpp")
-+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-+    include(CheckCXXCompilerFlag)
-+    check_cxx_compiler_flag(-frelaxed-template-template-args NOTE_HAS_RELAXED_TEMPLATES)
-+    if(NOTE_HAS_RELAXED_TEMPLATES)
-+      target_compile_options(aether PUBLIC -frelaxed-template-template-args)
-+    endif()
-+    target_compile_options(aether PRIVATE -fno-rtti -Wno-error)
-+  endif()
-+else()
-+  target_link_libraries(simplenote_lifecycle PUBLIC update_lab_wire)
-+endif()
-+add_library(simplenote_core STATIC protocol.cpp document.cpp client.cpp)
-+target_link_libraries(simplenote_core PUBLIC simplenote_lifecycle apptraverse_shared_node)
-+target_include_directories(simplenote_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-+if(ANDROID)
-+  add_library(simplenote SHARED android.cpp)
-+  target_link_libraries(simplenote PRIVATE simplenote_core log)
-+  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}")
-+elseif(WIN32)
-+  add_executable(simplenote WIN32 windows.cpp)
-+  target_link_libraries(simplenote PRIVATE simplenote_core user32 shell32)
-+  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}" SIMPLENOTE_ENDPOINT="${SIMPLENOTE_ENDPOINT}")
-+  add_executable(simplenote_cli cli.cpp)
-+  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
-+elseif(NOT EMSCRIPTEN)
-+  find_package(OpenSSL REQUIRED)
-+  set_source_files_properties(service.cpp service_main.cpp test.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
 +  add_executable(simplenote_service service.cpp service_main.cpp editor_access.cpp editor_google.cpp editor_diagnostics.cpp google_provision.cpp provider_grants.cpp)
-+  target_link_libraries(simplenote_service PRIVATE simplenote_core OpenSSL::Crypto)
-+  add_executable(simplenote_cli cli.cpp)
-+  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
+   target_link_libraries(simplenote_service PRIVATE simplenote_core OpenSSL::Crypto)
+   add_executable(simplenote_cli cli.cpp)
+   target_link_libraries(simplenote_cli PRIVATE simplenote_core)
+-  add_executable(simplenote_test test.cpp service.cpp)
 +  add_executable(simplenote_test test.cpp service.cpp editor_access.cpp editor_google.cpp editor_diagnostics.cpp google_provision.cpp provider_grants.cpp)
-+  target_link_libraries(simplenote_test PRIVATE simplenote_core OpenSSL::Crypto)
+   target_link_libraries(simplenote_test PRIVATE simplenote_core OpenSSL::Crypto)
 +  add_executable(simplenote_google_test editor_google_test.cpp editor_google.cpp google_provision.cpp)
 +  target_link_libraries(simplenote_google_test PRIVATE simplenote_core OpenSSL::Crypto)
 +  add_executable(simplenote_provider_grants_test provider_grants_test.cpp provider_grants.cpp editor_access.cpp)
 +  target_link_libraries(simplenote_provider_grants_test PRIVATE simplenote_core OpenSSL::Crypto)
-+endif()
+ endif()
 +
 +if(TARGET simplenote_cli)
 +  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/editor_private_input.cpp")
@@ -697,20 +644,330 @@
    auto& i = *impl_;
 --- a/web/panel.js
 +++ b/web/panel.js
-@@ -130,6 +130,9 @@
- }
- form('signin', async fields => {
-   $('workspace').hidden = $('bootstrap').hidden = true;
+@@ -1,179 +1,212 @@
+-const $ = id => document.getElementById(id);
+-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+-const textEncoder = new TextEncoder();
+-const textDecoder = new TextDecoder();
+-const chunkSize = 48 * 1024;
+-const uid = 'SERVICE_UID_TEMPLATE';
+-let module, session, app;
+-let busy = false;
+-
+-class Writer {
+-  constructor() { this.parts = []; }
+-  number(value) {
+-    const buffer = new Uint8Array(8);
+-    new DataView(buffer.buffer).setBigUint64(0, BigInt(value), true);
+-    this.parts.push(buffer);
+-    return this;
+-  }
+-  blob(value) { this.number(value.length); this.parts.push(value); return this; }
+-  text(value) { return this.blob(textEncoder.encode(value)); }
+-  bytes() {
+-    const output = new Uint8Array(this.parts.reduce((sum, part) => sum + part.length, 0));
+-    let offset = 0;
+-    for (const part of this.parts) { output.set(part, offset); offset += part.length; }
+-    return output;
+-  }
+-}
+-class Reader {
+-  constructor(data) { this.data = data; this.offset = 0; }
+-  number() {
+-    const value = Number(new DataView(this.data.buffer, this.data.byteOffset + this.offset, 8).getBigUint64(0, true));
+-    this.offset += 8;
+-    return value;
+-  }
+-  blob() {
+-    const size = this.number();
+-    if (!Number.isSafeInteger(size) || size > this.data.length - this.offset) throw new Error('Invalid Æthernet reply');
+-    const chunk = this.data.slice(this.offset, this.offset + size);
+-    this.offset += size;
+-    return chunk;
+-  }
+-  text() { return textDecoder.decode(this.blob()); }
+-}
+-function sync(populate) {
+-  return new Promise((resolve, reject) => module.FS.syncfs(populate, error => error ? reject(error) : resolve()));
+-}
+-async function connect() {
+-  if (module) return;
+-  if (!crossOriginIsolated) throw new Error('This page requires the browser isolation headers for Æthernet WASM.');
+-  if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(uid)) throw new Error('Configure the Æthernet service UID.');
+-  const wasmUrl = new URL('./note-aether.wasm', import.meta.url);
+-  const wasmResponse = await fetch(wasmUrl, {cache: 'no-store'});
+-  if (!wasmResponse.ok) throw new Error('Cannot load the Æthernet module (HTTP ' + wasmResponse.status + ').');
+-  module = await globalThis.CreateNoteModule({
+-    wasmBinary: new Uint8Array(await wasmResponse.arrayBuffer()),
+-    mainScriptUrlOrBlob: new URL('./note-aether.js', import.meta.url).href,
+-  });
+-  module.FS.mkdir('/note-identity');
+-  module.FS.mount(module.IDBFS, {}, '/note-identity');
+-  await sync(true);
+-  if (!module.ccall('NoteStart', 'number', ['string'], [uid])) throw new Error('Cannot start Æthernet.');
+-  for (let attempt = 0; attempt < 450; ++attempt) {
+-    const ready = module.ccall('NoteReady', 'number', [], []);
+-    if (ready === 1) { await sync(false); return; }
+-    if (ready < 0) break;
+-    await sleep(200);
+-  }
+-  throw new Error('Æthernet could not connect. Reload to retry.');
+-}
+-async function call(op, message) {
+-  await connect();
+-  const data = message.bytes();
+-  const buffer = module._malloc(131072);
+-  try {
+-    module.HEAPU8.set(data, buffer);
+-    if (!module.ccall('NoteSend', 'number', ['number','number','number'], [op, buffer, data.length])) {
+-      throw new Error('A request is already pending.');
+-    }
+-    for (let attempt = 0; attempt < 600; ++attempt) {
+-      const length = module.ccall('NoteRead', 'number', ['number','number'], [buffer, 131072]);
+-      if (length) {
+-        const reply = new Reader(module.HEAPU8.slice(buffer + 1, buffer + length));
+-        if (!module.HEAPU8[buffer]) throw new Error(reply.text());
+-        return reply;
+-      }
+-      await sleep(150);
+-    }
+-    module.ccall('NoteCancel', null, [], []);
+-    throw new Error('The Æthernet service did not respond.');
+-  } finally { module._free(buffer); }
+-}
+-const request = () => new Writer().text(app).text(session);
+-const notify = value => { $('message').textContent = value; };
+-async function action(task) {
+-  if (busy) return;
+-  busy = true;
+-  const buttons = document.querySelectorAll('button');
+-  buttons.forEach(button => { button.disabled = true; });
+-  try { await task(); }
+-  catch (error) { notify(error.message); }
+-  finally { busy = false; buttons.forEach(button => { button.disabled = false; }); }
+-}
+-async function refresh() {
+-  const reply = await call(15, request());
+-  const role = reply.text();
+-  const total = reply.number();
+-  $('installations').replaceChildren();
+-  for (let i = 0; i < total; ++i) {
+-    const row = $('installations').insertRow();
+-    for (const value of [reply.text(), reply.text(), reply.number(), reply.number()]) {
+-      row.insertCell().textContent = value;
+-    }
+-  }
+-  const channels = [];
+-  for (const platform of ['Windows', 'Android']) for (const channel of ['beta', 'stable']) {
+-    const data = reply.blob();
+-    channels.push(platform + ' ' + channel + ' · ' + (data.length ? new Reader(data).text() : '—'));
+-  }
+-  $('channels').textContent = channels.join(' | ');
+-  $('workspace').hidden = false;
+-  $('grant').hidden = role !== 'owner';
+-  $('release').hidden = $('promote').hidden = role === 'viewer';
+-  notify('Signed in as ' + role + '.');
+-}
+-function form(id, handler) {
+-  $(id).addEventListener('submit', event => {
+-    event.preventDefault();
+-    const data = new FormData(event.currentTarget);
+-    action(() => handler(data));
+-  });
+-}
+-form('signin', async fields => {
+-  $('workspace').hidden = $('bootstrap').hidden = true;
+-  app = fields.get('app');
+-  session = '';
+-  $('signin').elements.password.value = '';
+-  notify('Connecting through Æthernet…');
+-  session = (await call(11, new Writer().text(app).text(fields.get('email').toLowerCase()).text(fields.get('password')))).text();
+-  if (app === 'console') {
+-    $('bootstrap').hidden = false;
+-    notify('Signed into the console.');
+-  } else await refresh();
+-});
+-form('create', async fields => {
+-  await call(16, request().text(fields.get('app')));
+-  $('signin').elements.app.value = fields.get('app');
+-  notify('Workspace created. Sign in to open it.');
+-});
+-form('grant', async fields => {
+-  await call(17, request().text(fields.get('email').toLowerCase()).text(fields.get('role')));
+-  notify('Access granted.');
+-});
+-form('release', async fields => {
+-  const match = /^deploy ([a-z0-9_-]{1,64}) (windows|android) (beta|stable)$/i.exec(fields.get('command').trim());
+-  if (!match) throw new Error('Use “Deploy VERSION windows beta” or choose android and stable.');
+-  const [, version, platform, channel] = match.map(value => value.toLowerCase());
+-  const file = fields.get('artifact');
+-  if (!file.size || file.size > 128 * 1024 * 1024) throw new Error('Choose an artifact up to 128 MiB.');
+-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
+-  const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+-  const release = () => request().text(platform).text(version);
+-  let offset = (await call(18, release().number(file.size).text(hash).number(fields.get('schema')))).number();
+-  while (offset < file.size) {
+-    const block = new Uint8Array(await file.slice(offset, offset + chunkSize).arrayBuffer());
+-    const next = (await call(19, release().number(offset).blob(block))).number();
+-    if (next !== offset + block.length) throw new Error('Invalid upload offset.');
+-    offset = next;
+-    notify('Uploaded ' + Math.floor(100 * offset / file.size) + '%.');
+-  }
+-  await call(20, release());
+-  await call(21, release().text(channel));
+-  await refresh();
+-  notify('Deployed ' + version + ' to ' + platform + ' ' + channel + '.');
+-});
+-form('promote', async fields => {
+-  await call(21, request().text(fields.get('platform')).text(fields.get('version')).text(fields.get('channel')));
+-  await refresh();
+-  notify('Channel updated.');
+-});
+-$('refresh').onclick = () => action(refresh);
++const $ = id => document.getElementById(id);
++const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
++const textEncoder = new TextEncoder();
++const textDecoder = new TextDecoder();
++const chunkSize = 48 * 1024;
++const uid = 'SERVICE_UID_TEMPLATE';
++let module, session, app;
++let busy = false;
++
++class Writer {
++  constructor() { this.parts = []; }
++  number(value) {
++    const buffer = new Uint8Array(8);
++    new DataView(buffer.buffer).setBigUint64(0, BigInt(value), true);
++    this.parts.push(buffer);
++    return this;
++  }
++  blob(value) { this.number(value.length); this.parts.push(value); return this; }
++  text(value) { return this.blob(textEncoder.encode(value)); }
++  bytes() {
++    const output = new Uint8Array(this.parts.reduce((sum, part) => sum + part.length, 0));
++    let offset = 0;
++    for (const part of this.parts) { output.set(part, offset); offset += part.length; }
++    return output;
++  }
++}
++class Reader {
++  constructor(data) { this.data = data; this.offset = 0; }
++  number() {
++    const value = Number(new DataView(this.data.buffer, this.data.byteOffset + this.offset, 8).getBigUint64(0, true));
++    this.offset += 8;
++    return value;
++  }
++  blob() {
++    const size = this.number();
++    if (!Number.isSafeInteger(size) || size > this.data.length - this.offset) throw new Error('Invalid Æthernet reply');
++    const chunk = this.data.slice(this.offset, this.offset + size);
++    this.offset += size;
++    return chunk;
++  }
++  text() { return textDecoder.decode(this.blob()); }
++}
++function sync(populate) {
++  return new Promise((resolve, reject) => module.FS.syncfs(populate, error => error ? reject(error) : resolve()));
++}
++async function connect() {
++  if (module) return;
++  if (!crossOriginIsolated) throw new Error('This page requires the browser isolation headers for Æthernet WASM.');
++  if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(uid)) throw new Error('Configure the Æthernet service UID.');
++  const wasmUrl = new URL('./note-aether.wasm', import.meta.url);
++  const wasmResponse = await fetch(wasmUrl, {cache: 'no-store'});
++  if (!wasmResponse.ok) throw new Error('Cannot load the Æthernet module (HTTP ' + wasmResponse.status + ').');
++  module = await globalThis.CreateNoteModule({
++    wasmBinary: new Uint8Array(await wasmResponse.arrayBuffer()),
++    mainScriptUrlOrBlob: new URL('./note-aether.js', import.meta.url).href,
++  });
++  module.FS.mkdir('/note-identity');
++  module.FS.mount(module.IDBFS, {}, '/note-identity');
++  await sync(true);
++  if (!module.ccall('NoteStart', 'number', ['string'], [uid])) throw new Error('Cannot start Æthernet.');
++  for (let attempt = 0; attempt < 450; ++attempt) {
++    const ready = module.ccall('NoteReady', 'number', [], []);
++    if (ready === 1) { await sync(false); return; }
++    if (ready < 0) break;
++    await sleep(200);
++  }
++  throw new Error('Æthernet could not connect. Reload to retry.');
++}
++async function call(op, message) {
++  await connect();
++  const data = message.bytes();
++  const buffer = module._malloc(131072);
++  try {
++    module.HEAPU8.set(data, buffer);
++    if (!module.ccall('NoteSend', 'number', ['number','number','number'], [op, buffer, data.length])) {
++      throw new Error('A request is already pending.');
++    }
++    for (let attempt = 0; attempt < 600; ++attempt) {
++      const length = module.ccall('NoteRead', 'number', ['number','number'], [buffer, 131072]);
++      if (length) {
++        const reply = new Reader(module.HEAPU8.slice(buffer + 1, buffer + length));
++        if (!module.HEAPU8[buffer]) throw new Error(reply.text());
++        return reply;
++      }
++      await sleep(150);
++    }
++    module.ccall('NoteCancel', null, [], []);
++    throw new Error('The Æthernet service did not respond.');
++  } finally { module._free(buffer); }
++}
++const request = () => new Writer().text(app).text(session);
++const notify = value => { $('message').textContent = value; };
++async function action(task) {
++  if (busy) return;
++  busy = true;
++  const buttons = document.querySelectorAll('button');
++  buttons.forEach(button => { button.disabled = true; });
++  try { await task(); }
++  catch (error) { notify(error.message); }
++  finally { busy = false; buttons.forEach(button => { button.disabled = false; }); }
++}
++async function refresh() {
++  const reply = await call(15, request());
++  const role = reply.text();
++  const total = reply.number();
++  $('installations').replaceChildren();
++  for (let i = 0; i < total; ++i) {
++    const row = $('installations').insertRow();
++    for (const value of [reply.text(), reply.text(), reply.number(), reply.number()]) {
++      row.insertCell().textContent = value;
++    }
++  }
++  const channels = [];
++  for (const platform of ['Windows', 'Android']) for (const channel of ['beta', 'stable']) {
++    const data = reply.blob();
++    channels.push(platform + ' ' + channel + ' · ' + (data.length ? new Reader(data).text() : '—'));
++  }
++  $('channels').textContent = channels.join(' | ');
++  $('workspace').hidden = false;
++  $('grant').hidden = role !== 'owner';
++  $('release').hidden = $('promote').hidden = role === 'viewer';
++  notify('Signed in as ' + role + '.');
++}
++function form(id, handler) {
++  $(id).addEventListener('submit', event => {
++    event.preventDefault();
++    const data = new FormData(event.currentTarget);
++    action(() => handler(data));
++  });
++}
++form('signin', async fields => {
++  $('workspace').hidden = $('bootstrap').hidden = true;
 +  $('diagnostics-summary').replaceChildren();
 +  $('diagnostics-status').textContent = 'Choose a release to load its explicitly attributed telemetry.';
 +  $('diagnostics-time').textContent = '';
-   app = fields.get('app');
-   session = '';
-   $('signin').elements.password.value = '';
-@@ -139,6 +142,35 @@
-     $('bootstrap').hidden = false;
-     notify('Signed into the console.');
-   } else await refresh();
++  app = fields.get('app');
++  session = '';
++  $('signin').elements.password.value = '';
++  notify('Connecting through Æthernet…');
++  session = (await call(11, new Writer().text(app).text(fields.get('email').toLowerCase()).text(fields.get('password')))).text();
++  if (app === 'console') {
++    $('bootstrap').hidden = false;
++    notify('Signed into the console.');
++  } else await refresh();
 +});
 +form('diagnostics', async fields => {
 +  $('diagnostics-summary').replaceChildren();
@@ -732,6 +989,7 @@
 +    $('diagnostics-status').textContent = summary.status === 'ready' ?
 +      'Matched explicit product, emitter UID and build commit bindings for ' + app + ' / ' + platform + ' / ' + version + '.' :
 +      'No matching telemetry has been captured for this explicitly configured release.';
++    if (summary.attribution_scope === 'build') $('diagnostics-status').textContent += ' Historical records have build scope; release context is unavailable.';
 +    $('diagnostics-time').textContent = 'Keeper receipt window: ' + summary.receipt_from + ' — ' + summary.receipt_to +
 +      '. Exported: ' + summary.generated_at + '. Latest receipt: ' + (summary.latest_received || 'none') + '.';
 +    notify('Release diagnostics loaded.');
@@ -740,9 +998,44 @@
 +    $('diagnostics-status').textContent = 'Release diagnostics unavailable: ' + error.message;
 +    throw error;
 +  }
- });
- form('create', async fields => {
-   await call(16, request().text(fields.get('app')));
++});
++form('create', async fields => {
++  await call(16, request().text(fields.get('app')));
++  $('signin').elements.app.value = fields.get('app');
++  notify('Workspace created. Sign in to open it.');
++});
++form('grant', async fields => {
++  await call(17, request().text(fields.get('email').toLowerCase()).text(fields.get('role')));
++  notify('Access granted.');
++});
++form('release', async fields => {
++  const match = /^deploy ([a-z0-9_-]{1,64}) (windows|android) (beta|stable)$/i.exec(fields.get('command').trim());
++  if (!match) throw new Error('Use “Deploy VERSION windows beta” or choose android and stable.');
++  const [, version, platform, channel] = match.map(value => value.toLowerCase());
++  const file = fields.get('artifact');
++  if (!file.size || file.size > 128 * 1024 * 1024) throw new Error('Choose an artifact up to 128 MiB.');
++  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
++  const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
++  const release = () => request().text(platform).text(version);
++  let offset = (await call(18, release().number(file.size).text(hash).number(fields.get('schema')))).number();
++  while (offset < file.size) {
++    const block = new Uint8Array(await file.slice(offset, offset + chunkSize).arrayBuffer());
++    const next = (await call(19, release().number(offset).blob(block))).number();
++    if (next !== offset + block.length) throw new Error('Invalid upload offset.');
++    offset = next;
++    notify('Uploaded ' + Math.floor(100 * offset / file.size) + '%.');
++  }
++  await call(20, release());
++  await call(21, release().text(channel));
++  await refresh();
++  notify('Deployed ' + version + ' to ' + platform + ' ' + channel + '.');
++});
++form('promote', async fields => {
++  await call(21, request().text(fields.get('platform')).text(fields.get('version')).text(fields.get('channel')));
++  await refresh();
++  notify('Channel updated.');
++});
++$('refresh').onclick = () => action(refresh);
 --- a/web/index.html
 +++ b/web/index.html
 @@ -7,7 +7,7 @@
@@ -1134,7 +1427,7 @@
 +  (void)in.Number(); (void)in.Text(36); (void)in.Number(); (void)in.Text(254);
 +  (void)in.Number(); (void)in.Text(64); (void)in.Text(64);
 +  auto type = in.Text(16);
-+  return type == "desktop" || type == "web" ? type : std::string{};
++  return type == "desktop" || type == "web" || type == "ios" ? type : std::string{};
 +}
 +
 +EditorAccountResult HandleGoogleAccountCommand(unsigned command, unsigned mode,
@@ -1489,7 +1782,7 @@
 +}
 +bool ReadGoogleProvider(fs::path const& root, std::string const& app, std::string const& type,
 +                        GoogleProviderSettings& settings, bool& exists) {
-+  if (type != "desktop" && type != "web") return false;
++  if (type != "desktop" && type != "web" && type != "ios") return false;
 +  std::optional<Bytes> bytes;
 +  if (!ReadAccountRecord(root / GooglePath(app, type), bytes)) return false;
 +  exists = bytes.has_value(); settings = {}; settings.client_type = type;
@@ -1499,7 +1792,7 @@
 +  settings.client_type = in.Text(16); settings.client_id = in.Text(256);
 +  settings.changed_at = in.Number(); settings.verified_at = in.Number(); settings.enabled = enabled == 1;
 +  return in.Done() && version == 1 && enabled <= 1 && settings.client_type == type &&
-+      (!settings.enabled || ((settings.client_type == "desktop" || settings.client_type == "web") && ClientId(settings.client_id)));
++      (!settings.enabled || ((settings.client_type == "desktop" || settings.client_type == "web" || settings.client_type == "ios") && ClientId(settings.client_id)));
 +}
 +bool MarkGoogleProviderVerified(fs::path const& root, std::string const& app,
 +                                 GoogleProviderSettings const& verified, AccountSave const& save) {
@@ -1544,8 +1837,8 @@
 +    next.generation = expected + 1; next.changed_at = Now();
 +    if (command == GoogleConfigure) {
 +      next.client_id = request.Text(256); next.enabled = true;
-+      if ((next.client_type != "desktop" && next.client_type != "web") || !ClientId(next.client_id))
-+        return Reject("Use a Google desktop PKCE or web GIS client ID; confidential code exchange is not enabled");
++      if ((next.client_type != "desktop" && next.client_type != "web" && next.client_type != "ios") || !ClientId(next.client_id))
++        return Reject("Use a Google desktop/iOS PKCE or web GIS client ID; no client secret is accepted");
 +    }
 +    if (!request.Done()) return Reject("Invalid provider settings; no secret is required by these sign-in flows");
 +    if (!save(GooglePath(app, type), Encode(next))) return Reject("Could not persist Google provider settings");
@@ -1701,7 +1994,7 @@
 +}
 --- /dev/null
 +++ b/native/editor_google_test.cpp
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,124 @@
 +#include "editor_google.h"
 +#include "google_provision.h"
 +#include <fstream>
@@ -1802,6 +2095,21 @@
 +  auto mismatch = challenge(1, "owner@example.test", host, 24);
 +  CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 25, proof(mismatch, desktop_id + "|" + mismatch)).ok);
 +  CHECK(!ProductionGoogleAccountConfig(root, "another-app", save, "web").verify);
++  // iOS is separately provisioned; its challenge never accepts desktop/web audiences.
++  std::string ios_id = "ios-fixture.apps.googleusercontent.com";
++  CHECK(configure("ios", ios_id, 0).ok);
++  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "ios");
++  CHECK(config.client_type == "ios" && config.client_id == ios_id && config.generation == 1);
++  auto ios_nonce = challenge(1, "owner@example.test", host, 30);
++  auto ios_proof = proof(ios_nonce, ios_id + "|" + ios_nonce);
++  Reader typed_ios{ios_proof.bytes}; CHECK(GoogleProofClientType(root, "shared-editor", typed_ios) == "ios");
++  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "web");
++  CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 31, ios_proof).ok);
++  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "ios");
++  CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 31, proof(ios_nonce, web_id + "|" + ios_nonce)).ok);
++  auto ios_valid = challenge(1, "owner@example.test", host, 32);
++  CHECK(call(GoogleFinish, 1, "owner@example.test", host, 33, proof(ios_valid, ios_id + "|" + ios_valid)).ok);
++  CHECK(call(GoogleFinish, 1, "owner@example.test", host, 33, proof(ios_valid, ios_id + "|" + ios_valid)).ok);
 +  Writer disable; disable.Number(1); disable.Text("web"); Reader disabled{disable.bytes};
 +  CHECK(HandleProviderProvision(GoogleDisable, "shared-editor", "owner@example.test", "owner", disabled, root, save).ok);
 +  CHECK(!ProductionGoogleAccountConfig(root, "shared-editor", save, "web").verify);
@@ -1917,4 +2225,169 @@
 +    CHECK(root.is_absolute() && root.parent_path() == parent && root.filename().string().starts_with("provider-grant-test-"));
 +    fs::remove_all(root); std::cout << "PROVIDER_GRANT_PASS\n";
 +  }
++}
+--- /dev/null
++++ b/native/distribution.h
+@@ -0,0 +1,10 @@
++#pragma once
++#include "protocol.h"
++
++namespace note {
++// Upload descriptors contain paths and lengths, never checksums/signatures.
++struct DistributionFile { std::string path; std::uint64_t size{}; };
++bool DistributionPath(std::string const&);
++Bytes EncodeDistributionFiles(std::vector<DistributionFile> const&);
++bool DecodeDistributionFiles(Bytes const&, std::vector<DistributionFile>&);
++}
+--- /dev/null
++++ b/native/distribution_codec.cpp
+@@ -0,0 +1,43 @@
++#include "distribution.h"
++#include <algorithm>
++#include <set>
++namespace note {
++namespace { constexpr std::uint64_t kTotalLimit = 2ULL * 1024 * 1024 * 1024; }
++bool DistributionPath(std::string const& path) {
++  if (path == "catalog.bin") return true;
++  if (path.size() > 256 || (!path.starts_with("images/") && !path.starts_with("fixtures/"))) return false;
++  std::size_t begin = 0;
++  while (begin < path.size()) {
++    auto end = path.find('/', begin);
++    if (end == path.npos) end = path.size();
++    auto part = std::string_view{path}.substr(begin, end - begin);
++    if (part.empty() || part.front() == '.' || !std::all_of(part.begin(), part.end(), [](char c) {
++      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++          (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
++    })) return false;
++    if (end == path.size()) return true;
++    begin = end + 1;
++  }
++  return false;
++}
++Bytes EncodeDistributionFiles(std::vector<DistributionFile> const& files) {
++  Writer out; out.Number(1); out.Number(files.size());
++  for (auto const& file : files) { out.Text(file.path); out.Number(file.size); }
++  return std::move(out.bytes);
++}
++bool DecodeDistributionFiles(Bytes const& bytes, std::vector<DistributionFile>& files) {
++  if (bytes.size() > artifact_chunk) return false;
++  Reader in{bytes}; auto schema = in.Number(), count = in.Number();
++  if (schema != 1 || !count || count > 512) return false;
++  std::set<std::string> paths; std::uint64_t total = 0;
++  std::vector<DistributionFile> parsed;
++  for (std::uint64_t n = 0; n < count; ++n) {
++    DistributionFile file{in.Text(256), in.Number()};
++    if (!DistributionPath(file.path) || !paths.insert(file.path).second || !file.size ||
++        file.size > update_lab::kMaxBlobSize || file.size > kTotalLimit - total) return false;
++    total += file.size; parsed.push_back(std::move(file));
++  }
++  if (!in.Done() || !paths.count("catalog.bin")) return false;
++  files = std::move(parsed); return true;
++}
++}
+--- /dev/null
++++ b/native/distribution_cli.h
+@@ -0,0 +1,8 @@
++#pragma once
++#include "protocol.h"
++#include <functional>
++namespace note {
++using DistributionCall = std::function<bool(unsigned, Writer)>;
++int DistributionCli(std::string const& command, std::vector<std::string> const& arguments,
++    std::function<Writer()> const& authenticated, DistributionCall const&, Bytes const& response);
++}
+--- /dev/null
++++ b/native/distribution_cli.cpp
+@@ -0,0 +1,92 @@
++#include "distribution_cli.h"
++#include "distribution.h"
++#include <algorithm>
++#include <fstream>
++#include <iostream>
++
++namespace note {
++int DistributionCli(std::string const& command, std::vector<std::string> const& arguments,
++    std::function<Writer()> const& authenticated, DistributionCall const& call, Bytes const& response) {
++  if (command == "distribution-manifest" && (arguments.size() == 1 || arguments.size() == 2)) {
++    auto request = authenticated(); request.Text(arguments[0]);
++    if (!call(DistributionManifest, std::move(request))) return 1;
++    Reader reply{response}; auto publication = reply.Text(64); auto bytes = reply.Blob(artifact_chunk);
++    if (!reply.Done()) return 1;
++    if (arguments.size() == 2 && !update_lab::AtomicWrite(arguments[1], bytes)) return 1;
++    std::cout << "Publication: " << (publication.empty() ? "unmanaged-or-empty" : publication)
++              << "; native catalog bytes: " << bytes.size() << '\n';
++    return 0;
++  }
++  if ((command == "distribution-select" || command == "distribution-rollback") && arguments.size() == 3) {
++    auto request = authenticated(); request.Text(arguments[0]);
++    request.Text(arguments[1] == "none" ? "" : arguments[1]); request.Text(arguments[2]);
++    if (!call(DistributionSelect, std::move(request))) return 1;
++    Reader reply{response}; auto selected = reply.Text(64);
++    if (!reply.Done() || selected != arguments[2]) return 1;
++    std::cout << "Selected " << selected << " for " << arguments[0] << '\n'; return 0;
++  }
++  if (command != "distribution-publish" || arguments.size() != 2 || !Identifier(arguments[0]) || arguments[0] == "none") return 2;
++  fs::path root{arguments[1]};
++  std::error_code error;
++  if (fs::is_symlink(root, error) || error || !fs::is_directory(root, error) || error) return 2;
++  std::vector<DistributionFile> files;
++  auto add = [&](fs::path const& relative) {
++    auto path = root / relative;
++    if (!DistributionPath(relative.generic_string()) || fs::is_symlink(path, error) || error ||
++        !fs::is_regular_file(path, error) || error) return false;
++    auto size = fs::file_size(path, error);
++    if (error || !size || size > update_lab::kMaxBlobSize) return false;
++    files.push_back({relative.generic_string(), size}); return true;
++  };
++  if (!add("catalog.bin")) return 2;
++  for (auto name : {"images", "fixtures"}) {
++    auto directory = root / name;
++    auto exists = fs::exists(directory, error);
++    if (error) return 2;
++    if (!exists) continue;
++    if (fs::is_symlink(directory, error) || error) return 2;
++    fs::recursive_directory_iterator item{directory, error}, end;
++    for (; !error && item != end; item.increment(error)) {
++      auto status = item->symlink_status(error);
++      if (error || fs::is_symlink(status)) return 2;
++      if (fs::is_directory(status)) continue;
++      if (!fs::is_regular_file(status) || !add(item->path().lexically_relative(root))) return 2;
++    }
++    if (error) return 2;
++  }
++  std::sort(files.begin(), files.end(), [](auto const& a, auto const& b) { return a.path < b.path; });
++  auto metadata = EncodeDistributionFiles(files);
++  std::vector<DistributionFile> validated;
++  if (!DecodeDistributionFiles(metadata, validated)) return 2;
++  auto request = authenticated(); request.Text(arguments[0]); request.Blob(metadata);
++  if (!call(DistributionBegin, std::move(request))) return 1;
++  Reader begun{response}; auto count = begun.Number();
++  if (count != files.size()) return 1;
++  std::vector<std::uint64_t> offsets;
++  for (auto const& file : files) { auto offset = begun.Number(); if (offset > file.size) return 1; offsets.push_back(offset); }
++  if (!begun.Done()) return 1;
++  std::uint64_t total = 0, sent = 0;
++  for (unsigned index = 0; index < files.size(); ++index) {
++    auto const& file = files[index]; auto offset = offsets[index]; total += file.size; sent += offset;
++    std::ifstream input{root / file.path, std::ios::binary};
++    input.seekg(static_cast<std::streamoff>(offset));
++    while (offset < file.size) {
++      Bytes bytes(static_cast<std::size_t>(std::min<std::uint64_t>(artifact_chunk, file.size - offset)));
++      input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
++      if (!input) return 2;
++      auto chunk = authenticated(); chunk.Text(arguments[0]); chunk.Text(file.path); chunk.Number(offset); chunk.Blob(bytes);
++      if (!call(DistributionChunk, std::move(chunk))) return 1;
++      Reader reply{response}; auto next = reply.Number();
++      if (!reply.Done() || next != offset + bytes.size()) return 1;
++      offset = next; sent += bytes.size();
++    }
++  }
++  auto commit = authenticated(); commit.Text(arguments[0]);
++  if (!call(DistributionCommit, std::move(commit))) return 1;
++  Reader reply{response}; auto id = reply.Text(64);
++  if (!reply.Done() || id != arguments[0]) return 1;
++  std::cout << "Published " << id << ": " << files.size() << " files, " << sent << '/' << total
++            << " bytes; channels unchanged\n";
++  return 0;
++}
 +}
