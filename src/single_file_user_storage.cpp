@@ -208,11 +208,15 @@ std::filesystem::path SnapshotPath(std::filesystem::path const& profile,
   return profile / ("user" + std::to_string(generation) + ".bin");
 }
 
-std::optional<std::uint64_t> SnapshotGeneration(std::filesystem::path const& path) {
+std::optional<std::uint64_t> ParseSnapshotId(std::filesystem::path const& path,
+                                             std::u8string_view prefix) {
+  constexpr std::u8string_view suffix = u8".bin";
   auto const name = path.filename().generic_u8string();
-  if (!name.starts_with(u8"user") || !name.ends_with(u8".bin") || name.size() < 9)
+  if (!name.starts_with(prefix) || !name.ends_with(suffix) ||
+      name.size() <= prefix.size() + suffix.size())
     return std::nullopt;
-  auto const digits = std::u8string_view{name}.substr(4, name.size() - 8);
+  auto const digits = std::u8string_view{name}.substr(
+      prefix.size(), name.size() - prefix.size() - suffix.size());
   if (digits.size() > 1 && digits.front() == u8'0') return std::nullopt;
   std::uint64_t generation = 0;
   for (auto digit : digits) {
@@ -225,25 +229,45 @@ std::optional<std::uint64_t> SnapshotGeneration(std::filesystem::path const& pat
   return generation;
 }
 
-bool FindLatestSnapshot(std::filesystem::path const& profile,
-                        std::optional<std::uint64_t>& latest) {
+bool FindSnapshotIds(std::filesystem::path const& directory,
+                     std::u8string_view prefix, std::vector<std::uint64_t>& ids) {
   std::error_code ec;
-  std::filesystem::directory_iterator entries{profile, ec};
+  std::filesystem::directory_iterator entries{directory, ec};
   if (ec == std::errc::no_such_file_or_directory) return true;
   for (; !ec && entries != std::filesystem::directory_iterator{}; entries.increment(ec)) {
-    auto const generation = SnapshotGeneration(entries->path());
-    if (generation && (!latest || *generation > *latest)) latest = generation;
+    if (auto const id = ParseSnapshotId(entries->path(), prefix)) ids.push_back(*id);
   }
   return !ec;
 }
 
-bool ReadDeltaFile(std::filesystem::path const& file, Delta& delta) {
+bool FindLatestSnapshot(std::filesystem::path const& directory,
+                        std::u8string_view prefix, std::optional<std::uint64_t>& latest) {
+  std::vector<std::uint64_t> ids;
+  if (!FindSnapshotIds(directory, prefix, ids)) return false;
+  if (!ids.empty()) latest = *std::max_element(ids.begin(), ids.end());
+  return true;
+}
+
+template <class ReadRecord>
+bool ReadStateRecord(std::filesystem::path const& file, bool complete, ReadRecord read) {
   std::ifstream input{file, std::ios::binary};
   if (!input) return false;
   BinaryArchive archive{SnapshotBuffer{[&](Output bytes) {
     return ReadFrom(input, bytes);
   }, [](Input) { return false; }}};
-  return archive.Load(delta).IsOk() && archive.buffer().FinishReading() && AtEndOf(input);
+  return read(archive) && (!complete || (archive.buffer().FinishReading() && AtEndOf(input)));
+}
+
+template <class... Records>
+bool WriteStateRecord(std::filesystem::path const& file, Records const&... records) {
+  return WriteStateFile(file, [&](auto sink) {
+    BinaryArchive archive{SnapshotBuffer{[](Output) { return false; }, sink}};
+    return (archive.Save(records).IsOk() && ...) && archive.buffer().FinishWriting();
+  });
+}
+
+bool ReadDeltaFile(std::filesystem::path const& file, Delta& delta) {
+  return ReadStateRecord(file, true, [&](auto& archive) { return archive.Load(delta).IsOk(); });
 }
 
 // Open the selected generation first, then follow its predecessors. Applying
@@ -266,6 +290,41 @@ bool ReadSnapshotChain(ae::RamDomainStorage& storage,
 
 bool SameState(ae::RamDomainStorage const& lhs, ae::RamDomainStorage const& rhs) {
   return lhs.state == rhs.state && lhs.object_scopes == rhs.object_scopes;
+}
+
+std::filesystem::path TreeDirectory(std::filesystem::path const& profile) {
+  return profile / "local" / "snapshots";
+}
+
+std::filesystem::path TreeNodePath(std::filesystem::path const& directory, std::uint64_t id) {
+  return directory / ("snapshot" + std::to_string(id) + ".bin");
+}
+
+struct TreeNode {
+  std::optional<std::uint64_t> parent;
+  Delta user;
+  Delta local;
+};
+
+bool ValidParent(std::uint64_t id, std::optional<std::uint64_t> parent) {
+  return parent ? *parent < id : id == 0;
+}
+
+bool ReadTreeBranch(ae::RamDomainStorage& user, ae::RamDomainStorage& local,
+                    std::filesystem::path const& directory, std::optional<std::uint64_t> id) {
+  std::vector<TreeNode> branch;
+  while (id) {
+    auto& node = branch.emplace_back();
+    if (!ReadStateRecord(TreeNodePath(directory, *id), true, [&](auto& archive) {
+          return archive.Load(node.parent).IsOk() && archive.Load(node.user).IsOk() &&
+                 archive.Load(node.local).IsOk();
+        }) || !ValidParent(*id, node.parent)) return false;
+    id = node.parent;
+  }
+  for (auto it = branch.rbegin(); it != branch.rend(); ++it) {
+    if (!ApplyDelta(it->user, user) || !ApplyDelta(it->local, local)) return false;
+  }
+  return true;
 }
 }  // namespace
 
@@ -333,7 +392,7 @@ bool LoadUserStorageSnapshot(ae::RamDomainStorage& storage,
                              std::filesystem::path const& profile,
                              std::optional<std::uint64_t> generation) {
   if (!generation) {
-    if (!FindLatestSnapshot(profile, generation)) return false;
+    if (!FindLatestSnapshot(profile, u8"user", generation)) return false;
     if (!generation) return LoadUserStorageFile(storage, profile);
   }
   ae::RamDomainStorage candidate;
@@ -347,7 +406,7 @@ bool SaveUserStorageSnapshot(ae::RamDomainStorage const& storage,
                              std::filesystem::path const& profile,
                              std::uint64_t generation) {
   std::optional<std::uint64_t> latest;
-  if (!FindLatestSnapshot(profile, latest)) return false;
+  if (!FindLatestSnapshot(profile, u8"user", latest)) return false;
   if (latest ? generation < *latest || generation - *latest > 1 : generation != 0)
     return false;
   auto const file = SnapshotPath(profile, generation);
@@ -369,10 +428,63 @@ bool SaveUserStorageSnapshot(ae::RamDomainStorage const& storage,
     if (!ApplyDelta(current_delta, current)) return false;
     if (SameState(storage, current)) return true;
   }
-  auto const delta = BuildDelta(previous, storage);
-  return WriteStateFile(file, [&](auto sink) {
-    BinaryArchive archive{SnapshotBuffer{[](Output) { return false; }, sink}};
-    return archive.Save(delta).IsOk() && archive.buffer().FinishWriting();
-  });
+  return WriteStateRecord(file, BuildDelta(previous, storage));
+}
+
+bool ListStateSnapshots(std::filesystem::path const& profile,
+                        std::vector<StateSnapshotInfo>& snapshots) {
+  auto const directory = TreeDirectory(profile);
+  std::vector<std::uint64_t> ids;
+  if (!FindSnapshotIds(directory, u8"snapshot", ids)) return false;
+  std::sort(ids.begin(), ids.end());
+  std::vector<StateSnapshotInfo> found;
+  found.reserve(ids.size());
+  for (auto id : ids) {
+    auto const path = TreeNodePath(directory, id);
+    std::optional<std::uint64_t> parent;
+    if (!ReadStateRecord(path, false, [&](auto& archive) { return archive.Load(parent).IsOk(); }) ||
+        !ValidParent(id, parent) ||
+        (parent && !std::binary_search(ids.begin(), ids.end(), *parent))) return false;
+    std::error_code ec;
+    auto const bytes = std::filesystem::file_size(path, ec);
+    if (ec) return false;
+    found.push_back({id, parent, bytes});
+  }
+  snapshots = std::move(found);
+  return true;
+}
+
+bool LoadStateSnapshot(ae::RamDomainStorage& user, ae::RamDomainStorage& local,
+                       std::filesystem::path const& profile,
+                       std::optional<std::uint64_t> id) {
+  if (&user == &local) return false;
+  auto const directory = TreeDirectory(profile);
+  if (!id && !FindLatestSnapshot(directory, u8"snapshot", id)) return false;
+  ae::RamDomainStorage candidate_user, candidate_local;
+  if (!id || !ReadTreeBranch(candidate_user, candidate_local, directory, id)) return false;
+  user.state = std::move(candidate_user.state);
+  user.object_scopes = std::move(candidate_user.object_scopes);
+  local.state = std::move(candidate_local.state);
+  local.object_scopes = std::move(candidate_local.object_scopes);
+  return true;
+}
+
+bool SaveStateSnapshot(ae::RamDomainStorage const& user,
+                       ae::RamDomainStorage const& local,
+                       std::filesystem::path const& profile,
+                       std::optional<std::uint64_t> parent, std::uint64_t& id) {
+  auto const directory = TreeDirectory(profile);
+  std::optional<std::uint64_t> latest;
+  if (!FindLatestSnapshot(directory, u8"snapshot", latest) ||
+      latest.has_value() != parent.has_value() ||
+      latest == std::numeric_limits<std::uint64_t>::max()) return false;
+  auto const next = latest ? *latest + 1 : 0;
+  ae::RamDomainStorage previous_user, previous_local;
+  if (!ValidParent(next, parent) || !ReadTreeBranch(previous_user, previous_local, directory, parent))
+    return false;
+  if (!WriteStateRecord(TreeNodePath(directory, next), parent,
+                        BuildDelta(previous_user, user), BuildDelta(previous_local, local))) return false;
+  id = next;
+  return true;
 }
 }  // namespace apptraverse

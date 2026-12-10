@@ -1,11 +1,14 @@
 #include <algorithm>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <set>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -1841,12 +1844,103 @@ void TestStandardCompositionLocalSession() {
   std::filesystem::remove(profile);
 }
 
+void TestSnapshotTreeLocalSession() {
+  struct State {
+    std::string_view title;
+    ui::UiThemeMode theme;
+    std::int32_t width;
+    std::optional<std::size_t> activated_row;
+  };
+  State const original{"Minimal App", ui::UiThemeMode::kAuto, 600, std::nullopt};
+  State const dark{"Activated Row A", ui::UiThemeMode::kDark, 700, 0};
+  State const light{"Activated Row B", ui::UiThemeMode::kLight, 800, 1};
+  auto owned = DistillHeadlessMinimalAppEmbeddedGraph();
+  auto const temp = std::filesystem::canonical(std::filesystem::temp_directory_path());
+  auto const profile = temp /
+      ("minimal-snapshot-tree-" + std::to_string(ae::ObjId::GenerateUnique().id()));
+  CHECK(std::filesystem::create_directory(profile));
+  ui::UiDeviceEnvironment environment;
+  environment.monitors = {{"snapshot-monitor", {0, 0, 1280, 960},
+                           {0, 0, 1280, 920}, true, 0, 60}};
+
+  auto run_session = [&](ae::RamDomainStorage& user, ae::RamDomainStorage& local,
+                         State const& state, bool edit) {
+    ApplicationModelRuntime runtime;
+    ApplicationModelSessionHooks<MinimalApplication> hooks;
+    ae::ObjId device_id;
+    bool published = false;
+    hooks.prepare = [&](MinimalApplication& app) {
+      PrepareMinimalApplicationForRun(app);
+      auto& window = UiMainWindow(app);
+      auto& device = *window.device_state;
+      device_id = window.device_state.id();
+      CHECK(window.presenter->LocalDeviceState() == &device);
+      device.ObserveEnvironment(environment, ui::UiEnvironmentReason::kStartup);
+      if (edit) {
+        if (state.activated_row) {
+          ModelRowList(app).HandleListRowActivated(*state.activated_row);
+        }
+        device.SetAppearance({state.theme, true});
+        device.ObserveWindow({window.obj_id, "snapshot-monitor", 144, 144,
+                              {20, 40, state.width, 400}},
+                             ui::UiEnvironmentReason::kUserWindowChange);
+      }
+      CHECK(WindowTitleMirror(app).Resolve(0) == state.title);
+      CHECK(device.appearance.theme == state.theme);
+      auto const* placement = device.PlacementFor(window.obj_id);
+      CHECK(placement && placement->frame_dip.width == state.width);
+    };
+    hooks.persist = example::minimal::SaveMinimalApplicationEmbeddedUserState;
+    int const status = RunEmbeddedApplicationModelSession(
+        user, local, owned.graph, runtime,
+        [&](ApplicationPublicationKind kind) {
+          CHECK(kind == ApplicationPublicationKind::Initial);
+          CHECK(!runtime.TakePublishedCopy().empty());
+          published = true;
+          runtime.NotifyPublicationConsumed();
+          runtime.RequestStop();
+        }, hooks);
+    CHECK(status == 0 && published);
+    CHECK(local.state.contains(device_id));
+    CHECK(!user.state.contains(device_id));
+  };
+
+  auto save = [&](std::optional<std::uint64_t> parent, State const& state) {
+    ae::RamDomainStorage user, local;
+    if (parent) CHECK(LoadStateSnapshot(user, local, profile, parent));
+    run_session(user, local, state, true);
+    std::uint64_t id{};
+    CHECK(SaveStateSnapshot(user, local, profile, parent, id));
+    return id;
+  };
+  auto const root = save(std::nullopt, original);
+  auto const left = save(root, dark);
+  auto const right = save(root, light);
+  CHECK(root != left && root != right && left != right);
+
+  auto cold_open = [&](std::uint64_t id, State const& state) {
+    ae::RamDomainStorage user, local;
+    CHECK(LoadStateSnapshot(user, local, profile, id));
+    run_session(user, local, state, false);
+  };
+  cold_open(root, original);
+  cold_open(left, dark);
+  cold_open(right, light);
+  ae::RamDomainStorage latest_user, latest_local;
+  CHECK(LoadStateSnapshot(latest_user, latest_local, profile));
+  run_session(latest_user, latest_local, light, false);
+
+  CHECK(std::filesystem::canonical(profile).parent_path() == temp);
+  std::filesystem::remove_all(profile);
+}
+
 }  // namespace
 }  // namespace apptraverse::test
 
 int main() {
   apptraverse::example::minimal::EnsureHeadlessMinimalApplicationGraphRegistration();
   apptraverse::test::TestStandardCompositionLocalSession();
+  apptraverse::test::TestSnapshotTreeLocalSession();
   apptraverse::test::TestMinimalAppProductionOpenerColdLoadInitialPublication();
   apptraverse::test::TestMinimalAppProductionOpenerInitialPublication();
   apptraverse::test::TestMinimalAppProductionOpenerColdLoadBeforePrepare();
