@@ -1307,6 +1307,13 @@ void EditorSession::Checkpoint(std::function<void(bool)> completion) {
     if (completion) completion(saved);
   }, std::move(reject));
 }
+void EditorSession::InspectReplica(std::function<void(Document const*, std::size_t)> completion) {
+  auto reject = [completion] { if (completion) completion(nullptr, 0); };
+  impl_->Enqueue([owner = impl_.get(), completion = std::move(completion)](ae::Domain&) {
+    if (completion) completion(owner->document.is_valid() ? &*owner->document : nullptr,
+                              owner->sync ? owner->sync->rejected_messages() : 0);
+  }, std::move(reject));
+}
 void EditorSession::CreateRoom() {
   impl_->proxy.EnqueueModelWork([owner = impl_.get()](ae::Domain&) { owner->Create(); });
 }

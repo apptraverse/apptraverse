@@ -10,8 +10,7 @@ get_filename_component(APPTRAVERSE_REPO_ROOT "${APPTRAVERSE_CMAKE_DIR}/.." ABSOL
 # directory hash follows this list of file names, not their contents, so a
 # changed patch needs a new file name.
 set(APPTRAVERSE_AETHER_OBJECTS_PATCH_NAMES
-  native-graph-current-v1
-  fast-version-index-v1
+  obj-id-thread-safe-v1
 )
 set(APPTRAVERSE_AETHER_OBJECTS_PATCHES)
 foreach(patch_name IN LISTS APPTRAVERSE_AETHER_OBJECTS_PATCH_NAMES)
@@ -19,7 +18,8 @@ foreach(patch_name IN LISTS APPTRAVERSE_AETHER_OBJECTS_PATCH_NAMES)
     "${APPTRAVERSE_CMAKE_DIR}/patches/aether-objects-${patch_name}.patch")
 endforeach()
 
-# Current telemetry-capable Objects base plus the complete native graph extension.
+# This published base already contains the native graph/version-index extension.
+# Keep its historical patches on disk; only subsequent fixes belong in this list.
 set(APPTRAVERSE_AETHER_OBJECTS_GIT_TAG
   "2e2ac62eca981a1be748318060598852c78fc0c2")
 set(APPTRAVERSE_AETHER_MISCPP_GIT_TAG "6839624442621a5b060ae610e91f480278ebaf6e")
@@ -38,8 +38,9 @@ if(CPM_aether-objects_SOURCE)
   if(NOT EXISTS "${CPM_aether-objects_SOURCE}/src/aether-objects/obj/domain_buffer.h")
     message(FATAL_ERROR "Local Objects source must include AppTraverse's native graph patch chain; prepare it once before configuration")
   endif()
+  file(READ "${CPM_aether-objects_SOURCE}/src/aether-objects/obj/obj_id.cpp" _objects_id_source)
+  if(NOT _objects_id_source MATCHES "std::lock_guard[^{;]*\\{rng_mutex\\}")
+    message(FATAL_ERROR "Local Objects source must include obj-id-thread-safe-v1; prepare a separate caller-owned source, never patch an active/shared cache")
+  endif()
   set(APPTRAVERSE_AETHER_OBJECTS_PATCHES "")
 endif()
-
-# The published Objects revision already contains the tested native graph extension.
-set(APPTRAVERSE_AETHER_OBJECTS_PATCHES "")

@@ -2,6 +2,7 @@
 #include "editor_push_local.h"
 #include "editor_mailbox.h"
 #include "editor_transfer.h"
+#include "editor_model.h"
 
 #include <algorithm>
 #include <atomic>
@@ -10,11 +11,13 @@
 #include <deque>
 #include <filesystem>
 #include <future>
+#include <fstream>
 #include <iostream>
 #include <source_location>
 #include <map>
 #include <mutex>
 #include <set>
+#include <sstream>
 #include <thread>
 
 #include "apptraverse/noninteractive_crt.h"
@@ -33,6 +36,7 @@ using namespace apptraverse::example::shared_editor;
 using namespace std::chrono_literals;
 
 namespace {
+std::function<void()> timeout_diagnostics;
 #define CHECK(condition)                                                       \
   do {                                                                         \
     if (!(condition)) {                                                        \
@@ -46,7 +50,7 @@ template <class F>
 void Until(F ready,std::source_location location=std::source_location::current()) {
   auto const limit = std::chrono::steady_clock::now() + 15s;
   while (!ready()) {
-    if(std::chrono::steady_clock::now()>=limit){std::cerr<<"Timed out at "<<location.file_name()<<':'<<location.line()<<'\n';std::exit(1);}
+    if(std::chrono::steady_clock::now()>=limit){std::cerr<<"Timed out at "<<location.file_name()<<':'<<location.line()<<'\n';if(timeout_diagnostics)timeout_diagnostics();std::exit(1);}
     std::this_thread::sleep_for(5ms);
   }
 }
@@ -295,6 +299,7 @@ struct Fixture {
   std::atomic<unsigned> notifications{};
   std::unique_ptr<EditorSession> a, b, c;
   explicit Fixture(bool enable_mailbox = false) : use_mailbox{enable_mailbox} {
+    timeout_diagnostics = [this] { DiagnoseTimeout(); };
     auto const temporary = std::filesystem::absolute(std::filesystem::temp_directory_path());
     directory = temporary / ("apptraverse-editor-session-" + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -333,6 +338,7 @@ struct Fixture {
     });
   }
   ~Fixture() {
+    timeout_diagnostics = {};
     c->Stop(); b->Stop(); a->Stop();
     stop_mailbox.store(true);
     if (mailbox_worker.joinable()) mailbox_worker.join();
@@ -384,6 +390,42 @@ struct Fixture {
   void Equal(std::string const& text) {
     Until([&] { return a->View().text == text && b->View().text == text &&
                        c->View().text == text; });
+  }
+  void DiagnoseTimeout() {
+    // Only this synthetic fixture installs a dump capability. Do not serialize
+    // SessionRoot, credentials, transport payloads or ordinary user profiles.
+    hub.Hold(true);
+    std::ofstream log{directory / "seeded-replica-diagnostics.txt"};
+    for(auto* session : {a.get(), b.get(), c.get()}) {
+      if(!session)continue;
+      auto const view=session->View();
+      std::promise<std::string> completed;auto ready=completed.get_future();
+      session->InspectReplica([&completed](Document const* document,std::size_t rejected) {
+        std::ostringstream out;out<<"rejected "<<rejected<<'\n';
+        if(document) {
+          auto atom=[&](AtomId id){out<<id.operation.id()<<':'<<id.offset;};
+          out<<"document "<<document->obj_id.id()<<" lamport "<<document->max_lamport<<" text "<<document->TextUtf8()<<'\n';
+          for(auto const& r:document->journal)out<<"journal "<<r.event.id().id()<<" timestamp "<<r.order.timestamp_us<<'\n';
+          for(auto const& e:document->edits){out<<"edit "<<e.id.id()<<" author "<<e.author_uid<<" lamport "<<e.lamport<<" erased";for(auto id:e.erased){out<<' ';atom(id);}out<<'\n';}
+          for(auto const& t:document->toggles)out<<"toggle "<<t.id.id()<<" target "<<t.target.id()<<" author "<<t.author_uid<<" lamport "<<t.lamport<<" enabled "<<t.enabled<<'\n';
+          for(auto const& a:document->atoms){out<<"atom ";atom(a.id);out<<" after ";atom(a.after);out<<" lamport "<<a.lamport<<" scalar "<<a.scalar<<'\n';}
+          if(document->local_state.is_valid()) {
+            auto const& state=*document->local_state;
+            out<<"floor "<<state.timestamp_floor<<" checkpoint "<<state.checkpoint_us<<'\n';
+            for(auto const& s:state.stream_events)out<<"stamp "<<s.event_id.id()<<" author "<<s.author_uid<<" index "<<s.index<<" timestamp "<<s.timestamp_us<<'\n';
+            for(auto const& p:state.peers){out<<"peer "<<p->link->endpoint_uid<<" initial "<<p->initial_complete<<" coverage "<<p->coverage_confirmed<<" delivered";for(auto id:p->delivered_events)out<<' '<<id.id();out<<'\n';
+              for(auto const& s:p->acknowledged_streams)out<<"ack "<<s.author_uid<<' '<<s.index<<' '<<s.timestamp_us<<'\n';
+              for(auto const& packet:p->pending_packets)out<<"pending "<<packet.packet_id.id()<<" event "<<packet.event_id.id()<<" initial "<<packet.initial<<" progress "<<packet.progress<<" author "<<packet.stamp.author_uid<<" index "<<packet.stamp.index<<" timestamp "<<packet.stamp.timestamp_us<<'\n';
+            }
+          }
+        }
+        completed.set_value(out.str());
+      });
+      log<<"REPLICA "<<view.local_uid<<" revision "<<view.revision<<" view "<<view.text<<" status "<<view.status<<'\n';
+      if(ready.wait_for(5s)==std::future_status::ready)log<<ready.get();
+      else {std::cerr<<"Diagnostic worker unavailable\n";std::_Exit(1);}
+    }
+    log.close();std::cerr<<"Seeded-only diagnostics: "<<(directory / "seeded-replica-diagnostics.txt")<<'\n';
   }
 };
 
@@ -899,6 +941,14 @@ void TestPreAccountNativeMigration(std::filesystem::path const& writer) {
 
 int main(int argc, char** argv) {
   EnableNoninteractiveCrt();
+  if(argc>=3&&std::string{argv[1]}=="--case") {
+    auto const name=std::string{argv[2]};
+    if(name=="concurrent") {int const count=argc==4?std::atoi(argv[3]):1;CHECK(count>0&&count<=1000);for(int i=0;i<count;++i)TestStaleNativeObservationAndSelectiveUndo();}
+    else if(name=="google")TestTypedWebGoogleRuntimeCallback();
+    else if(name=="telemetry")TestNativeEnrollmentAndSeparateApplicationTelemetry();
+    else CHECK(false);
+    return 0;
+  }
   TestThreeParticipantsRapidEditsAndCarets();
   TestStaleNativeObservationAndSelectiveUndo();
   TestDurableOfflineRestoreAndJoinSnapshot();

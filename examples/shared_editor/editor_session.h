@@ -13,6 +13,7 @@
 #include "editor_debug.h"
 
 namespace apptraverse::example::shared_editor {
+class Document;
 struct EditorCaretView {
   std::string uid, name;
   std::uint64_t start{}, end{}; // Unicode scalar offsets in this publication.
@@ -66,6 +67,10 @@ class EditorSession {
   void SetFaultRecorder(FaultRecorder recorder);
   void CrashModel();
   void Checkpoint(std::function<void(bool)> completion);
+  // Explicit worker-affine inspection capability. The borrowed document is
+  // read-only and valid only during completion; no SessionRoot/credentials are
+  // exposed, serialized, published or transmitted by this method.
+  void InspectReplica(std::function<void(Document const*, std::size_t)> completion);
   void CreateRoom();
   void JoinRoom(std::string host_uid);
   // revision identifies the exact observed text/AtomIds. Resolve the native
