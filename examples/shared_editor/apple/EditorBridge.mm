@@ -5,6 +5,9 @@
 #include <unistd.h>
 #include <algorithm>
 #include <optional>
+#include <cstdio>
+#include <mutex>
+#include <set>
 #include "editor_ui_session.h"
 #include "editor_supply_presenters.h"
 #include "apptraverse/ui/ui_constraint_layout.h"
@@ -17,6 +20,7 @@
 #endif
 namespace gui=apptraverse::example::shared_editor::gui;
 namespace ui=apptraverse::ui;
+static void StartupStage(char const* token){static std::mutex lock;static std::set<std::string> emitted;std::lock_guard guard{lock};if(!emitted.insert(token).second)return;std::fprintf(stderr,"EditorStartup %s\n",token);std::fflush(stderr);}
 static NSString* Text(std::string const& value){
   auto result=[[NSString alloc]initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding];
   if(!result)std::abort();return result;
@@ -68,9 +72,11 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
     profile=[path copy];changed=[callback copy];lock=-1;
     __weak ATEditorBridge* weakSelf=self;
     session=std::make_unique<gui::Session>(path.fileSystemRepresentation,Utf8(name),host,Utf8(invite),[weakSelf]{
+      StartupStage("publication-wake");
       dispatch_async(dispatch_get_main_queue(),^{
         ATEditorBridge* bridge=weakSelf;
         if(bridge&&!bridge->stopped&&bridge->session->ApplyPublication(nullptr)){
+          StartupStage("mirror-applied");
 #if TARGET_OS_OSX
           [bridge applyNativePlacement];
 #else
@@ -79,12 +85,14 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
           bridge->changed();
           if(bridge->capturePath){
             NSError* error=nil;NSData* data=[NSJSONSerialization dataWithJSONObject:[bridge snapshot] options:NSJSONWritingPrettyPrinted error:&error];
-            if(!data||![data writeToFile:bridge->capturePath options:NSDataWritingAtomic error:&error])NSLog(@"Editor UI capture failed: %@",error);
+            if(!data||![data writeToFile:bridge->capturePath options:NSDataWritingAtomic error:&error])StartupStage("capture-write-failed");
+            else StartupStage("capture-written");
           }
         }
       });
     });
     session->SetExecutableRevision(APPTRAVERSE_EDITOR_EXECUTABLE_VERSION);
+    StartupStage("bridge-initialized");
   }return self;
 }
 - (BOOL)start {
@@ -93,7 +101,7 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
   auto file=[profile stringByAppendingPathComponent:@".editor.lock"];
   lock=open(file.fileSystemRepresentation,O_CREAT|O_RDWR,0600);
   if(lock<0)return NO;if(flock(lock,LOCK_EX|LOCK_NB)){close(lock);lock=-1;return NO;}
-  started=YES;session->Start();return YES;
+  started=YES;StartupStage("bridge-starting");session->Start();StartupStage("session-start-requested");return YES;
 }
 - (void)configureAccounts:(NSString*)service {if(service.length)session->ConfigureAccounts(Utf8(service));}
 - (void)configureMailbox:(NSString*)service {if(service.length)session->ConfigureMailbox(Utf8(service));}
