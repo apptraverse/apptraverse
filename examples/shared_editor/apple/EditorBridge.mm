@@ -52,7 +52,7 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
   NSMutableArray* observers;
   id mouseMonitor;
   uint64_t placementRevision;
-  BOOL applyingPlacement,ownInitialPlacement;
+  BOOL applyingPlacement,ownInitialPlacement,bootstrapApplied;
 #else
   ui::UiDeviceEnvironment mobileEnvironment;
   std::optional<ui::UiDeviceEnvironment> submittedEnvironment;
@@ -96,17 +96,19 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
   }return self;
 }
 - (BOOL)start {
+  StartupStage("bridge-start-entered");
   if(stopped)return NO;if(started)return YES;
-  std::error_code error;std::filesystem::create_directories(profile.fileSystemRepresentation,error);if(error)return NO;
+  std::error_code error;std::filesystem::create_directories(profile.fileSystemRepresentation,error);if(error){StartupStage("profile-directory-failed");return NO;}
   auto file=[profile stringByAppendingPathComponent:@".editor.lock"];
   lock=open(file.fileSystemRepresentation,O_CREAT|O_RDWR,0600);
-  if(lock<0)return NO;if(flock(lock,LOCK_EX|LOCK_NB)){close(lock);lock=-1;return NO;}
+  if(lock<0){StartupStage("profile-lock-open-failed");return NO;}if(flock(lock,LOCK_EX|LOCK_NB)){close(lock);lock=-1;StartupStage("profile-lock-busy");return NO;}
   started=YES;StartupStage("bridge-starting");session->Start();StartupStage("session-start-requested");return YES;
 }
 - (void)configureAccounts:(NSString*)service {if(service.length)session->ConfigureAccounts(Utf8(service));}
 - (void)configureMailbox:(NSString*)service {if(service.length)session->ConfigureMailbox(Utf8(service));}
 - (void)configurePush:(NSString*)service {if(service.length)session->ConfigurePush(Utf8(service));}
 - (void)registerApplePushToken:(NSString*)address {if(!stopped)session->UpdatePushToken("apns",Utf8(address));}
+- (void)configureGooglePython:(NSString*)python helper:(NSString*)helper {if(!started)session->ConfigureGoogle({{},Utf8(python),Utf8(helper)});}
 - (void)setCapturePath:(NSString*)path {if(!started)capturePath=[path copy];}
 - (void)configureUpdatesWithInstallation:(NSString*)installation store:(NSString*)store provider:(NSString*)provider {
   if(!started&&(installation.length||store.length||provider.length))session->ConfigureUpdates({profile.fileSystemRepresentation,installation.fileSystemRepresentation,store.fileSystemRepresentation,Utf8(provider),APPTRAVERSE_EDITOR_EXECUTABLE_VERSION});
@@ -131,6 +133,7 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
 }
 - (void)editInvite:(NSString*)text {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::EditInvite,Utf8(text));}
 - (void)editAccount:(NSString*)text {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::EditAccount,Utf8(text));}
+- (void)editPrefabLabel:(NSString*)text {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::EditPrefabLabel,Utf8(text));}
 - (void)submitCredentials:(unsigned)mode password:(NSString*)password {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::SubmitCredentials,mode,Utf8(password));}
 - (void)editUpdateInput:(unsigned)role text:(NSString*)text {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::EditUpdateInput,role,Utf8(text));}
 - (void)selectChoice:(unsigned)role value:(NSString*)value {
@@ -171,6 +174,11 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
   auto* model=session->Mirror();auto* window=nativeWindow;
   if(stopped||!model||!window.screen||window.inLiveResize||applyingPlacement)return;
   auto* placement=model->device_state->PlacementFor(gui::RootId());
+  if(!placement&&!bootstrapApplied){
+    applyingPlacement=YES;
+    [window setContentSize:NSMakeSize(model->restore_client_width(),model->restore_client_height())];
+    bootstrapApplied=YES;applyingPlacement=NO;
+  }
   if(placement&&placement->revision!=placementRevision&&placement->resolution!=ui::UiMonitorResolution::kUnavailable){
     applyingPlacement=YES;
     if(ownInitialPlacement&&placement->revision==1)placementRevision=placement->revision;
@@ -183,7 +191,7 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
   NSWindow* window=value;if(stopped||nativeWindow==window)return;
   for(id token in observers)[NSNotificationCenter.defaultCenter removeObserver:token];
   if(mouseMonitor){[NSEvent removeMonitor:mouseMonitor];mouseMonitor=nil;}
-  observers=[NSMutableArray array];nativeWindow=window;placementRevision=0;ownInitialPlacement=NO;
+  observers=[NSMutableArray array];nativeWindow=window;placementRevision=0;ownInitialPlacement=NO;bootstrapApplied=NO;
   if(!window)return;__weak ATEditorBridge* weakSelf=self;
   mouseMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^NSEvent*(NSEvent* event){
     auto* bridge=weakSelf;
@@ -251,7 +259,7 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
     @"credentialRequest":@(root->credential_request),@"credentialMode":@(root->credential_mode),@"joinRequest":@(root->join_request),@"copyRequest":@(root->copy_request),
     @"labels":labels,@"controls":controls,@"buttons":buttons,@"choices":choices,@"logo":logo,@"updatesEnabled":@(root->updates_enabled),@"diagnosticsEnabled":@(root->diagnostics_enabled),
     @"title":Text(root->presenter->title->Resolve(0)),@"localeInput":Text(root->locale_input),@"releaseInput":Text(root->release_input),
-    @"canApply":@(root->update.can_switch),@"candidateReady":@(root->update.candidate_ready)};
+    @"canApply":@(root->update.can_switch),@"candidateReady":@(root->update.candidate_ready),@"prefabReady":@(root->control_clone.is_valid())};
 }
 - (NSArray<NSDictionary*>*)layoutWidth:(double)width height:(double)height measurements:(NSArray<NSDictionary*>*)values {
   auto* root=session->Mirror();if(!root)return @[];
