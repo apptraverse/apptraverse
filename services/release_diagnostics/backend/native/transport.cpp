@@ -68,8 +68,10 @@ struct AetherPeer::Impl {
     ae::StreamRoutePolicy routing;
     routing.lan = false; routing.direct_ip = false; routing.hole_punching = false;
     routing.cloud = true; routing.keep_backup_channels = true;
+    // The write budget must come from the main server. The aggregate budget
+    // can be zero while a secondary server is still connecting.
     peer.stream = std::make_unique<ae::P2pStream>(*app->aether(), client.Load(), peer.uid,
-        std::move(handle), ae::RequestPolicy::All{}, routing);
+        std::move(handle), ae::RequestPolicy::MainServer{}, routing);
     peer.read_subscription = peer.stream->out_data_event().Subscribe([this, &peer](ae::DataBuffer const& chunk) {
       peer.received += chunk.size();
       FramePiece piece;
