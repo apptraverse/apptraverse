@@ -1,25 +1,20 @@
 #!/usr/bin/env bash
-# Applies the aether-objects patch list from cmake/aether_version.cmake, in its
-# order, to a fresh clone of the pinned SHA.
+# Use the same pin selection, isolated archive and evidence checks as the
+# native verifier. --variant default|x86 and --source-git-dir are forwarded.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-PATCH_DIR="$ROOT/cmake/patches"
-VERSION_CMAKE="$ROOT/cmake/aether_version.cmake"
-PIN="$(sed -n '/APPTRAVERSE_AETHER_OBJECTS_GIT_TAG/{n;s/[^0-9a-f]//gp;}' "$VERSION_CMAKE")"
-mapfile -t PATCHES < <(sed -n '/^set(APPTRAVERSE_AETHER_OBJECTS_PATCH_NAMES/,/^)/{/^ /s/ //gp;}' "$VERSION_CMAKE")
-test "${#PATCHES[@]}" -gt 0
-WORK="${TMPDIR:-/tmp}/aether-patch-verify-$$"
-DEST="$WORK/tree"
-rm -rf "$WORK"
-mkdir -p "$WORK"
-git clone https://github.com/aethernetio/aether-objects.git "$DEST"
-cd "$DEST"
-git checkout "$PIN"
-for p in "${PATCHES[@]}"; do
-  echo "apply $p"
-  patch -p1 --batch --forward < "$PATCH_DIR/aether-objects-$p.patch" || exit 1
+HAS_SOURCE=false
+for arg in "$@"; do
+  case "$arg" in
+    --source-git-dir|--source-git-dir=*) HAS_SOURCE=true ;;
+    --help|-h) exec "${PYTHON:-python3}" "$ROOT/cmake/scripts/verify-aether-patch-chain.py" "$@" ;;
+  esac
 done
-grep -q 'cycle_detector.Remove(obj_id);' src/aether-objects/obj/domain.cpp
-! grep -q 'pending_stored_layers' src/aether-objects/obj/domain.cpp
-rm -rf "$WORK"
-echo "full patch chain OK (${#PATCHES[@]} patches, pin $PIN)"
+if ! "$HAS_SOURCE"; then
+  # Preserve the no-arguments online entry point. The bare clone is private to
+  # this invocation; existing dependency caches are never checked out/patched.
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/aether-patch-source-XXXXXXXX")"
+  git clone --bare https://github.com/aethernetio/aether-objects.git "$WORK/source.git"
+  set -- "$@" --source-git-dir "$WORK/source.git"
+fi
+exec "${PYTHON:-python3}" "$ROOT/cmake/scripts/verify-aether-patch-chain.py" "$@"

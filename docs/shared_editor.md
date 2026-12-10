@@ -11,6 +11,25 @@ cmake --build build/shared-editor --config Debug --target apptraverse_shared_edi
 ctest --test-dir build/shared-editor -C Debug -R "^apptraverse_shared_editor_(model|session)_test$" --output-on-failure
 ```
 
+При явном выборе Objects source подготовьте **новую caller-owned копию** проверенной утилитой. Она читает Git object database существующего клона, архивирует выбранный commit в отдельный каталог и применяет текущую цепочку patch только там. Общий CPM source и прежние подготовленные деревья не изменяются:
+
+```powershell
+python cmake/scripts/verify-aether-patch-chain.py `
+  --source-git-dir C:/cpm/aether-objects/30ce/.git --variant default
+# $prepared — абсолютный путь tree из напечатанного каталога Evidence/result.json.
+cmake -S . -B <your-build> "-DCPM_aether-objects_SOURCE=$prepared"
+```
+
+Для Windows IPv4-minimum/x86 выберите `--variant x86` и Git object database с соответствующим pinned commit. Bash-вход `cmake/scripts/verify-aether-patch-chain.sh` принимает те же аргументы. Исторический `tools/build_update_lab.ps1 -ObjectsSource $prepared` сохраняется. Можно вместо CPM использовать `-DFETCHCONTENT_SOURCE_DIR_AETHER-OBJECTS=$prepared`; если заданы оба override, они должны указывать на один реальный каталог. Старое дерево без текущего RNG patch отклоняется до подключения зависимости; не исправляйте его или активный CPM source на месте.
+
+Изолированная проверка обоих pins и overrides без конфигурации существующих build-каталогов:
+
+```powershell
+python cmake/scripts/test-aether-source-overrides.py `
+  --source-git-dir C:/cpm/aether-objects/30ce/.git `
+  --x86-source-git-dir C:/cpm/aether-objects/7a5b/.git
+```
+
 9 декабря 2026 года на Windows x64 в Debug прошли проверки модели и сессии (CTest, 2/2). Сессия использует три реплики и настоящее нативное хранилище во временных каталогах. Сценарии включают именные каретки, одновременные изменения, запоздавший ввод, повтор пакета и холодное восстановление. В отдельном прогоне тест почтового ящика подтвердил доставку после перезапуска сервиса и отключения автора. На Linux x64 в WSL прошёл CTest модели. На физическом Android API 31 выполнен нативный тест модели для `armeabi-v7a`. Один WASM-тест модели выполнен в Node.js и в Chrome 158.0.8127.108. Эти проверки исполняют модель без редактора на экране.
 
 Для проверки настоящего интерфейса на Windows вспомогательная программа `apptraverse_shared_editor_legacy_fixture` записала 743-байтовый файл штатной схемы S0 с текстом `legacy 🌍`. Один и тот же файл открыли в четырёх независимых профилях. Добавили символ в настоящий контрол документа, нажали Undo и Redo и считали текст из контрола после каждого действия.
