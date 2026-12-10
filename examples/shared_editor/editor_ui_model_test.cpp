@@ -21,6 +21,27 @@ using namespace apptraverse;
 namespace editor = apptraverse::example::shared_editor;
 namespace gui = editor::gui;
 #define CHECK(value) do { if (!(value)) { std::cerr << "CHECK " #value " line " << __LINE__ << '\n'; std::abort(); } } while (false)
+static void VerifyNativeAssociations(gui::EditorUi const& app) {
+  std::set<unsigned> controls;
+  auto& registry=ae::Registry::GetRegistry();
+  for(auto const& presenter:app.presenters){
+    unsigned id{};
+    if(presenter.id()==app.logo.id()){id=app.logo->control_id;CHECK(app.logo->window_presenter.id()==app.presenter.id()&&!app.logo->active);}
+    else if(registry.GenerationDistance(ui::UiTextControlPresenter::kClassId,presenter->GetClassId())>=0){
+      auto const& native=static_cast<ui::UiTextControlPresenter const&>(*presenter);id=native.control_id;
+      auto const& model=static_cast<gui::EditorText const&>(*native.control);CHECK(model.role==id&&model.owner.id()==app.obj_id&&native.window_presenter.id()==app.presenter.id());
+    }else if(registry.GenerationDistance(ui::UiPushButtonPresenter::kClassId,presenter->GetClassId())>=0){
+      auto const& native=static_cast<ui::UiPushButtonPresenter const&>(*presenter);id=native.control_id;
+      auto const& model=static_cast<gui::EditorButton const&>(*native.button);CHECK(model.action==id&&model.owner.id()==app.obj_id&&native.window_presenter.id()==app.presenter.id());
+    }else{
+      CHECK(registry.GenerationDistance(ui::UiListContainerPresenter::kClassId,presenter->GetClassId())>=0);
+      auto const& native=static_cast<ui::UiListContainerPresenter const&>(*presenter);id=native.control_id;
+      auto const& model=static_cast<gui::EditorChoice const&>(*native.container);CHECK(model.role==id&&model.owner.id()==app.obj_id&&native.window_presenter.id()==app.presenter.id());
+    }
+    CHECK(controls.insert(id).second);
+  }
+  for(unsigned id=gui::kUid;id<=gui::kGoogleLogin;++id)CHECK(controls.contains(id));
+}
 int main() {
   EnableNoninteractiveCrt();
   gui::EnsureUiRegistration();
@@ -34,25 +55,7 @@ int main() {
   CHECK(root->presenter->window.id() == gui::RootId());
   CHECK(root->deployment->accounts_uid=="961699f8-680d-4fa0-88fc-9e7ddff7e2ac");
   CHECK(root->deployment->provider_uid=="a1ea11f9-68b5-4524-adbb-34ff05e595cb");
-  std::set<unsigned> controls;
-  auto& registry=ae::Registry::GetRegistry();
-  for(auto const& presenter:root->presenters){
-    unsigned id{};
-    if(presenter.id()==root->logo.id()){id=root->logo->control_id;CHECK(root->logo->window_presenter.id()==root->presenter.id()&&!root->logo->active);}
-    else if(registry.GenerationDistance(ui::UiTextControlPresenter::kClassId,presenter->GetClassId())>=0){
-      auto const& native=static_cast<ui::UiTextControlPresenter const&>(*presenter);id=native.control_id;
-      auto const& model=static_cast<gui::EditorText const&>(*native.control);CHECK(model.role==id&&model.owner.id()==root.id()&&native.window_presenter.id()==root->presenter.id());
-    }else if(registry.GenerationDistance(ui::UiPushButtonPresenter::kClassId,presenter->GetClassId())>=0){
-      auto const& native=static_cast<ui::UiPushButtonPresenter const&>(*presenter);id=native.control_id;
-      auto const& model=static_cast<gui::EditorButton const&>(*native.button);CHECK(model.action==id&&model.owner.id()==root.id()&&native.window_presenter.id()==root->presenter.id());
-    }else{
-      CHECK(registry.GenerationDistance(ui::UiListContainerPresenter::kClassId,presenter->GetClassId())>=0);
-      auto const& native=static_cast<ui::UiListContainerPresenter const&>(*presenter);id=native.control_id;
-      auto const& model=static_cast<gui::EditorChoice const&>(*native.container);CHECK(model.role==id&&model.owner.id()==root.id()&&native.window_presenter.id()==root->presenter.id());
-    }
-    CHECK(controls.insert(id).second);
-  }
-  for(unsigned id=gui::kUid;id<=gui::kGoogleLogin;++id)CHECK(controls.contains(id));
+  VerifyNativeAssociations(*root);
   std::vector<ModelObjectProxy::ModelWork> work;
   ModelObjectProxy proxy{[&](auto command) { work.push_back(std::move(command)); }};
   unsigned edits{}, moves{}, undos{}, redos{}, joins{};
@@ -141,6 +144,7 @@ int main() {
     CHECK(supplied_root->presenters.size()==root->presenters.size()&&supplied_root->choices.size()==2);
     CHECK(supplied_root->presenter->window.id() == gui::RootId());
     CHECK(supplied_root->layout_state && supplied_root->device_state);
+    VerifyNativeAssociations(*supplied_root);
     CHECK(supplied_root->texts[2]->role == gui::kDocument && supplied_root->view.text.empty());
   }
   auto locale=std::find_if(root->choices.begin(),root->choices.end(),[](auto const& choice){return choice->role==gui::kLocale;});

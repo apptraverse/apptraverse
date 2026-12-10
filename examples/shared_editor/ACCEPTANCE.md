@@ -80,7 +80,17 @@ binds command 75 to that type and the real sender, then returns the transient GI
 proof through the same native command 76. There is no JavaScript account/merge
 model, and the editor remains event-driven while the provider UI is open.
 
-iOS and Android native Google provider/registered-redirect adapters are not yet
-implemented. The desktop helper is explicitly unavailable there; no substitute
-proof or fake sign-in result is produced. APNs/FCM/Web Push are separate runtime
-token callbacks and do not imply native mobile Google acceptance.
+Android now uses native Credential Manager's explicit Google button flow with
+the authority's server/web client ID and nonce. The Debug APK built with the
+real provider dependencies and passed APK/manifest/signing verification. Physical
+control interaction on this APK remains blocked by a foreign foreground overlay
+on the API31 device; native model startup/publication was observed. iOS
+has an Apple-only system `ASWebAuthenticationSession` + PKCE adapter using a
+separately provisioned authority `ios` client ID and a validated reverse-CID
+redirect. Native account-wire tests and the isolated production backend tests
+pass for the iOS type, nonce and audience separation. This source addition has
+its own Apple CI boundary; the earlier Apple base startup/projection PASS does
+not prove Google consent. Actual Android/iOS Google consent remains NOT RUN
+without the corresponding registered app client/certificate and consenting
+account. See [native mobile setup and evidence](GOOGLE_MOBILE.md). APNs/FCM/Web
+Push remain separate runtime token callbacks.
