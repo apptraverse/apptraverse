@@ -7,6 +7,7 @@ public final class PushService implements AutoCloseable {
   private final Connection db;
   private final Set<UUID> senders;
   private final Delivery delivery, apple, webDelivery;
+  private final ScopedPushService scoped;
   public PushService(String database,Set<UUID> senders,Delivery delivery) throws SQLException {
     this(database,senders,delivery,token->{throw new IllegalStateException("APNs not configured");},null);
   }
@@ -14,7 +15,11 @@ public final class PushService implements AutoCloseable {
     this(database,senders,delivery,apple,null);
   }
   public PushService(String database,Set<UUID> senders,Delivery delivery,Delivery apple,Delivery webDelivery) throws SQLException {
+    this(database,senders,delivery,apple,webDelivery,null);
+  }
+  public PushService(String database,Set<UUID> senders,Delivery delivery,Delivery apple,Delivery webDelivery,ScopedPushService scoped) throws SQLException {
     this.senders=Set.copyOf(senders);this.delivery=delivery;this.apple=apple;this.webDelivery=webDelivery;
+    this.scoped=scoped;
     db=DriverManager.getConnection("jdbc:sqlite:"+database);
     try(Statement s=db.createStatement()){
       s.executeUpdate("CREATE TABLE IF NOT EXISTS devices(uid TEXT PRIMARY KEY, token TEXT NOT NULL)");
@@ -25,6 +30,8 @@ public final class PushService implements AutoCloseable {
   public synchronized Protocol.Packet handle(UUID sender,Protocol.Packet p) {
     int status=1;
     try {
+      if(p.method()>=5)return scoped==null?new Protocol.Packet(p.method()|128,p.request(),"",1):scoped.handle(sender,p);
+      if(scoped!=null&&scoped.hasScope(sender))return scoped.handleLegacy(sender,p);
       if((p.method()==1||p.method()==3||p.method()==4)&&!p.value().isBlank()) {
         int method=p.method();
         if((method==1&&delivery==null)||(method==3&&apple==null)||(method==4&&webDelivery==null))
@@ -65,5 +72,5 @@ public final class PushService implements AutoCloseable {
     catch(Exception e){status=2;System.err.println("Push operation failed: "+e.getClass().getSimpleName());}
     return new Protocol.Packet(p.method()|128,p.request(),"",status);
   }
-  public synchronized void close()throws SQLException{db.close();}
+  public synchronized void close()throws Exception{try{if(scoped!=null)scoped.close();}finally{db.close();}}
 }

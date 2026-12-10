@@ -17,6 +17,9 @@ int main(){
   if(!Decode(web,packet)||packet.method!=4||packet.request!=10)return 17;
   auto web_ack=Encode({0x84,10,"",0});
   if(!Decode(web_ack,packet)||packet.method!=0x84||packet.status!=0)return 18;
+  auto status=Encode({0x89,0x0102030405060708ULL,"{}",0});
+  Bytes status_expected{0x41,0x54,0x50,0x4e,0,21,1,0x89,1,2,3,4,5,6,7,8,0,0,2,0x7b,0x7d};
+  if(status!=status_expected||!Decode(status,packet)||packet.value!="{}")return 19;
   for(auto const& value:std::vector<std::string>{"", "\xd0\x9f\xd1\x83\xd1\x88 \xf0\x9f\x94\x94", std::string(2048,'x')}){
     auto frame=Encode({1,UINT64_MAX,value});
     if(!Decode(frame,packet)||packet.value!=value||packet.request!=UINT64_MAX)return 6;
@@ -27,7 +30,7 @@ int main(){
          !parts.Feed(Bytes(frame.begin()+split,frame.end()),accept)||received!=1)return 7;
     }
   }
-  if(!Encode({1,1,std::string(2049,'x')}).empty()||!Encode({5,1,""}).empty()||!Encode({129,1,"",3}).empty())return 8;
+  if(!Encode({1,1,std::string(2049,'x')}).empty()||!Encode({13,1,""}).empty()||!Encode({129,1,"",3}).empty())return 8;
   for(auto const& invalid:std::vector<std::string>{"\xc0\x80","\xed\xa0\x80","\xf4\x90\x80\x80","\xf0\x9f","\x80"}){
     if(!Encode({1,1,invalid}).empty())return 9;
     auto frame=Encode({1,1,std::string(invalid.size(),'x')});

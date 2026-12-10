@@ -28,10 +28,13 @@ public final class ApplePush {
   private String jwt;
   private long issued;
   public ApplePush(String team,String keyId,Path file)throws Exception {
+    this(team,keyId,Files.readString(file));
+  }
+  public ApplePush(String team,String keyId,String privatePem)throws Exception {
     if(!team.matches("[A-Z0-9]{10}")||!keyId.matches("[A-Z0-9]{10}"))
       throw new IllegalArgumentException("APNs team/key ID");
     this.team=team;this.keyId=keyId;
-    String pem=Files.readString(file).replace("-----BEGIN PRIVATE KEY-----","")
+    String pem=privatePem.replace("-----BEGIN PRIVATE KEY-----","")
       .replace("-----END PRIVATE KEY-----","").replaceAll("\\s","");
     key=KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(Base64.getDecoder().decode(pem)));
   }

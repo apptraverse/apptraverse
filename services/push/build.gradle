@@ -17,6 +17,7 @@ dependencies {
   }
   runtimeOnly 'io.aether.crypto:hydrogen-fast:0.0.99'
   implementation 'com.google.firebase:firebase-admin:9.7.0'
+  implementation 'com.google.code.gson:gson:2.12.1'
   implementation 'org.xerial:sqlite-jdbc:3.49.1.0'
   testImplementation 'org.junit.jupiter:junit-jupiter:5.10.0'
   testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.0'
@@ -26,7 +27,20 @@ tasks.register('vapidKeys', JavaExec) {
   dependsOn classes
   classpath = sourceSets.main.runtimeClasspath
   mainClass = 'io.apptraverse.push.VapidKeys'
+  if(project.hasProperty('vapidOutput')&&project.hasProperty('vapidSubject'))
+    args '--output',project.property('vapidOutput'),'--subject',project.property('vapidSubject')
 }
+
+tasks.register('vapidStartScripts', CreateStartScripts) {
+  applicationName = 'push-vapid-keys'
+  mainClass = 'io.apptraverse.push.VapidKeys'
+  classpath = tasks.named('jar').get().outputs.files + configurations.runtimeClasspath
+  outputDir = layout.buildDirectory.dir('vapid-scripts').get().asFile
+  doLast {
+    windowsScript.text=windowsScript.text.replaceAll(/(?m)^set CLASSPATH=.*$/, 'set CLASSPATH=%APP_HOME%/lib/*')
+  }
+}
+distributions.main.contents { from(tasks.named('vapidStartScripts')) { into 'bin' } }
 
 tasks.register('liveTransportProbe', JavaExec) {
   dependsOn testClasses
