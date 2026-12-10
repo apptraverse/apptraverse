@@ -33,6 +33,14 @@ if(APPTRAVERSE_BUILD_AETHER_LINK)
   add_test(NAME apptraverse_aether_link_test COMMAND apptraverse_aether_link_test)
   set_tests_properties(apptraverse_aether_link_test PROPERTIES
     LABELS "shared_node;headless;aether" TIMEOUT 60)
+  if(NOT APPTRAVERSE_CHAT_IPV4_MINIMUM AND
+     (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
+    add_executable(apptraverse_aether_tcp_receive_lock_test aether_tcp_receive_lock_test.cpp)
+    target_link_libraries(apptraverse_aether_tcp_receive_lock_test PRIVATE apptraverse_shared_aether)
+    add_test(NAME apptraverse_aether_tcp_receive_lock_test COMMAND apptraverse_aether_tcp_receive_lock_test)
+    set_tests_properties(apptraverse_aether_tcp_receive_lock_test PROPERTIES
+      LABELS "headless;aether" SKIP_RETURN_CODE 77 TIMEOUT 15)
+  endif()
   option(APPTRAVERSE_BUILD_AETHER_CLOUD_WORKER
     "Build the explicit three-process cloud validation worker" OFF)
   if(APPTRAVERSE_BUILD_AETHER_CLOUD_WORKER)

@@ -1,3 +1,15 @@
+## Shared editor — TCP receive deadlock, 2026-12-10
+
+Two clean native Windows profiles received distinct Æther UIDs but timed out waiting for the deployed account service. Its systemd unit was active while the application stopped processing requests and emitting periodic diagnostics. A debugger capture showed the two live threads waiting on mutexes held by each other. The epoll thread held the poller mutex while entering the TCP receive collector. The scheduled packet handler held the receive mutex while a packet callback needed the poller.
+
+The managed SDK patch collects owning packets and clears the read notification under the TCP buffer lock. It releases that lock before scheduling or dispatching external callbacks. The shared TCP change applies cleanly to both managed SDK pins. The deterministic Linux regression failed with the original object and passed 50 consecutive runs with the patched object. It checks concurrent receipt during a synchronous subscriber, a frame split across reads, packet order and one delivery per packet. The test VM deployed the replacement account-service executable and restored the same Æther endpoint with its existing account state. The process still emitted periodic diagnostics after 6 minutes 35 seconds, including through a brief Æther connection loss and recovery.
+
+Two fresh native Windows x64 Debug editor windows then passed against that deployed endpoint over Æther. Both signed in, accepted a named invitation and showed the peer's name beside the document caret. Bob closed, Alice edited, and Bob reopened with the same UID and received the edit. Bob sent one more edit and both native edit controls showed `abcd`. Both processes closed normally. This run used the local component store for its initial R0 supply.
+
+Reused the owner profile in the private R0–R2 component store. The native editor opened the same shared document through R0→R1→R2→R1. It also recovered after the launcher intentionally withheld the candidate's health confirmation. The document text, UID, Russian localization and edited USER clone label survived. The inherited badge changed from S0 to S1 on upgrade and back to S0 on return.
+
+The managed Windows x64 Debug build and CTest for `apptraverse_aether_tcp_receive_lock_test` passed using the updated SDK patch chain (1/1).
+
 ## Shared editor — Windows and Æther acceptance, 2026-12-10
 
 After the registrar restart, two separate clean Windows x64 Debug profiles registered with the current `shared-editor` application and received distinct UIDs. Both UIDs were observed again on cold reopen. Account RPC initially timed out although the test service logged that it had produced successful replies. The original authority process could connect to the main cloud server while two secondary connections stayed in SYN-SENT. In an isolated A/B run with the same compiled baseline, the authority using all routes accumulated queued writes and reached the final editor text in 100.37 seconds. Using the SDK's main-server policy for authority streams reached the same text in 9.17 seconds.
