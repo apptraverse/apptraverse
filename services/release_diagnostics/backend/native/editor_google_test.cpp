@@ -98,6 +98,21 @@ int main() {
   auto mismatch = challenge(1, "owner@example.test", host, 24);
   CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 25, proof(mismatch, desktop_id + "|" + mismatch)).ok);
   CHECK(!ProductionGoogleAccountConfig(root, "another-app", save, "web").verify);
+  // iOS is separately provisioned; its challenge never accepts desktop/web audiences.
+  std::string ios_id = "ios-fixture.apps.googleusercontent.com";
+  CHECK(configure("ios", ios_id, 0).ok);
+  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "ios");
+  CHECK(config.client_type == "ios" && config.client_id == ios_id && config.generation == 1);
+  auto ios_nonce = challenge(1, "owner@example.test", host, 30);
+  auto ios_proof = proof(ios_nonce, ios_id + "|" + ios_nonce);
+  Reader typed_ios{ios_proof.bytes}; CHECK(GoogleProofClientType(root, "shared-editor", typed_ios) == "ios");
+  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "web");
+  CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 31, ios_proof).ok);
+  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "ios");
+  CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 31, proof(ios_nonce, web_id + "|" + ios_nonce)).ok);
+  auto ios_valid = challenge(1, "owner@example.test", host, 32);
+  CHECK(call(GoogleFinish, 1, "owner@example.test", host, 33, proof(ios_valid, ios_id + "|" + ios_valid)).ok);
+  CHECK(call(GoogleFinish, 1, "owner@example.test", host, 33, proof(ios_valid, ios_id + "|" + ios_valid)).ok);
   Writer disable; disable.Number(1); disable.Text("web"); Reader disabled{disable.bytes};
   CHECK(HandleProviderProvision(GoogleDisable, "shared-editor", "owner@example.test", "owner", disabled, root, save).ok);
   CHECK(!ProductionGoogleAccountConfig(root, "shared-editor", save, "web").verify);
