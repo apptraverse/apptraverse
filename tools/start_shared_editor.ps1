@@ -6,7 +6,9 @@ param(
     [string]$Name = "Windows",
     [string]$Provider = "",
     [switch]$UseRemoteProvider,
-    [string]$AccountsService = ""
+    [string]$AccountsService = "",
+    [string]$GooglePython = "",
+    [string]$GoogleHelper = ""
 )
 $ErrorActionPreference = "Stop"
 $storePath = (Resolve-Path -LiteralPath $Store).Path
@@ -18,6 +20,8 @@ $arguments = @('--app', 'shared-editor', '--install', [IO.Path]::GetFullPath($In
 if (!$UseRemoteProvider -and !$Provider) { $arguments += @('--store', $storePath) }
 if ($Provider) { $arguments += @('--provider', $Provider) }
 if ($AccountsService) { $arguments += @('--accounts-service', $AccountsService) }
+if ($GooglePython) { $arguments += @('--google-python', (Resolve-Path -LiteralPath $GooglePython).Path) }
+if ($GoogleHelper) { $arguments += @('--google-helper', (Resolve-Path -LiteralPath $GoogleHelper).Path) }
 # This is the interactive product launcher, with its actual health/rollback
 # protocol. It preserves the supplied profile and installation on exit.
 & $launcher @arguments

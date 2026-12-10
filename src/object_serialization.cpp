@@ -1026,6 +1026,15 @@ void SerializeInitialPublication(ae::Obj const& root, ByteSink& out) {
     std::abort();
   }
 }
+bool InitialCheckpointFromStructuralRoot(std::vector<std::uint8_t> const& publication,
+    ae::ObjId expected_root,std::vector<std::uint8_t>& checkpoint){
+  auto bytes=publication;ae::seri::BinaryVectorBuffer input{bytes};ae::seri::BinaryArchive load{std::move(input)};
+  StructuralPublicationEnvelope source{};
+  if(load.Load(source).IsErr()||source.object_id!=expected_root.id()||source.graph_bytes.empty())return false;
+  InitialPublicationEnvelope target{source.object_id,std::move(source.graph_bytes)};
+  std::vector<std::uint8_t> result;ae::seri::BinaryVectorBuffer output{result};ae::seri::BinaryArchive save{std::move(output)};
+  if(save.Save(target).IsErr())return false;checkpoint=std::move(result);return true;
+}
 
 ae::Ptr<ae::Obj> TryLoadInitialPublication(ByteSource& in, ae::Domain& ui_domain,
                                           ae::IDomainStorage& ui_storage) {

@@ -56,6 +56,9 @@ ae::RamDomainStorage BuildEditorLocale(std::string const& locale, unsigned relea
     std::vector<std::string> labels{"E-Mail", "Passwort", "Host-ID", "Gemeinsames Dokument", "Version", "Sprache verwenden", "Einladung kopieren", "Einladung kopiert", "Einladung konnte nicht kopiert werden"};
     object->text.insert(object->text.end(), labels.begin(), labels.end());
   }
+  if (locale == "en") object->text.push_back("Sign in with Google");
+  if (locale == "ru") object->text.push_back("Войти через Google");
+  if (locale == "de") object->text.push_back("Mit Google anmelden");
   if (locale == "ru" && release >= 2) object->text[UpdateTitle] = "Совместный редактор";
   object->SetObjectScope({object.id(), {}, true});
   object.Save();

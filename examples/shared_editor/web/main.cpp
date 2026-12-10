@@ -5,6 +5,8 @@
 #include <mutex>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <algorithm>
 #include "apptraverse/platform/web/web_idbfs.h"
 #include "apptraverse/platform/web/web_presentation_host.h"
 #include "editor_ui_session.h"
@@ -17,6 +19,28 @@ apptraverse::ui::web::WebPresentationHost host;
 emscripten::val mount = emscripten::val::undefined();
 std::string profile_root;
 std::uint64_t copied{};
+using GoogleCompletion=apptraverse::example::shared_editor::GoogleInteractiveCompletion;
+std::map<std::uint32_t,GoogleCompletion> google_callbacks;
+std::uint32_t google_request{};
+EM_JS(void, BeginGoogle, (char const* client,char const* nonce,std::uint32_t request), {
+  window.AppTraverseEditorGoogle.start(UTF8ToString(client),UTF8ToString(nonce),request)
+    .catch(()=>Module._EditorGoogleComplete(request,0,0));
+});
+struct GoogleRequest{std::string client,nonce;GoogleCompletion complete;};
+void StartGoogleInteractive(std::string client,std::string nonce,GoogleCompletion complete){
+  auto request=std::make_unique<GoogleRequest>(GoogleRequest{std::move(client),std::move(nonce),std::move(complete)});
+  if(emscripten_proxy_async(queue,emscripten_main_runtime_thread_id(),[](void* value){
+    std::unique_ptr<GoogleRequest> request{static_cast<GoogleRequest*>(value)};
+    auto id=++google_request;if(!id)id=++google_request;google_callbacks[id]=std::move(request->complete);
+    BeginGoogle(request->client.c_str(),request->nonce.c_str(),id);
+  },request.get()))request.release();
+  else request->complete({{},"Google browser sign-in could not start"});
+}
+void CancelGoogleInteractive(){
+  (void)emscripten_proxy_async(queue,emscripten_main_runtime_thread_id(),[](void*){
+    emscripten_run_script("window.AppTraverseEditorGoogle.cancel()");
+  },nullptr);
+}
 struct Barrier { std::mutex mutex; std::condition_variable ready; bool done{}, ok{}; };
 EM_JS(void, BeginStore, (Barrier* barrier), {
   Module.__editorStoreQueue=Module.__editorStoreQueue||[];Module.__editorStoreQueue.push(barrier);
@@ -89,6 +113,15 @@ EMSCRIPTEN_KEEPALIVE int EditorPageCheckpoint(){
 EMSCRIPTEN_KEEPALIVE void EditorStored(Barrier* barrier, int ok) {
   std::lock_guard lock(barrier->mutex);barrier->ok=ok;barrier->done=true;barrier->ready.notify_one();
 }
+EMSCRIPTEN_KEEPALIVE void EditorGoogleComplete(std::uint32_t request,char const* proof,char const* error){
+  auto found=google_callbacks.find(request);if(found==google_callbacks.end())return;
+  auto complete=std::move(found->second);google_callbacks.erase(found);
+  std::string token=proof?proof:"";std::string reason=error?error:"";
+  if(token.size()>16384){std::fill(token.begin(),token.end(),'\0');token.clear();}
+  if(token.empty())reason=reason=="cancelled"?"Google sign-in cancelled":"Google sign-in unavailable in this browser";
+  else reason.clear();
+  complete({std::move(token),std::move(reason)});
+}
 EMSCRIPTEN_KEEPALIVE void EditorStart(char const* who, char const* invited,
                                     char const* profile, int is_host,char const* accounts,char const* mailbox,char const* update_provider,char const* update_store) {
   std::string name{who},invite{invited},key{profile},authority{accounts},store{mailbox},provider{update_provider},components{update_store};
@@ -99,6 +132,8 @@ EMSCRIPTEN_KEEPALIVE void EditorStart(char const* who, char const* invited,
     profile_root="/shared-editor/"+key;
     session=std::make_unique<gui::Session>(profile_root,name,is_host!=0,invite,Changed,
         apptraverse::example::shared_editor::EditorSession::PrepareProfile{},Flush);
+    apptraverse::example::shared_editor::GoogleBrowserOptions google;google.type="web";
+    google.interactive=StartGoogleInteractive;google.cancel_interactive=CancelGoogleInteractive;session->ConfigureGoogle(std::move(google));
     if(!authority.empty())session->ConfigureAccounts(authority);
     if(!store.empty())session->ConfigureMailbox(store);
     if(!provider.empty()||!components.empty()){

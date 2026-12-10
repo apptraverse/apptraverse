@@ -112,7 +112,7 @@ enum EditorUpdateText : unsigned {
   UpdateDownloadRelease, UpdateApplyData, UpdateRestartApply, UpdatePause,
   UpdateResume, UpdateEmail, UpdatePassword, UpdateHostId, UpdateSharedDocument,
   UpdateReleaseCode, UpdateUseLanguage, UpdateCopyInvite, UpdateInviteCopied,
-  UpdateInviteCopyFailed, EditorUpdateTextCount
+  UpdateInviteCopyFailed, UpdateGoogleSignIn, EditorUpdateTextCount
 };
 struct EditorUpdateView {
   unsigned installed_release{}, executable{}, candidate_release{}, candidate_executable{};

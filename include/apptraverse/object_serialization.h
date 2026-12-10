@@ -49,6 +49,11 @@ void DeserializeObjectGraphFromBuffer(ae::Obj& existing_root, ByteSource& in,
 // (root_id + graph_bytes from SerializeObjectGraphToBuffer).
 // Load creates UI shells from the buffer (no model Domain / model Obj*).
 void SerializeInitialPublication(ae::Obj const& root, ByteSink& out);
+// A structural application-root publication already contains a full native
+// graph. Reframe those exact bytes as a cold checkpoint without traversing or
+// serializing the live mirror again. Does not apply or merge any fields.
+bool InitialCheckpointFromStructuralRoot(std::vector<std::uint8_t> const& publication,
+    ae::ObjId expected_root,std::vector<std::uint8_t>& checkpoint);
 
 // Diagnostic: true when initial-publication graph bytes include non-empty layer
 // bytes for object_id/class_id (does not hydrate a UI domain).

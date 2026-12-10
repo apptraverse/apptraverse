@@ -11,12 +11,16 @@
 #include <filesystem>
 #include <future>
 #include <iostream>
+#include <source_location>
 #include <map>
 #include <mutex>
 #include <set>
 #include <thread>
 
 #include "apptraverse/noninteractive_crt.h"
+#include "apptraverse/telemetry.h"
+#include "apptraverse/application_model_runtime.h"
+#include "aether-tele/raw/decode.h"
 #ifdef _WIN32
 #  include <windows.h>
 #else
@@ -39,10 +43,10 @@ namespace {
   } while (false)
 
 template <class F>
-void Until(F ready) {
+void Until(F ready,std::source_location location=std::source_location::current()) {
   auto const limit = std::chrono::steady_clock::now() + 15s;
   while (!ready()) {
-    CHECK(std::chrono::steady_clock::now() < limit);
+    if(std::chrono::steady_clock::now()>=limit){std::cerr<<"Timed out at "<<location.file_name()<<':'<<location.line()<<'\n';std::exit(1);}
     std::this_thread::sleep_for(5ms);
   }
 }
@@ -138,6 +142,11 @@ struct Authority {
   std::map<std::string, Grant> grants;
   unsigned debug_attempts{};
   std::vector<std::string> debug_ids;
+  unsigned enrollment_attempts{};
+  std::vector<std::string> enrolled_build;
+  std::map<std::string,std::string> google_nonces;
+  std::vector<std::string> google_types;
+  unsigned google_finishes{};
 };
 class Accounts final : public IEditorAccounts {
  public:
@@ -187,6 +196,36 @@ class Accounts final : public IEditorAccounts {
         result=++authority_.debug_attempts==1?AccountResult{false,{},"Transient isolated diagnostic failure"}:AccountResult{true,record.id,{}};
       }else result.error="Sign in required";
     }
+    done(std::move(result));
+  }
+  void EnrollTelemetry(std::string token,std::string platform,std::string release,std::string product,std::string commit,std::string build_id,Completion done) override {
+    AccountResult result;
+    {
+      std::lock_guard lock{authority_.mutex};auto found=authority_.tokens.find(token);
+      if(found!=authority_.tokens.end()&&found->second.uid==uid_){
+        ++authority_.enrollment_attempts;authority_.enrolled_build={uid_,std::move(platform),std::move(release),std::move(product),std::move(commit),std::move(build_id)};result.ok=true;
+      }else result.error="Sign in required";
+    }
+    done(std::move(result));
+  }
+  void GooglePublicConfigFor(std::string type,Completion done) override {
+    {std::lock_guard lock{authority_.mutex};authority_.google_types.push_back(type);}
+    done({type=="web","{\"schema\":1,\"configured\":true,\"type\":\"web\",\"client_id\":\"isolated-web.apps.googleusercontent.com\",\"generation\":1}",type=="web"?"":"Wrong Google client type"});
+  }
+  void GoogleChallengeFor(std::string type,bool link,std::string,Completion done) override {
+    AccountResult result;
+    {std::lock_guard lock{authority_.mutex};authority_.google_types.push_back(type);
+      if(type=="web"&&!link){result.ok=true;result.value="isolated-nonce-"+uid_+"-"+std::to_string(++authority_.sequence);authority_.google_nonces[uid_]=result.value;}
+      else result.error="Wrong Google challenge type";}
+    done(std::move(result));
+  }
+  void GoogleFinish(bool link,std::string,std::string nonce,std::string proof,Completion done) override {
+    AccountResult result;
+    {std::lock_guard lock{authority_.mutex};++authority_.google_finishes;
+      if(!link&&authority_.google_nonces[uid_]==nonce&&proof=="isolated-proof:"+nonce){
+        result={true,"PRIVATE_GOOGLE_SESSION_"+uid_,{}};
+        authority_.tokens[result.value]={uid_,"google@example.test"};authority_.google_nonces.erase(uid_);
+      }else result.error="Google proof rejected";}
     done(std::move(result));
   }
   void Invite(std::string token, ae::ObjId document, std::string email, Completion done) override {
@@ -726,6 +765,73 @@ void TestDiagnosticRetriesWhileDocumentIdle() {
   CHECK(fixture.a->View().text==before.text);
   std::cout<<"PASS diagnostic first-failure retry to immutable receipt while document/publication idle\n";
 }
+void TestNativeEnrollmentAndSeparateApplicationTelemetry() {
+  Fixture fixture;
+  fixture.a->SetTelemetryBuild({"windows","R0","shared-editor",std::string(40,'a'),{}});
+  Checkpoint(*fixture.a);
+  {std::lock_guard lock{fixture.authority.mutex};CHECK(fixture.authority.enrollment_attempts==0);}
+  fixture.a->SetTelemetryBuild({"windows","R2","shared-editor",std::string(40,'a'),std::string(64,'b')});
+  Until([&]{std::lock_guard lock{fixture.authority.mutex};return fixture.authority.enrollment_attempts==1;});
+  {
+    std::lock_guard lock{fixture.authority.mutex};
+    CHECK(fixture.authority.enrolled_build==std::vector<std::string>({"A","windows","R2","shared-editor",std::string(40,'a'),std::string(64,'b')}));
+  }
+  std::string private_text="PRIVATE_DOCUMENT_CONTENT_NEVER_TELEMETRY_PAYLOAD";
+  fixture.a->EditText(fixture.a->View().revision,private_text);fixture.Equal(private_text);
+#ifndef APPTRAVERSE_TELEMETRY_DISABLED
+  // Exercise the actual framework worker/publication boundary, independently
+  // of the editor's transport worker. No synthetic telemetry is emitted here.
+  ae::RamDomainStorage framework_storage;ae::Domain framework_domain{framework_storage};
+  auto framework_document=CreateDocument(framework_domain);
+  ApplicationModelRuntime framework_runtime{PublicationObjectSource::CanonicalGraph};
+  framework_runtime.Post([&](ae::Domain& domain){
+    auto edit=ReplaceEvent::ptr::Create(ae::CreateWith{domain});
+    CHECK(framework_document->PrepareReplace(*edit,0,0,"framework activity","framework-test"));
+    framework_document->Commit(edit);
+  });
+  framework_runtime.Run(framework_domain,*framework_document,[&](ApplicationPublicationKind kind){
+    CHECK(!framework_runtime.TakePublishedCopy().empty());
+    if(kind==ApplicationPublicationKind::Incremental)framework_runtime.RequestStop();
+  });
+  CHECK(EditorTeleSink::Instance().DrainAll());CHECK(AppTraverseTeleSink::Instance().DrainAll());
+  auto application=EditorTeleSink::Instance().GetBackend()->Snapshot(EditorTeleSink::kName);
+  auto framework=AppTraverseTeleSink::Instance().GetBackend()->Snapshot(AppTraverseTeleSink::kName);
+  auto app_records=ae::tele::raw::Decode(application),framework_records=ae::tele::raw::Decode(framework);
+  CHECK(app_records.status==ae::tele::raw::DecodeStatus::kOk&&!app_records.records.empty());
+  CHECK(framework_records.status==ae::tele::raw::DecodeStatus::kOk&&!framework_records.records.empty());
+  CHECK(std::search(application.begin(),application.end(),private_text.begin(),private_text.end())==application.end());
+  CHECK(std::search(framework.begin(),framework.end(),private_text.begin(),private_text.end())==framework.end());
+#endif
+  std::cout<<"PASS exact authenticated native build enrollment and separate app/framework local events without document payload\n";
+}
+void TestTypedWebGoogleRuntimeCallback() {
+  Fixture fixture;auto session=fixture.Make("D","Google callback");
+  std::mutex mutex;std::deque<std::pair<std::string,GoogleInteractiveCompletion>> pending;
+  std::atomic<unsigned> cancelled{};
+  GoogleBrowserOptions options;options.type="web";
+  options.interactive=[&](std::string client,std::string nonce,GoogleInteractiveCompletion done){
+    CHECK(client=="isolated-web.apps.googleusercontent.com");std::lock_guard lock{mutex};pending.emplace_back(std::move(nonce),std::move(done));
+  };
+  options.cancel_interactive=[&]{++cancelled;};
+  session->ConfigureGoogle(std::move(options));session->Start();Until([&]{return session->View().ready;});
+  auto offer=[&]{session->LoginWithGoogle();Until([&]{std::lock_guard lock{mutex};return !pending.empty();});
+    std::lock_guard lock{mutex};auto result=std::move(pending.front());pending.pop_front();return result;};
+  auto rejected=offer();rejected.second({"isolated-proof:wrong-nonce",{}});
+  Until([&]{return !session->View().account_busy&&session->View().account_status=="Google proof rejected";});
+  CHECK(!session->View().signed_in);
+  auto accepted=offer();auto proof="isolated-proof:"+accepted.first;accepted.second({proof,{}});
+  Until([&]{return session->View().signed_in;});
+  CHECK(session->View().account_email=="google@example.test"&&session->View().text.empty());
+  std::string safe=session->View().account_status+session->View().account_email+session->View().status+session->View().text;
+  CHECK(safe.find(proof)==std::string::npos&&safe.find("PRIVATE_GOOGLE_SESSION_")==std::string::npos);
+  auto late=offer();unsigned finishes;
+  {std::lock_guard lock{fixture.authority.mutex};finishes=fixture.authority.google_finishes;CHECK(finishes==2);CHECK(fixture.authority.google_types==std::vector<std::string>({"web","web","web","web","web","web"}));}
+  session->Stop();auto stopped=session->View();late.second({"isolated-proof:"+late.first,{}});CHECK(session->View()==stopped);
+  session.reset();late.second({"isolated-proof:"+late.first,{}});
+  {std::lock_guard lock{fixture.authority.mutex};CHECK(fixture.authority.google_finishes==finishes);}
+  CHECK(cancelled>0);
+  std::cout<<"PASS typed Web Google native authority flow, nonce/proof rejection and private late-callback gate\n";
+}
 
 void WriteLegacyProfile(std::filesystem::path const& executable,
                          std::filesystem::path const& store) {
@@ -804,6 +910,8 @@ int main(int argc, char** argv) {
   TestTerminalAdapterFailureRecoversWithinRunningSession();
   TestPushCallbackPersistsBeforeRegistration();
   TestDiagnosticRetriesWhileDocumentIdle();
+  TestNativeEnrollmentAndSeparateApplicationTelemetry();
+  TestTypedWebGoogleRuntimeCallback();
   if (argc == 2) TestPreAccountNativeMigration(std::filesystem::u8path(argv[1]));
   std::cout << "PASS shared editor worker/transport session regression suite\n";
 }

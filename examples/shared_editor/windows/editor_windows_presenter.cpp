@@ -108,7 +108,7 @@ void EditorWindowsCredentials::OnLoad() {
       0,0,0,0,parent,reinterpret_cast<HMENU>(static_cast<INT_PTR>(control_id)),GetModuleHandleW(nullptr),nullptr);
   if(!hwnd_)FatalWin32("Create editor credential field",GetLastError());
   SetWindowLongPtrW(hwnd_,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(this));
-  SetWindowSubclass(hwnd_,Key,21,reinterpret_cast<DWORD_PTR>(this));
+  if(!SetWindowSubclass(hwnd_,Key,21,reinterpret_cast<DWORD_PTR>(this)))apptraverse::FatalWin32("Subclass editor credential control",GetLastError());
   accessible_.Set(hwnd_,"Account password");
   WinDesktopWindowPresenter::FromNativeWindow(parent)->RegisterChildControl(hwnd_,control_id);
   request_=static_cast<EditorText const&>(*control).credential_request;

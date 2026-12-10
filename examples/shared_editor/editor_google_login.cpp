@@ -4,9 +4,12 @@
 #include <map>
 #include <chrono>
 #include <thread>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #if defined(_WIN32)
 #  include <windows.h>
-#elif !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#elif !defined(__ANDROID__) && !defined(__EMSCRIPTEN__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
 #  include <fcntl.h>
 #  include <poll.h>
 #  include <signal.h>
@@ -105,7 +108,7 @@ GoogleBrowserResult RunGoogleBrowser(GoogleBrowserOptions const& options,
   if (options.client_id.empty() || !options.python.is_absolute() || !options.helper.is_absolute() ||
       !std::filesystem::is_regular_file(options.python, error) || error ||
       !std::filesystem::is_regular_file(options.helper, error) || error) return Rejected();
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
   return {{}, "Google desktop flow is unavailable on this platform"};
 #elif defined(_WIN32)
   SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};

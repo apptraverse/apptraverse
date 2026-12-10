@@ -1,4 +1,4 @@
-foreach(kind IN ITEMS model ui)
+foreach(kind IN ITEMS model ui ui-logic)
   set(profile "${OUTPUT}/${kind}")
   execute_process(COMMAND "${PROBE}" "crash-${kind}" "${profile}" RESULT_VARIABLE crashed OUTPUT_VARIABLE trace ERROR_VARIABLE failure TIMEOUT 60)
   if(NOT (crashed STREQUAL "Subprocess aborted" OR crashed STREQUAL "3" OR crashed STREQUAL "134") OR NOT trace MATCHES "Fault ingress durable before")

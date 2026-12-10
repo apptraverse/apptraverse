@@ -17,7 +17,7 @@ int main(int argc,char** argv){
   gui::EnsureUiRegistration();gui::ConfigurePortableFactories();
   std::string mode=argv[1];std::filesystem::path profile=std::filesystem::u8path(argv[2]);
   auto file=profile/"last-fault.atd";
-  if(mode=="verify-model"||mode=="verify-ui"){
+  if(mode=="verify-model"||mode=="verify-ui"||mode=="verify-ui-logic"){
     editor::EditorDebugRecord record;if(!editor::ReadEditorDebugRecord(file,record))return 3;
     if(mode=="verify-model"){
       ae::RamDomainStorage saved;if(!LoadUserStorageFile(saved,profile/"replica"))return 3;
@@ -49,11 +49,19 @@ int main(int argc,char** argv){
     std::cout<<"Fault ingress durable before model Apply"<<std::endl;
     document->ArmLocalCrashForDiagnostics();document->Commit(fault);return 4;
   }
-  if(mode=="crash-ui"){
+  if(mode=="crash-ui"||mode=="crash-ui-logic"){
     ae::RamDomainStorage backing;gui::BuildUiBacking(backing);ae::Domain domain{backing};auto root=LoadApplication<gui::EditorUi>(domain,gui::RootId());
     editor::EditorView view;view.text="checkpoint \xF0\x9F\x8C\x8D";root->Accept(view);
     ByteSink good;SerializeInitialPublication(*root,good);
     ModelObjectProxy proxy{[](auto){std::abort();}};ApplicationUiSession mirror{good.bytes,nullptr,proxy,nullptr,false};
+    if(mode=="crash-ui-logic"){
+      auto event=gui::CrashUiLogicEvent::ptr::Create(ae::CreateWith{domain});event->width=393;event->trigger_width=393;
+      if(event->CanApplyTo(*root))return 3;
+      record.source="native-crash";record.scenario="ui-logic-event";record.failure="Intentional UI logic viewport condition";record.target=gui::RootId();record.before=good.bytes;
+      if(!SerializeSharedGraph(*event,record.event_or_publication)||!editor::WriteEditorDebugRecord(file,record))return 3;
+      std::cout<<"Fault ingress durable before UI logic Apply"<<std::endl;
+      root->ArmUiLogicFault();root->Commit(event);return 4;
+    }
     ByteSink ingress;SerializeStructuralNodePublication(*root,ingress,PublicationObjectSource::CanonicalGraph);
     record.source="ui-publication";record.scenario="local-ui-publication-fault";record.failure="Intentional truncated native UI publication";record.target=gui::RootId();record.before=good.bytes;record.event_or_publication=ingress.bytes;record.event_or_publication.resize(ingress.bytes.size()/2);
     if(!editor::WriteEditorDebugRecord(file,record))return 3;

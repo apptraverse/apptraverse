@@ -33,7 +33,7 @@ void EditorWindowsLogo::OnLoad(){
       reinterpret_cast<HMENU>(static_cast<INT_PTR>(control_id)),GetModuleHandleW(nullptr),nullptr);
   if(!hwnd_)FatalWin32("Create editor logo",GetLastError());
   accessible_.Set(hwnd_,"Shared editor logo");
-  SetWindowSubclass(hwnd_,Paint,22,reinterpret_cast<DWORD_PTR>(this));
+  if(!SetWindowSubclass(hwnd_,Paint,22,reinterpret_cast<DWORD_PTR>(this)))FatalWin32("Subclass editor logo",GetLastError());
   ui::windows::WinDesktopWindowPresenter::FromNativeWindow(parent)->RegisterChildControl(hwnd_,control_id);
   OnModelChanged();
 }
