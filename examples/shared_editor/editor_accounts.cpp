@@ -53,13 +53,15 @@ class Accounts final : public IEditorAccounts {
           if (!frame || frame->protocol != kProtocol ||
               frame->request != pending_.front().frame.request ||
               (frame->kind != Reply && frame->kind != Error)) return;
-          auto value = ReadText(frame->payload, 1024);
+          auto value = ReadText(frame->payload, 4096);
           auto callback = std::move(pending_.front().completion);
-          bool const ok = frame->kind == Reply && value.has_value();
+          bool const installation = pending_.front().frame.kind==14;
+          bool const ok = frame->kind == Reply &&
+              (installation ? frame->payload.empty() : value.has_value());
           Wipe(pending_.front().frame.payload); Wipe(pending_.front().encoded);
           pending_.pop_front();
           Wipe(frame->payload);
-          if (callback) callback({ok, ok ? *value : std::string{},
+          if (callback) callback({ok, ok ? value.value_or("") : std::string{},
               ok ? std::string{} : value.value_or("Invalid account service reply")});
         }, [this] { incoming_.Clear(); });
   }
@@ -133,12 +135,21 @@ class Accounts final : public IEditorAccounts {
     Queue(Admission, std::move(fields), std::move(callback));
   }
   void GooglePublicConfig(Completion done) override {
-    Fields fields; fields.Text(application_); fields.Text("desktop");
+    GooglePublicConfigFor("desktop",std::move(done));
+  }
+  void GooglePublicConfigFor(std::string type, Completion done) override {
+    if(type!="desktop"&&type!="web"){done({false,{},"Invalid Google client type"});return;}
+    Fields fields; fields.Text(application_); fields.Text(type);
     Queue(77, std::move(fields), std::move(done));
   }
   void GoogleChallenge(bool link, std::string token, Completion done) override {
+    GoogleChallengeFor("desktop",link,std::move(token),std::move(done));
+  }
+  void GoogleChallengeFor(std::string type,bool link,std::string token,Completion done) override {
+    if(type!="desktop"&&type!="web"){done({false,{},"Invalid Google client type"});return;}
     Fields fields; fields.Text(application_); fields.Number(link ? 1 : 0);
     if (link) fields.Text(token);
+    fields.Text(type);
     Queue(GoogleBegin, std::move(fields), std::move(done));
   }
   void GoogleFinish(bool link, std::string token, std::string nonce,
@@ -155,6 +166,14 @@ class Accounts final : public IEditorAccounts {
   }
   void ProviderPublicKey(std::string token, Completion done) override {
     Fields fields; Prefix(fields, token); Queue(88, std::move(fields), std::move(done));
+  }
+  void WakeGrant(std::string token, ae::ObjId document, std::string target, std::string service, Completion done) override {
+    Fields fields; Prefix(fields,token);fields.Number(document.id());fields.Text(target);fields.Text(service);
+    Queue(86,std::move(fields),std::move(done));
+  }
+  void EnrollTelemetry(std::string token,std::string platform,std::string release,std::string product,std::string commit,Completion done) override {
+    Fields fields;Prefix(fields,token);fields.Text(platform);fields.Text(release);fields.Text(product);fields.Text(commit);
+    Queue(14,std::move(fields),std::move(done));
   }
   void UploadDiagnostic(std::string token, EditorDebugRecord record, Completion done) override {
     auto upload=std::make_shared<Upload>();upload->token=std::move(token);upload->id=record.id;upload->done=std::move(done);

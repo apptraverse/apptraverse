@@ -3,6 +3,7 @@
 #include "editor_push.h"
 #include "../update_lab/wire.h"
 #include <chrono>
+#include <charconv>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -16,9 +17,10 @@
 namespace {
 char const usage[]=
 "Usage: shared_editor_push_cli --operation OP [options]\n"
-"OP: configure, register, remove, notify, status, authority-key, check-input\n"
+"OP: configure, register, remove, notify, wake, status, authority-key, check-input\n"
 "  --profile PATH --accounts-service UID --push-service UID --app APP --email EMAIL\n"
 "  --provider fcm|apns|web --target UID --registration-parent UID\n"
+"  --document N (wake: exact shared document, caller and target must be members)\n"
 "  --password-file PRIVATE_FILE | --password-stdin\n"
 "  --input-file PRIVATE_FILE | --input-stdin\n"
 "  --upload-id UUID (optional stable configure operation for interrupted retries)\n"
@@ -33,7 +35,7 @@ bool Allowed(std::string const& name){
   return name=="--operation"||name=="--profile"||name=="--accounts-service"||
     name=="--push-service"||name=="--app"||name=="--email"||name=="--provider"||
     name=="--target"||name=="--registration-parent"||name=="--password-file"||
-    name=="--input-file"||name=="--upload-id";
+    name=="--input-file"||name=="--upload-id"||name=="--document";
 }
 }
 int main(int argc,char** argv){
@@ -52,8 +54,13 @@ int main(int argc,char** argv){
       (args.contains("--password-file")&&args.contains("--password-stdin"))||
       (input&&!args.contains("--input-file")&&!args.contains("--input-stdin"))||
       (operation!="configure"&&operation!="register"&&operation!="remove"&&
-       operation!="notify"&&operation!="status"&&operation!="authority-key"&&operation!="check-input")){
+       operation!="notify"&&operation!="wake"&&operation!="status"&&operation!="authority-key"&&operation!="check-input")){
     std::cerr<<usage;return 2;
+  }
+  std::uint32_t document=0;
+  if(operation=="wake"){
+    auto const& text=args["--document"];auto number=std::from_chars(text.data(),text.data()+text.size(),document);
+    if(number.ec!=std::errc{}||number.ptr!=text.data()+text.size()||!document||args["--target"].empty()){std::cerr<<usage;return 2;}
   }
   if(operation!="check-input"&&(args["--profile"].empty()||args["--accounts-service"].empty()||
       args["--app"].empty()||args["--email"].empty()||
@@ -88,6 +95,7 @@ int main(int argc,char** argv){
     else if(operation=="register")push->Register(args["--provider"],std::move(secret),finish);
     else if(operation=="remove")push->Remove(args["--provider"],finish);
     else if(operation=="notify")push->Notify(args["--target"],finish);
+    else if(operation=="wake")push->Wake(ae::ObjId{document},args["--target"],finish);
     else push->Status(args["--provider"],finish);
   };
   auto start=std::chrono::steady_clock::now();
@@ -102,10 +110,14 @@ int main(int argc,char** argv){
         if(operation=="authority-key")accounts->ProviderPublicKey(account_token,[&](AccountResult key){
           complete=true;result=key.ok?0:5;if(key.ok)std::cout<<args["--app"]<<'='<<key.value<<'\n';
         });
-        else accounts->ProviderGrant(account_token,operation=="configure"||operation=="status"?"push-admin":operation=="notify"?"push-notify":"push-device",args["--push-service"],[&](AccountResult grant){
+        else {
+          auto authorized=[&](AccountResult grant){
           if(!grant.ok){complete=true;result=5;return;}
           push->Authorize(std::move(grant.value),[&](PushResult auth){if(!auth.ok){complete=true;result=5;return;}execute();});
-        });
+          };
+          if(operation=="wake")accounts->WakeGrant(account_token,ae::ObjId{document},args["--target"],args["--push-service"],authorized);
+          else accounts->ProviderGrant(account_token,operation=="configure"||operation=="status"?"push-admin":operation=="notify"?"push-notify":"push-device",args["--push-service"],authorized);
+        }
       });
     }
     if(accounts)accounts->Service(now.monotonic_us);if(push)push->Service(now.monotonic_us);

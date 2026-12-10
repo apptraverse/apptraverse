@@ -87,6 +87,11 @@ void EditorPush::Remove(std::string provider,Completion done){
   if(!Provider(provider)){done({});return;}impl_->Queue(11,impl_->Scoped(provider).Value(),std::move(done));
 }
 void EditorPush::Notify(std::string target,Completion done){impl_->Queue(2,std::move(target),std::move(done));}
+void EditorPush::Wake(ae::ObjId document,std::string target,Completion done){
+  if(!document.is_valid()){done({});return;}
+  Fields fields;fields.Text(impl_->application);fields.Text(target);fields.Number(document.id());
+  impl_->Queue(12,fields.Value(),std::move(done));
+}
 void EditorPush::Status(std::string provider,Completion done){
   if(!Provider(provider)){done({});return;}impl_->Queue(9,impl_->Scoped(provider).Value(),std::move(done));
 }

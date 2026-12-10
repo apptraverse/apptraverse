@@ -1,6 +1,7 @@
 #include "editor_update.h"
 #include "editor_model.h"
 #include "../update_lab/state_package.h"
+#include "../update_lab/install.h"
 #include <chrono>
 #include <algorithm>
 #include <atomic>
@@ -14,7 +15,7 @@ using namespace apptraverse::example::shared_editor;
 using namespace update_lab;
 #define CHECK(x) do { if (!(x)) { std::cerr << "FAIL " #x " line " << __LINE__ << '\n'; std::abort(); } } while (false)
 template<class F> void Until(F predicate) {
-  auto const timeout = std::chrono::steady_clock::now() + std::chrono::seconds{8};
+  auto const timeout = std::chrono::steady_clock::now() + std::chrono::seconds{20};
   while (!predicate()) {
     CHECK(std::chrono::steady_clock::now() < timeout);
     std::this_thread::sleep_for(std::chrono::milliseconds{5});
@@ -63,6 +64,7 @@ int main(int argc, char** argv) {
   Bytes original;
   CHECK(ReadFile(profile / "replica/user.bin", original));
   EditorUpdateOptions options{profile, {}, store_root, {}, 0};
+  options.bytes_per_second = 0;
   {
     EditorUpdateSession session{options, {}};
     session.Start();
@@ -143,6 +145,43 @@ int main(int argc, char** argv) {
     CHECK(std::find(value.installed_locales.begin(), value.installed_locales.end(), "ru") == value.installed_locales.end());
     session.Stop();
   }
+  // A sub-block durable offset survives Pause and process-like cold restart.
+  EditorUpdateOptions slow{root / "slow-default", {}, store_root, {}, 0};
+  CHECK(slow.bytes_per_second == 64);
+  std::uint64_t durable_offset{};
+  Bytes source_bytes; CHECK(ReadFile(store / "ru.ats", source_bytes));
+  ae::RamDomainStorage edit_store; ae::Domain edit_domain{edit_store};
+  auto editing = CreateDocument(edit_domain);
+  {
+    EditorUpdateSession session{slow, {}};
+    session.Start(); Until([&] { return session.View().ready; });
+    session.ChooseLocale("ru");
+    Until([&] { auto value = session.View(); for (auto const& item : value.downloads)
+      if (item.key == LanguageId(0,"ru") && item.received > 0 && item.received < item.total) return true; return false; });
+    auto edit = ReplaceEvent::ptr::Create(ae::CreateWith{edit_domain});
+    CHECK(editing->PrepareReplace(*edit,0,0,"edited during resource transfer","owner")); editing->Commit(edit);
+    CHECK(editing->TextUtf8() == "edited during resource transfer" && session.View().locale == "en");
+    session.Pause();
+    Until([&] { auto value=session.View(); return !value.downloads.empty() && value.downloads.front().phase=="paused"; });
+    for (auto const& item : session.View().downloads) if (item.key==LanguageId(0,"ru")) durable_offset=item.received;
+    CHECK(durable_offset>0 && durable_offset<source_bytes.size() && durable_offset<kChunkSize);
+    session.Stop();
+  }
+  auto partial = Cache(slow.profile)/FileId(LanguageId(0,"ru")); partial += ".part";
+  Bytes prefix; CHECK(ReadFile(partial,prefix) && prefix.size()>=durable_offset && prefix.size()<source_bytes.size());
+  CHECK(std::equal(prefix.begin(),prefix.end(),source_bytes.begin()));
+  {
+    EditorUpdateSession session{slow,{}}; session.Start();
+    Until([&] { auto value=session.View(); return value.ready && !value.downloads.empty(); });
+    for (auto const& item : session.View().downloads) if (item.key==LanguageId(0,"ru")) CHECK(item.received>=durable_offset);
+    session.Resume();
+    Until([&] { auto value=session.View(); for(auto const& item:value.downloads)
+      if(item.key==LanguageId(0,"ru"))CHECK(item.received>=durable_offset);
+      return value.ready && value.locale=="ru"; });
+    session.Stop();
+  }
+  Bytes complete; CHECK(ReadFile(Cache(slow.profile)/FileId(LanguageId(0,"ru")),complete) && complete==source_bytes);
+  CHECK(editing->TextUtf8()=="edited during resource transfer");
   CHECK(root.is_absolute() && fs::canonical(root.parent_path()) == temp &&
         root.filename().string().starts_with("apptraverse-editor-update-"));
   fs::remove_all(root);
