@@ -50,10 +50,10 @@ class AccountTransport final : public IConnectionTransport {
     commands.push_back(frame->kind);
     std::string value;
     if (frame->kind == 77) {
-      auto type=request.Text();CHECK(type=="desktop"||type=="web");
+      auto type=request.Text();CHECK(type=="desktop"||type=="web"||type=="ios");
       value = "{\"schema\":1,\"configured\":true,\"type\":\""+type+"\",\"client_id\":\"native-client.apps.googleusercontent.com\",\"generation\":1}";
     } else if(frame->kind==75) {
-      CHECK(request.Number()==0);CHECK(request.Text()=="web");value="isolated-web-nonce";
+      CHECK(request.Number()==0);auto type=request.Text();CHECK(type=="web"||type=="ios");value="isolated-"+type+"-nonce";
     } else if (frame->kind == 10 || frame->kind == 11) {
       CHECK(request.Text() == "account@example.test");
       CHECK(request.Text() == "runtime-only-password");
@@ -162,6 +162,8 @@ void TestNativeScopedAccountWire() {
   };
   done=false;accounts->GooglePublicConfigFor("web",[&](AccountResult result){CHECK(result.ok&&result.value.find("\"type\":\"web\"")!=std::string::npos);done=true;});pump(done);
   done=false;accounts->GoogleChallengeFor("web",false,{},complete("isolated-web-nonce"));pump(done);
+  done=false;accounts->GooglePublicConfigFor("ios",[&](AccountResult result){CHECK(result.ok&&PublishedGoogleClient(result.value,"ios")=="native-client.apps.googleusercontent.com"&&PublishedGoogleClient(result.value,"web").empty());done=true;});pump(done);
+  done=false;accounts->GoogleChallengeFor("ios",false,{},complete("isolated-ios-nonce"));pump(done);
   done=false;accounts->EnrollTelemetry(token,"windows","R2","shared-editor",std::string(40,'a'),std::string(64,'b'),complete(""));pump(done);
   done=false;accounts->WakeGrant(token,ae::ObjId{123},"member-endpoint","push-service",complete(std::string(1400,'g')));pump(done);
   done = false; accounts->Identity(token, complete("account@example.test")); pump(done);

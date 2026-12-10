@@ -16,6 +16,7 @@
 #include "apptraverse/platform/macos/macos_application_bridge.h"
 #else
 #import <UIKit/UIKit.h>
+#include "EditorGoogle.h"
 #include "apptraverse/platform/ios/ios_application_bridge.h"
 #endif
 namespace gui=apptraverse::example::shared_editor::gui;
@@ -92,6 +93,9 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
       });
     });
     session->SetExecutableRevision(APPTRAVERSE_EDITOR_EXECUTABLE_VERSION);
+#if !TARGET_OS_OSX
+    session->ConfigureGoogle(apptraverse::example::shared_editor::MakeIosGoogleOptions());
+#endif
     StartupStage("bridge-initialized");
   }return self;
 }
@@ -108,7 +112,11 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
 - (void)configureMailbox:(NSString*)service {if(service.length)session->ConfigureMailbox(Utf8(service));}
 - (void)configurePush:(NSString*)service {if(service.length)session->ConfigurePush(Utf8(service));}
 - (void)registerApplePushToken:(NSString*)address {if(!stopped)session->UpdatePushToken("apns",Utf8(address));}
-- (void)configureGooglePython:(NSString*)python helper:(NSString*)helper {if(!started)session->ConfigureGoogle({{},Utf8(python),Utf8(helper)});}
+- (void)configureGooglePython:(NSString*)python helper:(NSString*)helper {
+#if TARGET_OS_OSX
+  if(!started)session->ConfigureGoogle({{},Utf8(python),Utf8(helper)});
+#endif
+}
 - (void)setCapturePath:(NSString*)path {if(!started)capturePath=[path copy];}
 - (void)configureUpdatesWithInstallation:(NSString*)installation store:(NSString*)store provider:(NSString*)provider {
   if(!started&&(installation.length||store.length||provider.length))session->ConfigureUpdates({profile.fileSystemRepresentation,installation.fileSystemRepresentation,store.fileSystemRepresentation,Utf8(provider),APPTRAVERSE_EDITOR_EXECUTABLE_VERSION});
