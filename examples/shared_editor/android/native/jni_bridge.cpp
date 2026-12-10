@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <condition_variable>
 #include <mutex>
+#include <map>
 #include "android_jni_util.h"
 #include "apptraverse/platform/android/android_presentation_host.h"
 #include "apptraverse/platform/android/android_ui_bridge.h"
@@ -27,8 +28,37 @@ APPTRAVERSE_REGISTER(EditorAndroidChoice);
 }
 namespace {
 JavaVM* vm{};jclass activity_class{};jmethodID enqueue{};
+using GoogleCompletion=apptraverse::example::shared_editor::GoogleInteractiveCompletion;
+std::mutex google_mutex;
+std::map<jlong,GoogleCompletion> google_callbacks;
+jlong google_request{};
+void WithJava(std::function<void(JNIEnv*)> work){
+  JNIEnv* env{};bool attached=false;
+  if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){
+    if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)std::abort();attached=true;
+  }
+  work(env);if(attached)vm->DetachCurrentThread();
+}
+void StartGoogle(std::string client,std::string nonce,GoogleCompletion complete){
+  jlong request;
+  {std::lock_guard guard{google_mutex};request=++google_request;google_callbacks.emplace(request,std::move(complete));}
+  WithJava([&](JNIEnv* env){
+    auto method=env->GetStaticMethodID(activity_class,"beginGoogle","(JLjava/lang/String;Ljava/lang/String;)V");
+    auto id=Utf8ToJstring(env,client),challenge=Utf8ToJstring(env,nonce);
+    CheckedJni(env,"start Google provider",[&]{env->CallStaticVoidMethod(activity_class,method,request,id,challenge);});
+    env->DeleteLocalRef(id);env->DeleteLocalRef(challenge);
+  });
+}
+void CancelGoogle(){
+  {std::lock_guard guard{google_mutex};google_callbacks.clear();}
+  WithJava([](JNIEnv* env){
+    auto method=env->GetStaticMethodID(activity_class,"cancelGoogle","()V");
+    CheckedJni(env,"cancel Google provider",[&]{env->CallStaticVoidMethod(activity_class,method);});
+  });
+}
 AndroidPresentationHost host;std::unique_ptr<gui::Session> session;
 std::uint64_t copied{};
+bool google_signed_in{};
 void Changed(){
   JNIEnv* env{};bool attached=false;
   if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){
@@ -62,6 +92,11 @@ extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity
       [](ae::Domain& d){return gui::CreateAndroidLogo(d);},
       [](ae::Domain& d){return gui::EditorAndroidChoice::ptr::Create(ae::CreateWith{d});}});
   session=std::make_unique<gui::Session>(JstringToUtf8(env,path),JstringToUtf8(env,name),is_host,JstringToUtf8(env,invite),Changed);
+  apptraverse::example::shared_editor::GoogleBrowserOptions google;
+  // Credential Manager requests an ID token for the authority's server/web
+  // audience, with the exact one-use authority nonce. No mobile secret exists.
+  google.type="web";google.interactive=StartGoogle;google.cancel_interactive=CancelGoogle;
+  session->ConfigureGoogle(std::move(google));
   session->SetExecutableRevision(APPTRAVERSE_EDITOR_EXECUTABLE_VERSION);
   if(mailbox&&env->GetStringLength(mailbox))session->ConfigureMailbox(JstringToUtf8(env,mailbox));
   if(accounts&&env->GetStringLength(accounts))session->ConfigureAccounts(JstringToUtf8(env,accounts));
@@ -69,9 +104,25 @@ extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity
   if(!provider.empty()||!components.empty())session->ConfigureUpdates({JstringToUtf8(env,path),{},components,provider,APPTRAVERSE_EDITOR_EXECUTABLE_VERSION});
   session->Start();
 }
+extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity_googleCompleteNative(
+    JNIEnv* env,jclass,jlong request,jbyteArray proof,jint result){
+  GoogleCompletion complete;
+  {std::lock_guard guard{google_mutex};auto found=google_callbacks.find(request);if(found==google_callbacks.end())return;
+    complete=std::move(found->second);google_callbacks.erase(found);}
+  std::string token;
+  if(result==0&&proof){auto size=env->GetArrayLength(proof);if(size>0&&size<=32768){token.resize(size);
+    CheckedJni(env,"read private Google result",[&]{env->GetByteArrayRegion(proof,0,size,reinterpret_cast<jbyte*>(token.data()));});}}
+  if(token.empty())complete({{},result==1?"Google sign-in cancelled":"Google sign-in unavailable; check Android package and signing-certificate registration"});
+  else complete({std::move(token),{}});
+}
 extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity_renderNative(JNIEnv*,jobject){
   if(session&&session->ApplyPublication(host.presenter_host())){
-    auto* root=session->Mirror();if(root->copy_request!=copied){copied=root->copy_request;auto value=session->PrivateInvitation();
+    auto* root=session->Mirror();
+    if(google_signed_in&&!root->view.signed_in){auto* env=RequireUiThreadEnv(host);
+      auto method=env->GetStaticMethodID(activity_class,"clearGoogleState","()V");
+      CheckedJni(env,"clear Google provider state",[&]{env->CallStaticVoidMethod(activity_class,method);});}
+    google_signed_in=root->view.signed_in;
+    if(root->copy_request!=copied){copied=root->copy_request;auto value=session->PrivateInvitation();
       auto* env=RequireUiThreadEnv(host);auto method=env->GetMethodID(activity_class,"copyInvitation","(Ljava/lang/String;)V");
       auto text=Utf8ToJstring(env,value);bool ok=!value.empty();
       if(ok)CheckedJni(env,"copy private invitation",[&]{env->CallVoidMethod(host.activity,method,text);});env->DeleteLocalRef(text);
@@ -93,6 +144,6 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_apptraverse_sharededitor_MainActi
 }
 extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity_stopNative(JNIEnv* env,jobject){
   session.reset();if(host.content_root)env->DeleteGlobalRef(host.content_root);if(host.activity)env->DeleteGlobalRef(host.activity);
-  copied=0;
+  copied=0;google_signed_in=false;
   host.content_root=nullptr;host.activity=nullptr;
 }

@@ -138,7 +138,7 @@ class Accounts final : public IEditorAccounts {
     GooglePublicConfigFor("desktop",std::move(done));
   }
   void GooglePublicConfigFor(std::string type, Completion done) override {
-    if(type!="desktop"&&type!="web"){done({false,{},"Invalid Google client type"});return;}
+    if(type!="desktop"&&type!="web"&&type!="ios"){done({false,{},"Invalid Google client type"});return;}
     Fields fields; fields.Text(application_); fields.Text(type);
     Queue(77, std::move(fields), std::move(done));
   }
@@ -146,7 +146,7 @@ class Accounts final : public IEditorAccounts {
     GoogleChallengeFor("desktop",link,std::move(token),std::move(done));
   }
   void GoogleChallengeFor(std::string type,bool link,std::string token,Completion done) override {
-    if(type!="desktop"&&type!="web"){done({false,{},"Invalid Google client type"});return;}
+    if(type!="desktop"&&type!="web"&&type!="ios"){done({false,{},"Invalid Google client type"});return;}
     Fields fields; fields.Text(application_); fields.Number(link ? 1 : 0);
     if (link) fields.Text(token);
     fields.Text(type);
