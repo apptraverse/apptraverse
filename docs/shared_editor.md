@@ -86,6 +86,8 @@ Undo и Redo изменяют видимость собственной опер
 
 Для настольной Windows-сборки с включённым SDK цели `shared_editor_push_cli` и `shared_editor_authority_cli` дают две программы в `examples/shared_editor/Debug` каталога сборки. Вторая выполняет те же команды, что `simplenote_cli` на тестовом сервере. Обе программы принимают пароль из терминала, stdin или закрытого файла. Для клиента аккаунтов параметр `--password-file` или `--password-stdin` указывается перед UID сервиса.
 
+Windows authority CLI включает общий encoder/client для `distribution-publish`, `distribution-manifest`, `distribution-select` и `distribution-rollback`. Проверка help и закрытого ввода без сетевого контекста: `services/release_diagnostics/test_private_cli_windows.ps1 -Executable build/shared-editor-network/examples/shared_editor/Debug/shared_editor_authority_cli.exe`. На Windows x64 Debug 10 декабря 2026 года она прошла: owner-only файл/stdin принимаются; публичный ACL, пустой ввод и конфликтующие флаги отвергаются без вывода пароля. Это проверка локального CLI, а не свидетельство сетевой публикации.
+
 | Что настраиваем | Что передаёт владелец приложения | Что появляется при работе устройства |
 | --- | --- | --- |
 | FCM | JSON сервисного аккаунта в push-сервис | Firebase выдаёт приложению токен установки. При ротации устройство заменяет прежний адрес. |
