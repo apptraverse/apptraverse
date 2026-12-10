@@ -38,4 +38,27 @@ bool LoadUserStorageSnapshot(
 bool SaveUserStorageSnapshot(ae::RamDomainStorage const& storage,
                              std::filesystem::path const& profile,
                              std::uint64_t generation);
+
+struct StateSnapshotInfo {
+  std::uint64_t id;
+  std::optional<std::uint64_t> parent;
+  std::uint64_t bytes;
+};
+
+// Device-local tree of paired ordinary USER and LOCAL states. Entries are
+// returned in numeric ID order. SharedNode state is outside this contract.
+bool ListStateSnapshots(std::filesystem::path const& profile,
+                        std::vector<StateSnapshotInfo>& snapshots);
+
+// Open a node or the last committed node. Failure leaves both stores unchanged.
+bool LoadStateSnapshot(ae::RamDomainStorage& user, ae::RamDomainStorage& local,
+                       std::filesystem::path const& profile,
+                       std::optional<std::uint64_t> id = std::nullopt);
+
+// Under the application's exclusive profile writer, commit one immutable
+// node. Only the first node has no parent. Any existing node can be a parent.
+bool SaveStateSnapshot(ae::RamDomainStorage const& user,
+                       ae::RamDomainStorage const& local,
+                       std::filesystem::path const& profile,
+                       std::optional<std::uint64_t> parent, std::uint64_t& id);
 }

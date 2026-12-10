@@ -176,6 +176,122 @@ void CheckNumberedSnapshots(std::filesystem::path const& profile) {
   CHECK(!cold.state.at(removed)->contains(403));
   CHECK(cold.state.at(removed)->at(404).at(0).empty());
 }
+
+void CheckStateSnapshotTree(std::filesystem::path const& profile) {
+  using apptraverse::ListStateSnapshots;
+  using apptraverse::LoadStateSnapshot;
+  using apptraverse::SaveStateSnapshot;
+  using apptraverse::SaveUserStorageFile;
+  using apptraverse::StateSnapshotInfo;
+
+  ae::DomainQuery const shared_key{ae::ObjId{301}, 501, 0};
+  ae::DomainQuery const inherited{shared_key.id, shared_key.class_id, 1};
+  ae::DomainQuery const removed{ae::ObjId{302}, 502, 0};
+  ae::ObjectData large_layer(32 * 1024);
+  std::uint32_t random = 13;
+  for (auto& byte : large_layer) {
+    random = random * 1664525u + 1013904223u;
+    byte = static_cast<std::uint8_t>(random >> 24);
+  }
+  ae::RamDomainStorage user;
+  ae::RamDomainStorage local;
+  user.SaveData(shared_key, {1});
+  local.SaveData(shared_key, {9});
+  user.SaveData(inherited, ae::ObjectData{large_layer});
+  local.SaveData(inherited, ae::ObjectData{large_layer});
+  user.SaveData(removed, {2});
+  local.SaveData(removed, {8});
+  local.object_scopes[shared_key.id] = {shared_key.id, ae::ObjId{300}, false};
+  CHECK(SaveUserStorageFile(user, profile));
+  CHECK(SaveUserStorageFile(local, profile / "local"));
+  auto const legacy_user = ReadBytes(profile / "user.bin");
+  auto const legacy_local = ReadBytes(profile / "local" / "user.bin");
+
+  std::uint64_t root{}, left{}, leaf{}, right{};
+  CHECK(SaveStateSnapshot(user, local, profile, std::nullopt, root));
+  CHECK(root == 0);
+  auto const history = profile / "local" / "snapshots";
+  auto const root_bytes = ReadBytes(history / "snapshot0.bin");
+
+  user.SaveData(shared_key, {3});
+  local.Remove(removed.id);
+  local.object_scopes.erase(shared_key.id);
+  CHECK(SaveStateSnapshot(user, local, profile, root, left));
+  CHECK(left == 1);
+  auto const left_bytes = ReadBytes(history / "snapshot1.bin");
+  CHECK(left_bytes.size() < root_bytes.size() / 4);
+  auto const left_user = user.state;
+  auto const left_local = local.state;
+
+  local.SaveData(shared_key, {4});
+  CHECK(SaveStateSnapshot(user, local, profile, left, leaf));
+  CHECK(leaf == 2);
+  auto const leaf_local = local.state;
+
+  CHECK(LoadStateSnapshot(user, local, profile, root));
+  CHECK(user.state.at(shared_key.id)->at(shared_key.class_id).at(0) ==
+        ae::ObjectData({1}));
+  CHECK(local.state.at(shared_key.id)->at(shared_key.class_id).at(0) ==
+        ae::ObjectData({9}));
+  CHECK(local.ReadObjectScope(shared_key.id) ==
+        (ae::ObjectScope{shared_key.id, ae::ObjId{300}, false}));
+  user.Remove(removed.id);
+  local.SaveData(shared_key, {5});
+  CHECK(SaveStateSnapshot(user, local, profile, root, right));
+  CHECK(right == 3);
+  auto const right_user = user.state;
+  auto const right_local = local.state;
+  CHECK(ReadBytes(history / "snapshot0.bin") == root_bytes);
+  CHECK(ReadBytes(history / "snapshot1.bin") == left_bytes);
+
+  {
+    std::ofstream pending{history / "snapshot4.bin.pending", std::ios::binary};
+    CHECK(pending.put('\xff'));
+  }
+  std::vector<StateSnapshotInfo> snapshots;
+  CHECK(ListStateSnapshots(profile, snapshots));
+  CHECK(snapshots.size() == 4);
+  CHECK(snapshots[0].id == root && !snapshots[0].parent);
+  CHECK(snapshots[1].id == left && snapshots[1].parent == root);
+  CHECK(snapshots[2].id == leaf && snapshots[2].parent == left);
+  CHECK(snapshots[3].id == right && snapshots[3].parent == root);
+  CHECK(snapshots[0].bytes == root_bytes.size());
+  CHECK(snapshots[1].bytes == left_bytes.size());
+
+  CHECK(LoadStateSnapshot(user, local, profile, left));
+  CHECK(user.state == left_user && local.state == left_local);
+  CHECK(!local.ReadObjectScope(shared_key.id));
+  CHECK(LoadStateSnapshot(user, local, profile, leaf));
+  CHECK(user.state == left_user && local.state == leaf_local);
+  CHECK(LoadStateSnapshot(user, local, profile));
+  CHECK(user.state == right_user && local.state == right_local);
+  CHECK(local.ReadObjectScope(shared_key.id) ==
+        (ae::ObjectScope{shared_key.id, ae::ObjId{300}, false}));
+  CHECK(ReadBytes(profile / "user.bin") == legacy_user);
+  CHECK(ReadBytes(profile / "local" / "user.bin") == legacy_local);
+
+  user.SaveData(shared_key, {6});
+  local.SaveData(shared_key, {7});
+  auto const untouched_user = user.state;
+  auto const untouched_local = local.state;
+  auto const untouched_scopes = local.object_scopes;
+  CHECK(!LoadStateSnapshot(user, local, profile, 4));
+  std::uint64_t invalid_id = 42;
+  CHECK(!SaveStateSnapshot(user, local, profile, std::nullopt, invalid_id));
+  CHECK(invalid_id == 42);
+  CHECK(!SaveStateSnapshot(user, local, profile, 4, invalid_id));
+  CHECK(invalid_id == 42);
+  {
+    std::ofstream invalid{history / "snapshot2.bin",
+                          std::ios::binary | std::ios::trunc};
+    CHECK(invalid.put('\xff'));
+  }
+  CHECK(!LoadStateSnapshot(user, local, profile, leaf));
+  CHECK(user.state == untouched_user && local.state == untouched_local);
+  CHECK(local.object_scopes == untouched_scopes);
+  CHECK(LoadStateSnapshot(user, local, profile, right));
+  CHECK(user.state == right_user && local.state == right_local);
+}
 }  // namespace
 
 int main() {
@@ -301,6 +417,7 @@ int main() {
     CheckSnapshot(decoded, data);
   }
   CheckNumberedSnapshots(path / "numbered");
+  CheckStateSnapshotTree(path / "paired");
   std::filesystem::remove_all(path);
   std::cout << "SINGLE_FILE_USER_STORAGE_OK\n";
 }
