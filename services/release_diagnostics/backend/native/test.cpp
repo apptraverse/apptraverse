@@ -295,6 +295,17 @@ int main() {
   auto saved = prefix("simplenote", primary);
   saved.Number(0); saved.Number(0); saved.Text(""); saved.Text("");
   CHECK(text(recovered.Handle(uid, {protocol, Sync, "", 0, std::move(saved.bytes), 2})).text == "zero one two");
+  for (auto const& epoch : {std::pair{std::string{"epoch-r0"},std::string(64,'a')},std::pair{std::string{"epoch-r1"},std::string(64,'b')}}) {
+    auto declared=prefix("simplenote",primary); declared.Text("windows"); declared.Text(epoch.first);
+    declared.Text("shared-editor"); declared.Text("same-real-source-commit"); declared.Text(epoch.second);
+    CHECK(invoke(uid,DeclareTelemetryBuild,std::move(declared)).kind==Reply);
+    auto enrolled=prefix("simplenote",primary); enrolled.Text("windows"); enrolled.Text(epoch.first);
+    enrolled.Text("shared-editor"); enrolled.Text("same-real-source-commit"); enrolled.Text(epoch.second);
+    CHECK(invoke(uid,RecordInstall,std::move(enrolled)).kind==Reply);
+    auto wrong_epoch=prefix("simplenote",primary); wrong_epoch.Text("windows"); wrong_epoch.Text(epoch.first);
+    wrong_epoch.Text("shared-editor"); wrong_epoch.Text("same-real-source-commit"); wrong_epoch.Text(std::string(64,'c'));
+    CHECK(invoke(uid,RecordInstall,std::move(wrong_epoch)).kind==Error);
+  }
   // Opt-in deployment bootstrap uses ordinary workspace owner records.
   setenv("SIMPLENOTE_BOOTSTRAP_APP", "fresh-editor", 1);
   auto public_anchor = fs::absolute(root / "fresh-public.properties");

@@ -4,6 +4,7 @@
 #include "editor_diagnostics.h"
 #include "google_provision.h"
 #include "provider_grants.h"
+#include "distribution.h"
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -66,6 +67,9 @@ bool DiagnosticsGeneration(std::string_view value) {
   }
   return true;
 }
+bool TelemetryBuildId(std::string_view value) {
+  return value.size() == 64 && value.find_first_not_of("0123456789abcdef") == value.npos;
+}
 bool Channel(std::string const& value) { return value == "beta" || value == "stable"; }
 std::optional<Bytes> Load(fs::path const& path, std::size_t max = record_limit) {
   if (!fs::exists(path)) return {};
@@ -111,6 +115,7 @@ Bytes EncodeNote(NoteRecord const& document) {
 struct Service::Private {
   fs::path root;
   fs::path diagnostics;
+  std::map<std::string, DistributionProvision> distribution;
   fs::path enrollment_mirror;
   std::vector<fs::path> replicas;
   std::string bootstrap_user, startup_error;
@@ -297,6 +302,15 @@ struct Service::Private {
       return response;
     }
     Require(fs::exists(root / application / "enabled"), "Application unavailable");
+    if (IsDistributionCommand(command)) {
+      auto configured = distribution.find(app);
+      Require(configured != distribution.end() && DistributionWorkspaceMatches(root, app, configured->second.creator),
+              "This authority workspace is not provisioned for distribution publishing");
+      auto result = HandleDistributionCommand(command, app, email, uid, Role(app, email), request, configured->second.store);
+      Require(result.ok, result.error);
+      if (command != DistributionManifest) Audit(app, email, "distribution operation " + std::to_string(command));
+      return std::move(result.payload);
+    }
     if (command == EditorWakeGrant) {
       auto result = HandleEditorWakeGrant(app, email, uid, Role(app, email), request, root,
           [this](auto const& path, auto const& bytes) { return SaveAccount(path, bytes); });
@@ -365,22 +379,25 @@ struct Service::Private {
     }
     if (command == RecordInstall) {
       auto platform = request.Text(16), version = request.Text(64);
-      std::string product, commit;
+      std::string product, commit, build_id;
       if (!request.Done()) { product = request.Text(256); commit = request.Text(256); }
-      Require(request.Done() && DiagnosticsPlatform(platform) && Identifier(version), "Invalid installation");
+      if (!request.Done()) build_id = request.Text(64);
+      Require(request.Done() && (build_id.empty() || TelemetryBuildId(build_id)) && DiagnosticsPlatform(platform) && Identifier(version), "Invalid installation");
       if (!product.empty() || !commit.empty()) {
         Require(email != "test", "A real authenticated account is required");
         auto declared = Load(root / application / "telemetry-builds" / platform / version);
         Require(declared.has_value(), "Telemetry build is not declared by the publisher");
         Reader build{*declared};
-        Require(!product.empty() && !commit.empty() && build.Number() == 1 &&
+        auto schema = build.Number();
+        bool match = !product.empty() && !commit.empty() && (schema == 1 || schema == 2) &&
                 build.Text(64) == app && build.Text(16) == platform &&
-                build.Text(64) == version && build.Text(256) == product &&
-                build.Text(256) == commit && build.Done(), "Telemetry build does not match this release");
+                build.Text(64) == version && build.Text(256) == product && build.Text(256) == commit;
+        auto declared_epoch = schema == 2 ? build.Text(64) : std::string{};
+        Require(match && build.Done() && declared_epoch == build_id, "Telemetry build does not match this release epoch");
         Writer enrollment;
-        enrollment.Number(1); enrollment.Text(app); enrollment.Text(platform);
+        enrollment.Number(build_id.empty() ? 1 : 2); enrollment.Text(app); enrollment.Text(platform);
         enrollment.Text(version); enrollment.Text(product); enrollment.Text(uid);
-        enrollment.Text(commit); enrollment.Number(Now());
+        enrollment.Text(commit); if (!build_id.empty()) enrollment.Text(build_id); enrollment.Number(Now());
         auto binding = fs::path{app} / "telemetry-bindings" / platform / version / uid;
         Save(fs::path{"apps"} / binding, enrollment.bytes);
         MirrorEnrollment(binding, enrollment.bytes);
@@ -426,12 +443,14 @@ struct Service::Private {
       Require(email != "test", "A real authenticated account is required");
       auto platform = request.Text(16), version = request.Text(64);
       auto product = request.Text(256), commit = request.Text(256);
-      Require(request.Done() && DiagnosticsPlatform(platform) && Identifier(version) &&
+      auto build_id = !request.Done() ? request.Text(64) : std::string{};
+      Require(request.Done() && (build_id.empty() || TelemetryBuildId(build_id)) && DiagnosticsPlatform(platform) && Identifier(version) &&
               !product.empty() && !commit.empty() &&
               (role == "owner" || role == "developer"), "Invalid telemetry build or permission denied");
       Writer declaration;
-      declaration.Number(1); declaration.Text(app); declaration.Text(platform);
+      declaration.Number(build_id.empty() ? 1 : 2); declaration.Text(app); declaration.Text(platform);
       declaration.Text(version); declaration.Text(product); declaration.Text(commit);
+      if (!build_id.empty()) declaration.Text(build_id);
       auto path = application / "telemetry-builds" / platform / version;
       auto previous = Load(root / path);
       Require(!previous || *previous == declaration.bytes, "Telemetry build already declared for this release");
@@ -604,6 +623,9 @@ Service::Service(fs::path root, std::vector<fs::path> replicas, fs::path bootstr
     return canonical;
   };
   state_->root = configure(root);
+  if (auto config = std::getenv("SIMPLENOTE_DISTRIBUTION_APPS_FILE")) {
+    if (!ReadDistributionProvisioning(config, state_->distribution, state_->startup_error)) return;
+  }
   if (auto mirror = std::getenv("SIMPLENOTE_TELEMETRY_ENROLLMENTS_DIR")) {
     if (!fs::is_directory(mirror)) throw std::runtime_error("Enrollment mirror directory is unavailable");
     state_->enrollment_mirror = fs::canonical(mirror);

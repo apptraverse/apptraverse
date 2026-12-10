@@ -1,6 +1,6 @@
 --- a/native/protocol.h
 +++ b/native/protocol.h
-@@ -1,42 +1,50 @@
+@@ -1,42 +1,51 @@
 -#pragma once
 -#include "network.h"
 -#include <span>
@@ -60,6 +60,7 @@
 +  Grant, PublishBegin, PublishChunk, PublishFinish, Promote, Latest, Download,
 +  DiagnosticsSummary, DiagnosticsDetails, DeclareTelemetryBuild,
 +  DebugBegin = 30, DebugChunk, DebugFinish, DebugList, DebugRead,
++  DistributionBegin = 40, DistributionChunk, DistributionCommit, DistributionSelect, DistributionManifest,
 +  EditorDocument = 70, EditorInvite, EditorClaim, EditorAdmission, AccountIdentity,
 +  GoogleChallenge = 75, GoogleFinish,
 +  GooglePublicConfig = 77, GoogleConfigure, GoogleStatus,
@@ -110,7 +111,7 @@
  
 --- a/native/service.cpp
 +++ b/native/service.cpp
-@@ -1,475 +1,709 @@
+@@ -1,475 +1,731 @@
 -#include "service.h"
 -#include <openssl/crypto.h>
 -#include <openssl/evp.h>
@@ -592,6 +593,7 @@
 +#include "editor_diagnostics.h"
 +#include "google_provision.h"
 +#include "provider_grants.h"
++#include "distribution.h"
 +#include <openssl/crypto.h>
 +#include <openssl/evp.h>
 +#include <openssl/rand.h>
@@ -654,6 +656,9 @@
 +  }
 +  return true;
 +}
++bool TelemetryBuildId(std::string_view value) {
++  return value.size() == 64 && value.find_first_not_of("0123456789abcdef") == value.npos;
++}
 +bool Channel(std::string const& value) { return value == "beta" || value == "stable"; }
 +std::optional<Bytes> Load(fs::path const& path, std::size_t max = record_limit) {
 +  if (!fs::exists(path)) return {};
@@ -699,6 +704,7 @@
 +struct Service::Private {
 +  fs::path root;
 +  fs::path diagnostics;
++  std::map<std::string, DistributionProvision> distribution;
 +  fs::path enrollment_mirror;
 +  std::vector<fs::path> replicas;
 +  std::string bootstrap_user, startup_error;
@@ -885,6 +891,15 @@
 +      return response;
 +    }
 +    Require(fs::exists(root / application / "enabled"), "Application unavailable");
++    if (IsDistributionCommand(command)) {
++      auto configured = distribution.find(app);
++      Require(configured != distribution.end() && DistributionWorkspaceMatches(root, app, configured->second.creator),
++              "This authority workspace is not provisioned for distribution publishing");
++      auto result = HandleDistributionCommand(command, app, email, uid, Role(app, email), request, configured->second.store);
++      Require(result.ok, result.error);
++      if (command != DistributionManifest) Audit(app, email, "distribution operation " + std::to_string(command));
++      return std::move(result.payload);
++    }
 +    if (command == EditorWakeGrant) {
 +      auto result = HandleEditorWakeGrant(app, email, uid, Role(app, email), request, root,
 +          [this](auto const& path, auto const& bytes) { return SaveAccount(path, bytes); });
@@ -953,22 +968,25 @@
 +    }
 +    if (command == RecordInstall) {
 +      auto platform = request.Text(16), version = request.Text(64);
-+      std::string product, commit;
++      std::string product, commit, build_id;
 +      if (!request.Done()) { product = request.Text(256); commit = request.Text(256); }
-+      Require(request.Done() && DiagnosticsPlatform(platform) && Identifier(version), "Invalid installation");
++      if (!request.Done()) build_id = request.Text(64);
++      Require(request.Done() && (build_id.empty() || TelemetryBuildId(build_id)) && DiagnosticsPlatform(platform) && Identifier(version), "Invalid installation");
 +      if (!product.empty() || !commit.empty()) {
 +        Require(email != "test", "A real authenticated account is required");
 +        auto declared = Load(root / application / "telemetry-builds" / platform / version);
 +        Require(declared.has_value(), "Telemetry build is not declared by the publisher");
 +        Reader build{*declared};
-+        Require(!product.empty() && !commit.empty() && build.Number() == 1 &&
++        auto schema = build.Number();
++        bool match = !product.empty() && !commit.empty() && (schema == 1 || schema == 2) &&
 +                build.Text(64) == app && build.Text(16) == platform &&
-+                build.Text(64) == version && build.Text(256) == product &&
-+                build.Text(256) == commit && build.Done(), "Telemetry build does not match this release");
++                build.Text(64) == version && build.Text(256) == product && build.Text(256) == commit;
++        auto declared_epoch = schema == 2 ? build.Text(64) : std::string{};
++        Require(match && build.Done() && declared_epoch == build_id, "Telemetry build does not match this release epoch");
 +        Writer enrollment;
-+        enrollment.Number(1); enrollment.Text(app); enrollment.Text(platform);
++        enrollment.Number(build_id.empty() ? 1 : 2); enrollment.Text(app); enrollment.Text(platform);
 +        enrollment.Text(version); enrollment.Text(product); enrollment.Text(uid);
-+        enrollment.Text(commit); enrollment.Number(Now());
++        enrollment.Text(commit); if (!build_id.empty()) enrollment.Text(build_id); enrollment.Number(Now());
 +        auto binding = fs::path{app} / "telemetry-bindings" / platform / version / uid;
 +        Save(fs::path{"apps"} / binding, enrollment.bytes);
 +        MirrorEnrollment(binding, enrollment.bytes);
@@ -1014,12 +1032,14 @@
 +      Require(email != "test", "A real authenticated account is required");
 +      auto platform = request.Text(16), version = request.Text(64);
 +      auto product = request.Text(256), commit = request.Text(256);
-+      Require(request.Done() && DiagnosticsPlatform(platform) && Identifier(version) &&
++      auto build_id = !request.Done() ? request.Text(64) : std::string{};
++      Require(request.Done() && (build_id.empty() || TelemetryBuildId(build_id)) && DiagnosticsPlatform(platform) && Identifier(version) &&
 +              !product.empty() && !commit.empty() &&
 +              (role == "owner" || role == "developer"), "Invalid telemetry build or permission denied");
 +      Writer declaration;
-+      declaration.Number(1); declaration.Text(app); declaration.Text(platform);
++      declaration.Number(build_id.empty() ? 1 : 2); declaration.Text(app); declaration.Text(platform);
 +      declaration.Text(version); declaration.Text(product); declaration.Text(commit);
++      if (!build_id.empty()) declaration.Text(build_id);
 +      auto path = application / "telemetry-builds" / platform / version;
 +      auto previous = Load(root / path);
 +      Require(!previous || *previous == declaration.bytes, "Telemetry build already declared for this release");
@@ -1192,6 +1212,9 @@
 +    return canonical;
 +  };
 +  state_->root = configure(root);
++  if (auto config = std::getenv("SIMPLENOTE_DISTRIBUTION_APPS_FILE")) {
++    if (!ReadDistributionProvisioning(config, state_->distribution, state_->startup_error)) return;
++  }
 +  if (auto mirror = std::getenv("SIMPLENOTE_TELEMETRY_ENROLLMENTS_DIR")) {
 +    if (!fs::is_directory(mirror)) throw std::runtime_error("Enrollment mirror directory is unavailable");
 +    state_->enrollment_mirror = fs::canonical(mirror);
@@ -1297,7 +1320,7 @@
 +}
 --- a/native/cli.cpp
 +++ b/native/cli.cpp
-@@ -1,151 +1,268 @@
+@@ -1,151 +1,282 @@
 -#include "client.h"
 -#include <cstdlib>
 -#include <fstream>
@@ -1450,6 +1473,9 @@
 -  return 2;
 -}
 +#include "client.h"
++#ifdef NOTE_DISTRIBUTION_CLI
++#include "distribution_cli.h"
++#endif
 +#include "editor_private_input.h"
 +#include <cstdlib>
 +#include <charconv>
@@ -1482,10 +1508,14 @@
 +    usage << "Usage: " << std::filesystem::path{argv[0]}.filename().string() << " [--password-file PRIVATE_FILE | --password-stdin] [--registration-parent UID] UID PROFILE APP EMAIL command [arguments...]\n"
 +                 "Commands: create APP, grant EMAIL ROLE, dashboard, write TEXT, read,\n"
 +                 "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT,\n"
++#ifdef NOTE_DISTRIBUTION_CLI
++                 "distribution-publish PUBLICATION APP_STORE_DIR, distribution-manifest stable|beta [OUTPUT_CATALOG],\n"
++                 "distribution-select stable|beta EXPECTED_OR_none PUBLICATION, distribution-rollback CHANNEL EXPECTED PUBLICATION,\n"
++#endif
 +                 "diagnostics PLATFORM VERSION, logs PLATFORM VERSION [OUTPUT_JSON].\n"
-+                 "declare-telemetry-build PLATFORM VERSION PRODUCT COMMIT,\n"
-+                 "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT.\n"
-+                 "google-set desktop|web CLIENT_ID, google-status desktop|web, google-remove desktop|web,\n"
++                 "declare-telemetry-build PLATFORM VERSION PRODUCT COMMIT [BUILD_ID],\n"
++                 "enroll-telemetry PLATFORM VERSION PRODUCT COMMIT [BUILD_ID].\n"
++                 "google-set desktop|web|ios CLIENT_ID, google-status desktop|web|ios, google-remove desktop|web|ios,\n"
 +                 "registration-set PARENT_UID, registration-status, registration-reset, registration-export OUTPUT_JSON.\n"
 +                 "Password: private file/stdin, SIMPLENOTE_PASSWORD compatibility, otherwise hidden terminal prompt.\n"
 +                 "--check-private-input validates input locally without creating a network context.\n";
@@ -1538,6 +1568,12 @@
 +    return result;
 +  };
 +  if (command == "register") return 0;
++#ifdef NOTE_DISTRIBUTION_CLI
++  if (command.starts_with("distribution-")) {
++    std::vector<std::string> arguments(argv + 6, argv + argc);
++    return DistributionCli(command, arguments, request, call, response);
++  }
++#endif
 +  bool const google = command == "google-set" || command == "google-status" || command == "google-remove";
 +  bool const registration = command == "registration-set" || command == "registration-status" || command == "registration-reset" || command == "registration-export";
 +  if (google || registration) {
@@ -1545,7 +1581,7 @@
 +    bool const set = command == "google-set" || command == "registration-set";
 +    if (argc != (google ? (set ? 8 : 7) : (set || command == "registration-export" ? 7 : 6))) return 2;
 +    std::string type = google ? argv[6] : "";
-+    if (google && type != "desktop" && type != "web") return 2;
++    if (google && type != "desktop" && type != "web" && type != "ios") return 2;
 +    auto query = request(); if (google) query.Text(type);
 +    if (!call(google ? GoogleStatus : RegistrationStatus, std::move(query))) return 1;
 +    Reader state{response}; auto json = state.Text(4096);
@@ -1566,9 +1602,10 @@
 +    std::cout << json << '\n'; return 0;
 +  }
 +
-+  if ((command == "declare-telemetry-build" || command == "enroll-telemetry") && argc == 10) {
++  if ((command == "declare-telemetry-build" || command == "enroll-telemetry") && (argc == 10 || argc == 11)) {
 +    auto data = request();
 +    data.Text(argv[6]); data.Text(argv[7]); data.Text(argv[8]); data.Text(argv[9]);
++    if (argc == 11) data.Text(argv[10]);
 +    return !call(command == "declare-telemetry-build" ? DeclareTelemetryBuild : RecordInstall,
 +                 std::move(data));
 +  }
@@ -1741,9 +1778,156 @@
    std::random_device random;
    request_ = (std::uint64_t{random()} << 32) | random();
    peer_.Receive([this](std::string const& source, Frame frame) {
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -1,46 +1,69 @@
+-set(CMAKE_CXX_STANDARD 20)
+-set(SIMPLENOTE_VERSION "1-0-0" CACHE STRING "Installation version reported to Æthernet")
+-set(SIMPLENOTE_ENDPOINT "" CACHE STRING "Default Windows service UID")
+-if(NOT DEFINED APPTRAVERSE_SOURCE)
+-  set(APPTRAVERSE_SOURCE "${CMAKE_SOURCE_DIR}")
+-endif()
+-set(lifecycle "${APPTRAVERSE_SOURCE}/examples/update_lab")
+-add_library(simplenote_lifecycle STATIC transport.cpp)
+-target_include_directories(simplenote_lifecycle PUBLIC "${lifecycle}")
+-target_link_libraries(simplenote_lifecycle PUBLIC apptraverse aether)
+-if(NOT SIMPLENOTE_USE_UPDATE_LAB_TARGET)
+-  target_sources(simplenote_lifecycle PRIVATE "${lifecycle}/wire.cpp" "${lifecycle}/resolve.cpp")
+-  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+-    include(CheckCXXCompilerFlag)
+-    check_cxx_compiler_flag(-frelaxed-template-template-args NOTE_HAS_RELAXED_TEMPLATES)
+-    if(NOTE_HAS_RELAXED_TEMPLATES)
+-      target_compile_options(aether PUBLIC -frelaxed-template-template-args)
+-    endif()
+-    target_compile_options(aether PRIVATE -fno-rtti -Wno-error)
+-  endif()
+-else()
+-  target_link_libraries(simplenote_lifecycle PUBLIC update_lab_wire)
+-endif()
+-add_library(simplenote_core STATIC protocol.cpp document.cpp client.cpp)
+-target_link_libraries(simplenote_core PUBLIC simplenote_lifecycle apptraverse_shared_node)
+-target_include_directories(simplenote_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+-if(ANDROID)
+-  add_library(simplenote SHARED android.cpp)
+-  target_link_libraries(simplenote PRIVATE simplenote_core log)
+-  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}")
+-elseif(WIN32)
+-  add_executable(simplenote WIN32 windows.cpp)
+-  target_link_libraries(simplenote PRIVATE simplenote_core user32 shell32)
+-  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}" SIMPLENOTE_ENDPOINT="${SIMPLENOTE_ENDPOINT}")
+-  add_executable(simplenote_cli cli.cpp)
+-  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
+-elseif(NOT EMSCRIPTEN)
+-  find_package(OpenSSL REQUIRED)
+-  set_source_files_properties(service.cpp service_main.cpp test.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
+-  add_executable(simplenote_service service.cpp service_main.cpp)
+-  target_link_libraries(simplenote_service PRIVATE simplenote_core OpenSSL::Crypto)
+-  add_executable(simplenote_cli cli.cpp)
+-  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
+-  add_executable(simplenote_test test.cpp service.cpp)
+-  target_link_libraries(simplenote_test PRIVATE simplenote_core OpenSSL::Crypto)
+-endif()
++set(CMAKE_CXX_STANDARD 20)
++set(SIMPLENOTE_VERSION "1-0-0" CACHE STRING "Installation version reported to Æthernet")
++set(SIMPLENOTE_ENDPOINT "" CACHE STRING "Default Windows service UID")
++if(NOT DEFINED APPTRAVERSE_SOURCE)
++  set(APPTRAVERSE_SOURCE "${CMAKE_SOURCE_DIR}")
++endif()
++set(lifecycle "${APPTRAVERSE_SOURCE}/examples/update_lab")
++add_library(simplenote_lifecycle STATIC transport.cpp)
++target_include_directories(simplenote_lifecycle PUBLIC "${lifecycle}")
++target_link_libraries(simplenote_lifecycle PUBLIC apptraverse aether)
++if(NOT SIMPLENOTE_USE_UPDATE_LAB_TARGET)
++  target_sources(simplenote_lifecycle PRIVATE "${lifecycle}/wire.cpp" "${lifecycle}/resolve.cpp")
++  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++    include(CheckCXXCompilerFlag)
++    check_cxx_compiler_flag(-frelaxed-template-template-args NOTE_HAS_RELAXED_TEMPLATES)
++    if(NOTE_HAS_RELAXED_TEMPLATES)
++      target_compile_options(aether PUBLIC -frelaxed-template-template-args)
++    endif()
++    target_compile_options(aether PRIVATE -fno-rtti -Wno-error)
++  endif()
++else()
++  target_link_libraries(simplenote_lifecycle PUBLIC update_lab_wire)
++endif()
++include("${APPTRAVERSE_SOURCE}/examples/shared_editor/editor_push_cli.cmake")
++apptraverse_add_editor_push_cli("${APPTRAVERSE_SOURCE}/examples/shared_editor" simplenote_lifecycle)
++add_library(simplenote_core STATIC protocol.cpp document.cpp client.cpp distribution_codec.cpp distribution_cli.cpp)
++target_compile_definitions(simplenote_core PUBLIC NOTE_DISTRIBUTION_CLI=1)
++target_link_libraries(simplenote_core PUBLIC simplenote_lifecycle apptraverse_shared_node)
++target_include_directories(simplenote_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
++if(ANDROID)
++  add_library(simplenote SHARED android.cpp)
++  target_link_libraries(simplenote PRIVATE simplenote_core log)
++  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}")
++elseif(WIN32)
++  add_executable(simplenote WIN32 windows.cpp)
++  target_link_libraries(simplenote PRIVATE simplenote_core user32 shell32)
++  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}" SIMPLENOTE_ENDPOINT="${SIMPLENOTE_ENDPOINT}")
++  add_executable(simplenote_cli cli.cpp)
++  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
++elseif(NOT EMSCRIPTEN)
++  find_package(OpenSSL REQUIRED)
++  set_source_files_properties(service.cpp service_main.cpp test.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
++  add_executable(simplenote_service service.cpp distribution.cpp service_main.cpp editor_access.cpp editor_google.cpp editor_diagnostics.cpp google_provision.cpp provider_grants.cpp)
++  target_link_libraries(simplenote_service PRIVATE simplenote_core OpenSSL::Crypto)
++  add_executable(simplenote_cli cli.cpp)
++  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
++  add_executable(simplenote_test test.cpp service.cpp distribution.cpp editor_access.cpp editor_google.cpp editor_diagnostics.cpp google_provision.cpp provider_grants.cpp)
++  target_link_libraries(simplenote_test PRIVATE simplenote_core OpenSSL::Crypto)
++  add_executable(simplenote_distribution_test distribution_test.cpp service.cpp distribution.cpp
++    editor_access.cpp editor_google.cpp editor_diagnostics.cpp google_provision.cpp provider_grants.cpp "${lifecycle}/network.cpp")
++  target_link_libraries(simplenote_distribution_test PRIVATE simplenote_core OpenSSL::Crypto)
++  add_executable(simplenote_google_test editor_google_test.cpp editor_google.cpp google_provision.cpp)
++  target_link_libraries(simplenote_google_test PRIVATE simplenote_core OpenSSL::Crypto)
++  add_executable(simplenote_provider_grants_test provider_grants_test.cpp provider_grants.cpp editor_access.cpp)
++  target_link_libraries(simplenote_provider_grants_test PRIVATE simplenote_core OpenSSL::Crypto)
++endif()
++
++if(TARGET simplenote_cli)
++  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/editor_private_input.cpp")
++    # Source bundle carries a verbatim copy of the common private-input helper.
++    target_sources(simplenote_cli PRIVATE editor_private_input.cpp)
++  else()
++    target_sources(simplenote_cli PRIVATE "${APPTRAVERSE_SOURCE}/examples/shared_editor/editor_private_input.cpp")
++    target_include_directories(simplenote_cli PRIVATE "${APPTRAVERSE_SOURCE}/examples/shared_editor")
++  endif()
++  if(WIN32)
++    target_link_libraries(simplenote_cli PRIVATE advapi32)
++  endif()
++endif()
+--- a/native/transport.cpp
++++ b/native/transport.cpp
+@@ -39,13 +39,14 @@
+   std::function<void(std::string const&, Frame)> receiver;
+   bool failed{false}, selected{false};
+   std::string error;
+-  Impl(fs::path profile, std::string name) : identity_profile{std::move(profile)} {
++  Impl(fs::path profile, std::string name, std::string registration_parent) : identity_profile{std::move(profile)} {
++    if (registration_parent.empty()) registration_parent = "3ac93165-3d37-4970-87a6-fa4ee27744e4";
+     app = ae::AetherApp::Construct(ae::AetherAppContext{[this]() -> std::unique_ptr<ae::IDomainStorage> {
+       return std::make_unique<apptraverse::DirectoryDomainStorage>(identity_profile);
+     }});
+     if (!app) { failed = true; return; }
+     selection = app->aether()->SelectClient(
+-        ae::Uid::FromString("3ac93165-3d37-4970-87a6-fa4ee27744e4"), name)
++        ae::Uid::FromString(ae::UidString{registration_parent}), name)
+         .result_event().Subscribe([this](auto const& result) {
+           if (!result) { failed = true; return; }
+           client = result.value();
+@@ -121,7 +122,8 @@
+     peer.write_subscription = action.status_event().Subscribe([&peer](ae::WriteAction::Status status) { peer.terminal = status; });
+   }
+ };
+-AetherPeer::AetherPeer(fs::path p, std::string name) : impl_{std::make_unique<Impl>(std::move(p), std::move(name))} {}
++// This standalone backend owns no AppTraverse product telemetry sink.
++AetherPeer::AetherPeer(fs::path p, std::string name, bool /*telemetry_owner*/, std::string registration_parent) : impl_{std::make_unique<Impl>(std::move(p), std::move(name), std::move(registration_parent))} {}
+ AetherPeer::~AetherPeer() = default;
+ void AetherPeer::Tick() {
+   auto& i = *impl_;
 --- a/native/test.cpp
 +++ b/native/test.cpp
-@@ -1,102 +1,339 @@
+@@ -1,102 +1,350 @@
 -#include "service.h"
 -#include <chrono>
 -#include <fstream>
@@ -2143,6 +2327,17 @@
 +  auto saved = prefix("simplenote", primary);
 +  saved.Number(0); saved.Number(0); saved.Text(""); saved.Text("");
 +  CHECK(text(recovered.Handle(uid, {protocol, Sync, "", 0, std::move(saved.bytes), 2})).text == "zero one two");
++  for (auto const& epoch : {std::pair{std::string{"epoch-r0"},std::string(64,'a')},std::pair{std::string{"epoch-r1"},std::string(64,'b')}}) {
++    auto declared=prefix("simplenote",primary); declared.Text("windows"); declared.Text(epoch.first);
++    declared.Text("shared-editor"); declared.Text("same-real-source-commit"); declared.Text(epoch.second);
++    CHECK(invoke(uid,DeclareTelemetryBuild,std::move(declared)).kind==Reply);
++    auto enrolled=prefix("simplenote",primary); enrolled.Text("windows"); enrolled.Text(epoch.first);
++    enrolled.Text("shared-editor"); enrolled.Text("same-real-source-commit"); enrolled.Text(epoch.second);
++    CHECK(invoke(uid,RecordInstall,std::move(enrolled)).kind==Reply);
++    auto wrong_epoch=prefix("simplenote",primary); wrong_epoch.Text("windows"); wrong_epoch.Text(epoch.first);
++    wrong_epoch.Text("shared-editor"); wrong_epoch.Text("same-real-source-commit"); wrong_epoch.Text(std::string(64,'c'));
++    CHECK(invoke(uid,RecordInstall,std::move(wrong_epoch)).kind==Error);
++  }
 +  // Opt-in deployment bootstrap uses ordinary workspace owner records.
 +  setenv("SIMPLENOTE_BOOTSTRAP_APP", "fresh-editor", 1);
 +  auto public_anchor = fs::absolute(root / "fresh-public.properties");
@@ -2185,163 +2380,332 @@
 +  fs::remove_all(root);
 +  std::cout << "Shared Node, offline merge, duplicate replay, tenant boundary, replica restore, release distribution and authenticated scoped diagnostics passed\n";
 +}
---- a/native/CMakeLists.txt
-+++ b/native/CMakeLists.txt
-@@ -1,46 +1,63 @@
--set(CMAKE_CXX_STANDARD 20)
--set(SIMPLENOTE_VERSION "1-0-0" CACHE STRING "Installation version reported to Æthernet")
--set(SIMPLENOTE_ENDPOINT "" CACHE STRING "Default Windows service UID")
--if(NOT DEFINED APPTRAVERSE_SOURCE)
--  set(APPTRAVERSE_SOURCE "${CMAKE_SOURCE_DIR}")
--endif()
--set(lifecycle "${APPTRAVERSE_SOURCE}/examples/update_lab")
--add_library(simplenote_lifecycle STATIC transport.cpp)
--target_include_directories(simplenote_lifecycle PUBLIC "${lifecycle}")
--target_link_libraries(simplenote_lifecycle PUBLIC apptraverse aether)
--if(NOT SIMPLENOTE_USE_UPDATE_LAB_TARGET)
--  target_sources(simplenote_lifecycle PRIVATE "${lifecycle}/wire.cpp" "${lifecycle}/resolve.cpp")
--  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
--    include(CheckCXXCompilerFlag)
--    check_cxx_compiler_flag(-frelaxed-template-template-args NOTE_HAS_RELAXED_TEMPLATES)
--    if(NOTE_HAS_RELAXED_TEMPLATES)
--      target_compile_options(aether PUBLIC -frelaxed-template-template-args)
--    endif()
--    target_compile_options(aether PRIVATE -fno-rtti -Wno-error)
--  endif()
--else()
--  target_link_libraries(simplenote_lifecycle PUBLIC update_lab_wire)
--endif()
--add_library(simplenote_core STATIC protocol.cpp document.cpp client.cpp)
--target_link_libraries(simplenote_core PUBLIC simplenote_lifecycle apptraverse_shared_node)
--target_include_directories(simplenote_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
--if(ANDROID)
--  add_library(simplenote SHARED android.cpp)
--  target_link_libraries(simplenote PRIVATE simplenote_core log)
--  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}")
--elseif(WIN32)
--  add_executable(simplenote WIN32 windows.cpp)
--  target_link_libraries(simplenote PRIVATE simplenote_core user32 shell32)
--  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}" SIMPLENOTE_ENDPOINT="${SIMPLENOTE_ENDPOINT}")
--  add_executable(simplenote_cli cli.cpp)
--  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
--elseif(NOT EMSCRIPTEN)
--  find_package(OpenSSL REQUIRED)
--  set_source_files_properties(service.cpp service_main.cpp test.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
--  add_executable(simplenote_service service.cpp service_main.cpp)
--  target_link_libraries(simplenote_service PRIVATE simplenote_core OpenSSL::Crypto)
--  add_executable(simplenote_cli cli.cpp)
--  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
--  add_executable(simplenote_test test.cpp service.cpp)
--  target_link_libraries(simplenote_test PRIVATE simplenote_core OpenSSL::Crypto)
--endif()
-+set(CMAKE_CXX_STANDARD 20)
-+set(SIMPLENOTE_VERSION "1-0-0" CACHE STRING "Installation version reported to Æthernet")
-+set(SIMPLENOTE_ENDPOINT "" CACHE STRING "Default Windows service UID")
-+if(NOT DEFINED APPTRAVERSE_SOURCE)
-+  set(APPTRAVERSE_SOURCE "${CMAKE_SOURCE_DIR}")
-+endif()
-+set(lifecycle "${APPTRAVERSE_SOURCE}/examples/update_lab")
-+add_library(simplenote_lifecycle STATIC transport.cpp)
-+target_include_directories(simplenote_lifecycle PUBLIC "${lifecycle}")
-+target_link_libraries(simplenote_lifecycle PUBLIC apptraverse aether)
-+if(NOT SIMPLENOTE_USE_UPDATE_LAB_TARGET)
-+  target_sources(simplenote_lifecycle PRIVATE "${lifecycle}/wire.cpp" "${lifecycle}/resolve.cpp")
-+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-+    include(CheckCXXCompilerFlag)
-+    check_cxx_compiler_flag(-frelaxed-template-template-args NOTE_HAS_RELAXED_TEMPLATES)
-+    if(NOTE_HAS_RELAXED_TEMPLATES)
-+      target_compile_options(aether PUBLIC -frelaxed-template-template-args)
-+    endif()
-+    target_compile_options(aether PRIVATE -fno-rtti -Wno-error)
-+  endif()
-+else()
-+  target_link_libraries(simplenote_lifecycle PUBLIC update_lab_wire)
-+endif()
-+add_library(simplenote_core STATIC protocol.cpp document.cpp client.cpp)
-+target_link_libraries(simplenote_core PUBLIC simplenote_lifecycle apptraverse_shared_node)
-+target_include_directories(simplenote_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-+if(ANDROID)
-+  add_library(simplenote SHARED android.cpp)
-+  target_link_libraries(simplenote PRIVATE simplenote_core log)
-+  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}")
-+elseif(WIN32)
-+  add_executable(simplenote WIN32 windows.cpp)
-+  target_link_libraries(simplenote PRIVATE simplenote_core user32 shell32)
-+  target_compile_definitions(simplenote PRIVATE SIMPLENOTE_VERSION="${SIMPLENOTE_VERSION}" SIMPLENOTE_ENDPOINT="${SIMPLENOTE_ENDPOINT}")
-+  add_executable(simplenote_cli cli.cpp)
-+  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
-+elseif(NOT EMSCRIPTEN)
-+  find_package(OpenSSL REQUIRED)
-+  set_source_files_properties(service.cpp service_main.cpp test.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions")
-+  add_executable(simplenote_service service.cpp service_main.cpp editor_access.cpp editor_google.cpp editor_diagnostics.cpp google_provision.cpp provider_grants.cpp)
-+  target_link_libraries(simplenote_service PRIVATE simplenote_core OpenSSL::Crypto)
-+  add_executable(simplenote_cli cli.cpp)
-+  target_link_libraries(simplenote_cli PRIVATE simplenote_core)
-+  add_executable(simplenote_test test.cpp service.cpp editor_access.cpp editor_google.cpp editor_diagnostics.cpp google_provision.cpp provider_grants.cpp)
-+  target_link_libraries(simplenote_test PRIVATE simplenote_core OpenSSL::Crypto)
-+  add_executable(simplenote_google_test editor_google_test.cpp editor_google.cpp google_provision.cpp)
-+  target_link_libraries(simplenote_google_test PRIVATE simplenote_core OpenSSL::Crypto)
-+  add_executable(simplenote_provider_grants_test provider_grants_test.cpp provider_grants.cpp editor_access.cpp)
-+  target_link_libraries(simplenote_provider_grants_test PRIVATE simplenote_core OpenSSL::Crypto)
-+endif()
-+
-+if(TARGET simplenote_cli)
-+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/editor_private_input.cpp")
-+    # Source bundle carries a verbatim copy of the common private-input helper.
-+    target_sources(simplenote_cli PRIVATE editor_private_input.cpp)
-+  else()
-+    target_sources(simplenote_cli PRIVATE "${APPTRAVERSE_SOURCE}/examples/shared_editor/editor_private_input.cpp")
-+    target_include_directories(simplenote_cli PRIVATE "${APPTRAVERSE_SOURCE}/examples/shared_editor")
-+  endif()
-+  if(WIN32)
-+    target_link_libraries(simplenote_cli PRIVATE advapi32)
-+  endif()
-+endif()
---- a/native/transport.cpp
-+++ b/native/transport.cpp
-@@ -39,13 +39,14 @@
-   std::function<void(std::string const&, Frame)> receiver;
-   bool failed{false}, selected{false};
-   std::string error;
--  Impl(fs::path profile, std::string name) : identity_profile{std::move(profile)} {
-+  Impl(fs::path profile, std::string name, std::string registration_parent) : identity_profile{std::move(profile)} {
-+    if (registration_parent.empty()) registration_parent = "3ac93165-3d37-4970-87a6-fa4ee27744e4";
-     app = ae::AetherApp::Construct(ae::AetherAppContext{[this]() -> std::unique_ptr<ae::IDomainStorage> {
-       return std::make_unique<apptraverse::DirectoryDomainStorage>(identity_profile);
-     }});
-     if (!app) { failed = true; return; }
-     selection = app->aether()->SelectClient(
--        ae::Uid::FromString("3ac93165-3d37-4970-87a6-fa4ee27744e4"), name)
-+        ae::Uid::FromString(ae::UidString{registration_parent}), name)
-         .result_event().Subscribe([this](auto const& result) {
-           if (!result) { failed = true; return; }
-           client = result.value();
-@@ -121,7 +122,8 @@
-     peer.write_subscription = action.status_event().Subscribe([&peer](ae::WriteAction::Status status) { peer.terminal = status; });
-   }
- };
--AetherPeer::AetherPeer(fs::path p, std::string name) : impl_{std::make_unique<Impl>(std::move(p), std::move(name))} {}
-+// This standalone backend owns no AppTraverse product telemetry sink.
-+AetherPeer::AetherPeer(fs::path p, std::string name, bool /*telemetry_owner*/, std::string registration_parent) : impl_{std::make_unique<Impl>(std::move(p), std::move(name), std::move(registration_parent))} {}
- AetherPeer::~AetherPeer() = default;
- void AetherPeer::Tick() {
-   auto& i = *impl_;
 --- a/web/panel.js
 +++ b/web/panel.js
-@@ -130,6 +130,9 @@
- }
- form('signin', async fields => {
-   $('workspace').hidden = $('bootstrap').hidden = true;
+@@ -1,179 +1,212 @@
+-const $ = id => document.getElementById(id);
+-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+-const textEncoder = new TextEncoder();
+-const textDecoder = new TextDecoder();
+-const chunkSize = 48 * 1024;
+-const uid = 'SERVICE_UID_TEMPLATE';
+-let module, session, app;
+-let busy = false;
+-
+-class Writer {
+-  constructor() { this.parts = []; }
+-  number(value) {
+-    const buffer = new Uint8Array(8);
+-    new DataView(buffer.buffer).setBigUint64(0, BigInt(value), true);
+-    this.parts.push(buffer);
+-    return this;
+-  }
+-  blob(value) { this.number(value.length); this.parts.push(value); return this; }
+-  text(value) { return this.blob(textEncoder.encode(value)); }
+-  bytes() {
+-    const output = new Uint8Array(this.parts.reduce((sum, part) => sum + part.length, 0));
+-    let offset = 0;
+-    for (const part of this.parts) { output.set(part, offset); offset += part.length; }
+-    return output;
+-  }
+-}
+-class Reader {
+-  constructor(data) { this.data = data; this.offset = 0; }
+-  number() {
+-    const value = Number(new DataView(this.data.buffer, this.data.byteOffset + this.offset, 8).getBigUint64(0, true));
+-    this.offset += 8;
+-    return value;
+-  }
+-  blob() {
+-    const size = this.number();
+-    if (!Number.isSafeInteger(size) || size > this.data.length - this.offset) throw new Error('Invalid Æthernet reply');
+-    const chunk = this.data.slice(this.offset, this.offset + size);
+-    this.offset += size;
+-    return chunk;
+-  }
+-  text() { return textDecoder.decode(this.blob()); }
+-}
+-function sync(populate) {
+-  return new Promise((resolve, reject) => module.FS.syncfs(populate, error => error ? reject(error) : resolve()));
+-}
+-async function connect() {
+-  if (module) return;
+-  if (!crossOriginIsolated) throw new Error('This page requires the browser isolation headers for Æthernet WASM.');
+-  if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(uid)) throw new Error('Configure the Æthernet service UID.');
+-  const wasmUrl = new URL('./note-aether.wasm', import.meta.url);
+-  const wasmResponse = await fetch(wasmUrl, {cache: 'no-store'});
+-  if (!wasmResponse.ok) throw new Error('Cannot load the Æthernet module (HTTP ' + wasmResponse.status + ').');
+-  module = await globalThis.CreateNoteModule({
+-    wasmBinary: new Uint8Array(await wasmResponse.arrayBuffer()),
+-    mainScriptUrlOrBlob: new URL('./note-aether.js', import.meta.url).href,
+-  });
+-  module.FS.mkdir('/note-identity');
+-  module.FS.mount(module.IDBFS, {}, '/note-identity');
+-  await sync(true);
+-  if (!module.ccall('NoteStart', 'number', ['string'], [uid])) throw new Error('Cannot start Æthernet.');
+-  for (let attempt = 0; attempt < 450; ++attempt) {
+-    const ready = module.ccall('NoteReady', 'number', [], []);
+-    if (ready === 1) { await sync(false); return; }
+-    if (ready < 0) break;
+-    await sleep(200);
+-  }
+-  throw new Error('Æthernet could not connect. Reload to retry.');
+-}
+-async function call(op, message) {
+-  await connect();
+-  const data = message.bytes();
+-  const buffer = module._malloc(131072);
+-  try {
+-    module.HEAPU8.set(data, buffer);
+-    if (!module.ccall('NoteSend', 'number', ['number','number','number'], [op, buffer, data.length])) {
+-      throw new Error('A request is already pending.');
+-    }
+-    for (let attempt = 0; attempt < 600; ++attempt) {
+-      const length = module.ccall('NoteRead', 'number', ['number','number'], [buffer, 131072]);
+-      if (length) {
+-        const reply = new Reader(module.HEAPU8.slice(buffer + 1, buffer + length));
+-        if (!module.HEAPU8[buffer]) throw new Error(reply.text());
+-        return reply;
+-      }
+-      await sleep(150);
+-    }
+-    module.ccall('NoteCancel', null, [], []);
+-    throw new Error('The Æthernet service did not respond.');
+-  } finally { module._free(buffer); }
+-}
+-const request = () => new Writer().text(app).text(session);
+-const notify = value => { $('message').textContent = value; };
+-async function action(task) {
+-  if (busy) return;
+-  busy = true;
+-  const buttons = document.querySelectorAll('button');
+-  buttons.forEach(button => { button.disabled = true; });
+-  try { await task(); }
+-  catch (error) { notify(error.message); }
+-  finally { busy = false; buttons.forEach(button => { button.disabled = false; }); }
+-}
+-async function refresh() {
+-  const reply = await call(15, request());
+-  const role = reply.text();
+-  const total = reply.number();
+-  $('installations').replaceChildren();
+-  for (let i = 0; i < total; ++i) {
+-    const row = $('installations').insertRow();
+-    for (const value of [reply.text(), reply.text(), reply.number(), reply.number()]) {
+-      row.insertCell().textContent = value;
+-    }
+-  }
+-  const channels = [];
+-  for (const platform of ['Windows', 'Android']) for (const channel of ['beta', 'stable']) {
+-    const data = reply.blob();
+-    channels.push(platform + ' ' + channel + ' · ' + (data.length ? new Reader(data).text() : '—'));
+-  }
+-  $('channels').textContent = channels.join(' | ');
+-  $('workspace').hidden = false;
+-  $('grant').hidden = role !== 'owner';
+-  $('release').hidden = $('promote').hidden = role === 'viewer';
+-  notify('Signed in as ' + role + '.');
+-}
+-function form(id, handler) {
+-  $(id).addEventListener('submit', event => {
+-    event.preventDefault();
+-    const data = new FormData(event.currentTarget);
+-    action(() => handler(data));
+-  });
+-}
+-form('signin', async fields => {
+-  $('workspace').hidden = $('bootstrap').hidden = true;
+-  app = fields.get('app');
+-  session = '';
+-  $('signin').elements.password.value = '';
+-  notify('Connecting through Æthernet…');
+-  session = (await call(11, new Writer().text(app).text(fields.get('email').toLowerCase()).text(fields.get('password')))).text();
+-  if (app === 'console') {
+-    $('bootstrap').hidden = false;
+-    notify('Signed into the console.');
+-  } else await refresh();
+-});
+-form('create', async fields => {
+-  await call(16, request().text(fields.get('app')));
+-  $('signin').elements.app.value = fields.get('app');
+-  notify('Workspace created. Sign in to open it.');
+-});
+-form('grant', async fields => {
+-  await call(17, request().text(fields.get('email').toLowerCase()).text(fields.get('role')));
+-  notify('Access granted.');
+-});
+-form('release', async fields => {
+-  const match = /^deploy ([a-z0-9_-]{1,64}) (windows|android) (beta|stable)$/i.exec(fields.get('command').trim());
+-  if (!match) throw new Error('Use “Deploy VERSION windows beta” or choose android and stable.');
+-  const [, version, platform, channel] = match.map(value => value.toLowerCase());
+-  const file = fields.get('artifact');
+-  if (!file.size || file.size > 128 * 1024 * 1024) throw new Error('Choose an artifact up to 128 MiB.');
+-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
+-  const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+-  const release = () => request().text(platform).text(version);
+-  let offset = (await call(18, release().number(file.size).text(hash).number(fields.get('schema')))).number();
+-  while (offset < file.size) {
+-    const block = new Uint8Array(await file.slice(offset, offset + chunkSize).arrayBuffer());
+-    const next = (await call(19, release().number(offset).blob(block))).number();
+-    if (next !== offset + block.length) throw new Error('Invalid upload offset.');
+-    offset = next;
+-    notify('Uploaded ' + Math.floor(100 * offset / file.size) + '%.');
+-  }
+-  await call(20, release());
+-  await call(21, release().text(channel));
+-  await refresh();
+-  notify('Deployed ' + version + ' to ' + platform + ' ' + channel + '.');
+-});
+-form('promote', async fields => {
+-  await call(21, request().text(fields.get('platform')).text(fields.get('version')).text(fields.get('channel')));
+-  await refresh();
+-  notify('Channel updated.');
+-});
+-$('refresh').onclick = () => action(refresh);
++const $ = id => document.getElementById(id);
++const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
++const textEncoder = new TextEncoder();
++const textDecoder = new TextDecoder();
++const chunkSize = 48 * 1024;
++const uid = 'SERVICE_UID_TEMPLATE';
++let module, session, app;
++let busy = false;
++
++class Writer {
++  constructor() { this.parts = []; }
++  number(value) {
++    const buffer = new Uint8Array(8);
++    new DataView(buffer.buffer).setBigUint64(0, BigInt(value), true);
++    this.parts.push(buffer);
++    return this;
++  }
++  blob(value) { this.number(value.length); this.parts.push(value); return this; }
++  text(value) { return this.blob(textEncoder.encode(value)); }
++  bytes() {
++    const output = new Uint8Array(this.parts.reduce((sum, part) => sum + part.length, 0));
++    let offset = 0;
++    for (const part of this.parts) { output.set(part, offset); offset += part.length; }
++    return output;
++  }
++}
++class Reader {
++  constructor(data) { this.data = data; this.offset = 0; }
++  number() {
++    const value = Number(new DataView(this.data.buffer, this.data.byteOffset + this.offset, 8).getBigUint64(0, true));
++    this.offset += 8;
++    return value;
++  }
++  blob() {
++    const size = this.number();
++    if (!Number.isSafeInteger(size) || size > this.data.length - this.offset) throw new Error('Invalid Æthernet reply');
++    const chunk = this.data.slice(this.offset, this.offset + size);
++    this.offset += size;
++    return chunk;
++  }
++  text() { return textDecoder.decode(this.blob()); }
++}
++function sync(populate) {
++  return new Promise((resolve, reject) => module.FS.syncfs(populate, error => error ? reject(error) : resolve()));
++}
++async function connect() {
++  if (module) return;
++  if (!crossOriginIsolated) throw new Error('This page requires the browser isolation headers for Æthernet WASM.');
++  if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(uid)) throw new Error('Configure the Æthernet service UID.');
++  const wasmUrl = new URL('./note-aether.wasm', import.meta.url);
++  const wasmResponse = await fetch(wasmUrl, {cache: 'no-store'});
++  if (!wasmResponse.ok) throw new Error('Cannot load the Æthernet module (HTTP ' + wasmResponse.status + ').');
++  module = await globalThis.CreateNoteModule({
++    wasmBinary: new Uint8Array(await wasmResponse.arrayBuffer()),
++    mainScriptUrlOrBlob: new URL('./note-aether.js', import.meta.url).href,
++  });
++  module.FS.mkdir('/note-identity');
++  module.FS.mount(module.IDBFS, {}, '/note-identity');
++  await sync(true);
++  if (!module.ccall('NoteStart', 'number', ['string'], [uid])) throw new Error('Cannot start Æthernet.');
++  for (let attempt = 0; attempt < 450; ++attempt) {
++    const ready = module.ccall('NoteReady', 'number', [], []);
++    if (ready === 1) { await sync(false); return; }
++    if (ready < 0) break;
++    await sleep(200);
++  }
++  throw new Error('Æthernet could not connect. Reload to retry.');
++}
++async function call(op, message) {
++  await connect();
++  const data = message.bytes();
++  const buffer = module._malloc(131072);
++  try {
++    module.HEAPU8.set(data, buffer);
++    if (!module.ccall('NoteSend', 'number', ['number','number','number'], [op, buffer, data.length])) {
++      throw new Error('A request is already pending.');
++    }
++    for (let attempt = 0; attempt < 600; ++attempt) {
++      const length = module.ccall('NoteRead', 'number', ['number','number'], [buffer, 131072]);
++      if (length) {
++        const reply = new Reader(module.HEAPU8.slice(buffer + 1, buffer + length));
++        if (!module.HEAPU8[buffer]) throw new Error(reply.text());
++        return reply;
++      }
++      await sleep(150);
++    }
++    module.ccall('NoteCancel', null, [], []);
++    throw new Error('The Æthernet service did not respond.');
++  } finally { module._free(buffer); }
++}
++const request = () => new Writer().text(app).text(session);
++const notify = value => { $('message').textContent = value; };
++async function action(task) {
++  if (busy) return;
++  busy = true;
++  const buttons = document.querySelectorAll('button');
++  buttons.forEach(button => { button.disabled = true; });
++  try { await task(); }
++  catch (error) { notify(error.message); }
++  finally { busy = false; buttons.forEach(button => { button.disabled = false; }); }
++}
++async function refresh() {
++  const reply = await call(15, request());
++  const role = reply.text();
++  const total = reply.number();
++  $('installations').replaceChildren();
++  for (let i = 0; i < total; ++i) {
++    const row = $('installations').insertRow();
++    for (const value of [reply.text(), reply.text(), reply.number(), reply.number()]) {
++      row.insertCell().textContent = value;
++    }
++  }
++  const channels = [];
++  for (const platform of ['Windows', 'Android']) for (const channel of ['beta', 'stable']) {
++    const data = reply.blob();
++    channels.push(platform + ' ' + channel + ' · ' + (data.length ? new Reader(data).text() : '—'));
++  }
++  $('channels').textContent = channels.join(' | ');
++  $('workspace').hidden = false;
++  $('grant').hidden = role !== 'owner';
++  $('release').hidden = $('promote').hidden = role === 'viewer';
++  notify('Signed in as ' + role + '.');
++}
++function form(id, handler) {
++  $(id).addEventListener('submit', event => {
++    event.preventDefault();
++    const data = new FormData(event.currentTarget);
++    action(() => handler(data));
++  });
++}
++form('signin', async fields => {
++  $('workspace').hidden = $('bootstrap').hidden = true;
 +  $('diagnostics-summary').replaceChildren();
 +  $('diagnostics-status').textContent = 'Choose a release to load its explicitly attributed telemetry.';
 +  $('diagnostics-time').textContent = '';
-   app = fields.get('app');
-   session = '';
-   $('signin').elements.password.value = '';
-@@ -139,6 +142,35 @@
-     $('bootstrap').hidden = false;
-     notify('Signed into the console.');
-   } else await refresh();
++  app = fields.get('app');
++  session = '';
++  $('signin').elements.password.value = '';
++  notify('Connecting through Æthernet…');
++  session = (await call(11, new Writer().text(app).text(fields.get('email').toLowerCase()).text(fields.get('password')))).text();
++  if (app === 'console') {
++    $('bootstrap').hidden = false;
++    notify('Signed into the console.');
++  } else await refresh();
 +});
 +form('diagnostics', async fields => {
 +  $('diagnostics-summary').replaceChildren();
@@ -2363,6 +2727,7 @@
 +    $('diagnostics-status').textContent = summary.status === 'ready' ?
 +      'Matched explicit product, emitter UID and build commit bindings for ' + app + ' / ' + platform + ' / ' + version + '.' :
 +      'No matching telemetry has been captured for this explicitly configured release.';
++    if (summary.attribution_scope === 'build') $('diagnostics-status').textContent += ' Historical records have build scope; release context is unavailable.';
 +    $('diagnostics-time').textContent = 'Keeper receipt window: ' + summary.receipt_from + ' — ' + summary.receipt_to +
 +      '. Exported: ' + summary.generated_at + '. Latest receipt: ' + (summary.latest_received || 'none') + '.';
 +    notify('Release diagnostics loaded.');
@@ -2371,9 +2736,44 @@
 +    $('diagnostics-status').textContent = 'Release diagnostics unavailable: ' + error.message;
 +    throw error;
 +  }
- });
- form('create', async fields => {
-   await call(16, request().text(fields.get('app')));
++});
++form('create', async fields => {
++  await call(16, request().text(fields.get('app')));
++  $('signin').elements.app.value = fields.get('app');
++  notify('Workspace created. Sign in to open it.');
++});
++form('grant', async fields => {
++  await call(17, request().text(fields.get('email').toLowerCase()).text(fields.get('role')));
++  notify('Access granted.');
++});
++form('release', async fields => {
++  const match = /^deploy ([a-z0-9_-]{1,64}) (windows|android) (beta|stable)$/i.exec(fields.get('command').trim());
++  if (!match) throw new Error('Use “Deploy VERSION windows beta” or choose android and stable.');
++  const [, version, platform, channel] = match.map(value => value.toLowerCase());
++  const file = fields.get('artifact');
++  if (!file.size || file.size > 128 * 1024 * 1024) throw new Error('Choose an artifact up to 128 MiB.');
++  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
++  const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
++  const release = () => request().text(platform).text(version);
++  let offset = (await call(18, release().number(file.size).text(hash).number(fields.get('schema')))).number();
++  while (offset < file.size) {
++    const block = new Uint8Array(await file.slice(offset, offset + chunkSize).arrayBuffer());
++    const next = (await call(19, release().number(offset).blob(block))).number();
++    if (next !== offset + block.length) throw new Error('Invalid upload offset.');
++    offset = next;
++    notify('Uploaded ' + Math.floor(100 * offset / file.size) + '%.');
++  }
++  await call(20, release());
++  await call(21, release().text(channel));
++  await refresh();
++  notify('Deployed ' + version + ' to ' + platform + ' ' + channel + '.');
++});
++form('promote', async fields => {
++  await call(21, request().text(fields.get('platform')).text(fields.get('version')).text(fields.get('channel')));
++  await refresh();
++  notify('Channel updated.');
++});
++$('refresh').onclick = () => action(refresh);
 --- a/web/index.html
 +++ b/web/index.html
 @@ -7,7 +7,7 @@
@@ -2765,7 +3165,7 @@
 +  (void)in.Number(); (void)in.Text(36); (void)in.Number(); (void)in.Text(254);
 +  (void)in.Number(); (void)in.Text(64); (void)in.Text(64);
 +  auto type = in.Text(16);
-+  return type == "desktop" || type == "web" ? type : std::string{};
++  return type == "desktop" || type == "web" || type == "ios" ? type : std::string{};
 +}
 +
 +EditorAccountResult HandleGoogleAccountCommand(unsigned command, unsigned mode,
@@ -3120,7 +3520,7 @@
 +}
 +bool ReadGoogleProvider(fs::path const& root, std::string const& app, std::string const& type,
 +                        GoogleProviderSettings& settings, bool& exists) {
-+  if (type != "desktop" && type != "web") return false;
++  if (type != "desktop" && type != "web" && type != "ios") return false;
 +  std::optional<Bytes> bytes;
 +  if (!ReadAccountRecord(root / GooglePath(app, type), bytes)) return false;
 +  exists = bytes.has_value(); settings = {}; settings.client_type = type;
@@ -3130,7 +3530,7 @@
 +  settings.client_type = in.Text(16); settings.client_id = in.Text(256);
 +  settings.changed_at = in.Number(); settings.verified_at = in.Number(); settings.enabled = enabled == 1;
 +  return in.Done() && version == 1 && enabled <= 1 && settings.client_type == type &&
-+      (!settings.enabled || ((settings.client_type == "desktop" || settings.client_type == "web") && ClientId(settings.client_id)));
++      (!settings.enabled || ((settings.client_type == "desktop" || settings.client_type == "web" || settings.client_type == "ios") && ClientId(settings.client_id)));
 +}
 +bool MarkGoogleProviderVerified(fs::path const& root, std::string const& app,
 +                                 GoogleProviderSettings const& verified, AccountSave const& save) {
@@ -3175,8 +3575,8 @@
 +    next.generation = expected + 1; next.changed_at = Now();
 +    if (command == GoogleConfigure) {
 +      next.client_id = request.Text(256); next.enabled = true;
-+      if ((next.client_type != "desktop" && next.client_type != "web") || !ClientId(next.client_id))
-+        return Reject("Use a Google desktop PKCE or web GIS client ID; confidential code exchange is not enabled");
++      if ((next.client_type != "desktop" && next.client_type != "web" && next.client_type != "ios") || !ClientId(next.client_id))
++        return Reject("Use a Google desktop/iOS PKCE or web GIS client ID; no client secret is accepted");
 +    }
 +    if (!request.Done()) return Reject("Invalid provider settings; no secret is required by these sign-in flows");
 +    if (!save(GooglePath(app, type), Encode(next))) return Reject("Could not persist Google provider settings");
@@ -3332,7 +3732,7 @@
 +}
 --- /dev/null
 +++ b/native/editor_google_test.cpp
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,124 @@
 +#include "editor_google.h"
 +#include "google_provision.h"
 +#include <fstream>
@@ -3433,6 +3833,21 @@
 +  auto mismatch = challenge(1, "owner@example.test", host, 24);
 +  CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 25, proof(mismatch, desktop_id + "|" + mismatch)).ok);
 +  CHECK(!ProductionGoogleAccountConfig(root, "another-app", save, "web").verify);
++  // iOS is separately provisioned; its challenge never accepts desktop/web audiences.
++  std::string ios_id = "ios-fixture.apps.googleusercontent.com";
++  CHECK(configure("ios", ios_id, 0).ok);
++  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "ios");
++  CHECK(config.client_type == "ios" && config.client_id == ios_id && config.generation == 1);
++  auto ios_nonce = challenge(1, "owner@example.test", host, 30);
++  auto ios_proof = proof(ios_nonce, ios_id + "|" + ios_nonce);
++  Reader typed_ios{ios_proof.bytes}; CHECK(GoogleProofClientType(root, "shared-editor", typed_ios) == "ios");
++  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "web");
++  CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 31, ios_proof).ok);
++  config = ProductionGoogleAccountConfig(root, "shared-editor", save, "ios");
++  CHECK(!call(GoogleFinish, 1, "owner@example.test", host, 31, proof(ios_nonce, web_id + "|" + ios_nonce)).ok);
++  auto ios_valid = challenge(1, "owner@example.test", host, 32);
++  CHECK(call(GoogleFinish, 1, "owner@example.test", host, 33, proof(ios_valid, ios_id + "|" + ios_valid)).ok);
++  CHECK(call(GoogleFinish, 1, "owner@example.test", host, 33, proof(ios_valid, ios_id + "|" + ios_valid)).ok);
 +  Writer disable; disable.Number(1); disable.Text("web"); Reader disabled{disable.bytes};
 +  CHECK(HandleProviderProvision(GoogleDisable, "shared-editor", "owner@example.test", "owner", disabled, root, save).ok);
 +  CHECK(!ProductionGoogleAccountConfig(root, "shared-editor", save, "web").verify);
@@ -3548,4 +3963,841 @@
 +    CHECK(root.is_absolute() && root.parent_path() == parent && root.filename().string().starts_with("provider-grant-test-"));
 +    fs::remove_all(root); std::cout << "PROVIDER_GRANT_PASS\n";
 +  }
++}
+--- /dev/null
++++ b/native/distribution.h
+@@ -0,0 +1,18 @@
++#pragma once
++#include "editor_access.h"
++
++namespace note {
++// Upload descriptors contain paths and lengths, never checksums/signatures.
++struct DistributionFile { std::string path; std::uint64_t size{}; };
++bool DistributionPath(std::string const&);
++Bytes EncodeDistributionFiles(std::vector<DistributionFile> const&);
++bool DecodeDistributionFiles(Bytes const&, std::vector<DistributionFile>&);
++struct DistributionProvision { std::string creator; fs::path store; };
++bool ReadDistributionProvisioning(fs::path const&, std::map<std::string, DistributionProvision>&, std::string& error);
++bool DistributionWorkspaceMatches(fs::path const& authority, std::string const& app,
++                                  std::string const& expected_creator);
++bool IsDistributionCommand(unsigned);
++EditorAccountResult HandleDistributionCommand(unsigned, std::string const& app,
++    std::string const& email, std::string const& uid, std::string const& role,
++    Reader&, fs::path const& provisioned_app_store);
++}
+--- /dev/null
++++ b/native/distribution.cpp
+@@ -0,0 +1,419 @@
++#include "distribution.h"
++#include <algorithm>
++#include <fstream>
++#include <set>
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/stat.h>
++
++namespace note {
++namespace {
++
++EditorAccountResult Reject(char const* reason) { return {false, {}, reason}; }
++bool Safe(fs::path const& root, fs::path const& relative) {
++  auto path = root;
++  std::error_code error;
++  if (!fs::is_directory(root, error) || error || fs::is_symlink(root, error) || error) return false;
++  for (auto const& part : relative) {
++    if (part == ".." || part == "." || part.empty()) return false;
++    path /= part;
++    auto status = fs::symlink_status(path, error);
++    if (error == std::errc::no_such_file_or_directory) { error.clear(); continue; }
++    if (error || fs::is_symlink(status)) return false;
++  }
++  return true;
++}
++bool Read(fs::path const& path, std::optional<Bytes>& bytes, std::size_t limit = 48 * 1024) {
++  return ReadAccountRecord(path, bytes, limit);
++}
++bool Append(fs::path const& path, Bytes const& bytes) {
++  std::error_code error;
++  fs::create_directories(path.parent_path(), error);
++  if (error) return false;
++  int file = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
++  if (file < 0) return false;
++  std::size_t offset = 0; bool ok = true;
++  while (offset < bytes.size()) {
++    auto count = write(file, bytes.data() + offset, bytes.size() - offset);
++    if (count <= 0) { ok = false; break; }
++    offset += static_cast<std::size_t>(count);
++  }
++  if (fsync(file) != 0) ok = false;
++  if (close(file) != 0) ok = false;
++  int directory = open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
++  if (directory < 0) return false;
++  if (fsync(directory) != 0) ok = false;
++  if (close(directory) != 0) ok = false;
++  return ok;
++}
++bool PublicRead(fs::path const& store, fs::path const& path) {
++  // Named default ACL entries are initially masked by AtomicWrite's mode0600.
++  // Enable only read/traverse for public output, inside this provisioned app.
++  std::error_code error;
++  fs::permissions(path, fs::perms::group_read, fs::perm_options::add, error);
++  if (error) return false;
++  for (auto directory = path.parent_path(); ; directory = directory.parent_path()) {
++    fs::permissions(directory, fs::perms::group_read | fs::perms::group_exec, fs::perm_options::add, error);
++    if (error) return false;
++    if (directory == store) return true;
++    if (directory.empty() || directory == directory.root_path()) return false;
++  }
++}
++bool PublicWrite(fs::path const& store, fs::path const& relative, Bytes const& bytes) {
++  auto pending = relative; pending += ".rpc-pending";
++  if (!Safe(store, pending) || !Safe(store, relative) ||
++      !update_lab::AtomicWrite(store / pending, bytes) || !PublicRead(store, store / pending)) return false;
++  int file = open((store / pending).c_str(), O_RDONLY | O_NOFOLLOW);
++  if (file < 0) return false;
++  bool ok = fsync(file) == 0;
++  if (close(file) != 0) ok = false;
++  if (!ok) return false;
++  std::error_code error;
++  fs::rename(store / pending, store / relative, error);
++  if (error) return false;
++  int directory = open((store / relative).parent_path().c_str(), O_RDONLY | O_DIRECTORY);
++  if (directory < 0) return false;
++  ok = fsync(directory) == 0;
++  if (close(directory) != 0) ok = false;
++  return ok;
++}
++bool Immutable(fs::path const& path, Bytes const& bytes) {
++  std::optional<Bytes> old;
++  return Read(path, old, update_lab::kMaxBlobSize) &&
++      (old ? *old == bytes : update_lab::AtomicWrite(path, bytes));
++}
++fs::path ChannelPath(std::string const& channel) {
++  return channel == "stable" ? fs::path{"catalog.bin"} : fs::path{"channels/beta/catalog.bin"};
++}
++bool Channel(std::string const& value) { return value == "stable" || value == "beta"; }
++// Native catalogs and all their file references are untrusted upload input.
++bool CatalogValid(Bytes const& bytes, update_lab::Catalog& catalog) {
++  if (bytes.size() > artifact_chunk || !update_lab::ReadCatalog(bytes, catalog) || update_lab::Encode(catalog) != bytes || catalog.platforms.empty() ||
++      catalog.releases.empty() || catalog.releases.size() > 128 || catalog.components.size() > 512)
++    return false;
++  std::set<std::string> ids, paths;
++  for (auto const& file : catalog.components)
++    if (file.id.empty() || file.id.size() > 256 || !ids.insert(file.id).second ||
++        !DistributionPath(file.path) || file.path == "catalog.bin" || !paths.insert(file.path).second ||
++        !file.size || file.size > update_lab::kMaxBlobSize) return false;
++  std::set<unsigned> releases;
++  for (auto const& release : catalog.releases) {
++    if (!releases.insert(release.id).second || release.id > catalog.generation || !ids.count(release.supply)) return false;
++    std::set<std::string> locales;
++    for (auto const& language : release.languages)
++      if (!Identifier(language.locale) || !locales.insert(language.locale).second ||
++          (!language.full.empty() && !ids.count(language.full))) return false;
++  }
++  for (auto const& [platform, versions] : catalog.platforms) {
++    if (!Identifier(platform) || versions.empty()) return false;
++    std::set<unsigned> unique;
++    for (auto version : versions) {
++      auto release = update_lab::FindRelease(catalog, version);
++      if (!release || !unique.insert(version).second ||
++          !ids.count(update_lab::ExeId(platform, release->executable))) return false;
++    }
++  }
++  for (auto const& [release, executables] : catalog.compatible_executables)
++    if (!releases.count(release) || executables.empty()) return false;
++  return true;
++}
++bool Extends(update_lab::Catalog const& next, update_lab::Catalog const& old) {
++  for (auto const& file : old.components) {
++    auto existing = update_lab::FindComponent(next, file.id);
++    if (!existing || existing->path != file.path || existing->size != file.size) return false;
++  }
++  for (auto const& release : old.releases) {
++    auto existing = update_lab::FindRelease(next, release.id);
++    if (!existing || update_lab::Encode(*existing) != update_lab::Encode(release)) return false;
++  }
++  for (auto const& [platform, versions] : old.platforms) {
++    auto found = next.platforms.find(platform);
++    if (found == next.platforms.end()) return false;
++    for (auto version : versions)
++      if (std::find(found->second.begin(), found->second.end(), version) == found->second.end()) return false;
++  }
++  for (auto const& [release, executables] : old.compatible_executables) {
++    auto found = next.compatible_executables.find(release);
++    if (found == next.compatible_executables.end() || found->second != executables) return false;
++  }
++  return next.generation >= old.generation;
++}
++bool Publications(fs::path const& store, std::vector<std::pair<std::string, Bytes>>& out) {
++  std::error_code error;
++  auto directory = store / "publications";
++  bool exists = fs::exists(directory, error);
++  if (error || !Safe(store, "publications")) return false;
++  if (!exists) return true;
++  fs::directory_iterator item{directory, error}, end;
++  for (; !error && item != end; item.increment(error)) {
++    auto id = item->path().filename().string();
++    if (!Identifier(id) || !Safe(store, fs::path{"publications"} / id / "catalog.bin")) return false;
++    std::optional<Bytes> bytes;
++    if (!Read(item->path() / "catalog.bin", bytes)) return false;
++    if (bytes) out.emplace_back(std::move(id), std::move(*bytes));
++    if (out.size() > 1024) return false;
++  }
++  return !error;
++}
++bool SelectionRecords(fs::path const& store, Bytes const& catalog, std::string& id,
++                      std::optional<std::uint64_t>& unused) {
++  for (std::uint64_t n = 0; n < 4096; ++n) {
++    auto path = fs::path{"selections"} / std::to_string(n);
++    if (!Safe(store, path)) return false;
++    std::optional<Bytes> record;
++    if (!Read(store / path, record, artifact_chunk + 128)) return false;
++    if (!record) { unused = n; return true; }
++    Reader in{*record}; auto name = in.Text(64); auto bytes = in.Blob(artifact_chunk);
++    if (!in.Done() || !Identifier(name)) return false;
++    if (!catalog.empty() && bytes == catalog) id = name;
++  }
++  return true;
++}
++bool ChannelCatalog(fs::path const& store, Bytes const& selected, Bytes& bytes) {
++  update_lab::Catalog result;
++  if (!CatalogValid(selected, result)) return false;
++  std::vector<std::pair<std::string, Bytes>> publications;
++  if (!Publications(store, publications)) return false;
++  std::sort(publications.begin(), publications.end());
++  for (auto const& [id, raw] : publications) {
++    update_lab::Catalog history;
++    if (!CatalogValid(raw, history)) return false;
++    result.generation = std::max(result.generation, history.generation);
++    for (auto const& file : history.components)
++      if (!update_lab::FindComponent(result, file.id)) result.components.push_back(file);
++    for (auto const& release : history.releases)
++      if (!update_lab::FindRelease(result, release.id)) result.releases.push_back(release);
++    for (auto const& [release, executables] : history.compatible_executables)
++      result.compatible_executables.emplace(release, executables);
++  }
++  // Availability comes from the selected channel snapshot. Historical releases,
++  // components and reverse deltas remain resolvable by already installed clients.
++  bytes = update_lab::Encode(result);
++  return bytes.size() <= artifact_chunk;
++}
++bool Selected(fs::path const& store, std::string const& channel,
++              std::string& id, Bytes& catalog) {
++  auto path = ChannelPath(channel);
++  if (!Safe(store, path)) return false;
++  std::optional<Bytes> current;
++  if (!Read(store / path, current)) return false;
++  if (!current) return true;
++  catalog = std::move(*current);
++  std::vector<std::pair<std::string, Bytes>> publications;
++  if (!Publications(store, publications)) return false;
++  for (auto const& [name, bytes] : publications) if (bytes == catalog) { id = name; break; }
++  if (id.empty()) {
++    std::optional<std::uint64_t> unused;
++    if (!SelectionRecords(store, catalog, id, unused)) return false;
++  }
++  return true; // Empty ID explicitly identifies a pre-RPC/SSH catalog.
++}
++}
++bool ReadDistributionProvisioning(fs::path const& config, std::map<std::string, DistributionProvision>& stores,
++                                 std::string& error) {
++  auto fail = [&](char const* message) { error = message; return false; };
++  struct stat status{};
++  if (!config.is_absolute() || lstat(config.c_str(), &status) != 0 || !S_ISREG(status.st_mode) ||
++      (status.st_uid != 0 && status.st_uid != geteuid()) || (status.st_mode & 0022))
++    return fail("Distribution app configuration must be an absolute protected operator-owned file");
++  std::ifstream input{config};
++  if (!input) return fail("Distribution app configuration unavailable");
++  std::map<std::string, DistributionProvision> parsed;
++  std::string line;
++  while (std::getline(input, line)) {
++    if (!line.empty() && line.back() == '\r') line.pop_back();
++    if (line.empty() || line.front() == '#') continue;
++    auto equal = line.find('=');
++    if (equal == line.npos || line.size() > 4096 || parsed.size() >= 128)
++      return fail("Invalid distribution app configuration");
++    auto app = line.substr(0, equal);
++    auto separator = line.find('|', equal + 1);
++    if (separator == line.npos) return fail("Provisioning requires an explicit workspace creator");
++    auto creator = line.substr(equal + 1, separator - equal - 1);
++    auto at = creator.find('@');
++    if (at == creator.npos || !at || at + 1 == creator.size() || creator.size() > 254 ||
++        creator == "test" || !std::all_of(creator.begin(), creator.end(), [](unsigned char c) { return c > 32 && c < 127 && c != '|'; }))
++      return fail("Invalid provisioned workspace creator");
++    fs::path path{line.substr(separator + 1)};
++    if (!update_lab::ValidAppId(app) || app == "console" || parsed.count(app) ||
++        !path.is_absolute() || path.filename() != "app-" + app)
++      return fail("Invalid provisioned application/path");
++    std::error_code io;
++    auto canonical = fs::canonical(path, io);
++    if (io || !fs::is_directory(canonical, io) || io || canonical != path.lexically_normal())
++      return fail("Provisioned application directory must exist without symlink traversal");
++    for (auto const& [name, provision] : parsed) {
++      auto const& other = provision.store;
++      auto a = canonical.lexically_relative(other), b = other.lexically_relative(canonical);
++      if ((!a.empty() && *a.begin() != "..") || (!b.empty() && *b.begin() != ".."))
++        return fail("Provisioned application directories must not overlap");
++    }
++    parsed.emplace(std::move(app), DistributionProvision{std::move(creator), std::move(canonical)});
++  }
++  if (!input.eof()) return fail("Distribution app configuration read failed");
++  stores = std::move(parsed); return true;
++}
++bool DistributionWorkspaceMatches(fs::path const& authority, std::string const& app,
++                                  std::string const& expected_creator) {
++  std::optional<Bytes> record;
++  if (!Read(authority / "apps" / app / "audit/workspace-created", record, 1024) || !record) return false;
++  Reader in{*record}; auto created = in.Number(); auto creator = in.Text(254); auto operation = in.Text(64);
++  return in.Done() && created && creator == expected_creator && operation == "create application";
++}
++bool IsDistributionCommand(unsigned command) { return command >= DistributionBegin && command <= DistributionManifest; }
++EditorAccountResult HandleDistributionCommand(unsigned command, std::string const& app,
++    std::string const& email, std::string const& uid, std::string const& role,
++    Reader& request, fs::path const& store) {
++  if (store.empty()) return Reject("This application is not provisioned for distribution publishing");
++  if (!update_lab::ValidAppId(app) || app == "console" || email.empty() || email == "test" ||
++      !Identifier(uid) || (role != "owner" && role != "developer" && role != "viewer"))
++    return Reject("A real application account is required");
++  if (command != DistributionManifest && role != "owner" && role != "developer")
++    return Reject("Publishing requires developer access");
++  std::error_code error;
++  if (!store.is_absolute() || store.filename() != "app-" + app) return Reject("Invalid provisioned app store");
++  if (!Safe(store, "publisher.lock")) return Reject("Unsafe distribution lock");
++  update_lab::FileLock lock{store / "publisher.lock"};
++  if (!lock.acquired()) return Reject("Another publisher owns this application store");
++  EditorAccountResult result{true, {}, {}};
++  if (command == DistributionManifest || command == DistributionSelect) {
++    auto channel = request.Text(16);
++    if (!Channel(channel)) return Reject("Invalid distribution channel");
++    std::string current; Bytes active;
++    if (!Selected(store, channel, current, active)) return Reject("Channel storage unavailable");
++    if (command == DistributionManifest) {
++      if (!request.Done()) return Reject("Invalid manifest request");
++      result.payload.Text(current); result.payload.Blob(active); return result;
++    }
++    auto expected = request.Text(64), next = request.Text(64);
++    if (!request.Done() || !Identifier(next) || expected != current) return Reject("Channel changed; inspect its manifest before retrying");
++    auto source = fs::path{"publications"} / next / "catalog.bin";
++    std::optional<Bytes> bytes;
++    if (!Safe(store, source) || !Read(store / source, bytes) || !bytes) return Reject("Publication unavailable");
++    Bytes selection;
++    if (!ChannelCatalog(store, *bytes, selection)) return Reject("Invalid publication history");
++    update_lab::Catalog selected;
++    if (!CatalogValid(selection, selected)) return Reject("Invalid selected catalog");
++    for (auto const& component : selected.components) {
++      if (!Safe(store, component.path)) return Reject("Unsafe selected component");
++      auto size = fs::file_size(store / component.path, error);
++      if (error || size != component.size) return Reject("Selected component is unavailable");
++    }
++    std::string recorded; std::optional<std::uint64_t> unused;
++    if (!SelectionRecords(store, selection, recorded, unused)) return Reject("Channel history unavailable");
++    if (recorded.empty()) {
++      if (!unused) return Reject("Channel history capacity reached");
++      Writer record; record.Text(next); record.Blob(selection);
++      auto path = fs::path{"selections"} / std::to_string(*unused);
++      if (!update_lab::AtomicWrite(store / path, record.bytes)) return Reject("Channel history write failed");
++    } else if (recorded != next) return Reject("Ambiguous channel selection");
++    if (!PublicWrite(store, ChannelPath(channel), selection))
++      return Reject("Channel promotion failed");
++    result.payload.Text(next); return result;
++  }
++  auto publication = request.Text(64);
++  if (!Identifier(publication) || publication == "none") return Reject("Invalid or reserved publication ID");
++  auto staging = fs::path{"publication-uploads"} / uid / publication;
++  auto destination = fs::path{"publications"} / publication / "catalog.bin";
++  if (!Safe(store, staging) || !Safe(store, destination)) return Reject("Unsafe publication path");
++  if (!Safe(store, staging / "owner") || !Safe(store, staging / "descriptor")) return Reject("Unsafe upload metadata");
++  Writer owner; owner.Text(email);
++  std::optional<Bytes> saved_owner;
++  if (!Read(store / staging / "owner", saved_owner) || (saved_owner && *saved_owner != owner.bytes))
++    return Reject("Upload belongs to another account");
++  if (command == DistributionBegin) {
++    auto metadata = request.Blob(artifact_chunk);
++    std::vector<DistributionFile> files;
++    if (!request.Done() || !DecodeDistributionFiles(metadata, files)) return Reject("Invalid upload descriptor");
++    std::optional<Bytes> old;
++    if (!Read(store / staging / "descriptor", old) || (old && *old != metadata)) return Reject("Different upload already started");
++    if (!saved_owner && !update_lab::AtomicWrite(store / staging / "owner", owner.bytes)) return Reject("Upload owner write failed");
++    if (!old && !update_lab::AtomicWrite(store / staging / "descriptor", metadata)) return Reject("Upload descriptor write failed");
++    result.payload.Number(files.size());
++    for (auto const& file : files) {
++      auto path = staging / "files" / file.path;
++      if (!Safe(store, path)) return Reject("Unsafe upload file");
++      auto exists = fs::exists(store / path, error);
++      auto size = exists && !error ? fs::file_size(store / path, error) : 0;
++      if (error || size > file.size) return Reject("Invalid stored upload offset");
++      result.payload.Number(size);
++    }
++    return result;
++  }
++  if (!saved_owner) return Reject("Start this upload first");
++  std::optional<Bytes> metadata;
++  std::vector<DistributionFile> files;
++  if (!Read(store / staging / "descriptor", metadata) || !metadata || !DecodeDistributionFiles(*metadata, files))
++    return Reject("Start this upload first");
++  if (command == DistributionChunk) {
++    auto path = request.Text(256); auto offset = request.Number(); auto chunk = request.Blob(artifact_chunk);
++    auto file = std::find_if(files.begin(), files.end(), [&](auto const& f) { return f.path == path; });
++    if (!request.Done() || file == files.end() || chunk.empty() || offset > file->size || chunk.size() > file->size - offset)
++      return Reject("Invalid distribution chunk");
++    auto relative_file = staging / "files" / path;
++    if (!Safe(store, relative_file)) return Reject("Unsafe upload file");
++    auto target = store / relative_file;
++    bool exists = fs::exists(target, error);
++    auto size = exists && !error ? fs::file_size(target, error) : 0;
++    if (error) return Reject("Upload read failed");
++    if (offset == size) {
++      if (!Append(target, chunk)) return Reject("Upload write failed");
++    } else {
++      if (offset > size || chunk.size() > size - offset) return Reject("Invalid upload offset");
++      std::ifstream input{target, std::ios::binary};
++      Bytes saved(chunk.size()); input.seekg(static_cast<std::streamoff>(offset));
++      input.read(reinterpret_cast<char*>(saved.data()), static_cast<std::streamsize>(saved.size()));
++      if (!input || saved != chunk) return Reject("Upload retry differs");
++    }
++    result.payload.Number(offset + chunk.size()); return result;
++  }
++  if (command != DistributionCommit || !request.Done()) return Reject("Invalid publication request");
++  Bytes catalog_bytes;
++  if (!Safe(store, staging / "files/catalog.bin") ||
++      !update_lab::ReadFile(store / staging / "files/catalog.bin", catalog_bytes, artifact_chunk))
++    return Reject("Upload catalog first");
++  update_lab::Catalog catalog;
++  if (!CatalogValid(catalog_bytes, catalog)) return Reject("Invalid native distribution catalog");
++  std::vector<std::pair<std::string, Bytes>> publications;
++  if (!Publications(store, publications)) return Reject("Publication storage unavailable");
++  for (auto const& [id, bytes] : publications) {
++    if (id == publication) {
++      if (bytes != catalog_bytes) return Reject("Publication ID is immutable");
++      result.payload.Text(publication); return result;
++    }
++    update_lab::Catalog old;
++    if (bytes == catalog_bytes) return Reject("This catalog already has a publication ID");
++    if (!CatalogValid(bytes, old) || !Extends(catalog, old)) return Reject("New publication removes or changes an immutable release; use channel rollback instead");
++  }
++  // Also preserve a store populated by the existing SSH publisher.
++  std::optional<Bytes> current;
++  if (!Safe(store, "catalog.bin") || !Read(store / "catalog.bin", current)) return Reject("Current catalog unavailable");
++  if (current) {
++    update_lab::Catalog old;
++    if (!CatalogValid(*current, old) || !Extends(catalog, old)) return Reject("New publication changes existing store metadata");
++  }
++  for (auto const& component : catalog.components) {
++    auto file = std::find_if(files.begin(), files.end(), [&](auto const& f) { return f.path == component.path; });
++    if (file == files.end() || file->size != component.size) return Reject("Catalog component missing from upload");
++  }
++  // Preflight every file, including immutable collisions, before writing any final file.
++  for (auto const& file : files) {
++    if (!Safe(store, staging / "files" / file.path) || !Safe(store, file.path)) return Reject("Unsafe publication file");
++    Bytes bytes; std::optional<Bytes> old;
++    if (!update_lab::ReadFile(store / staging / "files" / file.path, bytes) || bytes.size() != file.size)
++      return Reject("Publication upload is incomplete");
++    if (file.path != "catalog.bin" && (!Read(store / file.path, old, update_lab::kMaxBlobSize) || (old && *old != bytes)))
++      return Reject("Published file is immutable");
++  }
++  for (auto const& file : files) {
++    if (file.path == "catalog.bin") continue;
++    Bytes bytes;
++    if (!update_lab::ReadFile(store / staging / "files" / file.path, bytes) ||
++        !Immutable(store / file.path, bytes) || !PublicRead(store, store / file.path))
++      return Reject("Publication file write failed");
++  }
++  // Snapshot last. Channel visibility changes only through the separate CAS command.
++  if (!Immutable(store / destination, catalog_bytes)) return Reject("Publication manifest write failed");
++  result.payload.Text(publication); return result;
++}
++}
+--- /dev/null
++++ b/native/distribution_codec.cpp
+@@ -0,0 +1,43 @@
++#include "distribution.h"
++#include <algorithm>
++#include <set>
++namespace note {
++namespace { constexpr std::uint64_t kTotalLimit = 2ULL * 1024 * 1024 * 1024; }
++bool DistributionPath(std::string const& path) {
++  if (path == "catalog.bin") return true;
++  if (path.size() > 256 || (!path.starts_with("images/") && !path.starts_with("fixtures/"))) return false;
++  std::size_t begin = 0;
++  while (begin < path.size()) {
++    auto end = path.find('/', begin);
++    if (end == path.npos) end = path.size();
++    auto part = std::string_view{path}.substr(begin, end - begin);
++    if (part.empty() || part.front() == '.' || !std::all_of(part.begin(), part.end(), [](char c) {
++      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++          (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
++    })) return false;
++    if (end == path.size()) return true;
++    begin = end + 1;
++  }
++  return false;
++}
++Bytes EncodeDistributionFiles(std::vector<DistributionFile> const& files) {
++  Writer out; out.Number(1); out.Number(files.size());
++  for (auto const& file : files) { out.Text(file.path); out.Number(file.size); }
++  return std::move(out.bytes);
++}
++bool DecodeDistributionFiles(Bytes const& bytes, std::vector<DistributionFile>& files) {
++  if (bytes.size() > artifact_chunk) return false;
++  Reader in{bytes}; auto schema = in.Number(), count = in.Number();
++  if (schema != 1 || !count || count > 512) return false;
++  std::set<std::string> paths; std::uint64_t total = 0;
++  std::vector<DistributionFile> parsed;
++  for (std::uint64_t n = 0; n < count; ++n) {
++    DistributionFile file{in.Text(256), in.Number()};
++    if (!DistributionPath(file.path) || !paths.insert(file.path).second || !file.size ||
++        file.size > update_lab::kMaxBlobSize || file.size > kTotalLimit - total) return false;
++    total += file.size; parsed.push_back(std::move(file));
++  }
++  if (!in.Done() || !paths.count("catalog.bin")) return false;
++  files = std::move(parsed); return true;
++}
++}
+--- /dev/null
++++ b/native/distribution_cli.h
+@@ -0,0 +1,8 @@
++#pragma once
++#include "protocol.h"
++#include <functional>
++namespace note {
++using DistributionCall = std::function<bool(unsigned, Writer)>;
++int DistributionCli(std::string const& command, std::vector<std::string> const& arguments,
++    std::function<Writer()> const& authenticated, DistributionCall const&, Bytes const& response);
++}
+--- /dev/null
++++ b/native/distribution_cli.cpp
+@@ -0,0 +1,92 @@
++#include "distribution_cli.h"
++#include "distribution.h"
++#include <algorithm>
++#include <fstream>
++#include <iostream>
++
++namespace note {
++int DistributionCli(std::string const& command, std::vector<std::string> const& arguments,
++    std::function<Writer()> const& authenticated, DistributionCall const& call, Bytes const& response) {
++  if (command == "distribution-manifest" && (arguments.size() == 1 || arguments.size() == 2)) {
++    auto request = authenticated(); request.Text(arguments[0]);
++    if (!call(DistributionManifest, std::move(request))) return 1;
++    Reader reply{response}; auto publication = reply.Text(64); auto bytes = reply.Blob(artifact_chunk);
++    if (!reply.Done()) return 1;
++    if (arguments.size() == 2 && !update_lab::AtomicWrite(arguments[1], bytes)) return 1;
++    std::cout << "Publication: " << (publication.empty() ? "unmanaged-or-empty" : publication)
++              << "; native catalog bytes: " << bytes.size() << '\n';
++    return 0;
++  }
++  if ((command == "distribution-select" || command == "distribution-rollback") && arguments.size() == 3) {
++    auto request = authenticated(); request.Text(arguments[0]);
++    request.Text(arguments[1] == "none" ? "" : arguments[1]); request.Text(arguments[2]);
++    if (!call(DistributionSelect, std::move(request))) return 1;
++    Reader reply{response}; auto selected = reply.Text(64);
++    if (!reply.Done() || selected != arguments[2]) return 1;
++    std::cout << "Selected " << selected << " for " << arguments[0] << '\n'; return 0;
++  }
++  if (command != "distribution-publish" || arguments.size() != 2 || !Identifier(arguments[0]) || arguments[0] == "none") return 2;
++  fs::path root{arguments[1]};
++  std::error_code error;
++  if (fs::is_symlink(root, error) || error || !fs::is_directory(root, error) || error) return 2;
++  std::vector<DistributionFile> files;
++  auto add = [&](fs::path const& relative) {
++    auto path = root / relative;
++    if (!DistributionPath(relative.generic_string()) || fs::is_symlink(path, error) || error ||
++        !fs::is_regular_file(path, error) || error) return false;
++    auto size = fs::file_size(path, error);
++    if (error || !size || size > update_lab::kMaxBlobSize) return false;
++    files.push_back({relative.generic_string(), size}); return true;
++  };
++  if (!add("catalog.bin")) return 2;
++  for (auto name : {"images", "fixtures"}) {
++    auto directory = root / name;
++    auto exists = fs::exists(directory, error);
++    if (error) return 2;
++    if (!exists) continue;
++    if (fs::is_symlink(directory, error) || error) return 2;
++    fs::recursive_directory_iterator item{directory, error}, end;
++    for (; !error && item != end; item.increment(error)) {
++      auto status = item->symlink_status(error);
++      if (error || fs::is_symlink(status)) return 2;
++      if (fs::is_directory(status)) continue;
++      if (!fs::is_regular_file(status) || !add(item->path().lexically_relative(root))) return 2;
++    }
++    if (error) return 2;
++  }
++  std::sort(files.begin(), files.end(), [](auto const& a, auto const& b) { return a.path < b.path; });
++  auto metadata = EncodeDistributionFiles(files);
++  std::vector<DistributionFile> validated;
++  if (!DecodeDistributionFiles(metadata, validated)) return 2;
++  auto request = authenticated(); request.Text(arguments[0]); request.Blob(metadata);
++  if (!call(DistributionBegin, std::move(request))) return 1;
++  Reader begun{response}; auto count = begun.Number();
++  if (count != files.size()) return 1;
++  std::vector<std::uint64_t> offsets;
++  for (auto const& file : files) { auto offset = begun.Number(); if (offset > file.size) return 1; offsets.push_back(offset); }
++  if (!begun.Done()) return 1;
++  std::uint64_t total = 0, sent = 0;
++  for (unsigned index = 0; index < files.size(); ++index) {
++    auto const& file = files[index]; auto offset = offsets[index]; total += file.size; sent += offset;
++    std::ifstream input{root / file.path, std::ios::binary};
++    input.seekg(static_cast<std::streamoff>(offset));
++    while (offset < file.size) {
++      Bytes bytes(static_cast<std::size_t>(std::min<std::uint64_t>(artifact_chunk, file.size - offset)));
++      input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
++      if (!input) return 2;
++      auto chunk = authenticated(); chunk.Text(arguments[0]); chunk.Text(file.path); chunk.Number(offset); chunk.Blob(bytes);
++      if (!call(DistributionChunk, std::move(chunk))) return 1;
++      Reader reply{response}; auto next = reply.Number();
++      if (!reply.Done() || next != offset + bytes.size()) return 1;
++      offset = next; sent += bytes.size();
++    }
++  }
++  auto commit = authenticated(); commit.Text(arguments[0]);
++  if (!call(DistributionCommit, std::move(commit))) return 1;
++  Reader reply{response}; auto id = reply.Text(64);
++  if (!reply.Done() || id != arguments[0]) return 1;
++  std::cout << "Published " << id << ": " << files.size() << " files, " << sent << '/' << total
++            << " bytes; channels unchanged\n";
++  return 0;
++}
++}
+--- /dev/null
++++ b/native/distribution_test.cpp
+@@ -0,0 +1,239 @@
++#include "service.h"
++#include "distribution.h"
++#include "distribution_cli.h"
++#include <chrono>
++#include <cstdlib>
++#include <fstream>
++#include <iostream>
++#include <sys/stat.h>
++#define CHECK(x) do { if (!(x)) { std::cerr << "Check failed at line " << __LINE__ << '\n'; std::abort(); } } while (false)
++using namespace note;
++
++int main() {
++  umask(0077);
++  unsetenv("SIMPLENOTE_TEST_ADMIN"); unsetenv("SIMPLENOTE_BOOTSTRAP_APP");
++  unsetenv("SIMPLENOTE_BOOTSTRAP_PUSH_PUBLIC_FILE");
++  auto root = fs::temp_directory_path() / ("distribution-test-" + std::to_string(
++      std::chrono::steady_clock::now().time_since_epoch().count()));
++  fs::create_directories(root / "distribution/apps/app-shared-editor");
++  fs::create_directories(root / "distribution/apps/app-approved");
++  fs::create_directories(root / "distribution/apps/app-update-lab");
++  fs::create_directories(root / "distribution/apps/app-claimed");
++  CHECK(update_lab::AtomicWrite(root / "distribution/apps/app-update-lab/catalog.bin", Bytes{'o','l','d'}));
++  std::ofstream(root / "distribution-apps.conf")
++      << "shared-editor=owner@example.test|" << (root / "distribution/apps/app-shared-editor").string() << '\n'
++      << "approved=owner@example.test|" << (root / "distribution/apps/app-approved").string() << '\n'
++      << "claimed=viewer@example.test|" << (root / "distribution/apps/app-claimed").string() << '\n';
++  std::ofstream(root / "bootstrap") << "owner@example.test\nprivate-test-password\n";
++  setenv("SIMPLENOTE_DISTRIBUTION_APPS_FILE", (root / "distribution-apps.conf").c_str(), 1);
++  auto service = std::make_unique<Service>(root / "accounts", std::vector<fs::path>{root / "replica"}, root / "bootstrap");
++  auto owner_uid = std::string{"10000000-0000-0000-0000-000000000001"};
++  auto viewer_uid = std::string{"10000000-0000-0000-0000-000000000002"};
++  auto developer_uid = std::string{"10000000-0000-0000-0000-000000000003"};
++  std::uint64_t sequence = 0;
++  auto invoke = [&](std::string const& uid, unsigned kind, Writer data) {
++    return service->Handle(uid, {protocol, kind, "", 0, std::move(data.bytes), ++sequence});
++  };
++  auto login = [&](std::string const& app, std::string const& email, std::string const& uid, bool registration = false) {
++    Writer data; data.Text(app); data.Text(email); data.Text("private-test-password");
++    auto frame = invoke(uid, registration ? Register : Login, std::move(data)); CHECK(frame.kind == Reply);
++    Reader in{frame.payload}; auto token = in.Text(64); CHECK(in.Done()); return token;
++  };
++  auto prefix = [](std::string const& app, std::string const& token) {
++    Writer data; data.Text(app); data.Text(token); return data;
++  };
++  auto console = login("console", "owner@example.test", owner_uid);
++  for (auto const& app : {"shared-editor", "foreign", "approved", "update-lab", "claimed"}) {
++    auto data = prefix("console", console); data.Text(app);
++    CHECK(invoke(owner_uid, CreateApp, std::move(data)).kind == Reply);
++  }
++  auto owner = login("shared-editor", "owner@example.test", owner_uid);
++  auto viewer = login("shared-editor", "viewer@example.test", viewer_uid, true);
++  auto developer = login("shared-editor", "developer@example.test", developer_uid, true);
++  auto foreign = login("foreign", "owner@example.test", owner_uid);
++  auto approved = login("approved", "owner@example.test", owner_uid);
++  auto claimed_lab = login("update-lab", "owner@example.test", owner_uid);
++  auto claimed_owner = login("claimed", "owner@example.test", owner_uid);
++  auto viewer_grant = prefix("shared-editor", owner); viewer_grant.Text("viewer@example.test"); viewer_grant.Text("viewer");
++  CHECK(invoke(owner_uid, Grant, std::move(viewer_grant)).kind == Reply);
++  auto grant = prefix("shared-editor", owner); grant.Text("developer@example.test"); grant.Text("developer");
++  CHECK(invoke(owner_uid, Grant, std::move(grant)).kind == Reply);
++  auto fake_owner = prefix("claimed", claimed_owner); fake_owner.Text("viewer@example.test"); fake_owner.Text("owner");
++  CHECK(invoke(owner_uid, Grant, std::move(fake_owner)).kind == Reply);
++  auto claimant = login("claimed", "viewer@example.test", viewer_uid);
++  auto claim_read = prefix("claimed", claimant); claim_read.Text("stable");
++  CHECK(invoke(viewer_uid, DistributionManifest, std::move(claim_read)).kind == Error);
++  auto authenticated = [&] { return prefix("shared-editor", developer); };
++  Bytes response;
++  auto call = [&](unsigned command, Writer data) {
++    auto frame = invoke(developer_uid, command, std::move(data)); response = std::move(frame.payload);
++    if (frame.kind != Reply) { Reader in{response}; std::cerr << in.Text(512) << '\n'; }
++    return frame.kind == Reply;
++  };
++  auto run = [&](std::string const& command, std::vector<std::string> arguments) {
++    return DistributionCli(command, arguments, authenticated, call, response);
++  };
++  auto store = update_lab::AppStore(root / "distribution", "shared-editor");
++  update_lab::Catalog catalog{update_lab::kCatalogFormat, 0,
++      {{0, 0, "supply/0", {{"en", "", 1, 0}}}},
++      {{"supply/0", 3, "images/R0/full.ats"},
++       {"executable/linux-x64/0", 3, "images/R0/linux-x64/update.ats"}},
++      {{"linux-x64", {0}}}, {{0, {0}}}};
++  auto local = root / "prepared";
++  CHECK(update_lab::AtomicWrite(local / "images/R0/full.ats", Bytes{'s','u','p'}));
++  CHECK(update_lab::AtomicWrite(local / "images/R0/linux-x64/update.ats", Bytes{'e','x','e'}));
++  Bytes large(artifact_chunk * 2 + 17);
++  for (std::size_t n = 0; n < large.size(); ++n) large[n] = static_cast<std::uint8_t>(n * 17);
++  catalog.components.push_back({"fixture/large", large.size(), "fixtures/large.ats"});
++  CHECK(update_lab::AtomicWrite(local / "fixtures/large.ats", large));
++  auto old_catalog = update_lab::Encode(catalog);
++  CHECK(update_lab::AtomicWrite(local / "catalog.bin", old_catalog));
++  std::vector<DistributionFile> descriptor{{"catalog.bin", old_catalog.size()}, {"fixtures/large.ats", large.size()},
++      {"images/R0/full.ats", 3}, {"images/R0/linux-x64/update.ats", 3}};
++  auto begin = authenticated(); begin.Text("r0"); begin.Blob(EncodeDistributionFiles(descriptor));
++  CHECK(call(DistributionBegin, std::move(begin)));
++  auto partial = authenticated(); partial.Text("r0"); partial.Text("images/R0/full.ats"); partial.Number(0); partial.Blob(Bytes{'s'});
++  CHECK(call(DistributionChunk, std::move(partial)));
++  for (unsigned retry = 0; retry < 2; ++retry) {
++    auto large_chunk = authenticated(); large_chunk.Text("r0"); large_chunk.Text("fixtures/large.ats");
++    large_chunk.Number(0); large_chunk.Blob(std::span{large}.first(artifact_chunk));
++    CHECK(call(DistributionChunk, std::move(large_chunk)));
++  }
++  auto wrong_retry = authenticated(); wrong_retry.Text("r0"); wrong_retry.Text("images/R0/full.ats"); wrong_retry.Number(0); wrong_retry.Blob(Bytes{'X'});
++  CHECK(!call(DistributionChunk, std::move(wrong_retry)));
++  auto early = authenticated(); early.Text("r0"); CHECK(!call(DistributionCommit, std::move(early)));
++  service.reset();
++  service = std::make_unique<Service>(root / "accounts", std::vector<fs::path>{root / "replica"}, root / "bootstrap");
++  begin = authenticated(); begin.Text("r0"); begin.Blob(EncodeDistributionFiles(descriptor)); CHECK(call(DistributionBegin, std::move(begin)));
++  Reader offsets{response}; CHECK(offsets.Number() == 4 && offsets.Number() == 0 && offsets.Number() == artifact_chunk && offsets.Number() == 1 && offsets.Number() == 0 && offsets.Done());
++  CHECK(run("distribution-publish", {"r0", local.string()}) == 0);
++  Bytes resumed_large; CHECK(update_lab::ReadFile(store / "fixtures/large.ats", resumed_large) && resumed_large == large);
++  CHECK(!fs::exists(store / "catalog.bin")); // Publication alone is invisible to provider clients.
++  CHECK(run("distribution-select", {"stable", "none", "r0"}) == 0);
++  auto approved_auth = [&] { return prefix("approved", approved); };
++  auto approved_call = [&](unsigned kind, Writer data) {
++    auto frame = invoke(owner_uid, kind, std::move(data)); response = std::move(frame.payload);
++    return frame.kind == Reply;
++  };
++  CHECK(DistributionCli("distribution-publish", {"r0", local.string()}, approved_auth, approved_call, response) == 0);
++  CHECK(DistributionCli("distribution-select", {"stable", "none", "r0"}, approved_auth, approved_call, response) == 0);
++  Bytes approved_bytes;
++  CHECK(update_lab::ReadFile(root / "distribution/apps/app-approved/catalog.bin", approved_bytes) && approved_bytes == old_catalog);
++  CHECK(run("distribution-select", {"stable", "none", "r0"}) == 1); // Stale CAS.
++  auto latest = update_lab::Serve(root / "distribution", {update_lab::kDeliveryProtocol, update_lab::ResolveUpdate,
++      "apps/shared-editor/resolve-update", 0, update_lab::Encode(update_lab::ResolveRequest{
++        "linux-x64", update_lab::kLatest, update_lab::kLatest, {update_lab::kLatest, "en"}, {}, {}}), 1});
++  update_lab::UpdatePlan plan;
++  CHECK(latest.kind == update_lab::UpdateResolved && update_lab::Decode(latest.payload, plan) && plan.intent.release == 0);
++  auto chunk = update_lab::Serve(root / "distribution", {update_lab::kDeliveryProtocol, update_lab::RequestChunk,
++      "apps/shared-editor/supply/0", 0, {}, 2});
++  CHECK(chunk.kind == update_lab::Chunk && chunk.payload == Bytes({'s','u','p'}));
++  chunk = update_lab::Serve(root / "distribution", {update_lab::kDeliveryProtocol, update_lab::RequestChunk,
++      "apps/shared-editor/fixture/large", 1, {}, 5});
++  CHECK(chunk.kind == update_lab::Chunk && chunk.payload == Bytes(large.begin() + update_lab::kChunkSize, large.end()));
++  CHECK(update_lab::Serve(root / "distribution", {update_lab::kDeliveryProtocol, update_lab::RequestChunk,
++      "apps/foreign/supply/0", 0, {}, 3}).kind == update_lab::ServiceError);
++  // Extend the immutable store. The real CLI uploads, resumes and commits native catalog bytes.
++  catalog.platforms["windows-x64"] = {0, 1};
++  catalog.components.push_back({"executable/windows-x64/0", 3, "images/R0/windows-x64/update.ats"});
++  CHECK(update_lab::AtomicWrite(local / "images/R0/windows-x64/update.ats", Bytes{'w','i','n'}));
++  catalog.generation = 1;
++  catalog.releases.push_back({1, 0, "supply/1", {{"en", "", 1, 1}}});
++  catalog.platforms["linux-x64"].push_back(1); catalog.compatible_executables[1] = {0};
++  catalog.components.push_back({"supply/1", 3, "images/R1/full.ats"});
++  catalog.components.push_back({"delta/0/1", 3, "images/R1/from-R0.ats"});
++  catalog.components.push_back({"delta/1/0", 3, "images/R0/from-R1.ats"});
++  CHECK(update_lab::AtomicWrite(local / "images/R1/full.ats", Bytes{'n','e','w'}));
++  CHECK(update_lab::AtomicWrite(local / "images/R1/from-R0.ats", Bytes{'u','p','d'}));
++  CHECK(update_lab::AtomicWrite(local / "images/R0/from-R1.ats", Bytes{'r','e','v'}));
++  CHECK(update_lab::AtomicWrite(local / "catalog.bin", update_lab::Encode(catalog)));
++  CHECK(run("distribution-publish", {"r1", local.string()}) == 0);
++  CHECK(run("distribution-publish", {"r1", local.string()}) == 0); // Lost commit receipt.
++  CHECK(run("distribution-select", {"beta", "none", "r1"}) == 0);
++  Bytes stable; CHECK(update_lab::ReadFile(store / "catalog.bin", stable) && stable == old_catalog);
++  CHECK(run("distribution-select", {"stable", "r0", "r1"}) == 0);
++  CHECK(run("distribution-rollback", {"stable", "r1", "r0"}) == 0);
++  CHECK(run("distribution-manifest", {"stable", (root / "selected-catalog.bin").string()}) == 0);
++  update_lab::Catalog selected; CHECK(update_lab::ReadFile(root / "selected-catalog.bin", stable) && update_lab::ReadCatalog(stable, selected));
++  CHECK(update_lab::FindRelease(selected, 1) && selected.platforms.at("linux-x64") == std::vector<unsigned>{0});
++  latest = update_lab::Serve(root / "distribution", {update_lab::kDeliveryProtocol, update_lab::ResolveUpdate,
++      "apps/shared-editor/resolve-update", 0, update_lab::Encode(update_lab::ResolveRequest{
++        "linux-x64", 1, 0, {update_lab::kLatest, "en"}, {}, {}}), 4});
++  CHECK(latest.kind == update_lab::UpdateResolved && update_lab::Decode(latest.payload, plan) &&
++        plan.intent.release == 0 && plan.supply.steps == std::vector<std::string>{"delta/1/0"});
++  auto viewer_write = prefix("shared-editor", viewer); viewer_write.Text("stable"); viewer_write.Text("r0"); viewer_write.Text("r1");
++  CHECK(invoke(viewer_uid, DistributionSelect, std::move(viewer_write)).kind == Error);
++  auto viewer_read = prefix("shared-editor", viewer); viewer_read.Text("stable");
++  CHECK(invoke(viewer_uid, DistributionManifest, std::move(viewer_read)).kind == Reply);
++  auto cross_app = prefix("foreign", owner); cross_app.Text("stable");
++  CHECK(invoke(owner_uid, DistributionManifest, std::move(cross_app)).kind == Error);
++  auto wrong_endpoint = prefix("shared-editor", developer); wrong_endpoint.Text("stable");
++  CHECK(invoke(viewer_uid, DistributionManifest, std::move(wrong_endpoint)).kind == Error);
++  auto other = prefix("foreign", foreign); other.Text("stable");
++  auto frame = invoke(owner_uid, DistributionManifest, std::move(other)); CHECK(frame.kind == Error);
++  CHECK(!fs::exists(root / "distribution/apps/app-foreign"));
++  auto claimed = prefix("update-lab", claimed_lab); claimed.Text("stable");
++  CHECK(invoke(owner_uid, DistributionManifest, std::move(claimed)).kind == Error);
++  Bytes legacy;
++  CHECK(update_lab::ReadFile(root / "distribution/apps/app-update-lab/catalog.bin", legacy) && legacy == Bytes({'o','l','d'}));
++  // Traversal and final-file symlink escape are rejected before publication writes.
++  descriptor[2].path = "images/../escape";
++  auto traversal = authenticated(); traversal.Text("evil"); traversal.Blob(EncodeDistributionFiles(descriptor));
++  CHECK(!call(DistributionBegin, std::move(traversal)));
++  fs::create_directories(root / "outside");
++  fs::create_directory_symlink(root / "outside", store / "images/escape");
++  descriptor[2].path = "images/escape/file";
++  traversal = authenticated(); traversal.Text("evil"); traversal.Blob(EncodeDistributionFiles(descriptor));
++  CHECK(call(DistributionBegin, std::move(traversal))); // The staging path itself is safe.
++  CHECK(!fs::exists(root / "outside/file"));
++  CHECK(!DistributionPath("images/x\\y") && !DistributionPath("images//x") && !DistributionPath("images/.private"));
++  // Cross-platform inventory and old image bytes cannot be overwritten or omitted.
++  catalog.generation = 2;
++  catalog.releases.push_back({2, 0, "supply/2", {{"en", "", 1, 2}}});
++  catalog.platforms["linux-x64"].push_back(2); catalog.compatible_executables[2] = {0};
++  catalog.components.push_back({"supply/2", 3, "images/R2/full.ats"});
++  CHECK(update_lab::AtomicWrite(local / "catalog.bin", update_lab::Encode(catalog)));
++  CHECK(update_lab::AtomicWrite(local / "images/R2/full.ats", Bytes{'n','e','w'}));
++  auto omitted = catalog; omitted.platforms.erase("windows-x64");
++  CHECK(update_lab::AtomicWrite(local / "catalog.bin", update_lab::Encode(omitted)));
++  CHECK(run("distribution-publish", {"omission", local.string()}) == 1);
++  CHECK(!fs::exists(store / "publications/omission/catalog.bin"));
++  CHECK(update_lab::AtomicWrite(local / "catalog.bin", update_lab::Encode(catalog)));
++  CHECK(update_lab::AtomicWrite(local / "images/R0/full.ats", Bytes{'B','A','D'}));
++  CHECK(run("distribution-publish", {"collision", local.string()}) == 1);
++  CHECK(!fs::exists(store / "publications/collision/catalog.bin"));
++  CHECK(update_lab::ReadFile(store / "images/R0/full.ats", stable) && stable == Bytes({'s','u','p'}));
++  CHECK(update_lab::AtomicWrite(local / "images/R0/full.ats", Bytes{'s','u','p'}));
++  fs::create_directory_symlink(root / "outside", store / "images/R2");
++  CHECK(run("distribution-publish", {"escape", local.string()}) == 1);
++  CHECK(!fs::exists(root / "outside/full.ats") && !fs::exists(store / "publications/escape/catalog.bin"));
++  {
++    update_lab::FileLock competing{store / "publisher.lock"}; CHECK(competing.acquired());
++    CHECK(run("distribution-manifest", {"stable"}) == 1);
++  }
++  Writer synthetic; synthetic.Text("stable"); Reader synthetic_request{synthetic.bytes};
++  CHECK(!HandleDistributionCommand(DistributionManifest, "shared-editor", "test", owner_uid, "owner", synthetic_request, root / "distribution").ok);
++  auto demote = prefix("shared-editor", owner); demote.Text("developer@example.test"); demote.Text("viewer");
++  CHECK(invoke(owner_uid, Grant, std::move(demote)).kind == Reply);
++  auto after_demote = authenticated(); after_demote.Text("r1");
++  CHECK(!call(DistributionCommit, std::move(after_demote)));
++  // Reopen with the identical account/session and channel state.
++  service.reset(); service = std::make_unique<Service>(root / "accounts", std::vector<fs::path>{root / "replica"}, root / "bootstrap");
++  CHECK(run("distribution-manifest", {"stable"}) == 0);
++  std::map<std::string, DistributionProvision> configured; std::string config_error;
++  CHECK(ReadDistributionProvisioning(root / "distribution-apps.conf", configured, config_error) && configured.size() == 3);
++  CHECK(DistributionWorkspaceMatches(root / "accounts", "shared-editor", "owner@example.test"));
++  CHECK(!DistributionWorkspaceMatches(root / "accounts", "shared-editor", "viewer@example.test"));
++  std::ofstream(root / "bad-apps.conf") << "foreign=owner@example.test|" << (root / "distribution/apps/app-shared-editor").string() << '\n';
++  CHECK(!ReadDistributionProvisioning(root / "bad-apps.conf", configured, config_error));
++  fs::create_directory_symlink(root / "distribution/apps/app-approved", root / "app-symlink");
++  std::ofstream(root / "symlink-apps.conf") << "symlink=owner@example.test|" << (root / "app-symlink").string() << '\n';
++  CHECK(!ReadDistributionProvisioning(root / "symlink-apps.conf", configured, config_error));
++  fs::permissions(root / "bad-apps.conf", fs::perms::group_write, fs::perm_options::add);
++  CHECK(!ReadDistributionProvisioning(root / "bad-apps.conf", configured, config_error));
++  CHECK((fs::status(store / "catalog.bin").permissions() & fs::perms::group_read) != fs::perms::none);
++  CHECK((fs::status(store / "images/R0/full.ats").permissions() & fs::perms::group_read) != fs::perms::none);
++  CHECK((fs::status(store / "publication-uploads" / developer_uid / "r0" / "owner").permissions() & fs::perms::group_read) == fs::perms::none);
++  std::cout << "Fixture: " << root.string() << '\n';
++  std::cout << "DISTRIBUTION_RPC_PASS: actual auth, durable resume, native provider, channels, rollback, isolation, immutability\n";
 +}

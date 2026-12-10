@@ -15,6 +15,7 @@ enum Command : unsigned {
   Grant, PublishBegin, PublishChunk, PublishFinish, Promote, Latest, Download,
   DiagnosticsSummary, DiagnosticsDetails, DeclareTelemetryBuild,
   DebugBegin = 30, DebugChunk, DebugFinish, DebugList, DebugRead,
+  DistributionBegin = 40, DistributionChunk, DistributionCommit, DistributionSelect, DistributionManifest,
   EditorDocument = 70, EditorInvite, EditorClaim, EditorAdmission, AccountIdentity,
   GoogleChallenge = 75, GoogleFinish,
   GooglePublicConfig = 77, GoogleConfigure, GoogleStatus,
