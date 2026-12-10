@@ -1,3 +1,9 @@
+## Numbered USER snapshots — 2026-12-10
+
+The common storage API now supports an opt-in numbered chain for ordinary USER state. `user0.bin` is a native full image. Each later file stores changed object/class/version layers, removals and scope changes. The loader opens the requested generation or the latest numeric generation and follows its predecessors. Saving an unchanged current generation avoids rewriting it. Same-generation replacement and appending the next generation use atomic publication. SharedNode and the default `user.bin` lifecycle retain their existing entry points.
+
+The Windows x64 Debug and Linux x64 Debug (WSL) runs each passed 3/3 storage tests. The numbered test covers the legacy file, sparse layers, removals, reusing an object ID after deletion, empty layers, numeric ordering through generation 10, an unchanged save, incomplete chains and LOCAL preservation. [USER storage contract](../architecture/AppTraverse_Architecture_RU.md)
+
 ## Shared editor — TCP receive deadlock, 2026-12-10
 
 Two clean native Windows profiles received distinct Æther UIDs but timed out waiting for the deployed account service. Its systemd unit was active while the application stopped processing requests and emitting periodic diagnostics. A debugger capture showed the two live threads waiting on mutexes held by each other. The epoll thread held the poller mutex while entering the TCP receive collector. The scheduled packet handler held the receive mutex while a packet callback needed the poller.

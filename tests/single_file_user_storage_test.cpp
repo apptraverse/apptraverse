@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -32,6 +33,148 @@ void CheckSnapshot(ae::RamDomainStorage& user, ae::ObjectData const& value) {
   apptraverse::OverlayDomainStorage overlay{user, backing};
   CHECK(overlay.Load(ae::DomainQuery{removed, 1, 0}).result ==
         ae::DomainLoadResult::kRemoved);
+}
+
+void CheckNumberedSnapshots(std::filesystem::path const& profile) {
+  using apptraverse::LoadUserStorageFile;
+  using apptraverse::LoadUserStorageSnapshot;
+  using apptraverse::SaveUserStorageFile;
+  using apptraverse::SaveUserStorageSnapshot;
+
+  ae::ObjId const object{201}, removed{202};
+  ae::DomainQuery const changed{object, 401, 0};
+  ae::DomainQuery const unchanged_version{object, 401, 1};
+  ae::DomainQuery const unchanged_class{object, 402, 0};
+  ae::DomainQuery const removed_query{removed, 403, 0};
+  ae::ObjectData large_layer(16 * 1024, 0);
+  std::uint32_t random = 7;
+  for (auto& byte : large_layer) {
+    random = random * 1664525u + 1013904223u;
+    byte = static_cast<std::uint8_t>(random >> 24);
+  }
+  ae::RamDomainStorage legacy;
+  legacy.SaveData(changed, {1});
+  legacy.SaveData(unchanged_version, ae::ObjectData{large_layer});
+  legacy.SaveData(unchanged_class, ae::ObjectData{large_layer});
+  legacy.SaveData(removed_query, {8});
+  legacy.object_scopes[object] = {object, ae::ObjId{200}, true};
+  CHECK(SaveUserStorageFile(legacy, profile));
+
+  auto const local_profile = profile / "local";
+  ae::RamDomainStorage local;
+  local.SaveData(changed, {90});
+  CHECK(SaveUserStorageFile(local, local_profile));
+  auto const local_bytes = ReadBytes(local_profile / "user.bin");
+
+  ae::RamDomainStorage user;
+  CHECK(LoadUserStorageSnapshot(user, profile));
+  CHECK(user.state == legacy.state);
+  CHECK(user.object_scopes == legacy.object_scopes);
+  CHECK(SaveUserStorageSnapshot(user, profile, 0));
+  auto const zero = profile / "user0.bin";
+  auto const one = profile / "user1.bin";
+  auto const two = profile / "user2.bin";
+  auto const zero_bytes = ReadBytes(zero);
+
+  user.SaveData(changed, {2});
+  CHECK(SaveUserStorageSnapshot(user, profile, 1));
+  auto const one_bytes = ReadBytes(one);
+  // Only one small layer changed. Even the other layers of that same object
+  // are inherited, so this archive is far smaller than the full snapshot.
+  CHECK(one_bytes.size() < zero_bytes.size() / 4);
+  ae::RamDomainStorage at_one;
+  CHECK(LoadUserStorageSnapshot(at_one, profile, 1));
+  CHECK(at_one.state == user.state);
+  CHECK(at_one.object_scopes == user.object_scopes);
+
+  user.state.at(object)->at(401).erase(1);
+  user.state.at(object)->erase(402);
+  user.Remove(removed);
+  user.object_scopes.erase(object);
+  CHECK(!SaveUserStorageSnapshot(user, profile, 0));
+  CHECK(!SaveUserStorageSnapshot(user, profile, 3));
+  CHECK(SaveUserStorageSnapshot(user, profile, 2));
+  CHECK(ReadBytes(zero) == zero_bytes);
+  CHECK(ReadBytes(one) == one_bytes);
+
+  ae::RamDomainStorage at_zero;
+  CHECK(LoadUserStorageSnapshot(at_zero, profile, 0));
+  CHECK(at_zero.state == legacy.state);
+  CHECK(at_zero.object_scopes == legacy.object_scopes);
+  CHECK(LoadUserStorageSnapshot(at_one, profile, 1));
+  CHECK(at_one.state.at(object)->at(401).at(0) == ae::ObjectData({2}));
+  CHECK(at_one.state.at(object)->at(401).at(1) == large_layer);
+  CHECK(at_one.state.at(object)->at(402).at(0) == large_layer);
+
+  ae::RamDomainStorage cold;
+  CHECK(LoadUserStorageSnapshot(cold, profile));
+  CHECK(cold.state == user.state);
+  CHECK(cold.object_scopes == user.object_scopes);
+  ae::RamDomainStorage backing;
+  backing.SaveData(removed_query, {99});
+  apptraverse::OverlayDomainStorage overlay{cold, backing};
+  CHECK(overlay.Load(removed_query).result == ae::DomainLoadResult::kRemoved);
+
+  user.SaveData(changed, {3});
+  CHECK(SaveUserStorageSnapshot(user, profile, 2));
+  auto const two_bytes = ReadBytes(two);
+  std::filesystem::last_write_time(
+      two, std::filesystem::last_write_time(two) - std::chrono::hours{24});
+  auto const unchanged_timestamp = std::filesystem::last_write_time(two);
+  CHECK(SaveUserStorageSnapshot(user, profile, 2));
+  CHECK(ReadBytes(two) == two_bytes);
+  CHECK(std::filesystem::last_write_time(two) == unchanged_timestamp);
+  CHECK(ReadBytes(zero) == zero_bytes);
+  CHECK(ReadBytes(one) == one_bytes);
+
+  {
+    std::ofstream pending{profile / "user3.bin.pending", std::ios::binary};
+    CHECK(pending.put('\xff'));
+  }
+  CHECK(LoadUserStorageSnapshot(cold, profile));
+  CHECK(cold.state == user.state);
+  CHECK(cold.object_scopes == user.object_scopes);
+
+  ae::ObjId const unsaved{299};
+  cold.SaveData(ae::DomainQuery{unsaved, 499, 0}, {37});
+  cold.object_scopes[unsaved] = {unsaved, ae::ObjId{298}, false};
+  auto const state_before_failure = cold.state;
+  auto const scopes_before_failure = cold.object_scopes;
+  CHECK(!LoadUserStorageSnapshot(cold, profile, 3));
+  CHECK(cold.state == state_before_failure);
+  CHECK(cold.object_scopes == scopes_before_failure);
+
+  auto const pending = profile / "user1.bin.pending";
+  std::filesystem::rename(one, pending);
+  CHECK(!LoadUserStorageSnapshot(cold, profile));
+  CHECK(cold.state == state_before_failure);
+  CHECK(cold.object_scopes == scopes_before_failure);
+  {
+    std::ofstream broken{one, std::ios::binary};
+    CHECK(broken.put('\xff'));
+  }
+  CHECK(!LoadUserStorageSnapshot(cold, profile));
+  CHECK(cold.state == state_before_failure);
+  CHECK(cold.object_scopes == scopes_before_failure);
+  CHECK(std::filesystem::remove(one));
+  std::filesystem::rename(pending, one);
+  CHECK(ReadBytes(one) == one_bytes);
+  CHECK(ReadBytes(local_profile / "user.bin") == local_bytes);
+  ae::RamDomainStorage local_again;
+  CHECK(LoadUserStorageFile(local_again, local_profile));
+  CHECK(local_again.state == local.state);
+
+  // Revive a removed identity with only its new class. Older layers stay retired.
+  user.SaveData({removed, 404, 0}, {});
+  for (std::uint8_t generation = 3; generation <= 10; ++generation) {
+    user.SaveData(changed, {generation});
+    CHECK(SaveUserStorageSnapshot(user, profile, generation));
+  }
+  CHECK(LoadUserStorageSnapshot(cold, profile));
+  CHECK(cold.state == user.state);
+  CHECK(cold.state.at(object)->at(401).at(0) == ae::ObjectData({10}));
+  CHECK(!cold.state.at(removed)->contains(403));
+  CHECK(cold.state.at(removed)->at(404).at(0).empty());
 }
 }  // namespace
 
@@ -157,6 +300,7 @@ int main() {
     CHECK(!DeserializeUserStorage(decoded, truncated));
     CheckSnapshot(decoded, data);
   }
+  CheckNumberedSnapshots(path / "numbered");
   std::filesystem::remove_all(path);
   std::cout << "SINGLE_FILE_USER_STORAGE_OK\n";
 }
