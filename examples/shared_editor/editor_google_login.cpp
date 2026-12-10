@@ -64,7 +64,7 @@ std::string PublishedGoogleClient(std::string const& json,std::string const& typ
   auto matches = [&](char const* key, char type, char const* text) {
     auto found = values.find(key); return found != values.end() && found->second.type == type && found->second.text == text;
   };
-  if((type!="desktop"&&type!="web")||!matches("schema", 'n', "1") || !matches("configured", 'b', "true") || !matches("type", 's', type.c_str())) return {};
+  if((type!="desktop"&&type!="web"&&type!="ios")||!matches("schema", 'n', "1") || !matches("configured", 'b', "true") || !matches("type", 's', type.c_str())) return {};
   auto found = values.find("client_id"); if (found == values.end() || found->second.type != 's') return {};
   auto id = found->second.text;
   constexpr std::string_view suffix = ".apps.googleusercontent.com";
