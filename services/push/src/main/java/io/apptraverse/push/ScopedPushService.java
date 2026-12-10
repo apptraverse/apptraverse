@@ -62,6 +62,7 @@ public final class ScopedPushService implements AutoCloseable {
     return new Protocol.Packet(packet.method()|128,packet.request(),"",status);
   }
   private String providerStatus(ProviderGrantVerifier.Grant grant,ScopedWire.Reader fields)throws Exception {
+    if(grant.capability().equals("push-wake"))throw new IllegalArgumentException("Wake-only capability");
     String provider=ScopedWire.provider(fields.text(8));fields.done();
     try(PreparedStatement query=db.prepareStatement("SELECT revision,credentials FROM scoped_providers WHERE app=? AND provider=?")) {
       query.setString(1,grant.app());query.setString(2,provider);
@@ -215,16 +216,24 @@ public final class ScopedPushService implements AutoCloseable {
     return 0;
   }
   private int notify(UUID sender,ProviderGrantVerifier.Grant grant,ScopedWire.Reader fields)throws Exception {
-    String target=UUID.fromString(fields.text(36)).toString();fields.done();
+    String target=UUID.fromString(fields.text(36)).toString();
+    boolean wake=grant.capability().equals("push-wake");
+    if(wake){
+      long document=fields.number();
+      if(document!=grant.document()||!target.equals(grant.target()))
+        throw new IllegalArgumentException("wake target scope");
+    }
+    fields.done();
     boolean privileged=grant.capability().equals("push-admin")||grant.capability().equals("push-notify");
     boolean owner=grant.capability().equals("push-device");
-    if(!privileged&&!owner)throw new IllegalArgumentException("notify permission");
+    if(!privileged&&!owner&&!wake)throw new IllegalArgumentException("notify permission");
     boolean found=false,failed=false;
     try(PreparedStatement query=db.prepareStatement("SELECT provider,address,account FROM scoped_devices WHERE app=? AND uid=?")) {
       query.setString(1,grant.app());query.setString(2,target);
       try(ResultSet row=query.executeQuery()) {
         while(row.next()) {
-          if(!privileged&&!row.getString(3).equals(grant.account()))continue;
+          if(wake&&!row.getString(3).equals(grant.targetAccount()))continue;
+          if(!wake&&!privileged&&!row.getString(3).equals(grant.account()))continue;
           found=true;
           try{registry.send(grant.app(),row.getString(1),row.getString(2));}
           catch(Exception e){failed=true;System.err.println("Scoped push delivery failed: "+e.getClass().getSimpleName());}

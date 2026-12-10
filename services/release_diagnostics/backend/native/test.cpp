@@ -264,8 +264,31 @@ int main() {
   CHECK(invoke(second, ProviderGrant, capability("shared-editor", peer_editor, "push-device")).kind == Reply);
   CHECK(invoke(uid, ProviderGrant, capability("shared-editor", primary, "push-admin")).kind == Error);
   CHECK(invoke(uid, ProviderPublicKey, prefix("shared-editor", owner_editor)).kind == Reply);
+  auto ordinary_role = prefix("shared-editor", owner_editor); ordinary_role.Text("viewer@example.test"); ordinary_role.Text("viewer");
+  CHECK(invoke(uid, Grant, std::move(ordinary_role)).kind == Reply);
+  std::string third = "10000000-0000-0000-0000-000000000003";
+  Writer ordinary_register; ordinary_register.Text("shared-editor"); ordinary_register.Text("third@example.test"); ordinary_register.Text("ordinary-password-for-test");
+  auto ordinary_reply = invoke(third, Register, std::move(ordinary_register)); CHECK(ordinary_reply.kind == Reply);
+  Reader ordinary_auth{ordinary_reply.payload}; auto third_token = ordinary_auth.Text(64);
+  auto third_invite = prefix("shared-editor", owner_editor); third_invite.Number(1234); third_invite.Text("third@example.test");
+  auto third_invited = invoke(uid, EditorInvite, std::move(third_invite)); CHECK(third_invited.kind == Reply);
+  Reader third_invitation{third_invited.payload}; auto third_secret = third_invitation.Text(64);
+  auto third_claim = prefix("shared-editor", third_token); third_claim.Number(1234); third_claim.Text(uid); third_claim.Text(third_secret);
+  auto third_claimed = invoke(third, EditorClaim, std::move(third_claim)); CHECK(third_claimed.kind == Reply);
+  Reader third_claim_token{third_claimed.payload}; auto third_grant = third_claim_token.Text(64);
+  auto third_admit = prefix("shared-editor", owner_editor); third_admit.Number(1234); third_admit.Text(third); third_admit.Text(third_grant);
+  CHECK(invoke(uid, EditorAdmission, std::move(third_admit)).kind == Reply);
+  auto wake = [&](std::string_view token, unsigned doc, std::string_view target) {
+    auto data = prefix("shared-editor", token); data.Number(doc); data.Text(target); data.Text(uid); return data;
+  };
+  CHECK(invoke(second, EditorWakeGrant, wake(peer_editor,1234,third)).kind == Reply);
+  CHECK(invoke(third, EditorWakeGrant, wake(third_token,1234,second)).kind == Reply);
+  CHECK(invoke(second, EditorWakeGrant, wake(peer_editor,1235,third)).kind == Error);
+  CHECK(invoke(second, EditorWakeGrant, wake(peer_editor,1234,"10000000-0000-0000-0000-000000000004")).kind == Error);
+  CHECK(invoke(second, ProviderGrant, capability("shared-editor",peer_editor,"push-notify")).kind == Error); // No broad send for collaborators.
   CHECK(service.Backup(root / "backups"));
   Service recovered{root / "replica", {}, root / "bootstrap"};
+  CHECK(recovered.Handle(second,{protocol,EditorWakeGrant,"",0,wake(peer_editor,1234,third).bytes,14}).kind == Reply);
   auto resumed_admission = admission_request(1234, second);
   CHECK(recovered.Handle(uid, {protocol, EditorAdmission, "", 0,
       std::move(resumed_admission.bytes), 3}).kind == Reply);

@@ -21,6 +21,8 @@ inline bool ReadAccountRecord(fs::path const& path, std::optional<Bytes>& result
   result = std::move(bytes);
   return true;
 }
+bool ResolveEditorMemberAccount(fs::path const& root, std::string const& app,
+    std::uint32_t document, std::string const& endpoint, std::string& account);
 bool IsEditorAccountCommand(unsigned);
 EditorAccountResult HandleEditorAccountCommand(unsigned, std::string const& app,
     std::string const& email, std::string const& source_uid, Reader&,

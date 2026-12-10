@@ -48,6 +48,27 @@ Key ReadKey(fs::path const& root, std::string const& app, AccountSave const& sav
   if (i2d_PrivateKey(key.get(), &target) != length || !save(path, bytes)) return {nullptr, EVP_PKEY_free};
   return key;
 }
+EditorAccountResult MintGrant(std::string const& app, std::string const& email,
+    std::string const& source_uid, std::string const& role, std::string const& capability,
+    std::string const& target, std::uint32_t document, std::string const& target_device,
+    std::string const& target_account, fs::path const& root, AccountSave const& save) {
+  auto key = ReadKey(root, app, save);
+  if (!key) return Reject("Provider signing key unavailable");
+  unsigned char random[32]; if (RAND_bytes(random, sizeof random) != 1) return Reject("Provider grant unavailable");
+  auto expires = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 300;
+  Writer payload; payload.Number(document ? 2 : 1); payload.Text(app); payload.Text(email); payload.Text(source_uid);
+  payload.Text(target); payload.Text(capability); payload.Text(role); payload.Number(expires); std::string nonce; constexpr char hex[] = "0123456789abcdef";
+  for (auto byte : random) { nonce += hex[byte >> 4]; nonce += hex[byte & 15]; }
+  payload.Text(nonce);
+  if (document) { payload.Number(document); payload.Text(target_device); payload.Text(target_account); }
+  std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context{EVP_MD_CTX_new(), EVP_MD_CTX_free};
+  std::size_t length{};
+  if (!context || EVP_DigestSignInit(context.get(), nullptr, nullptr, nullptr, key.get()) != 1 ||
+      EVP_DigestSign(context.get(), nullptr, &length, payload.bytes.data(), payload.bytes.size()) != 1 || length != 64) return Reject("Provider grant signing failed");
+  Bytes signature(length);
+  if (EVP_DigestSign(context.get(), signature.data(), &length, payload.bytes.data(), payload.bytes.size()) != 1 || length != 64) return Reject("Provider grant signing failed");
+  return Text(Base64(payload.bytes) + "." + Base64(signature));
+}
 }
 EditorAccountResult ReadOrCreateProviderPublicKey(fs::path const& root, std::string const& app, AccountSave const& save) {
   if (!Identifier(app) || app == "console") return Reject("Invalid provider application");
@@ -73,20 +94,20 @@ EditorAccountResult HandleProviderGrant(unsigned command, std::string const& app
     if (!allowed || !Uid(target) || !request.Done()) return Reject("Provider capability permission denied");
   } else return Reject("Unknown provider grant operation");
   if (command == ProviderPublicKey) return ReadOrCreateProviderPublicKey(root, app, save);
-  auto key = ReadKey(root, app, save);
-  if (!key) return Reject("Provider signing key unavailable");
-  unsigned char random[32]; if (RAND_bytes(random, sizeof random) != 1) return Reject("Provider grant unavailable");
-  auto expires = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 300;
-  Writer payload; payload.Number(1); payload.Text(app); payload.Text(email); payload.Text(source_uid);
-  payload.Text(target); payload.Text(capability); payload.Text(role); payload.Number(expires); std::string nonce; constexpr char hex[] = "0123456789abcdef";
-  for (auto byte : random) { nonce += hex[byte >> 4]; nonce += hex[byte & 15]; }
-  payload.Text(nonce);
-  std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context{EVP_MD_CTX_new(), EVP_MD_CTX_free};
-  std::size_t length{};
-  if (!context || EVP_DigestSignInit(context.get(), nullptr, nullptr, nullptr, key.get()) != 1 ||
-      EVP_DigestSign(context.get(), nullptr, &length, payload.bytes.data(), payload.bytes.size()) != 1 || length != 64) return Reject("Provider grant signing failed");
-  Bytes signature(length);
-  if (EVP_DigestSign(context.get(), signature.data(), &length, payload.bytes.data(), payload.bytes.size()) != 1 || length != 64) return Reject("Provider grant signing failed");
-  return Text(Base64(payload.bytes) + "." + Base64(signature));
+  return MintGrant(app, email, source_uid, role, capability, target, 0, {}, {}, root, save);
 }
+EditorAccountResult HandleEditorWakeGrant(std::string const& app, std::string const& email,
+    std::string const& source_uid, std::string const& role, Reader& request,
+    fs::path const& root, AccountSave const& save) {
+  auto document = request.Number(); auto target = request.Text(36), service = request.Text(36);
+  if (!request.Done() || app != "shared-editor" || email.empty() || email == "test" ||
+      !document || document > UINT32_MAX || !Uid(source_uid) || !Uid(target) || !Uid(service) || target == source_uid)
+    return Reject("Invalid scoped editor wake request");
+  std::string issuer_account, target_account;
+  if (!ResolveEditorMemberAccount(root, app, static_cast<std::uint32_t>(document), source_uid, issuer_account) || issuer_account != email ||
+      !ResolveEditorMemberAccount(root, app, static_cast<std::uint32_t>(document), target, target_account))
+    return Reject("Both devices must be admitted to this document");
+  return MintGrant(app, email, source_uid, role, "push-wake", service, static_cast<std::uint32_t>(document), target, target_account, root, save);
+}
+
 }

@@ -297,6 +297,12 @@ struct Service::Private {
       return response;
     }
     Require(fs::exists(root / application / "enabled"), "Application unavailable");
+    if (command == EditorWakeGrant) {
+      auto result = HandleEditorWakeGrant(app, email, uid, Role(app, email), request, root,
+          [this](auto const& path, auto const& bytes) { return SaveAccount(path, bytes); });
+      Require(result.ok, result.error);
+      return std::move(result.payload);
+    }
     if (command == ProviderGrant || command == ProviderPublicKey) {
       auto result = HandleProviderGrant(command, app, email, uid, Role(app, email), request, root,
           [this](auto const& path, auto const& bytes) { return SaveAccount(path, bytes); });

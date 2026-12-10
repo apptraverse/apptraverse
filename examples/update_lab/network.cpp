@@ -36,13 +36,19 @@ struct AetherPeer::Impl {
   std::function<void(std::string const&, Frame)> receiver;
   bool failed{false}, selected{false};
   std::string error;
-  Impl(fs::path profile, std::string name, bool telemetry_owner) : identity_profile{std::move(profile)} {
+  Impl(fs::path profile, std::string name, bool telemetry_owner, std::string registration_parent) : identity_profile{std::move(profile)} {
+    if (registration_parent.empty()) registration_parent = "3ac93165-3d37-4970-87a6-fa4ee27744e4";
+    if (registration_parent.size() != 36 || registration_parent == "00000000-0000-0000-0000-000000000000") { failed = true; return; }
+    for (std::size_t i = 0; i < registration_parent.size(); ++i) {
+      auto c = registration_parent[i]; bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+      if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) { failed = true; return; }
+    }
     app = ae::AetherApp::Construct(ae::AetherAppContext{[this]() -> std::unique_ptr<ae::IDomainStorage> {
       return std::make_unique<apptraverse::DirectoryDomainStorage>(identity_profile);
     }}.TelemetryOwner(telemetry_owner));
     if (!app) { failed = true; return; }
     selection = app->aether()->SelectClient(
-        ae::Uid::FromString("3ac93165-3d37-4970-87a6-fa4ee27744e4"), name)
+        ae::Uid::FromString(ae::UidString{registration_parent}), name)
         .result_event().Subscribe([this](auto const& result) {
           if (!result) { failed = true; return; }
           client = result.value();
@@ -110,8 +116,8 @@ struct AetherPeer::Impl {
     peer.write_subscription = action.status_event().Subscribe([&peer](ae::WriteAction::Status status) { peer.terminal = status; });
   }
 };
-AetherPeer::AetherPeer(fs::path p, std::string name, bool telemetry_owner)
-    : impl_{std::make_unique<Impl>(std::move(p), std::move(name), telemetry_owner)} {}
+AetherPeer::AetherPeer(fs::path p, std::string name, bool telemetry_owner, std::string registration_parent)
+    : impl_{std::make_unique<Impl>(std::move(p), std::move(name), telemetry_owner, std::move(registration_parent))} {}
 AetherPeer::~AetherPeer() = default;
 void AetherPeer::Tick() {
   auto& i = *impl_;

@@ -3,6 +3,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "aether-objects/obj/obj_id.h"
 #include "apptraverse/connection_runtime.h"
@@ -36,6 +37,14 @@ class IEditorAccounts {
   virtual void GoogleChallenge(bool, std::string, Completion done) {
     done({false, {}, "Google sign-in is unavailable"});
   }
+  virtual void GoogleChallengeFor(std::string type, bool link, std::string token, Completion done) {
+    if(type=="desktop")GoogleChallenge(link,std::move(token),std::move(done));
+    else done({false,{},"Google client type is unavailable"});
+  }
+  virtual void GooglePublicConfigFor(std::string type, Completion done) {
+    if(type=="desktop")GooglePublicConfig(std::move(done));
+    else done({false,{},"Google client type is unavailable"});
+  }
   virtual void GoogleFinish(bool, std::string, std::string, std::string, Completion done) {
     done({false, {}, "Google sign-in is unavailable"});
   }
@@ -44,6 +53,12 @@ class IEditorAccounts {
   }
   virtual void ProviderPublicKey(std::string, Completion done) {
     done({false, {}, "Provider authorization is unavailable"});
+  }
+  virtual void WakeGrant(std::string, ae::ObjId, std::string, std::string, Completion done) {
+    done({false, {}, "Document wake authorization is unavailable"});
+  }
+  virtual void EnrollTelemetry(std::string, std::string, std::string, std::string, std::string, Completion done) {
+    done({false,{},"Telemetry enrollment is unavailable"});
   }
   virtual void UploadDiagnostic(std::string, EditorDebugRecord, Completion done) {
     done({false, {}, "Diagnostic upload is unavailable"});

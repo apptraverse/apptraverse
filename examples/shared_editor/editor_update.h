@@ -133,8 +133,9 @@ struct EditorUpdateOptions {
   std::filesystem::path profile, installation, local_store;
   std::string provider_uid;
   unsigned executable{};
-  unsigned bytes_per_second{};
+  unsigned bytes_per_second{64}; // Editor demonstration: real small resource progress; zero selects full rate.
   std::function<bool()> flush_profile;
+  std::string registration_parent_uid;
 };
 class EditorUpdateSession {
  public:

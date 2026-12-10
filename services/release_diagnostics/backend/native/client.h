@@ -7,7 +7,7 @@ namespace note {
 class Connection {
  public:
   using Handler = std::function<void(bool, Bytes)>;
-  Connection(fs::path const& path, std::string endpoint);
+  Connection(fs::path const& path, std::string endpoint, std::string registration_parent_uid = {});
   void Call(unsigned command, Bytes data, Handler callback);
   void Tick();
   bool Busy() const { return bool(callback_); }

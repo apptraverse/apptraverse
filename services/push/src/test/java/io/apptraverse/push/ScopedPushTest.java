@@ -96,6 +96,50 @@ class ScopedPushTest {
     return operation;
   }
   static byte[] credentials(String marker){return ("{\"private_marker\":\""+marker+"\"}").getBytes(StandardCharsets.UTF_8);}
+  String wakeGrant(UUID sender,String account,long document,UUID target,String targetAccount)throws Exception{
+    byte[] payload=new ScopedWire.Writer().number(2).text("shared-editor").text(account).text(sender.toString())
+      .text(SERVICE).text("push-wake").text("user").number(clock.instant().getEpochSecond()+300)
+      .text(UUID.randomUUID().toString()).number(document).text(target.toString()).text(targetAccount).bytes();
+    Signature signature=Signature.getInstance("Ed25519");signature.initSign(issuer.getPrivate());signature.update(payload);
+    var base64=Base64.getUrlEncoder().withoutPadding();return base64.encodeToString(payload)+"."+base64.encodeToString(signature.sign());
+  }
+  @Test void ordinaryCollaboratorsWakeOnlySignedDocumentTargetAndCurrentDeviceOwner()throws Exception{
+    UUID alice=UUID.fromString("40000000-0000-4000-8000-000000000004");
+    List<String> sends=new ArrayList<>();
+    try(var service=new ScopedPushService(directory.resolve("wake.db").toString(),verifier(),
+        (app,provider,revision,data)->address->sends.add(address))){
+      authorize(service,ADMIN,"shared-editor","owner@example.test","push-admin","owner");
+      provision(service,"shared-editor","fcm",credentials("test-provider"));
+      authorize(service,alice,"shared-editor","alice@example.test","push-device","user");
+      assertEquals(0,service.handleLegacy(alice,new Protocol.Packet(1,++request,"alice-device",0)).status());
+      authorize(service,DEVICE,"shared-editor","bob@example.test","push-device","user");
+      assertEquals(0,service.handleLegacy(DEVICE,new Protocol.Packet(1,++request,"bob-device",0)).status());
+      String aliceGrant=wakeGrant(alice,"alice@example.test",77,DEVICE,"bob@example.test");
+      assertEquals(0,service.handle(alice,new Protocol.Packet(5,++request,aliceGrant,0)).status());
+      assertEquals(0,call(service,alice,12,new ScopedWire.Writer().text("shared-editor").text(DEVICE.toString()).number(77)).status());
+      assertEquals(1,call(service,alice,12,new ScopedWire.Writer().text("shared-editor").text(DEVICE.toString()).number(78)).status());
+      assertEquals(1,call(service,alice,12,new ScopedWire.Writer().text("shared-editor").text(ADMIN.toString()).number(77)).status());
+      assertEquals(1,call(service,alice,12,new ScopedWire.Writer().text("other-app").text(DEVICE.toString()).number(77)).status());
+      assertEquals(1,service.handleLegacy(alice,new Protocol.Packet(2,++request,DEVICE.toString(),0)).status());
+      assertEquals(1,service.handleLegacy(alice,new Protocol.Packet(1,++request,"cannot-register-with-wake",0)).status());
+      assertEquals(1,call(service,alice,9,new ScopedWire.Writer().text("shared-editor").text("fcm")).status());
+      assertEquals(1,call(service,alice,6,new ScopedWire.Writer().text("shared-editor").text(UUID.randomUUID().toString()).text("fcm").number(4)).status());
+      assertThrows(IllegalArgumentException.class,()->verifier().verify(ADMIN,aliceGrant));
+      String[] split=aliceGrant.split("\\.");byte[] tampered=Base64.getUrlDecoder().decode(split[0]);tampered[tampered.length-1]^=1;
+      String forged=Base64.getUrlEncoder().withoutPadding().encodeToString(tampered)+"."+split[1];
+      assertEquals(1,service.handle(alice,new Protocol.Packet(5,++request,forged,0)).status());
+      String bobGrant=wakeGrant(DEVICE,"bob@example.test",77,alice,"alice@example.test");
+      assertEquals(0,service.handle(DEVICE,new Protocol.Packet(5,++request,bobGrant,0)).status());
+      assertEquals(0,call(service,DEVICE,12,new ScopedWire.Writer().text("shared-editor").text(alice.toString()).number(77)).status());
+      // The recipient UID has subsequently signed into a different account.
+      authorize(service,DEVICE,"shared-editor","different@example.test","push-device","user");
+      assertEquals(0,service.handleLegacy(DEVICE,new Protocol.Packet(1,++request,"different-account-device",0)).status());
+      assertEquals(1,call(service,alice,12,new ScopedWire.Writer().text("shared-editor").text(DEVICE.toString()).number(77)).status());
+      clock.value=clock.value.plusSeconds(301);
+      assertEquals(1,call(service,alice,12,new ScopedWire.Writer().text("shared-editor").text(DEVICE.toString()).number(77)).status());
+    }
+    assertEquals(List.of("bob-device","alice-device"),sends);
+  }
 
   @Test void signedRolesAreBoundToAppEndpointServiceAndExpiry()throws Exception {
     var valid=verifier();

@@ -39,6 +39,7 @@ class Transport final:public IConnectionTransport {
       Fields fields{frame->payload};CHECK(fields.Text()=="independent-app");CHECK(fields.Text()=="private-token");
       std::string answer;
       if(frame->kind==87){CHECK(fields.Text()=="push-admin");CHECK(fields.Text()=="push");answer="private-signed-grant";}
+      else if(frame->kind==86){CHECK(fields.Number()==77);CHECK(fields.Text()=="target-uid");CHECK(fields.Text()=="push");answer="private-signed-grant";}
       else{CHECK(frame->kind==88);answer="public-key";}
       CHECK(fields.offset==fields.bytes.size());push::Bytes payload;for(unsigned i=0;i<8;++i)payload.push_back(static_cast<std::uint8_t>(answer.size()>>(8*i)));payload.insert(payload.end(),answer.begin(),answer.end());
       auto encoded=update_lab::Encode(update_lab::Frame{0x534e0001,90,{},0,payload,frame->request});
@@ -51,6 +52,7 @@ class Transport final:public IConnectionTransport {
     else if(packet.method==8){Fields f{packet.value};CHECK(f.Text()=="independent-app");CHECK(f.Text()==operation);CHECK(uploaded==std::string(2501,'x'));}
     else if(packet.method==1)CHECK(packet.value=="device-registration-token");
     else if(packet.method==2)CHECK(packet.value=="target-uid");
+    else if(packet.method==12){Fields f{packet.value};CHECK(f.Text()=="independent-app");CHECK(f.Text()=="target-uid");CHECK(f.Number()==77);CHECK(f.offset==f.bytes.size());}
     else if(packet.method==9||packet.method==11){Fields f{packet.value};CHECK(f.Text()=="independent-app");CHECK(f.Text()=="web");}
     else CHECK(false);
     push::Packet response{static_cast<std::uint8_t>(packet.method|0x80),packet.request,packet.method==9?"{\"configured\":true}":"",static_cast<std::uint8_t>(reject_device&&packet.method==1?1:0)};
@@ -101,6 +103,7 @@ int main(){
   done=false;push->Register("fcm","device-registration-token",[&](PushResult result){CHECK(result.ok);done=true;});pump(done);
   transport.reject_device=true;done=false;push->Register("fcm","device-registration-token",[&](PushResult result){CHECK(!result.ok);done=true;});pump(done);
   done=false;push->Notify("target-uid",[&](PushResult result){CHECK(result.ok);done=true;});pump(done);
+  done=false;accounts->WakeGrant("private-token",ae::ObjId{77},"target-uid","push",[&](AccountResult result){CHECK(result.ok);push->Authorize(std::move(result.value),[&](PushResult auth){CHECK(auth.ok);push->Wake(ae::ObjId{77},"target-uid",[&](PushResult result){CHECK(result.ok);done=true;});});});pump(done);
   done=false;push->Status("web",[&](PushResult result){CHECK(result.ok&&result.public_value=="{\"configured\":true}");done=true;});pump(done);
   done=false;push->Remove("web",[&](PushResult result){CHECK(result.ok);done=true;});pump(done);
   // Removing one receiver cannot erase the other service's decoder/capability.

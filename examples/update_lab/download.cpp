@@ -38,8 +38,8 @@ bool AppendDurable(fs::path const& path, Bytes const& bytes) {
 #endif
 }
 TransferWorker::TransferWorker(fs::path profile, fs::path source, std::string provider, std::string app,
-                               Report report, Ready ready, bool preview_worker, fs::path installation, bool telemetry_owner, std::string executable_basename, bool prepare_bitmaps)
-    : profile_{std::move(profile)}, local_source_{std::move(source)}, installation_{std::move(installation)}, provider_{std::move(provider)}, app_{std::move(app)}, executable_basename_{std::move(executable_basename)}, prepare_bitmaps_{prepare_bitmaps},
+                               Report report, Ready ready, bool preview_worker, fs::path installation, bool telemetry_owner, std::string executable_basename, bool prepare_bitmaps, std::string registration_parent_uid)
+    : profile_{std::move(profile)}, local_source_{std::move(source)}, installation_{std::move(installation)}, provider_{std::move(provider)}, app_{std::move(app)}, executable_basename_{std::move(executable_basename)}, registration_parent_uid_{std::move(registration_parent_uid)}, prepare_bitmaps_{prepare_bitmaps},
       identity_{profile_ / "local" / (preview_worker ? "catalog-identity" : "download-identity")},
       report_{std::move(report)}, ready_{std::move(ready)}, telemetry_owner_{telemetry_owner && !preview_worker}, thread_{[this] { Run(); }} {}
 TransferWorker::~TransferWorker() { Stop(); }
@@ -89,7 +89,7 @@ void TransferWorker::Transfer(TransferRequest request) {
     if (!local_source_.empty()) { response = Serve(local_source_, request_frame); return response.protocol == kDeliveryProtocol && response.kind != ServiceError; }
     if (!peer) {
       if (provider_.empty()) return false;
-      peer = std::make_unique<AetherPeer>(identity_, request.preview ? "update-lab-catalog" : "update-lab-downloader", telemetry_owner_);
+      peer = std::make_unique<AetherPeer>(identity_, request.preview ? "update-lab-catalog" : "update-lab-downloader", telemetry_owner_, registration_parent_uid_);
       peer->Receive([&](std::string const& from, Frame frame) {
         if (from == provider_ && frame.request == expected_request) incoming = std::make_unique<Frame>(std::move(frame));
       });
@@ -206,17 +206,28 @@ void TransferWorker::Transfer(TransferRequest request) {
     };
     while (file.received < file.size && !canceled()) {
       auto started = Clock::now();
-      if (!fetch({kDeliveryProtocol, RequestChunk, id, file.received / kChunkSize, {}}, response)) { error("Component download failed: " + id + (peer ? peer->Diagnostics() : "")); return; }
-      if (response.kind != Chunk || response.payload.size() != std::min(kChunkSize, file.size - file.received)) {
-        error("Invalid component block: " + id);
-        return;
+      auto block = file.received / kChunkSize;
+      auto block_start = block * kChunkSize;
+      if (!fetch({kDeliveryProtocol, RequestChunk, id, block, {}}, response)) { error("Component download failed: " + id + (peer ? peer->Diagnostics() : "")); return; }
+      if (response.kind != Chunk || response.payload.size() != std::min(kChunkSize, file.size - block_start)) {
+        error("Invalid component block: " + id); return;
       }
-      if (simulate_delay && rate) wait_for_rate(Clock::now(), response.payload.size());
-      if (canceled()) return;
-      if (!AppendDurable(partial, response.payload)) { error("Partial component write failed"); return; }
-      file.received += response.payload.size();
-      if (!report()) return;
-      if (!simulate_delay && rate) wait_for_rate(started, response.payload.size());
+      // Durable demo progress may stop inside a wire block. Re-request the same
+      // aligned block after restart, skip only its already persisted prefix.
+      auto prefix = static_cast<std::size_t>(file.received - block_start);
+      if (prefix >= response.payload.size()) { error("Invalid durable component offset"); return; }
+      auto fresh = response.payload.size() - prefix;
+      while (prefix < response.payload.size() && !canceled()) {
+        auto amount = response.payload.size() - prefix;
+        if (simulate_delay && rate) amount = std::min<std::size_t>(amount, std::max<unsigned>(1, rate / 10));
+        if (simulate_delay && rate) wait_for_rate(Clock::now(), amount);
+        if (canceled()) return;
+        Bytes piece(response.payload.begin() + prefix, response.payload.begin() + prefix + amount);
+        if (!AppendDurable(partial, piece)) { error("Partial component write failed"); return; }
+        file.received += amount; prefix += amount;
+        if (!report()) return;
+      }
+      if (!simulate_delay && rate) wait_for_rate(started, fresh);
     }
     if (canceled()) return;
     fs::rename(partial, final, ec);

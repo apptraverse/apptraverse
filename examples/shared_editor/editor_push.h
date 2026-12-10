@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include "apptraverse/connection_runtime.h"
+#include "aether-objects/obj/obj_id.h"
 
 namespace apptraverse::example::shared_editor {
 struct PushResult { bool ok{}; std::string public_value; };
@@ -20,6 +21,7 @@ class EditorPush {
   void Register(std::string provider, std::string address, Completion);
   void Remove(std::string provider, Completion);
   void Notify(std::string target_uid, Completion);
+  void Wake(ae::ObjId document, std::string target_uid, Completion);
   void Status(std::string provider, Completion);
  private:
   struct Impl;

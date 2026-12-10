@@ -15,7 +15,7 @@
 #endif
 
 namespace apptraverse::example::shared_editor {
-std::string PublishedGoogleDesktopClient(std::string const& json) {
+std::string PublishedGoogleClient(std::string const& json,std::string const& type) {
   // Parse this versioned flat public metadata object completely. Prefixes,
   // duplicate fields, quoted booleans and trailing data are rejected.
   if (json.size() > 4096) return {};
@@ -61,7 +61,7 @@ std::string PublishedGoogleDesktopClient(std::string const& json) {
   auto matches = [&](char const* key, char type, char const* text) {
     auto found = values.find(key); return found != values.end() && found->second.type == type && found->second.text == text;
   };
-  if (!matches("schema", 'n', "1") || !matches("configured", 'b', "true") || !matches("type", 's', "desktop")) return {};
+  if((type!="desktop"&&type!="web")||!matches("schema", 'n', "1") || !matches("configured", 'b', "true") || !matches("type", 's', type.c_str())) return {};
   auto found = values.find("client_id"); if (found == values.end() || found->second.type != 's') return {};
   auto id = found->second.text;
   constexpr std::string_view suffix = ".apps.googleusercontent.com";
@@ -69,6 +69,7 @@ std::string PublishedGoogleDesktopClient(std::string const& json) {
       id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") != id.npos) return {};
   return id;
 }
+std::string PublishedGoogleDesktopClient(std::string const& json){return PublishedGoogleClient(json,"desktop");}
 
 namespace {
 GoogleBrowserResult Rejected() { return {{}, "Google browser sign-in did not complete"}; }

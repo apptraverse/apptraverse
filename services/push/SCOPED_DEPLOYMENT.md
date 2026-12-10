@@ -97,6 +97,25 @@ removes only that sender/account's address. `notify --target DEVICE_UID` obtains
 the owner/developer notification capability and consumes current scoped provider
 credentials and current device registration from the database.
 
+Ordinary editor participants use `wake`, not the administrative `notify` path:
+
+```sh
+shared_editor_push_cli --operation wake --profile /private/member \
+  --accounts-service ACCOUNT_UID --push-service PUSH_UID --app shared-editor \
+  --email member@example.com --password-file /private/password \
+  --document NATIVE_DOCUMENT_ID --target MEMBER_DEVICE_UID
+```
+
+Authority command 86 checks the authenticated sender and exact recipient against
+the same document's durable membership (or ownership). Its signed v2 grant binds
+application, source account/UID, push service UID, document ID, recipient UID and
+recipient account. Both ordinary collaborators may wake each other. It confers
+no provider administration, registration or broader publishing role. Push method
+12 carries application, target UID and native document number; the service checks
+all signed bindings and the recipient's current registered account before using
+the provider. A v2 wake grant cannot use frozen method 2, which lacks a document
+field. Administrative v1 methods remain compatible.
+
 All commands accept `--password-stdin`; configure/register also accept
 `--input-stdin`. If both use stdin, send password as its first line and the
 credential/address as the remaining bytes. Terminal echo is disabled for private

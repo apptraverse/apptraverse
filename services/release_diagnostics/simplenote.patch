@@ -1,20 +1,98 @@
 --- a/native/protocol.h
 +++ b/native/protocol.h
-@@ -13,6 +13,14 @@
- enum Command : unsigned {
-   Register = 10, Login, Sync, Profile, RecordInstall, Dashboard, CreateApp,
-   Grant, PublishBegin, PublishChunk, PublishFinish, Promote, Latest, Download,
+@@ -1,42 +1,50 @@
+-#pragma once
+-#include "network.h"
+-#include <span>
+-
+-namespace note {
+-using update_lab::Bytes;
+-using update_lab::Frame;
+-namespace fs = std::filesystem;
+-
+-constexpr unsigned protocol = 0x534e0001;
+-constexpr unsigned text_limit = 8192;
+-constexpr unsigned artifact_chunk = 48 * 1024;
+-enum Command : unsigned {
+-  Register = 10, Login, Sync, Profile, RecordInstall, Dashboard, CreateApp,
+-  Grant, PublishBegin, PublishChunk, PublishFinish, Promote, Latest, Download,
+-  Reply = 90, Error
+-};
+-
+-class Writer {
+- public:
+-  void Number(std::uint64_t value);
+-  void Blob(std::span<std::uint8_t const> value);
+-  void Text(std::string_view value);
+-  Bytes bytes;
+-};
+-class Reader {
+- public:
+-  explicit Reader(std::span<std::uint8_t const> bytes) : remaining_{bytes} {}
+-  std::uint64_t Number();
+-  Bytes Blob(std::size_t max);
+-  std::string Text(std::size_t max);
+-  bool Done() const { return valid_ && remaining_.empty(); }
+-
+- private:
+-  std::span<std::uint8_t const> remaining_;
+-  bool valid_{true};
+-};
+-
+-bool Identifier(std::string_view value);
+-bool Utf8(std::string_view value);
+-std::string Merge(std::string_view base, std::string_view local, std::string_view remote);
+-}
++#pragma once
++#include "network.h"
++#include <span>
++
++namespace note {
++using update_lab::Bytes;
++using update_lab::Frame;
++namespace fs = std::filesystem;
++
++constexpr unsigned protocol = 0x534e0001;
++constexpr unsigned text_limit = 8192;
++constexpr unsigned artifact_chunk = 48 * 1024;
++enum Command : unsigned {
++  Register = 10, Login, Sync, Profile, RecordInstall, Dashboard, CreateApp,
++  Grant, PublishBegin, PublishChunk, PublishFinish, Promote, Latest, Download,
 +  DiagnosticsSummary, DiagnosticsDetails, DeclareTelemetryBuild,
 +  DebugBegin = 30, DebugChunk, DebugFinish, DebugList, DebugRead,
 +  EditorDocument = 70, EditorInvite, EditorClaim, EditorAdmission, AccountIdentity,
 +  GoogleChallenge = 75, GoogleFinish,
 +  GooglePublicConfig = 77, GoogleConfigure, GoogleStatus,
 +  GoogleDisable = 81, RegistrationConfigure, RegistrationStatus, RegistrationReset,
-+  RegistrationPublicConfig,
++  RegistrationPublicConfig, EditorWakeGrant = 86,
 +  ProviderGrant = 87, ProviderPublicKey,
-   Reply = 90, Error
- };
- 
++  Reply = 90, Error
++};
++
++class Writer {
++ public:
++  void Number(std::uint64_t value);
++  void Blob(std::span<std::uint8_t const> value);
++  void Text(std::string_view value);
++  Bytes bytes;
++};
++class Reader {
++ public:
++  explicit Reader(std::span<std::uint8_t const> bytes) : remaining_{bytes} {}
++  std::uint64_t Number();
++  Bytes Blob(std::size_t max);
++  std::string Text(std::size_t max);
++  bool Done() const { return valid_ && remaining_.empty(); }
++
++ private:
++  std::span<std::uint8_t const> remaining_;
++  bool valid_{true};
++};
++
++bool Identifier(std::string_view value);
++bool Utf8(std::string_view value);
++std::string Merge(std::string_view base, std::string_view local, std::string_view remote);
++}
 --- a/native/service.h
 +++ b/native/service.h
 @@ -5,8 +5,11 @@
@@ -32,7 +110,7 @@
  
 --- a/native/service.cpp
 +++ b/native/service.cpp
-@@ -1,475 +1,703 @@
+@@ -1,475 +1,709 @@
 -#include "service.h"
 -#include <openssl/crypto.h>
 -#include <openssl/evp.h>
@@ -807,6 +885,12 @@
 +      return response;
 +    }
 +    Require(fs::exists(root / application / "enabled"), "Application unavailable");
++    if (command == EditorWakeGrant) {
++      auto result = HandleEditorWakeGrant(app, email, uid, Role(app, email), request, root,
++          [this](auto const& path, auto const& bytes) { return SaveAccount(path, bytes); });
++      Require(result.ok, result.error);
++      return std::move(result.payload);
++    }
 +    if (command == ProviderGrant || command == ProviderPublicKey) {
 +      auto result = HandleProviderGrant(command, app, email, uid, Role(app, email), request, root,
 +          [this](auto const& path, auto const& bytes) { return SaveAccount(path, bytes); });
@@ -1213,7 +1297,7 @@
 +}
 --- a/native/cli.cpp
 +++ b/native/cli.cpp
-@@ -1,151 +1,258 @@
+@@ -1,151 +1,268 @@
 -#include "client.h"
 -#include <cstdlib>
 -#include <fstream>
@@ -1376,12 +1460,13 @@
 +int main(int argc, char** argv) {
 +  using namespace note;
 +  using namespace apptraverse::example::shared_editor;
-+  std::string password_file;
++  std::string password_file, registration_parent;
 +  bool password_stdin = false, check_input = false;
 +  int first = 1;
 +  for (; first < argc; ++first) {
 +    std::string option{argv[first]};
 +    if (option == "--password-file" && first + 1 < argc && password_file.empty()) password_file = argv[++first];
++    else if (option == "--registration-parent" && first + 1 < argc && registration_parent.empty()) registration_parent = argv[++first];
 +    else if (option == "--password-stdin" && !password_stdin) password_stdin = true;
 +    else if (option == "--check-private-input" && !check_input) check_input = true;
 +    else break;
@@ -1391,8 +1476,10 @@
 +  positional.insert(positional.end(), argv + first, argv + argc);
 +  argc = static_cast<int>(positional.size()); argv = positional.data();
 +  if (check_input && argc != 1) return 2;
-+  if (argc < 6 && !check_input) {
-+    std::cerr << "Usage: simplenote_cli [--password-file PRIVATE_FILE | --password-stdin] UID PROFILE APP EMAIL command [arguments...]\n"
++  bool const help = argc == 2 && std::string_view{argv[1]} == "--help";
++  if ((argc < 6 && !check_input) || help) {
++    auto& usage = help ? std::cout : std::cerr;
++    usage << "Usage: " << std::filesystem::path{argv[0]}.filename().string() << " [--password-file PRIVATE_FILE | --password-stdin] [--registration-parent UID] UID PROFILE APP EMAIL command [arguments...]\n"
 +                 "Commands: create APP, grant EMAIL ROLE, dashboard, write TEXT, read,\n"
 +                 "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT,\n"
 +                 "diagnostics PLATFORM VERSION, logs PLATFORM VERSION [OUTPUT_JSON].\n"
@@ -1402,7 +1489,14 @@
 +                 "registration-set PARENT_UID, registration-status, registration-reset, registration-export OUTPUT_JSON.\n"
 +                 "Password: private file/stdin, SIMPLENOTE_PASSWORD compatibility, otherwise hidden terminal prompt.\n"
 +                 "--check-private-input validates input locally without creating a network context.\n";
-+    return 2;
++    return help ? 0 : 2;
++  }
++  if (!registration_parent.empty()) {
++    if (registration_parent.size() != 36 || registration_parent == "00000000-0000-0000-0000-000000000000") return 2;
++    for (std::size_t i = 0; i < registration_parent.size(); ++i) {
++      auto c = registration_parent[i]; bool dash = i == 8 || i == 13 || i == 18 || i == 23;
++      if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 2;
++    }
 +  }
 +  std::string password;
 +  bool input_ok = false;
@@ -1415,7 +1509,7 @@
 +  if (check_input) { WipePrivate(password); std::cout << "PRIVATE_INPUT_PASS\n"; return 0; }
 +  std::string endpoint = argv[1], app = argv[3], email = argv[4], command = argv[5];
 +  if (endpoint.size() != 36 || !Identifier(app)) return 2;
-+  Connection client{argv[2], endpoint};
++  Connection client{argv[2], endpoint, std::move(registration_parent)};
 +  Bytes response;
 +  bool ok{};
 +  auto call = [&](unsigned signal, Writer request) {
@@ -1623,9 +1717,33 @@
 +  }
 +  return 2;
 +}
+--- a/native/client.h
++++ b/native/client.h
+@@ -7,7 +7,7 @@
+ class Connection {
+  public:
+   using Handler = std::function<void(bool, Bytes)>;
+-  Connection(fs::path const& path, std::string endpoint);
++  Connection(fs::path const& path, std::string endpoint, std::string registration_parent_uid = {});
+   void Call(unsigned command, Bytes data, Handler callback);
+   void Tick();
+   bool Busy() const { return bool(callback_); }
+--- a/native/client.cpp
++++ b/native/client.cpp
+@@ -3,8 +3,8 @@
+ 
+ namespace note {
+ using Clock = std::chrono::steady_clock;
+-Connection::Connection(fs::path const& path, std::string endpoint)
+-    : peer_{path, "simplenote"}, endpoint_{std::move(endpoint)} {
++Connection::Connection(fs::path const& path, std::string endpoint, std::string registration_parent_uid)
++    : peer_{path, "simplenote", true, std::move(registration_parent_uid)}, endpoint_{std::move(endpoint)} {
+   std::random_device random;
+   request_ = (std::uint64_t{random()} << 32) | random();
+   peer_.Receive([this](std::string const& source, Frame frame) {
 --- a/native/test.cpp
 +++ b/native/test.cpp
-@@ -1,102 +1,316 @@
+@@ -1,102 +1,339 @@
 -#include "service.h"
 -#include <chrono>
 -#include <fstream>
@@ -1994,8 +2112,31 @@
 +  CHECK(invoke(second, ProviderGrant, capability("shared-editor", peer_editor, "push-device")).kind == Reply);
 +  CHECK(invoke(uid, ProviderGrant, capability("shared-editor", primary, "push-admin")).kind == Error);
 +  CHECK(invoke(uid, ProviderPublicKey, prefix("shared-editor", owner_editor)).kind == Reply);
++  auto ordinary_role = prefix("shared-editor", owner_editor); ordinary_role.Text("viewer@example.test"); ordinary_role.Text("viewer");
++  CHECK(invoke(uid, Grant, std::move(ordinary_role)).kind == Reply);
++  std::string third = "10000000-0000-0000-0000-000000000003";
++  Writer ordinary_register; ordinary_register.Text("shared-editor"); ordinary_register.Text("third@example.test"); ordinary_register.Text("ordinary-password-for-test");
++  auto ordinary_reply = invoke(third, Register, std::move(ordinary_register)); CHECK(ordinary_reply.kind == Reply);
++  Reader ordinary_auth{ordinary_reply.payload}; auto third_token = ordinary_auth.Text(64);
++  auto third_invite = prefix("shared-editor", owner_editor); third_invite.Number(1234); third_invite.Text("third@example.test");
++  auto third_invited = invoke(uid, EditorInvite, std::move(third_invite)); CHECK(third_invited.kind == Reply);
++  Reader third_invitation{third_invited.payload}; auto third_secret = third_invitation.Text(64);
++  auto third_claim = prefix("shared-editor", third_token); third_claim.Number(1234); third_claim.Text(uid); third_claim.Text(third_secret);
++  auto third_claimed = invoke(third, EditorClaim, std::move(third_claim)); CHECK(third_claimed.kind == Reply);
++  Reader third_claim_token{third_claimed.payload}; auto third_grant = third_claim_token.Text(64);
++  auto third_admit = prefix("shared-editor", owner_editor); third_admit.Number(1234); third_admit.Text(third); third_admit.Text(third_grant);
++  CHECK(invoke(uid, EditorAdmission, std::move(third_admit)).kind == Reply);
++  auto wake = [&](std::string_view token, unsigned doc, std::string_view target) {
++    auto data = prefix("shared-editor", token); data.Number(doc); data.Text(target); data.Text(uid); return data;
++  };
++  CHECK(invoke(second, EditorWakeGrant, wake(peer_editor,1234,third)).kind == Reply);
++  CHECK(invoke(third, EditorWakeGrant, wake(third_token,1234,second)).kind == Reply);
++  CHECK(invoke(second, EditorWakeGrant, wake(peer_editor,1235,third)).kind == Error);
++  CHECK(invoke(second, EditorWakeGrant, wake(peer_editor,1234,"10000000-0000-0000-0000-000000000004")).kind == Error);
++  CHECK(invoke(second, ProviderGrant, capability("shared-editor",peer_editor,"push-notify")).kind == Error); // No broad send for collaborators.
 +  CHECK(service.Backup(root / "backups"));
 +  Service recovered{root / "replica", {}, root / "bootstrap"};
++  CHECK(recovered.Handle(second,{protocol,EditorWakeGrant,"",0,wake(peer_editor,1234,third).bytes,14}).kind == Reply);
 +  auto resumed_admission = admission_request(1234, second);
 +  CHECK(recovered.Handle(uid, {protocol, EditorAdmission, "", 0,
 +      std::move(resumed_admission.bytes), 3}).kind == Reply);
@@ -2140,7 +2281,7 @@
 +  target_link_libraries(simplenote_test PRIVATE simplenote_core OpenSSL::Crypto)
 +  add_executable(simplenote_google_test editor_google_test.cpp editor_google.cpp google_provision.cpp)
 +  target_link_libraries(simplenote_google_test PRIVATE simplenote_core OpenSSL::Crypto)
-+  add_executable(simplenote_provider_grants_test provider_grants_test.cpp provider_grants.cpp)
++  add_executable(simplenote_provider_grants_test provider_grants_test.cpp provider_grants.cpp editor_access.cpp)
 +  target_link_libraries(simplenote_provider_grants_test PRIVATE simplenote_core OpenSSL::Crypto)
 +endif()
 +
@@ -2158,13 +2299,30 @@
 +endif()
 --- a/native/transport.cpp
 +++ b/native/transport.cpp
-@@ -121,7 +121,8 @@
+@@ -39,13 +39,14 @@
+   std::function<void(std::string const&, Frame)> receiver;
+   bool failed{false}, selected{false};
+   std::string error;
+-  Impl(fs::path profile, std::string name) : identity_profile{std::move(profile)} {
++  Impl(fs::path profile, std::string name, std::string registration_parent) : identity_profile{std::move(profile)} {
++    if (registration_parent.empty()) registration_parent = "3ac93165-3d37-4970-87a6-fa4ee27744e4";
+     app = ae::AetherApp::Construct(ae::AetherAppContext{[this]() -> std::unique_ptr<ae::IDomainStorage> {
+       return std::make_unique<apptraverse::DirectoryDomainStorage>(identity_profile);
+     }});
+     if (!app) { failed = true; return; }
+     selection = app->aether()->SelectClient(
+-        ae::Uid::FromString("3ac93165-3d37-4970-87a6-fa4ee27744e4"), name)
++        ae::Uid::FromString(ae::UidString{registration_parent}), name)
+         .result_event().Subscribe([this](auto const& result) {
+           if (!result) { failed = true; return; }
+           client = result.value();
+@@ -121,7 +122,8 @@
      peer.write_subscription = action.status_event().Subscribe([&peer](ae::WriteAction::Status status) { peer.terminal = status; });
    }
  };
 -AetherPeer::AetherPeer(fs::path p, std::string name) : impl_{std::make_unique<Impl>(std::move(p), std::move(name))} {}
 +// This standalone backend owns no AppTraverse product telemetry sink.
-+AetherPeer::AetherPeer(fs::path p, std::string name, bool /*telemetry_owner*/) : impl_{std::make_unique<Impl>(std::move(p), std::move(name))} {}
++AetherPeer::AetherPeer(fs::path p, std::string name, bool /*telemetry_owner*/, std::string registration_parent) : impl_{std::make_unique<Impl>(std::move(p), std::move(name), std::move(registration_parent))} {}
  AetherPeer::~AetherPeer() = default;
  void AetherPeer::Tick() {
    auto& i = *impl_;
@@ -2248,7 +2406,7 @@
      <label>Role<select name="role"><option>developer</option><option>viewer</option><option>owner</option></select></label>
 --- /dev/null
 +++ b/native/editor_access.h
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,30 @@
 +#pragma once
 +#include "protocol.h"
 +#include <functional>
@@ -2272,6 +2430,8 @@
 +  result = std::move(bytes);
 +  return true;
 +}
++bool ResolveEditorMemberAccount(fs::path const& root, std::string const& app,
++    std::uint32_t document, std::string const& endpoint, std::string& account);
 +bool IsEditorAccountCommand(unsigned);
 +EditorAccountResult HandleEditorAccountCommand(unsigned, std::string const& app,
 +    std::string const& email, std::string const& source_uid, Reader&,
@@ -2279,7 +2439,7 @@
 +}
 --- /dev/null
 +++ b/native/editor_access.cpp
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,168 @@
 +#include "editor_access.h"
 +#include <openssl/rand.h>
 +#include <algorithm>
@@ -2336,6 +2496,24 @@
 +  result.payload.Text(text);
 +  return result;
 +}
++}
++
++bool ResolveEditorMemberAccount(fs::path const& root, std::string const& app,
++    std::uint32_t document, std::string const& endpoint, std::string& account) {
++  account.clear();
++  if (app != "shared-editor" || !document || !Uid(endpoint)) return false;
++  auto application = fs::path{"apps"} / app;
++  std::optional<Owner> owner;
++  if (!ReadOwner(root / application / "editor-documents" / std::to_string(document), owner) || !owner) return false;
++  if (owner->host == endpoint) { account = owner->email; return true; }
++  std::optional<Bytes> data;
++  if (!ReadAccountRecord(root / application / "editor-members" / std::to_string(document) / endpoint, data) || !data) return false;
++  Reader in{*data}; auto version = in.Number(), stored_document = in.Number();
++  auto host = in.Text(36), peer = in.Text(36), email = in.Text(254);
++  auto admitted_until = in.Number(); // Expiration of original admission proof, not durable membership.
++  if (!in.Done() || version != 1 || stored_document != document || host != owner->host ||
++      peer != endpoint || !Email(email) || !admitted_until) return false;
++  account = std::move(email); return true;
 +}
 +
 +bool IsEditorAccountCommand(unsigned command) {
@@ -3025,18 +3203,20 @@
 +}
 --- /dev/null
 +++ b/native/provider_grants.h
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,10 @@
 +#pragma once
 +#include "editor_access.h"
 +namespace note {
 +EditorAccountResult ReadOrCreateProviderPublicKey(fs::path const& root, std::string const& app, AccountSave const&);
++EditorAccountResult HandleEditorWakeGrant(std::string const& app, std::string const& email,
++    std::string const& source_uid, std::string const& role, Reader&, fs::path const&, AccountSave const&);
 +EditorAccountResult HandleProviderGrant(unsigned command, std::string const& app,
 +    std::string const& email, std::string const& source_uid, std::string const& role,
 +    Reader&, fs::path const& root, AccountSave const&);
 +}
 --- /dev/null
 +++ b/native/provider_grants.cpp
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,113 @@
 +#include "provider_grants.h"
 +#include <openssl/evp.h>
 +#include <openssl/rand.h>
@@ -3087,6 +3267,27 @@
 +  if (i2d_PrivateKey(key.get(), &target) != length || !save(path, bytes)) return {nullptr, EVP_PKEY_free};
 +  return key;
 +}
++EditorAccountResult MintGrant(std::string const& app, std::string const& email,
++    std::string const& source_uid, std::string const& role, std::string const& capability,
++    std::string const& target, std::uint32_t document, std::string const& target_device,
++    std::string const& target_account, fs::path const& root, AccountSave const& save) {
++  auto key = ReadKey(root, app, save);
++  if (!key) return Reject("Provider signing key unavailable");
++  unsigned char random[32]; if (RAND_bytes(random, sizeof random) != 1) return Reject("Provider grant unavailable");
++  auto expires = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 300;
++  Writer payload; payload.Number(document ? 2 : 1); payload.Text(app); payload.Text(email); payload.Text(source_uid);
++  payload.Text(target); payload.Text(capability); payload.Text(role); payload.Number(expires); std::string nonce; constexpr char hex[] = "0123456789abcdef";
++  for (auto byte : random) { nonce += hex[byte >> 4]; nonce += hex[byte & 15]; }
++  payload.Text(nonce);
++  if (document) { payload.Number(document); payload.Text(target_device); payload.Text(target_account); }
++  std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context{EVP_MD_CTX_new(), EVP_MD_CTX_free};
++  std::size_t length{};
++  if (!context || EVP_DigestSignInit(context.get(), nullptr, nullptr, nullptr, key.get()) != 1 ||
++      EVP_DigestSign(context.get(), nullptr, &length, payload.bytes.data(), payload.bytes.size()) != 1 || length != 64) return Reject("Provider grant signing failed");
++  Bytes signature(length);
++  if (EVP_DigestSign(context.get(), signature.data(), &length, payload.bytes.data(), payload.bytes.size()) != 1 || length != 64) return Reject("Provider grant signing failed");
++  return Text(Base64(payload.bytes) + "." + Base64(signature));
++}
 +}
 +EditorAccountResult ReadOrCreateProviderPublicKey(fs::path const& root, std::string const& app, AccountSave const& save) {
 +  if (!Identifier(app) || app == "console") return Reject("Invalid provider application");
@@ -3112,22 +3313,22 @@
 +    if (!allowed || !Uid(target) || !request.Done()) return Reject("Provider capability permission denied");
 +  } else return Reject("Unknown provider grant operation");
 +  if (command == ProviderPublicKey) return ReadOrCreateProviderPublicKey(root, app, save);
-+  auto key = ReadKey(root, app, save);
-+  if (!key) return Reject("Provider signing key unavailable");
-+  unsigned char random[32]; if (RAND_bytes(random, sizeof random) != 1) return Reject("Provider grant unavailable");
-+  auto expires = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() + 300;
-+  Writer payload; payload.Number(1); payload.Text(app); payload.Text(email); payload.Text(source_uid);
-+  payload.Text(target); payload.Text(capability); payload.Text(role); payload.Number(expires); std::string nonce; constexpr char hex[] = "0123456789abcdef";
-+  for (auto byte : random) { nonce += hex[byte >> 4]; nonce += hex[byte & 15]; }
-+  payload.Text(nonce);
-+  std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context{EVP_MD_CTX_new(), EVP_MD_CTX_free};
-+  std::size_t length{};
-+  if (!context || EVP_DigestSignInit(context.get(), nullptr, nullptr, nullptr, key.get()) != 1 ||
-+      EVP_DigestSign(context.get(), nullptr, &length, payload.bytes.data(), payload.bytes.size()) != 1 || length != 64) return Reject("Provider grant signing failed");
-+  Bytes signature(length);
-+  if (EVP_DigestSign(context.get(), signature.data(), &length, payload.bytes.data(), payload.bytes.size()) != 1 || length != 64) return Reject("Provider grant signing failed");
-+  return Text(Base64(payload.bytes) + "." + Base64(signature));
++  return MintGrant(app, email, source_uid, role, capability, target, 0, {}, {}, root, save);
 +}
++EditorAccountResult HandleEditorWakeGrant(std::string const& app, std::string const& email,
++    std::string const& source_uid, std::string const& role, Reader& request,
++    fs::path const& root, AccountSave const& save) {
++  auto document = request.Number(); auto target = request.Text(36), service = request.Text(36);
++  if (!request.Done() || app != "shared-editor" || email.empty() || email == "test" ||
++      !document || document > UINT32_MAX || !Uid(source_uid) || !Uid(target) || !Uid(service) || target == source_uid)
++    return Reject("Invalid scoped editor wake request");
++  std::string issuer_account, target_account;
++  if (!ResolveEditorMemberAccount(root, app, static_cast<std::uint32_t>(document), source_uid, issuer_account) || issuer_account != email ||
++      !ResolveEditorMemberAccount(root, app, static_cast<std::uint32_t>(document), target, target_account))
++    return Reject("Both devices must be admitted to this document");
++  return MintGrant(app, email, source_uid, role, "push-wake", service, static_cast<std::uint32_t>(document), target, target_account, root, save);
++}
++
 +}
 --- /dev/null
 +++ b/native/editor_google_test.cpp
@@ -3243,7 +3444,7 @@
 +}
 --- /dev/null
 +++ b/native/provider_grants_test.cpp
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,104 @@
 +#include "provider_grants.h"
 +#include <openssl/evp.h>
 +#include <openssl/x509.h>
@@ -3259,7 +3460,8 @@
 +  CHECK(size >= static_cast<int>(padding)); out.resize(size - padding); return out;
 +}
 +int main(int argc, char** argv) {
-+  bool fixture = argc == 3 && std::string{argv[1]} == "--fixture";
++  bool wake_fixture = argc == 3 && std::string{argv[1]} == "--wake-fixture";
++  bool fixture = wake_fixture || (argc == 3 && std::string{argv[1]} == "--fixture");
 +  CHECK(argc == 1 || fixture);
 +  auto parent = fs::absolute(fs::temp_directory_path());
 +  auto root = fixture ? fs::absolute(argv[2]) : parent / ("provider-grant-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -3268,7 +3470,7 @@
 +  auto save = [&](fs::path const& name, Bytes const& bytes) { auto path = root / name;
 +    if (!update_lab::AtomicWrite(path, bytes)) return false;
 +    std::error_code error; fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, error); return !error; };
-+  std::string sender = "10000000-0000-0000-0000-000000000001", service = "10000000-0000-0000-0000-000000000002";
++  std::string sender = "10000000-0000-0000-0000-000000000001", service = "10000000-0000-0000-0000-000000000009";
 +  auto call = [&](unsigned command, std::string role, std::string capability) {
 +    Writer data; if (command == ProviderGrant) { data.Text(capability); data.Text(service); }
 +    Reader in{data.bytes}; return HandleProviderGrant(command, "shared-editor", "owner@example.test", sender, role, in, root, save); };
@@ -3292,10 +3494,53 @@
 +  CHECK(value.Text(36) == sender && value.Text(36) == service && value.Text(32) == "push-admin" && value.Text(16) == "owner");
 +  auto expiry = value.Number(); auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 +  CHECK(expiry >= now + 295 && expiry <= now + 300 && value.Text(64).size() == 64 && value.Done());
++  std::string wake_b, wake_c, device_b, device_c;
++  {
++    std::string host = sender, peer_b = "10000000-0000-0000-0000-000000000002", peer_c = "10000000-0000-0000-0000-000000000003";
++    auto account = [&](unsigned command, std::string email, std::string uid, Writer data) {
++      Reader in{data.bytes}; return HandleEditorAccountCommand(command, "shared-editor", email, uid, in, root, save);
++    };
++    Writer ownership; ownership.Number(777);
++    CHECK(account(EditorDocument, "owner@example.test", host, std::move(ownership)).ok);
++    for (auto const& pair : {std::pair{peer_b,std::string{"b@example.test"}}, std::pair{peer_c,std::string{"c@example.test"}}}) {
++      Writer invite; invite.Number(777); invite.Text(pair.second);
++      auto invitation = text(account(EditorInvite, "owner@example.test", host, std::move(invite)));
++      Writer claim; claim.Number(777); claim.Text(host); claim.Text(invitation);
++      auto admission = text(account(EditorClaim, pair.second, pair.first, std::move(claim)));
++      Writer admit; admit.Number(777); admit.Text(pair.first); admit.Text(admission);
++      CHECK(account(EditorAdmission, "owner@example.test", host, std::move(admit)).ok);
++    }
++    auto wake = [&](std::string email, std::string uid, unsigned doc, std::string target) {
++      Writer data; data.Number(doc); data.Text(target); data.Text(service); Reader in{data.bytes};
++      return HandleEditorWakeGrant("shared-editor", email, uid, "viewer", in, root, save);
++    };
++    auto device = [&](std::string email, std::string uid) {
++      Writer data; data.Text("push-device"); data.Text(service); Reader in{data.bytes};
++      return text(HandleProviderGrant(ProviderGrant,"shared-editor",email,uid,"viewer",in,root,save));
++    };
++    device_b = device("b@example.test",peer_b); device_c = device("c@example.test",peer_c);
++    wake_b = text(wake("b@example.test", peer_b, 777, peer_c));
++    wake_c = text(wake("c@example.test", peer_c, 777, peer_b));
++    CHECK(!wake("b@example.test", peer_b, 778, peer_c).ok);
++    CHECK(!wake("c@example.test", peer_b, 777, peer_c).ok);
++    CHECK(!wake("b@example.test", peer_b, 777, "10000000-0000-0000-0000-000000000004").ok);
++    CHECK(!wake("b@example.test", peer_b, 777, peer_b).ok);
++    auto split = wake_b.find('.'); auto payload = Decode(wake_b.substr(0,split)); Reader scoped{payload};
++    CHECK(scoped.Number()==2 && scoped.Text(64)=="shared-editor" && scoped.Text(254)=="b@example.test");
++    CHECK(scoped.Text(36)==peer_b && scoped.Text(36)==service && scoped.Text(32)=="push-wake" && scoped.Text(16)=="viewer");
++    (void)scoped.Number(); (void)scoped.Text(64);
++    CHECK(scoped.Number()==777 && scoped.Text(36)==peer_c && scoped.Text(254)=="c@example.test" && scoped.Done());
++  }
 +  if (fixture) {
 +    std::string keys = "shared-editor=" + public_key + "\n";
 +    CHECK(save("keys.properties", Bytes(keys.begin(), keys.end())));
-+    CHECK(save("grant.txt", Bytes(grant.begin(), grant.end())));
++    CHECK(save(wake_fixture ? "admin.grant" : "grant.txt", Bytes(grant.begin(), grant.end())));
++    if (wake_fixture) {
++      CHECK(save("alice-wake.grant", Bytes(wake_b.begin(),wake_b.end())));
++      CHECK(save("bob-wake.grant", Bytes(wake_c.begin(),wake_c.end())));
++      CHECK(save("alice-device.grant",Bytes(device_b.begin(),device_b.end())));
++      CHECK(save("bob-device.grant",Bytes(device_c.begin(),device_c.end())));
++    }
 +    std::cout << "PROVIDER_GRANT_FIXTURE_READY\n";
 +  } else {
 +    CHECK(save("apps/shared-editor/provider-config/push-grant-key.der", Bytes{1,2,3}));
