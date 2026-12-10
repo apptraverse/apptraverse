@@ -90,8 +90,9 @@ LRESULT CALLBACK WinDesktopWindowPresenter::WndProc(HWND hwnd, UINT msg,
     return DefWindowProcW(hwnd, msg, wparam, lparam);
   }
   if (msg == kValidateLayoutChildren) {
+    presenter->layout_pending_ = false;
     if (!presenter->NativeMeasurementsReady()) FatalWin32("Missing required native layout control", ERROR_INVALID_DATA);
-    presenter->RefreshLayout();
+    presenter->ApplyPendingLayout();
     return 0;
   }
   if (msg == WM_CONTEXTMENU && presenter->ShowPresentationContextMenu(
@@ -508,6 +509,7 @@ void WinDesktopWindowPresenter::OnModelChanged() {
 }
 
 void WinDesktopWindowPresenter::OnUnload() {
+  layout_pending_ = false;
   native_maximized_.reset();
   SetLastError(0);
   LONG_PTR const previous = SetWindowLongPtrW(
@@ -930,13 +932,16 @@ UiControlLayout WinDesktopWindowPresenter::ResolveChildLayout(UiControlLayout re
 }
 
 void WinDesktopWindowPresenter::RefreshLayout() {
+  if (applying_layout_ || !environment_ || layout_pending_) return;
+  // A publication updates sibling presenters sequentially. Measure and place
+  // the complete native set after every sibling has applied its visibility.
+  layout_pending_ = true;
+  if (!PostMessageW(hwnd_, kValidateLayoutChildren, 0, 0))
+    FatalWin32("PostMessageW layout readiness", GetLastError());
+}
+
+void WinDesktopWindowPresenter::ApplyPendingLayout() {
   if (applying_layout_ || !environment_) return;
-  if (!NativeMeasurementsReady()) {
-    // InitializePresenters creates siblings synchronously. Validate at the next
-    // UI dispatch boundary, after the complete publication has been presented.
-    if (!PostMessageW(hwnd_, kValidateLayoutChildren, 0, 0)) FatalWin32("PostMessageW layout readiness", GetLastError());
-    return;
-  }
   applying_layout_ = true;
   UiConstraintLayoutResult result;
   for (int pass = 0; pass < 2; ++pass) {
