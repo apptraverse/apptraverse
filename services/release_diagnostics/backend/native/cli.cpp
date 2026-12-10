@@ -9,12 +9,13 @@
 int main(int argc, char** argv) {
   using namespace note;
   using namespace apptraverse::example::shared_editor;
-  std::string password_file;
+  std::string password_file, registration_parent;
   bool password_stdin = false, check_input = false;
   int first = 1;
   for (; first < argc; ++first) {
     std::string option{argv[first]};
     if (option == "--password-file" && first + 1 < argc && password_file.empty()) password_file = argv[++first];
+    else if (option == "--registration-parent" && first + 1 < argc && registration_parent.empty()) registration_parent = argv[++first];
     else if (option == "--password-stdin" && !password_stdin) password_stdin = true;
     else if (option == "--check-private-input" && !check_input) check_input = true;
     else break;
@@ -24,8 +25,10 @@ int main(int argc, char** argv) {
   positional.insert(positional.end(), argv + first, argv + argc);
   argc = static_cast<int>(positional.size()); argv = positional.data();
   if (check_input && argc != 1) return 2;
-  if (argc < 6 && !check_input) {
-    std::cerr << "Usage: simplenote_cli [--password-file PRIVATE_FILE | --password-stdin] UID PROFILE APP EMAIL command [arguments...]\n"
+  bool const help = argc == 2 && std::string_view{argv[1]} == "--help";
+  if ((argc < 6 && !check_input) || help) {
+    auto& usage = help ? std::cout : std::cerr;
+    usage << "Usage: " << std::filesystem::path{argv[0]}.filename().string() << " [--password-file PRIVATE_FILE | --password-stdin] [--registration-parent UID] UID PROFILE APP EMAIL command [arguments...]\n"
                  "Commands: create APP, grant EMAIL ROLE, dashboard, write TEXT, read,\n"
                  "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT,\n"
                  "diagnostics PLATFORM VERSION, logs PLATFORM VERSION [OUTPUT_JSON].\n"
@@ -35,7 +38,14 @@ int main(int argc, char** argv) {
                  "registration-set PARENT_UID, registration-status, registration-reset, registration-export OUTPUT_JSON.\n"
                  "Password: private file/stdin, SIMPLENOTE_PASSWORD compatibility, otherwise hidden terminal prompt.\n"
                  "--check-private-input validates input locally without creating a network context.\n";
-    return 2;
+    return help ? 0 : 2;
+  }
+  if (!registration_parent.empty()) {
+    if (registration_parent.size() != 36 || registration_parent == "00000000-0000-0000-0000-000000000000") return 2;
+    for (std::size_t i = 0; i < registration_parent.size(); ++i) {
+      auto c = registration_parent[i]; bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+      if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 2;
+    }
   }
   std::string password;
   bool input_ok = false;
@@ -48,7 +58,7 @@ int main(int argc, char** argv) {
   if (check_input) { WipePrivate(password); std::cout << "PRIVATE_INPUT_PASS\n"; return 0; }
   std::string endpoint = argv[1], app = argv[3], email = argv[4], command = argv[5];
   if (endpoint.size() != 36 || !Identifier(app)) return 2;
-  Connection client{argv[2], endpoint};
+  Connection client{argv[2], endpoint, std::move(registration_parent)};
   Bytes response;
   bool ok{};
   auto call = [&](unsigned signal, Writer request) {

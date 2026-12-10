@@ -3,8 +3,8 @@
 
 namespace note {
 using Clock = std::chrono::steady_clock;
-Connection::Connection(fs::path const& path, std::string endpoint)
-    : peer_{path, "simplenote"}, endpoint_{std::move(endpoint)} {
+Connection::Connection(fs::path const& path, std::string endpoint, std::string registration_parent_uid)
+    : peer_{path, "simplenote", true, std::move(registration_parent_uid)}, endpoint_{std::move(endpoint)} {
   std::random_device random;
   request_ = (std::uint64_t{random()} << 32) | random();
   peer_.Receive([this](std::string const& source, Frame frame) {

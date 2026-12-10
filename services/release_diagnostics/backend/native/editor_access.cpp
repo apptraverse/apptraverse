@@ -56,6 +56,24 @@ EditorAccountResult Text(std::string text) {
 }
 }
 
+bool ResolveEditorMemberAccount(fs::path const& root, std::string const& app,
+    std::uint32_t document, std::string const& endpoint, std::string& account) {
+  account.clear();
+  if (app != "shared-editor" || !document || !Uid(endpoint)) return false;
+  auto application = fs::path{"apps"} / app;
+  std::optional<Owner> owner;
+  if (!ReadOwner(root / application / "editor-documents" / std::to_string(document), owner) || !owner) return false;
+  if (owner->host == endpoint) { account = owner->email; return true; }
+  std::optional<Bytes> data;
+  if (!ReadAccountRecord(root / application / "editor-members" / std::to_string(document) / endpoint, data) || !data) return false;
+  Reader in{*data}; auto version = in.Number(), stored_document = in.Number();
+  auto host = in.Text(36), peer = in.Text(36), email = in.Text(254);
+  auto admitted_until = in.Number(); // Expiration of original admission proof, not durable membership.
+  if (!in.Done() || version != 1 || stored_document != document || host != owner->host ||
+      peer != endpoint || !Email(email) || !admitted_until) return false;
+  account = std::move(email); return true;
+}
+
 bool IsEditorAccountCommand(unsigned command) {
   return command >= EditorDocument && command <= AccountIdentity;
 }

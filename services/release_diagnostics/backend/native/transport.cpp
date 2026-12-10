@@ -39,13 +39,14 @@ struct AetherPeer::Impl {
   std::function<void(std::string const&, Frame)> receiver;
   bool failed{false}, selected{false};
   std::string error;
-  Impl(fs::path profile, std::string name) : identity_profile{std::move(profile)} {
+  Impl(fs::path profile, std::string name, std::string registration_parent) : identity_profile{std::move(profile)} {
+    if (registration_parent.empty()) registration_parent = "3ac93165-3d37-4970-87a6-fa4ee27744e4";
     app = ae::AetherApp::Construct(ae::AetherAppContext{[this]() -> std::unique_ptr<ae::IDomainStorage> {
       return std::make_unique<apptraverse::DirectoryDomainStorage>(identity_profile);
     }});
     if (!app) { failed = true; return; }
     selection = app->aether()->SelectClient(
-        ae::Uid::FromString("3ac93165-3d37-4970-87a6-fa4ee27744e4"), name)
+        ae::Uid::FromString(ae::UidString{registration_parent}), name)
         .result_event().Subscribe([this](auto const& result) {
           if (!result) { failed = true; return; }
           client = result.value();
@@ -122,7 +123,7 @@ struct AetherPeer::Impl {
   }
 };
 // This standalone backend owns no AppTraverse product telemetry sink.
-AetherPeer::AetherPeer(fs::path p, std::string name, bool /*telemetry_owner*/) : impl_{std::make_unique<Impl>(std::move(p), std::move(name))} {}
+AetherPeer::AetherPeer(fs::path p, std::string name, bool /*telemetry_owner*/, std::string registration_parent) : impl_{std::make_unique<Impl>(std::move(p), std::move(name), std::move(registration_parent))} {}
 AetherPeer::~AetherPeer() = default;
 void AetherPeer::Tick() {
   auto& i = *impl_;

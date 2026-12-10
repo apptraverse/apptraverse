@@ -45,7 +45,7 @@ elseif(NOT EMSCRIPTEN)
   target_link_libraries(simplenote_test PRIVATE simplenote_core OpenSSL::Crypto)
   add_executable(simplenote_google_test editor_google_test.cpp editor_google.cpp google_provision.cpp)
   target_link_libraries(simplenote_google_test PRIVATE simplenote_core OpenSSL::Crypto)
-  add_executable(simplenote_provider_grants_test provider_grants_test.cpp provider_grants.cpp)
+  add_executable(simplenote_provider_grants_test provider_grants_test.cpp provider_grants.cpp editor_access.cpp)
   target_link_libraries(simplenote_provider_grants_test PRIVATE simplenote_core OpenSSL::Crypto)
 endif()
 

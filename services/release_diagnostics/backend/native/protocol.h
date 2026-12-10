@@ -19,7 +19,7 @@ enum Command : unsigned {
   GoogleChallenge = 75, GoogleFinish,
   GooglePublicConfig = 77, GoogleConfigure, GoogleStatus,
   GoogleDisable = 81, RegistrationConfigure, RegistrationStatus, RegistrationReset,
-  RegistrationPublicConfig,
+  RegistrationPublicConfig, EditorWakeGrant = 86,
   ProviderGrant = 87, ProviderPublicKey,
   Reply = 90, Error
 };

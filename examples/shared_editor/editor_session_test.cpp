@@ -136,6 +136,8 @@ struct Authority {
   std::map<ae::ObjId, std::string> owners;
   std::map<std::string, Invite> invites;
   std::map<std::string, Grant> grants;
+  unsigned debug_attempts{};
+  std::vector<std::string> debug_ids;
 };
 class Accounts final : public IEditorAccounts {
  public:
@@ -172,6 +174,18 @@ class Accounts final : public IEditorAccounts {
           (!authority_.owners.contains(document) || authority_.owners[document] == uid_)) {
         authority_.owners[document] = uid_; result.ok = true;
       } else result.error = "Document ownership rejected";
+    }
+    done(std::move(result));
+  }
+  void UploadDiagnostic(std::string token,EditorDebugRecord record,Completion done) override {
+    AccountResult result;
+    {
+      std::lock_guard lock{authority_.mutex};
+      auto account=authority_.tokens.find(token);
+      if(account!=authority_.tokens.end()&&account->second.uid==uid_){
+        authority_.debug_ids.push_back(record.id);
+        result=++authority_.debug_attempts==1?AccountResult{false,{},"Transient isolated diagnostic failure"}:AccountResult{true,record.id,{}};
+      }else result.error="Sign in required";
     }
     done(std::move(result));
   }
@@ -695,6 +709,23 @@ void TestPushCallbackPersistsBeforeRegistration() {
   }
   std::cout<<"PASS push callback stored before SDK readiness, LOCAL survives cold open and portable USER excludes it\n";
 }
+void TestDiagnosticRetriesWhileDocumentIdle() {
+  Fixture fixture;fixture.hub.Hold(true);
+  auto before=fixture.a->View();
+  EditorDebugRecord record;record.id=NewEditorDebugId();record.source="model-event";
+  record.scenario="isolated-idle-retry";record.locale="en";record.before={1,2};record.event_or_publication={3,4};
+  std::promise<bool> delivered;auto receipt=delivered.get_future();
+  fixture.a->SendDebugRecord(record,[&](bool ok){delivered.set_value(ok);});
+  CHECK(receipt.wait_for(5s)==std::future_status::ready&&receipt.get());
+  {
+    std::lock_guard lock{fixture.authority.mutex};
+    CHECK(fixture.authority.debug_attempts==2);
+    CHECK(fixture.authority.debug_ids==std::vector<std::string>({record.id,record.id}));
+  }
+  CHECK(fixture.a->View().revision==before.revision);
+  CHECK(fixture.a->View().text==before.text);
+  std::cout<<"PASS diagnostic first-failure retry to immutable receipt while document/publication idle\n";
+}
 
 void WriteLegacyProfile(std::filesystem::path const& executable,
                          std::filesystem::path const& store) {
@@ -772,6 +803,7 @@ int main(int argc, char** argv) {
   TestPortableUserMergeRetainsDestinationLocal();
   TestTerminalAdapterFailureRecoversWithinRunningSession();
   TestPushCallbackPersistsBeforeRegistration();
+  TestDiagnosticRetriesWhileDocumentIdle();
   if (argc == 2) TestPreAccountNativeMigration(std::filesystem::u8path(argv[1]));
   std::cout << "PASS shared editor worker/transport session regression suite\n";
 }

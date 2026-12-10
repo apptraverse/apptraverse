@@ -19,6 +19,8 @@ ReleaseDeployment::ptr BuildEditorDeployment(ae::Domain& domain, std::string acc
   deployment->accounts_uid = std::move(accounts);
   deployment->provider_uid = std::move(provider);
   deployment->mailbox_uid = std::move(mailbox);
+  deployment->registration_parent_uid = "3ac93165-3d37-4970-87a6-fa4ee27744e4";
+  deployment->push_uid.clear();
   deployment->SetObjectScope({kEditorDeploymentId, {}, true});
   deployment.Save();
   return deployment;

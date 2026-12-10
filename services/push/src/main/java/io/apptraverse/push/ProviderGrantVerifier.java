@@ -17,7 +17,8 @@ import java.util.function.Supplier;
 /** Trust comes exclusively from server-configured per-app authority keys. */
 public final class ProviderGrantVerifier {
   public record Grant(String app,String account,UUID endpoint,String service,
-                      String capability,String role,long expires,String nonce) {}
+                      String capability,String role,long expires,String nonce,
+                      long document,String target,String targetAccount) {}
   private final Supplier<Map<String,List<PublicKey>>> keys;
   private final Supplier<String> service;
   private final Clock clock;
@@ -53,18 +54,30 @@ public final class ProviderGrantVerifier {
       byte[] payload=Base64.getUrlDecoder().decode(parts[0]);
       byte[] signed=Base64.getUrlDecoder().decode(parts[1]);
       var fields=new ScopedWire.Reader(payload);
-      if(fields.number()!=1)throw new IllegalArgumentException("grant version");
+      long version=fields.number();
+      if(version!=1&&version!=2)throw new IllegalArgumentException("grant version");
       String app=ScopedWire.app(fields.text(64)),account=fields.text(254);
       UUID endpoint=UUID.fromString(fields.text(36));
       String destination=fields.text(36),capability=fields.text(32),role=fields.text(16);
-      long expires=fields.number();String nonce=fields.text(64);fields.done();
+      long expires=fields.number();String nonce=fields.text(64);
+      long document=0;String target="",targetAccount="";
+      if(version==2){
+        document=fields.number();String requested=fields.text(36);
+        target=UUID.fromString(requested).toString();targetAccount=fields.text(254);
+        if(!target.equals(requested)||document<=0||document>0xffffffffL||
+            !app.equals("shared-editor")||!capability.equals("push-wake")||
+            targetAccount.equals("test")||!targetAccount.matches("[^\\s@]+@[^\\s@]+"))
+          throw new IllegalArgumentException("wake scope");
+      }
+      fields.done();
       long now=clock.instant().getEpochSecond();
       if(!endpoint.equals(sender)||!destination.equals(service.get())||
           expires<now||expires>now+600||nonce.isBlank()||account.equals("test")||
           !account.matches("[^\\s@]+@[^\\s@]+")||
-          !(capability.equals("push-admin")&&role.equals("owner")||
+          !(version==2&&capability.equals("push-wake")||version==1&&(
+            capability.equals("push-admin")&&role.equals("owner")||
             capability.equals("push-notify")&&(role.equals("owner")||role.equals("developer"))||
-            capability.equals("push-device")))throw new IllegalArgumentException("grant scope");
+            capability.equals("push-device"))))throw new IllegalArgumentException("grant scope");
       boolean valid=false;
       for(PublicKey key:keys.get().getOrDefault(app,List.of())) {
         Signature verifier=Signature.getInstance("Ed25519");
@@ -72,7 +85,7 @@ public final class ProviderGrantVerifier {
         if(verifier.verify(signed)){valid=true;break;}
       }
       if(!valid)throw new IllegalArgumentException("grant signature");
-      return new Grant(app,account,endpoint,destination,capability,role,expires,nonce);
+      return new Grant(app,account,endpoint,destination,capability,role,expires,nonce,document,target,targetAccount);
     }catch(Exception e){throw new IllegalArgumentException("Authorization rejected");}
   }
   public boolean current(Grant grant){return grant.expires()>=clock.instant().getEpochSecond();}

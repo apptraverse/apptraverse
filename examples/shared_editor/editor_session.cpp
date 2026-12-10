@@ -234,12 +234,21 @@ struct EditorSession::Impl {
   bool push_busy{};
   std::uint64_t push_generation{},next_push{};
   std::set<std::string> push_targets;
-  std::map<std::string,std::function<void(bool)>> debug_uploads;
+  struct DebugUpload {
+    EditorDebugRecord record;
+    std::function<void(bool)> done;
+    std::uint64_t next{},delay{1000000},generation{};
+    bool sending{};
+  };
+  std::map<std::string,DebugUpload> debug_uploads;
+  std::uint64_t debug_generation{};
   std::string invitation, admission_grant, public_invite;
   bool signed_in{}, account_busy{}, creating{}, claiming{}, legacy_local{}, account_validated{};
   std::set<std::string> pending_admissions;
   EditorAccountsFactory accounts_factory;
   GoogleBrowserOptions google_options;
+  struct GoogleCallbackGate{std::mutex mutex;Impl* owner{};};
+  std::shared_ptr<GoogleCallbackGate> google_callback_gate=std::make_shared<GoogleCallbackGate>();
   std::thread google_worker;
   std::atomic<bool> cancel_google{};
   bool google_pending{};
@@ -292,7 +301,7 @@ struct EditorSession::Impl {
   std::string const& Uid() const { return local_uid; }
   void Status(std::string value) { status = std::move(value); dirty = true; }
   void Error(std::string value) {
-    failed = true; Status(std::move(value)); RejectCommands();
+    failed = true; Status(std::move(value)); RejectCommands(); CancelDebugUploads();
   }
   bool Member(std::string const& uid) const {
     return document.is_valid() && std::any_of(
@@ -378,6 +387,7 @@ struct EditorSession::Impl {
   void SignOut() {
     ++push_generation; push_busy = false;
     cancel_google.store(true); ++google_generation; google_pending = false;
+    if(google_options.cancel_interactive)google_options.cancel_interactive();
     std::fill(account_token.begin(), account_token.end(), '\0');
     account_token.clear(); signed_in = account_validated = false;
     legacy_local = false;
@@ -388,7 +398,7 @@ struct EditorSession::Impl {
   }
   void Google(bool link_account) {
     if (!accounts || account_busy || google_pending ||
-        google_options.python.empty() || google_options.helper.empty()) {
+        (!google_options.interactive&&(google_options.python.empty() || google_options.helper.empty()))) {
       account_status = "Google sign-in is not configured"; dirty = true; return;
     }
     if (link_account && !signed_in) {
@@ -399,16 +409,16 @@ struct EditorSession::Impl {
     auto const generation = ++google_generation;
     account_status = link_account ? "Linking Google account..." : "Opening Google sign-in...";
     dirty = true;
-    accounts->GooglePublicConfig([this, link_account, generation](AccountResult published) {
+    accounts->GooglePublicConfigFor(google_options.type,[this, link_account, generation](AccountResult published) {
       if (generation != google_generation) return;
-      auto client_id = published.ok ? PublishedGoogleDesktopClient(published.value) : std::string{};
+      auto client_id = published.ok ? PublishedGoogleClient(published.value,google_options.type) : std::string{};
       if (client_id.empty()) {
         google_pending = account_busy = false;
-        account_status = published.ok ? "Google desktop sign-in is not configured by the application owner" : published.error;
+        account_status = published.ok ? "Google sign-in is not configured for this platform by the application owner" : published.error;
         dirty = true; return;
       }
       google_options.client_id = std::move(client_id);
-    accounts->GoogleChallenge(link_account, account_token,
+    accounts->GoogleChallengeFor(google_options.type,link_account, account_token,
         [this, link_account, generation](AccountResult challenge) {
           if (generation != google_generation) return;
           if (!challenge.ok) {
@@ -416,11 +426,25 @@ struct EditorSession::Impl {
           }
           auto const nonce = std::move(challenge.value);
           auto const options = google_options;
-          google_worker = std::thread{[this, options, nonce, link_account, generation] {
-            auto result = std::make_shared<GoogleBrowserResult>(RunGoogleBrowser(options, nonce, cancel_google));
+          auto completed=[gate=std::weak_ptr<GoogleCallbackGate>{google_callback_gate},nonce,link_account,generation](GoogleBrowserResult result){
+            auto lifetime=gate.lock();if(!lifetime){std::fill(result.proof.begin(),result.proof.end(),'\0');return;}
+            std::lock_guard lock{lifetime->mutex};
+            if(lifetime->owner)lifetime->owner->CompleteGoogle(nonce,link_account,generation,std::move(result));
+            else std::fill(result.proof.begin(),result.proof.end(),'\0');
+          };
+          if(options.interactive){options.interactive(options.client_id,nonce,std::move(completed));return;}
+          google_worker = std::thread{[this, options, nonce,completed=std::move(completed)]()mutable{
+            completed(RunGoogleBrowser(options, nonce, cancel_google));
+          }};
+        });
+    });
+  }
+  void CompleteGoogle(std::string nonce,bool link_account,std::uint64_t generation,GoogleBrowserResult returned){
+            auto result = std::make_shared<GoogleBrowserResult>(std::move(returned));
             auto erase = [result] { std::fill(result->proof.begin(), result->proof.end(), '\0'); };
             Enqueue([this, result, nonce, link_account, generation, erase](ae::Domain&) {
-              if (generation != google_generation || !accounts || result->proof.empty()) {
+              if(generation!=google_generation){erase();return;}
+              if (!accounts || result->proof.empty()||result->proof.size()>16384) {
                 google_pending = account_busy = false;
                 account_status = result->error.empty() ? "Google connection changed; try again" : result->error;
                 erase(); dirty = true; return;
@@ -449,9 +473,6 @@ struct EditorSession::Impl {
                   });
               erase();
             }, erase);
-          }};
-        });
-    });
   }
   void CreateInvite(std::string allowed_email) {
     if (!accounts || !signed_in || !document.is_valid() || document->host_uid != Uid()) {
@@ -807,14 +828,19 @@ struct EditorSession::Impl {
     if(!push_local->Pending()){
       if(push_targets.empty())return;
       auto target=*push_targets.begin();push_targets.erase(push_targets.begin());
-      push_busy=true;auto generation=push_generation;
-      accounts->ProviderGrant(account_token,"push-notify",push_uid,[this,generation,target](AccountResult grant){
+      if(!document.is_valid()||!Member(target))return;
+      push_busy=true;auto generation=push_generation;auto document_id=document.id();
+      next_push=now+30000000;
+      accounts->WakeGrant(account_token,document_id,target,push_uid,[this,generation,target,document_id](AccountResult grant){
         if(generation!=push_generation)return;
-        if(!grant.ok){push_busy=false;return;}
-        push->Authorize(std::move(grant.value),[this,generation,target](PushResult authorized){
+        if(!grant.ok){push_busy=false;push_targets.insert(target);return;}
+        push->Authorize(std::move(grant.value),[this,generation,target,document_id](PushResult authorized){
           if(generation!=push_generation)return;
-          if(!authorized.ok){push_busy=false;return;}
-          push->Notify(target,[this,generation](PushResult){if(generation==push_generation)push_busy=false;});
+          if(!authorized.ok){push_busy=false;push_targets.insert(target);return;}
+          push->Wake(document_id,target,[this,generation,target](PushResult result){
+            if(generation!=push_generation)return;push_busy=false;
+            if(result.ok)next_push=0;else push_targets.insert(target);
+          });
         });
       });return;
     }
@@ -828,12 +854,39 @@ struct EditorSession::Impl {
         if(!authorized.ok){push_busy=false;return;}
         auto accepted=[this,generation](PushResult registered){
           if(generation!=push_generation)return;push_busy=false;
-          if(registered.ok&&!push_local->Confirm())Error("Could not persist push registration receipt");
+          if(registered.ok){
+            if(!push_local->Confirm())Error("Could not persist push registration receipt");
+            next_push=0;
+          }
         };
         if(push_local->Removing())push->Remove(push_local->Provider(),accepted);
         else push->Register(push_local->Provider(),push_local->Address(),accepted);
       });
     });
+  }
+  void CancelDebugUploads() {
+    auto pending=std::move(debug_uploads);debug_uploads.clear();
+    for(auto& [id,upload]:pending)if(upload.done)upload.done(false);
+  }
+  void ServiceDebugUploads() {
+    if(!accounts||!signed_in||!account_validated)return;
+    for(auto& [id,upload]:debug_uploads) {
+      if(upload.sending||now<upload.next)continue;
+      upload.sending=true;auto generation=debug_generation;upload.generation=generation;
+      accounts->UploadDiagnostic(account_token,upload.record,[this,id,generation](AccountResult receipt){
+        auto found=debug_uploads.find(id);
+        if(found==debug_uploads.end()||generation!=debug_generation||found->second.generation!=generation)return;
+        if(receipt.ok&&receipt.value==id){
+          auto done=std::move(found->second.done);debug_uploads.erase(found);if(done)done(true);
+        }else{
+          auto& retry=found->second;retry.sending=false;retry.next=now+retry.delay;
+          retry.delay=std::min<std::uint64_t>(retry.delay*2,30000000);
+        }
+      });
+      // A test authority may reply synchronously and erase this entry. Start
+      // only one attempt per worker iteration; never retain the erased iterator.
+      return;
+    }
   }
 
   void DrainCommands() {
@@ -968,8 +1021,8 @@ struct EditorSession::Impl {
     return true;
   }
   void DetachNetwork() {
-    auto uploads=std::move(debug_uploads);debug_uploads.clear();
-    for(auto& [id,done]:uploads)if(done)done(false);
+    ++debug_generation;
+    for(auto& [id,upload]:debug_uploads){upload.sending=false;upload.next=std::max(upload.next,now+250000);}
     ++push_generation;push_busy=false;push.reset();next_push=0;
     accounts.reset();
     if (deferred) deferred->Bind(nullptr);
@@ -986,6 +1039,7 @@ struct EditorSession::Impl {
     Status(document.is_valid() ? "Document ready locally; reconnecting" : "Connection retry scheduled");
   }
   void Run() {
+    {std::lock_guard lock{google_callback_gate->mutex};google_callback_gate->owner=this;}
     struct FinishCommands {
       Impl& owner;
       ~FinishCommands() {
@@ -1057,6 +1111,7 @@ struct EditorSession::Impl {
         if (accounts) accounts->Service(now);
         DrainCommands();
         ServicePush();
+        ServiceDebugUploads();
         if (networking_ready) ServiceRouting();
         sync->Service(now);
         if (sync->failed()) Error("Shared document synchronization failed");
@@ -1072,6 +1127,9 @@ struct EditorSession::Impl {
     if (flush) (void)flush();
   }
   void Cleanup() {
+    {std::lock_guard lock{google_callback_gate->mutex};google_callback_gate->owner=nullptr;}
+    if(google_options.cancel_interactive)google_options.cancel_interactive();
+    CancelDebugUploads();
     cancel_google.store(true);
     if (google_worker.joinable()) google_worker.join();
     if (document.is_valid()) document->ClearMaterializedChangeNotifier();
@@ -1132,15 +1190,11 @@ void EditorSession::RemovePushToken() {
 void EditorSession::SendDebugRecord(EditorDebugRecord record,std::function<void(bool)> completion) {
   auto reject=[completion]{if(completion)completion(false);};
   impl_->Enqueue([owner=impl_.get(),record=std::move(record),completion=std::move(completion)](ae::Domain&)mutable{
-    if(!owner->accounts||!owner->signed_in||!owner->account_validated||owner->debug_uploads.contains(record.id)){
+    std::vector<std::uint8_t> encoded;
+    if(owner->debug_uploads.size()>=4||owner->debug_uploads.contains(record.id)||!EncodeEditorDebugRecord(record,encoded)){
       if(completion)completion(false);return;
     }
-    auto id=record.id;owner->debug_uploads.emplace(id,std::move(completion));
-    owner->accounts->UploadDiagnostic(owner->account_token,std::move(record),[owner,id](AccountResult receipt){
-      auto found=owner->debug_uploads.find(id);if(found==owner->debug_uploads.end())return;
-      auto done=std::move(found->second);owner->debug_uploads.erase(found);
-      if(done)done(receipt.ok&&receipt.value==id);
-    });
+    auto id=record.id;owner->debug_uploads.emplace(id,Impl::DebugUpload{std::move(record),std::move(completion)});
   },std::move(reject));
 }
 void EditorSession::ConfigureAccounts(std::string service_uid) {
