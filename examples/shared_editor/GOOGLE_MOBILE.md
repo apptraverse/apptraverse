@@ -55,7 +55,18 @@ boundary, while ordinary editor content and layout remain SwiftUI.
 Android provider Java compiled against the actual API-34 `android.jar`,
 Credential Manager 1.3.0 and Google ID 1.1.1 in an isolated temporary directory.
 This checks the real provider API signatures; it does not prove a Google account
-login. Native backend tests separately exercise iOS audience isolation and nonce
+login. The complete armeabi-v7a Debug APK then built, passed manifest/signing
+verification and was installed with existing app data retained on Android API31.
+With the host-produced native supply, backing installation took 55ms and the
+model's first publication arrived after 16.62s. The previous on-device Debug
+distillation alone took 87.24s. Ordinary editor Debug startup now consumes the
+versioned supply; explicit `--distill-only`, exporter and producer tests remain.
+The physical control smoke was blocked by an unrelated Jump overlay hiding the
+editor; Unicode/Undo/Redo/cold restore of this APK are not claimed as PASS.
+The reusable device test is `android/tests/native_google_startup.py` and never
+invokes the Google action or enters credentials.
+
+Native backend tests separately exercise iOS audience isolation and nonce
 binding using an explicitly isolated verifier fixture. Apple compilation and
 real interactive consent require the Apple build/registered client environment.
 
