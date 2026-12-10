@@ -171,8 +171,9 @@ class Accounts final : public IEditorAccounts {
     Fields fields; Prefix(fields,token);fields.Number(document.id());fields.Text(target);fields.Text(service);
     Queue(86,std::move(fields),std::move(done));
   }
-  void EnrollTelemetry(std::string token,std::string platform,std::string release,std::string product,std::string commit,Completion done) override {
+  void EnrollTelemetry(std::string token,std::string platform,std::string release,std::string product,std::string commit,std::string build_id,Completion done) override {
     Fields fields;Prefix(fields,token);fields.Text(platform);fields.Text(release);fields.Text(product);fields.Text(commit);
+    if(!build_id.empty())fields.Text(build_id);
     Queue(14,std::move(fields),std::move(done));
   }
   void UploadDiagnostic(std::string token, EditorDebugRecord record, Completion done) override {

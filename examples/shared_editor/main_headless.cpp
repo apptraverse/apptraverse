@@ -1,5 +1,8 @@
 #include "editor_session.h"
+#include "editor_telemetry_aether.h"
+#include "editor_process_telemetry.h"
 #include "editor_model.h"
+#include "editor_endpoint.h"
 
 #include <atomic>
 #include <charconv>
@@ -214,6 +217,7 @@ int main(int argc, char** argv) {
   std::filesystem::create_directories(options.replica, error);
   if (error) { Result("error", "Cannot create replica directory"); return 3; }
 
+  if (!RegisterEditorTelemetryForAether()) { Result("error", "Could not register editor telemetry"); return 5; }
   auto signals = std::make_shared<Signals>();
   if (!options.script.empty()) {
     std::ifstream script{options.script, std::ios::binary};
@@ -229,12 +233,13 @@ int main(int argc, char** argv) {
   }
   std::signal(SIGINT, Signal);
   std::signal(SIGTERM, Signal);
+  EditorProcessTelemetryOwner telemetry_owner{options.profile / "local" / "process-telemetry", options.registration_parent};
   EditorSession session{options.profile, options.name,
       [signals] {
         { std::lock_guard lock{signals->mutex}; signals->published = true; }
         signals->changed.notify_one();
       }, {}, {}, [parent = options.registration_parent](auto const& profile) {
-        return MakeAetherConnectionAdapters(profile, "shared-editor", {}, true, true, {}, parent);
+        return MakeAetherConnectionAdapters(profile, kEditorHeadlessClientName, {}, false, true, {}, parent);
       }};
   session.SetReplicaStore(options.replica);
   if (!options.mailbox.empty()) session.ConfigureMailbox(options.mailbox);

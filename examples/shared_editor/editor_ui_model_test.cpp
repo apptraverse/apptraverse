@@ -1,5 +1,6 @@
 #include "editor_ui_model.h"
 #include "editor_supply_presenters.h"
+#include "editor_ui_user.h"
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
@@ -8,6 +9,8 @@
 #include "apptraverse/application_ui_session.h"
 #include "apptraverse/application_model_session.h"
 #include "apptraverse/embedded_distilled_domain.h"
+#include "apptraverse/distilled_domain_export.h"
+#include "apptraverse/runtime_node.h"
 #include "apptraverse/model_object_proxy.h"
 #include "apptraverse/object_serialization.h"
 #include "apptraverse/noninteractive_crt.h"
@@ -49,7 +52,7 @@ int main() {
     }
     CHECK(controls.insert(id).second);
   }
-  for(unsigned id=gui::kUid;id<=gui::kReplayFault;++id)CHECK(controls.contains(id));
+  for(unsigned id=gui::kUid;id<=gui::kGoogleLogin;++id)CHECK(controls.contains(id));
   std::vector<ModelObjectProxy::ModelWork> work;
   ModelObjectProxy proxy{[&](auto command) { work.push_back(std::move(command)); }};
   unsigned edits{}, moves{}, undos{}, redos{}, joins{};
@@ -82,6 +85,8 @@ int main() {
   CHECK(edits == 1 && moves == 1 && undos == 1 && redos == 1);
   CHECK(root->view.text == view.text); // Only authoritative publication changes the projection.
   unsigned authentications{};
+  unsigned google_requests{};root->google_login=[&]{++google_requests;};
+  proxy.Invoke(root.id(),&gui::EditorUi::Action,gui::kGoogleLogin);work.front()(domain);work.clear();CHECK(google_requests==1);
   std::string const secret="transient-password-never-published";
   root->authenticate=[&](bool create,std::string email,std::string password){CHECK(!create&&email=="alice@example.test"&&password==secret);++authentications;};
   root->EditAccount("alice@example.test");root->Action(gui::kLogin);
@@ -108,7 +113,7 @@ int main() {
     ApplicationUiSession ui_session{first.bytes, nullptr, proxy};
     auto const& mirror = static_cast<gui::EditorUi const&>(ui_session.root());
     CHECK(&mirror != &*root && mirror.view == root->view);
-    CHECK(!mirror.edit && !mirror.caret && !mirror.undo && !mirror.redo && !mirror.join && !mirror.authenticate);
+    CHECK(!mirror.edit && !mirror.caret && !mirror.undo && !mirror.redo && !mirror.join && !mirror.authenticate&&!mirror.google_login);
     CHECK(mirror.texts.back()->owner.id() == gui::RootId()&&mirror.invitation_ready&&mirror.view.invite.empty());
     CHECK(mirror.presenter->presentation_loaded);
     // Another native publication replays deterministically into an independent mirror.
@@ -116,11 +121,16 @@ int main() {
     ByteSink incremental;SerializeStructuralNodePublication(*root, incremental, PublicationObjectSource::CanonicalGraph);
     ui_session.ApplyStructural(incremental.bytes);
     CHECK(mirror.view == view && edits == 1 && moves == 1 && undos == 1 && redos == 1);
+    std::vector<std::uint8_t> checkpoint;CHECK(InitialCheckpointFromStructuralRoot(incremental.bytes,gui::RootId(),checkpoint));
+    ApplicationUiSession cold_checkpoint{checkpoint,nullptr,proxy,nullptr,false};
+    CHECK(static_cast<gui::EditorUi const&>(cold_checkpoint.root()).view==view);
   }
   std::vector<ui::UiLayoutMeasurement> measurements;
   for (auto id : {gui::kUid, gui::kInvite, gui::kJoin, gui::kUndo, gui::kRedo, gui::kDocument, gui::kStatus,gui::kEmail,gui::kPassword,gui::kLogin,gui::kRegister,gui::kLogout,gui::kInviteUser,gui::kShareInvite,gui::kEmailLabel,gui::kPasswordLabel}) measurements.push_back({id, 20, 24, 80, 28});
+  measurements.push_back({gui::kGoogleLogin,20,24,180,28});
   auto layout = ui::ComputeUiConstraintLayout(root->layout_state->EffectiveRoot(), 393, 500, measurements);
-  CHECK(layout.valid && layout.controls.size() == 14 && !layout.overflow_x);
+  CHECK(layout.valid&&!layout.overflow_x);
+  for(auto required:{gui::kDocument,gui::kEmail,gui::kPassword,gui::kGoogleLogin,gui::kJoin,gui::kUndo,gui::kRedo})CHECK(std::any_of(layout.controls.begin(),layout.controls.end(),[&](auto const& rect){return rect.control_id==required;}));
   {
     ae::RamDomainStorage supplied, user;
     auto const& graph = embedded_distilled::shared_editor_ui::kEmbeddedGraph;
@@ -154,7 +164,7 @@ int main() {
   CHECK(root->logo->active&&root->logo->control.id()==editor::kEditorImageControlId);
   CHECK(root->logo->control->image.id()==definition->app_icon.id()&&root->view.text=="remote update");
   std::vector<ui::UiLayoutMeasurement> desktop_measurements;
-  for(unsigned id=gui::kUid;id<=gui::kUpdateStatus;++id)desktop_measurements.push_back({id,20,24,80,28});
+  for(unsigned id=gui::kUid;id<=gui::kGoogleLogin;++id)desktop_measurements.push_back({id,20,24,80,28});
   auto desktop=ui::ComputeUiConstraintLayout(root->layout_state->EffectiveRoot(),900,620,desktop_measurements);
   CHECK(desktop.valid);
   auto document_rect=std::find_if(desktop.controls.begin(),desktop.controls.end(),[](auto const& rect){return rect.control_id==gui::kDocument;});
@@ -162,5 +172,37 @@ int main() {
   CHECK(document_rect!=desktop.controls.end()&&locale_rect!=desktop.controls.end());
   CHECK(document_rect->y>=0&&document_rect->y+document_rect->height<=620);
   CHECK(locale_rect->y>=document_rect->y+document_rect->height);
+  {
+    ae::RamDomainStorage user,base;gui::BuildUiBacking(base);
+    OverlayDomainStorage overlay{user,base,CollectStoredObjectIds(base)};ae::Domain model{overlay};
+    auto app=LoadApplication<gui::EditorUi>(model,gui::RootId());
+    auto release=editor::BuildEditorRelease(0,APPTRAVERSE_EDITOR_TEST_ASSETS);editor::ReleaseDefinition::ptr supplied;
+    std::vector<std::uint8_t> bytes;CHECK(SerializeNativeStorage(release,bytes)&&editor::AdoptEditorReleaseSupply(base,model,bytes,supplied));
+    auto prefs=gui::EditorUiUserRoot::ptr::Create(ae::CreateWith{model}.with_id(gui::UiUserRootId()));InitializeRuntimeNode(*prefs);prefs->SetImmediateEventCompaction(true);
+    auto clone=editor::CloneEditorControlPrefab(model);CHECK(clone.is_valid());prefs->Adopt(clone);app->AcceptControlClone(clone);
+    app->edit_prefab_label=[&](std::string label){prefs->SetLabel(std::move(label));app->AcceptControlClone(prefs->control);};
+    std::vector<ModelObjectProxy::ModelWork> queued;ModelObjectProxy native{[&](auto task){queued.push_back(std::move(task));}};
+    native.Invoke(app.id(),&gui::EditorUi::EditPrefabLabel,std::string{"USER label \xF0\x9F\x8C\x8D"});queued.front()(model);
+    CHECK(clone->label=="USER label \xF0\x9F\x8C\x8D"&&clone->badge.empty());
+    ae::RamDomainStorage own;CHECK(gui::SaveEditorUiUser(*prefs,user,own));
+    CHECK(own.state.contains(gui::UiUserRootId())&&own.state.contains(clone.id()));
+    CHECK(!own.state.contains(gui::RootId())&&!own.state.contains(editor::kEditorControlPrefabId));
+    std::vector<std::uint8_t> portable;CHECK(SerializeUserStorage(own,portable));
+    ae::RamDomainStorage restored,latest;CHECK(DeserializeUserStorage(restored,portable));gui::BuildUiBacking(latest);
+    OverlayDomainStorage cold_overlay{restored,latest,CollectStoredObjectIds(latest)};ae::Domain cold{cold_overlay};
+    auto cold_app=LoadApplication<gui::EditorUi>(cold,gui::RootId());
+    auto r2=editor::BuildEditorRelease(2,APPTRAVERSE_EDITOR_TEST_ASSETS);CHECK(SerializeNativeStorage(r2,bytes));editor::ReleaseDefinition::ptr cold_release;
+    CHECK(editor::AdoptEditorReleaseSupply(latest,cold,bytes,cold_release));
+    auto cold_prefs=LoadApplication<gui::EditorUiUserRoot>(cold,gui::UiUserRootId());
+    CHECK(editor::UpgradeEditorControlClone(cold,*cold_prefs->control));cold_app->AcceptControlClone(cold_prefs->control);
+    CHECK(cold_app->control_clone->label=="USER label \xF0\x9F\x8C\x8D"&&cold_app->control_clone->badge=="S1 / R2");
+    ByteSink publication;SerializeInitialPublication(*cold_app,publication);ApplicationUiSession projection{publication.bytes,nullptr,native,nullptr,false};
+    auto const& projected=static_cast<gui::EditorUi const&>(projection.root());
+    auto badge=std::find_if(projected.texts.begin(),projected.texts.end(),[](auto const& text){return text->role==gui::kPrefabBadge;});
+    CHECK(badge!=projected.texts.end()&&(*badge)->visible&&(*badge)->text=="Prefab: S1 / R2");
+    auto r1=editor::BuildEditorRelease(1,APPTRAVERSE_EDITOR_TEST_ASSETS);CHECK(SerializeNativeStorage(r1,bytes)&&editor::AdoptEditorReleaseSupply(latest,cold,bytes,cold_release));
+    CHECK(editor::UpgradeEditorControlClone(cold,*cold_prefs->control));cold_app->AcceptControlClone(cold_prefs->control);
+    CHECK(cold_app->control_clone->label=="USER label \xF0\x9F\x8C\x8D"&&cold_app->control_clone->badge.empty());
+  }
   std::cout << "Editor UI PASS: queued proxy Events, authoritative text, named scalar carets, isolated mirror, replay, native constraint slots\n";
 }

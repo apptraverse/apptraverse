@@ -83,7 +83,7 @@ try {
     $remoteFiles = @($upload.Keys | ForEach-Object { "$stage/$_" })
     try {
         foreach ($key in $upload.Keys) {
-            & scp @ssh $upload[$key] "${Remote}:$stage/$key"
+            & scp -C @ssh $upload[$key] "${Remote}:$stage/$key"
             if ($LASTEXITCODE) { throw "Upload failed: $key" }
         }
         $files = $remoteFiles -join ' '

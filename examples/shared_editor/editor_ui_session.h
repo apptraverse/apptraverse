@@ -17,7 +17,9 @@ class Session {
   void ConfigurePush(std::string service_uid);
   void UpdatePushToken(std::string provider, std::string address);
   void RemovePushToken();
+  void SetTelemetryBuild(EditorTelemetryBuild build);
   void ConfigureAccounts(std::string service_uid);
+  void ConfigureGoogle(GoogleBrowserOptions options);
   void ConfigureUpdates(EditorUpdateOptions options);
   void SetExecutableRevision(unsigned revision);
   void Checkpoint(std::function<void(bool)> completion);

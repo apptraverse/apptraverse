@@ -5,6 +5,14 @@
 #include "apptraverse/shared_graph.h"
 namespace apptraverse::example::shared_editor {
 bool ReplayEditorDebugRecord(EditorDebugRecord const& record){
+  if(record.source=="native-crash"&&record.scenario=="ui-logic-event"){
+    ModelObjectProxy proxy{[](auto){std::abort();}};ApplicationUiSession replay{record.before,nullptr,proxy,nullptr,false};
+    if(replay.root().GetClassId()!=gui::EditorUi::kClassId||replay.root().obj_id!=record.target)return false;
+    auto& root=static_cast<gui::EditorUi&>(replay.root());SharedGraphSnapshot ingress;ae::Ptr<ae::Obj> event;
+    if(!DeserializeSharedGraph(record.event_or_publication,ingress)||
+        !ImportSharedGraphNewObjects(ingress,*root.domain,root.domain->domain_storage(),event)||event->GetClassId()!=gui::CrashUiLogicEvent::kClassId)return false;
+    root.ArmUiLogicFault();return root.ReplayUiDiagnosticEvent(static_cast<Event const&>(*event));
+  }
   if(record.source=="ui-publication"){
     if(record.event_or_publication.empty())return false;
     ModelObjectProxy proxy{[](auto){std::abort();}};
