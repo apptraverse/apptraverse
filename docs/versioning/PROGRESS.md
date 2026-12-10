@@ -1,5 +1,9 @@
 ## Shared editor — 2026-12-09
 
+The synthetic three-replica test reproduced divergent text during simultaneous insertions. The two authors independently generated the same native Event ID, then the receivers rejected the conflicting Event. The dependency patch synchronizes the random generator while retaining the native ID format. Its patch-chain verifier passed, and the Windows headless concurrent edit, selective Undo and stale-observation scenario passed 25 consecutive repetitions. The full Windows editor session CTest passed in 49.97 seconds.
+
+GitHub Actions run [48443755300](https://github.com/apptraverse/apptraverse/actions/runs/48443755300) passed the actual macOS startup and first SwiftUI projection. The iOS Simulator build and launch step also passed. The iOS job then failed to upload its evidence because the GitHub artifact endpoint timed out. This run does not cover native editing on the two Apple platforms.
+
 The [hosted editor](https://aether-test-server.aethernet.io/simplenote/shared-editor/) runs the native WebAssembly build. Over public HTTPS, Chrome restored an actual pre-account S0 USER, edited Unicode text, applied Undo and Redo, and retained the edit across pagehide and cold reopen. The Google sign-in control rendered. A fresh device with no saved identity displayed its connection status while waiting for registration. The VM's TCP connection to the configured Æther registrar on port 9010 timed out. Interactive Google consent and delivery to a real push device remain unverified.
 
 The corrected Windows demo downloaded Russian from its installed R0 language list. At 198 of 408 bytes the native Pause command took effect while independent input still worked. A cold launch restored exactly 198/408 with English active. Resume reached 408/408, changed the active status prefix to `R0 / E0 / ru` and translated the native label. The test checked the active prefix separately from the requested language shown in transfer details.
