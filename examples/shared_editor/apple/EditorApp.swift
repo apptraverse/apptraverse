@@ -23,6 +23,8 @@ final class EditorPresenter: ObservableObject {
     @Published var title="SharedNode Editor"
     @Published var updatesEnabled=false
     @Published var diagnosticsEnabled=false
+    @Published var prefabReady=false
+    @Published var prefabLabel=""{didSet{if !applying{bridge.editPrefabLabel(prefabLabel)}}}
     @Published var loaded=false
     @Published var labels:[String:String]=[:]
     @Published var controls:[String:[String:Any]]=[:]
@@ -57,8 +59,10 @@ final class EditorPresenter: ObservableObject {
         bridge.configureAccounts(value("--accounts-service") ?? ProcessInfo.processInfo.environment["APPTRAVERSE_EDITOR_ACCOUNTS_UID"] ?? "")
         bridge.configureMailbox(value("--mailbox-service") ?? ProcessInfo.processInfo.environment["APPTRAVERSE_EDITOR_MAILBOX_UID"] ?? "")
         bridge.configurePush(value("--push-service") ?? ProcessInfo.processInfo.environment["APPTRAVERSE_EDITOR_PUSH_UID"] ?? "")
+        bridge.configureGooglePython(value("--google-python") ?? ProcessInfo.processInfo.environment["APPTRAVERSE_EDITOR_GOOGLE_PYTHON"] ?? "",helper:value("--google-helper") ?? ProcessInfo.processInfo.environment["APPTRAVERSE_EDITOR_GOOGLE_HELPER"] ?? "")
         if let capture=value("--capture-ui"){bridge.setCapturePath(capture)}
         bridge.configureUpdates(withInstallation:value("--install") ?? "",store:value("--store") ?? "",provider:value("--provider") ?? "")
+        start()
     }
     func start() { if !bridge.start() { status = "Could not open editor profile" } else {push.start()} }
     func stop() { bridge.stop() }
@@ -115,6 +119,8 @@ final class EditorPresenter: ObservableObject {
         choices=value["choices"] as! [String:[String:Any]]
         title=value["title"] as! String;updatesEnabled=value["updatesEnabled"] as! Bool
         diagnosticsEnabled=value["diagnosticsEnabled"] as! Bool
+        prefabReady=value["prefabReady"] as! Bool
+        if prefabReady{prefabLabel=controls["232"]!["text"] as! String}
         localeInput=value["localeInput"] as! String;releaseInput=value["releaseInput"] as! String
         let encoded=value["logo"] as! String
         if encoded != logoBytes {
@@ -218,6 +224,7 @@ struct EditorPanel: View {
                 EditorCredentialsField(presenter:presenter).layoutValue(key:EditorControlKey.self,value:209)
                 Button(presenter.label(210)){presenter.action(210)}.disabled(!presenter.enabled(210)).layoutValue(key:EditorControlKey.self,value:210)
                 Button(presenter.label(211)){presenter.action(211)}.disabled(!presenter.enabled(211)).layoutValue(key:EditorControlKey.self,value:211)
+                Button(presenter.label(235)){presenter.action(235)}.disabled(!presenter.enabled(235)).layoutValue(key:EditorControlKey.self,value:235)
                 Text(presenter.text(216)).layoutValue(key:EditorControlKey.self,value:216)
             } else {
                 Button(presenter.label(212)){presenter.action(212)}.disabled(!presenter.enabled(212)).layoutValue(key:EditorControlKey.self,value:212)
@@ -239,9 +246,13 @@ struct EditorPanel: View {
                 Text(presenter.text(228)).layoutValue(key:EditorControlKey.self,value:228)
             }
             if presenter.diagnosticsEnabled{
-                ForEach([229,230,231],id:\.self){id in
+                ForEach([229,230,231,234],id:\.self){id in
                     Button(presenter.label(id)){presenter.action(UInt32(id))}.disabled(!presenter.enabled(id)).layoutValue(key:EditorControlKey.self,value:id)
                 }
+            }
+            if presenter.prefabReady{
+                TextField(presenter.accessible(232),text:$presenter.prefabLabel).textFieldStyle(.roundedBorder).layoutValue(key:EditorControlKey.self,value:232)
+                Text(presenter.text(233)).layoutValue(key:EditorControlKey.self,value:233)
             }
         }.navigationTitle(presenter.title)}else{ProgressView()}
     }
@@ -314,10 +325,10 @@ private struct EditorEnvironmentBoundary:View{
             EditorPanel(presenter:presenter)
 #if os(macOS)
                 .background(EditorWindowAttachment(presenter:presenter))
-                .onAppear{presenter.start();presenter.observeEnvironment()}
+                .onAppear{presenter.observeEnvironment()}
                 .onChange(of:settings){_,_ in presenter.observeEnvironment()}
 #else
-                .onAppear{presenter.start();presenter.observeMobileSettings(settings.native);presenter.reportMobileViewport(geometry.size)}
+                .onAppear{presenter.observeMobileSettings(settings.native);presenter.reportMobileViewport(geometry.size)}
                 .onChange(of:settings){_,value in presenter.observeMobileSettings(value.native)}
                 .onChange(of:geometry.size){_,value in presenter.reportMobileViewport(value)}
 #endif

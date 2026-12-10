@@ -25,11 +25,11 @@ allowed=["A telemetry participant requires an initialized process owner",
 try:
     text=pathlib.Path(sys.argv[2]).read_text(errors="replace")[-65536:]
     value["reason"]=next((reason for reason in allowed if reason in text),"No loaded UI projection")
-    stages={"bridge-initialized","bridge-starting","session-start-requested","model-thread-entered","ui-backing-ready","model-root-loaded","collector-ready","services-started","model-initial-published","publication-wake","ui-recording-started","ui-recording-durable","ui-recording-failed","mirror-applied","capture-written","capture-write-failed"}
+    stages={"bridge-start-entered","profile-directory-failed","profile-lock-open-failed","profile-lock-busy","bridge-initialized","bridge-starting","session-start-requested","model-thread-entered","ui-backing-ready","model-root-loaded","collector-ready","services-started","model-initial-published","publication-wake","ui-recording-started","ui-recording-durable","ui-recording-failed","mirror-applied","capture-written","capture-write-failed"}
     value["startup_stages"]=list(dict.fromkeys(stage for stage in re.findall(r"EditorStartup ([a-z-]+)",text) if stage in stages))
 except OSError:value["reason"]="No loaded UI projection"
 if sys.argv[4]:
-    profile=pathlib.Path(sys.argv[4]);value["profile_files"]={name:(profile/name).is_file() for name in (".editor.lock","replica/user.bin","local/installed.bin","ui/local/user.bin","ui/user.bin")}
+    profile=pathlib.Path(sys.argv[4]);value["profile_files"]={name:(profile/name).is_file() for name in (".editor.lock","editor-session.lock","replica/user.bin","local/installed.bin","ui/local/user.bin","ui/user.bin","local/debug/ingress-0.atd","local/debug/ingress-1.atd","local/debug/ingress-2.atd","local/debug/ingress-3.atd")}
 try:
     sample=pathlib.Path(sys.argv[5]).read_text(errors="replace")[:1048576]
     value["sample_frame_tokens"]=[token for token in ("ATEditorBridge","ApplyPublication","ProcessTelemetryOwner","AetherApp","RunClientLocalApplicationModelSession","ModelRuntime","dispatch","pthread","future","SwiftUI","RunLoop") if token in sample]
@@ -114,14 +114,17 @@ elif [[ "$platform" == ios ]]; then
   [[ -n "$runtime" ]] || { echo 'iOS 18 simulator unavailable' >&2; exit 2; }
   simulator="$(xcrun simctl create SharedEditorAcceptance com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")"
   container=""
+  ios_console_pid=""
   cleanup() {
     local result=$?
-    if [[ "$result" != 0 ]]; then startup_failure "" unknown || true; fi
+    if [[ "$result" != 0 ]]; then startup_failure "$output/ios.log" unknown || true; fi
     # Copy evidence before uninstall, on both success and failure.
     if [[ -n "$container" && -f "$container/Documents/editor-acceptance/ui.json" ]]; then
       cp "$container/Documents/editor-acceptance/ui.json" "$output/ios-ui.json"
     fi
     xcrun simctl io "$simulator" screenshot "$output/ios-final.png" 2>/dev/null || true
+    xcrun simctl terminate "$simulator" "$bundle" 2>/dev/null || true
+    if [[ -n "$ios_console_pid" ]]; then kill -TERM "$ios_console_pid" 2>/dev/null || true; fi
     xcrun simctl uninstall "$simulator" "$bundle" 2>/dev/null || true
     xcrun simctl shutdown "$simulator" 2>/dev/null || true
     xcrun simctl delete "$simulator" 2>/dev/null || true
@@ -131,9 +134,11 @@ elif [[ "$platform" == ios ]]; then
   xcrun simctl install "$simulator" "$app"
   container="$(xcrun simctl get_app_container "$simulator" "$bundle" data)"
   profile="$container/Documents/editor-acceptance"; mkdir -p "$profile"
-  xcrun simctl launch "$simulator" "$bundle" --host --name IosAcceptance --profile "$profile" \
-    --capture-ui "$profile/ui.json" | tee "$output/ios-launch.txt"
-  wait_snapshot "$profile/ui.json"
+  xcrun simctl launch --console "$simulator" "$bundle" --host --name IosAcceptance --profile "$profile" \
+    --capture-ui "$profile/ui.json" >"$output/ios.log" 2>&1 &
+  ios_console_pid=$!
+  printf '%s\n' 'Started actual simulator app with private console capture' >"$output/ios-launch.txt"
+  wait_snapshot "$profile/ui.json" "$ios_console_pid"
   sleep 2
 else
   echo 'Usage: acceptance.sh macos|ios [OUTPUT]' >&2; exit 2
