@@ -5,11 +5,13 @@ APPTRAVERSE_REGISTER(EditorUiUserRoot);
 APPTRAVERSE_REGISTER(EditorUiUserEvent);
 void EnsureEditorUiUserRegistration(){(void)&g_apptraverse_registrar_EditorUiUserRoot;(void)&g_apptraverse_registrar_EditorUiUserEvent;}
 void EditorUiUserRoot::Adopt(ReleaseControlPrefab::ptr clone){
-  auto event=EditorUiUserEvent::ptr::Create(ae::CreateWith{*domain});event->control=std::move(clone);Commit(event);
+  auto event=EditorUiUserEvent::ptr::Create(ae::CreateWith{*domain});
+  event->control=std::move(clone);event->label.clear();event->set_label=false;Commit(event);
 }
 void EditorUiUserRoot::SetLabel(std::string label){
   if(control->label==label)return;
-  auto event=EditorUiUserEvent::ptr::Create(ae::CreateWith{*domain});event->label=std::move(label);event->set_label=true;Commit(event);
+  auto event=EditorUiUserEvent::ptr::Create(ae::CreateWith{*domain});
+  event->control={};event->label=std::move(label);event->set_label=true;Commit(event);
 }
 void EditorUiUserRoot::Apply(EditorUiUserEvent const& event){
   if(event.set_label)control->label=event.label;else control=event.control;

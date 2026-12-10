@@ -25,6 +25,15 @@ std::optional<UiFactories> factories;
 EditorUiEvent::ptr Make(EditorUi& root, UiAction action) {
   auto event = EditorUiEvent::ptr::Create(ae::CreateWith{*root.domain});
   event->action = action;
+  event->view = EditorView{};
+  event->text.clear();
+  event->revision = 0;
+  event->start = 0;
+  event->end = 0;
+  event->command = 0;
+  event->update = EditorUpdateView{};
+  event->definition = {};
+  event->control_clone = {};
   return event;
 }
 }
