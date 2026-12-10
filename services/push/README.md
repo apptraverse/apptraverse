@@ -6,6 +6,10 @@ One Firebase project, one Android installation, one Windows sender. Web Push is
 optional and uses a separate VAPID key pair. No user accounts, marketplace
 catalog, object graph, discovery RPC or multi-device routing.
 
+This section describes the original chat demonstration. New per-application
+account-authorized provider provisioning and device ownership are described in
+[scoped deployment](SCOPED_DEPLOYMENT.md); they use the same native service.
+
 ```
 Android -- Register(token), authenticated as its Aether UID --> service
 Windows -- ordinary SharedNode message --> Android
@@ -110,9 +114,11 @@ With no `-PchatPush=true`, Firebase is not linked and no Firebase config is need
 
 ## Optional browser push
 
-Generate a VAPID key pair once with `./gradlew.bat vapidKeys` (or
-`./gradlew vapidKeys` on Linux/macOS). Save the **private** value only in the
-service environment; put the **public** value in the browser URL. Keep the same
+Generate a VAPID key pair once with
+`./gradlew.bat vapidKeys -PvapidOutput=C:/private/web-push.json -PvapidSubject=mailto:you@example.com`
+(use `./gradlew` on Linux/macOS). The new file is readable only by its owner;
+stdout contains only the public key. The file is never overwritten. Provision
+this file using the scoped CLI below; put the **public** value in the browser URL. Keep the same
 pair across service restarts so existing browser subscriptions remain usable.
 The VAPID keys are separate from Firebase credentials. To run only Web Push,
 set `PUSH_FCM_ENABLED=false`; otherwise the existing Firebase setup remains in
