@@ -5,6 +5,7 @@
 #ifdef RegisterClass
 #  undef RegisterClass
 #endif
+#include <algorithm>
 #include <cstdlib>
 #include <deque>
 #include <iostream>
@@ -51,6 +52,13 @@ std::wstring Text(HWND hwnd) {
   GetWindowTextW(hwnd, s.data(), n + 1);
   s.resize(n);
   return s;
+}
+void DispatchNativeMessages() {
+  MSG message{};
+  while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+    TranslateMessage(&message);
+    DispatchMessageW(&message);
+  }
 }
 struct AccessibleState {
   std::wstring name;
@@ -171,6 +179,7 @@ int main() {
     drain();
     session.ApplyStructural(publish());
     drain();
+    DispatchNativeMessages();
     auto& mirror = static_cast<TestTextWindow&>(session.root());
     HWND input = mirror.presenters[0]->hwnd(),
          readonly = mirror.presenters[1]->hwnd(),
@@ -186,6 +195,27 @@ int main() {
           Accessible(history).value == L"one\r\ntwo");
     CHECK(mirror.presenters[4]->hwnd() &&
           !IsWindowVisible(mirror.presenters[4]->hwnd()));
+    // One publication changes the layout and several sibling visibilities.
+    // Earlier presenter callbacks must not lay out still-visible siblings
+    // against the new tree before those siblings receive OnModelChanged.
+    auto reduced = definition->root;
+    std::erase_if(reduced.children, [](auto const& node) {
+      return node.control_id == 302 || node.control_id == 304;
+    });
+    layout->SetOverride(std::move(reduced));
+    controls[1]->Materialize("readonly", {}, true, false, true);
+    controls[3]->Materialize("NativeMeasurementWidthContract label", {}, true, false, true);
+    session.ApplyStructural(publish());
+    DispatchNativeMessages();
+    CHECK(!IsWindowVisible(readonly) &&
+          !IsWindowVisible(mirror.presenters[3]->hwnd()));
+    layout->ClearOverride();
+    controls[1]->Materialize("readonly", {}, true, true, true);
+    controls[3]->Materialize("NativeMeasurementWidthContract label", {}, true, true, true);
+    session.ApplyStructural(publish());
+    DispatchNativeMessages();
+    CHECK(IsWindowVisible(readonly) &&
+          IsWindowVisible(mirror.presenters[3]->hwnd()));
     SetForegroundWindow(GetAncestor(input, GA_ROOT));
     SetFocus(input);
     CHECK(GetFocus() == input);
@@ -234,6 +264,7 @@ int main() {
     auto original_width = root->client_width();
     SetWindowPos(GetAncestor(input, GA_ROOT), nullptr, 60, 60, 150, 240,
                  SWP_NOZORDER | SWP_NOACTIVATE);
+    DispatchNativeMessages();
     drain();
     CHECK(root->client_width() == original_width);
     HWND label = mirror.presenters[3]->hwnd();

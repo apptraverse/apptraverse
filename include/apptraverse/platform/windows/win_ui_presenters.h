@@ -116,6 +116,7 @@ class WinDesktopWindowPresenter : public UiDesktopWindowPresenter {
   UiControlLayout ResolveChildLayout(UiControlLayout requested) const override;
   void RegisterChildControl(HWND child, std::uint32_t control_id);
   void UnregisterChildControl(HWND child);
+  // Coalesced until the next native dispatch, after the complete publication.
   void RefreshLayout();
   void RefreshPresentationSettings();
   double LayoutScale() const;
@@ -170,6 +171,7 @@ class WinDesktopWindowPresenter : public UiDesktopWindowPresenter {
   void RecordMaximizedMonitorOnClose();
   void KeepInCurrentWorkArea();
   bool NativeMeasurementsReady() const;
+  void ApplyPendingLayout();
   UiConstraintLayoutResult ComputeLocalLayout() const;
   void ApplyChildAppearance(HWND child);
   void SyncFullscreenAction();
@@ -188,6 +190,7 @@ class WinDesktopWindowPresenter : public UiDesktopWindowPresenter {
   std::optional<bool> native_maximized_;
   bool applying_local_placement_{};
   bool applying_layout_{false};
+  bool layout_pending_{false};
   bool applying_settings_{false};
   int scroll_x_{0};
   int scroll_y_{0};
