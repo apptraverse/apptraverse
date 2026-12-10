@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AppTraverse release console</title>
+<style>
+*{box-sizing:border-box}body{max-width:54rem;margin:3rem auto;padding:0 1rem;background:#f7f8fa;color:#192235;font:16px/1.5 system-ui}header{border-bottom:1px solid #dbe0e8;margin-bottom:1.5rem}h1{font-size:1.8rem}h2{font-size:1.15rem}section,form{margin-bottom:1.5rem}label{display:inline-flex;flex-direction:column;gap:.25rem;margin:.3rem .5rem .4rem 0}input,select,button{font:inherit;padding:.45rem .65rem;border:1px solid #aab4c5;border-radius:.4rem;background:white;color:inherit}button{cursor:pointer;background:#163b75;color:white;border-color:#163b75}button:disabled{opacity:.55}table{border-collapse:collapse;width:100%;background:white}th,td{text-align:left;padding:.45rem;border-bottom:1px solid #dbe0e8}#message{min-height:1.5rem;white-space:pre-wrap}.release input[type=text]{min-width:min(25rem,100%)}input[type=file]{max-width:100%}
+</style>
+<script src="note-aether.js" defer></script>
+<script src="panel.js?v=3" type="module"></script>
+<body>
+<header><h1>AppTraverse release console</h1></header>
+<form id="signin">
+  <p>For the SimpleNote prototype workspace, enter any login and password.</p>
+  <label>Application<input name="app" value="simplenote" required pattern="[a-z0-9_-]{1,64}"></label>
+  <label>Login<input name="email" type="text" autocomplete="username" required></label>
+  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+  <button>Sign in</button>
+</form>
+<p id="message" role="status" aria-live="polite"></p>
+<section id="bootstrap" hidden>
+  <h2>Create application workspace</h2>
+  <form id="create"><label>Application ID<input name="app" required pattern="[a-z0-9_-]{1,64}"></label><button>Create</button></form>
+</section>
+<section id="workspace" hidden>
+  <h2>Installations</h2>
+  <table><thead><tr><th>Platform</th><th>Version</th><th>Reported</th><th>Active in 30 days</th></tr></thead><tbody id="installations"></tbody></table>
+  <p id="channels"></p>
+  <button id="refresh" type="button">Refresh</button>
+  <section aria-labelledby="diagnostics-title">
+    <h2 id="diagnostics-title">Release diagnostics</h2>
+    <form id="diagnostics">
+      <label>Platform<select name="platform"><option>windows</option><option>android</option><option>linux</option><option>web</option><option>macos</option><option>ios</option></select></label>
+      <label>Release<input name="version" required pattern="[a-z0-9_-]{1,64}" placeholder="1-0-0"></label>
+      <button>Load summary</button>
+    </form>
+    <p id="diagnostics-status">Choose a release to load its explicitly attributed telemetry.</p>
+    <table><thead><tr><th>Logs</th><th>Errors</th><th>Warnings</th><th>Metric samples</th><th>Emitters</th></tr></thead><tbody id="diagnostics-summary"></tbody></table>
+    <p id="diagnostics-time"></p>
+    <p>Detailed records are available to developers and owners through the authenticated Æthernet CLI: <code>diagnostics PLATFORM VERSION</code> and <code>logs PLATFORM VERSION OUTPUT_JSON</code>.</p>
+  </section>
+  <form id="grant" hidden><h2>Workspace access</h2>
+    <label>Email<input name="email" type="email" required></label>
+    <label>Role<select name="role"><option>developer</option><option>viewer</option><option>owner</option></select></label>
+    <button>Grant access</button>
+  </form>
+  <form id="release" class="release" hidden><h2>Publish release</h2>
+    <label>Artifact<input name="artifact" type="file" accept=".exe,.apk,.zip" required></label>
+    <label>Release command<input name="command" type="text" placeholder="Deploy 1-0-1 windows beta" required></label>
+    <label>Data schema<input name="schema" type="number" min="1" max="4294967295" value="1" required></label>
+    <button>Deploy</button>
+  </form>
+  <form id="promote" hidden><h2>Set channel version</h2>
+    <label>Platform<select name="platform"><option>windows</option><option>android</option></select></label>
+    <label>Channel<select name="channel"><option>beta</option><option>stable</option></select></label>
+    <label>Version<input name="version" required pattern="[a-z0-9_-]{1,64}"></label>
+    <button>Change channel</button>
+  </form>
+</section>
+</body>
+</html>

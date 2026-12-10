@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh scoped release diagnostics every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=true
+Unit=apptraverse-release-diagnostics.service
+
+[Install]
+WantedBy=timers.target
