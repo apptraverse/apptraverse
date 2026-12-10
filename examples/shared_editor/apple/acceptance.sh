@@ -15,7 +15,7 @@ common=(-G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 startup_failure() {
   # Never upload SDK output or full Apple crash reports. Extract only bounded
   # exit/exception categories and an exact allowlist of known SDK startup errors.
-  python3 - "$output/$platform-startup.json" "${1:-}" "${2:-unknown}" <<'PY'
+  python3 - "$output/$platform-startup.json" "${1:-}" "${2:-unknown}" "${profile:-}" "${3:-}" <<'PY'
 import json,pathlib,re,sys
 value=dict(result="FAIL",stage="native-application-startup",exit_status=sys.argv[3])
 allowed=["A telemetry participant requires an initialized process owner",
@@ -25,7 +25,15 @@ allowed=["A telemetry participant requires an initialized process owner",
 try:
     text=pathlib.Path(sys.argv[2]).read_text(errors="replace")[-65536:]
     value["reason"]=next((reason for reason in allowed if reason in text),"No loaded UI projection")
+    stages={"bridge-initialized","bridge-starting","session-start-requested","model-thread-entered","ui-backing-ready","model-root-loaded","collector-ready","services-started","model-initial-published","publication-wake","ui-recording-started","ui-recording-durable","ui-recording-failed","mirror-applied","capture-written","capture-write-failed"}
+    value["startup_stages"]=list(dict.fromkeys(stage for stage in re.findall(r"EditorStartup ([a-z-]+)",text) if stage in stages))
 except OSError:value["reason"]="No loaded UI projection"
+if sys.argv[4]:
+    profile=pathlib.Path(sys.argv[4]);value["profile_files"]={name:(profile/name).is_file() for name in (".editor.lock","replica/user.bin","local/installed.bin","ui/local/user.bin","ui/user.bin")}
+try:
+    sample=pathlib.Path(sys.argv[5]).read_text(errors="replace")[:1048576]
+    value["sample_frame_tokens"]=[token for token in ("ATEditorBridge","ApplyPublication","ProcessTelemetryOwner","AetherApp","RunClientLocalApplicationModelSession","ModelRuntime","dispatch","pthread","future","SwiftUI","RunLoop") if token in sample]
+except OSError:pass
 reports=pathlib.Path.home()/"Library/Logs/DiagnosticReports"
 for report in sorted(reports.glob("shared_editor*.ips"),key=lambda p:p.stat().st_mtime,reverse=True)[:1]:
     try:
@@ -77,7 +85,12 @@ if [[ "$platform" == macos ]]; then
     if ! kill -0 "$editor_pid" 2>/dev/null; then
       if wait "$editor_pid"; then code=0; else code=$?; fi
     fi
-    if [[ "$result" != 0 ]]; then startup_failure "$output/macos.log" "$code" || true; fi
+    if [[ "$result" != 0 ]]; then
+      sample="$output/macos-sample-private.txt"
+      if kill -0 "$editor_pid" 2>/dev/null; then /usr/bin/sample "$editor_pid" 1 1 -file "$sample" >/dev/null 2>&1 || true; fi
+      startup_failure "$output/macos.log" "$code" "$sample" || true
+      rm -f -- "$sample"
+    fi
     kill -TERM "$editor_pid" 2>/dev/null || true
   }
   trap mac_cleanup EXIT
