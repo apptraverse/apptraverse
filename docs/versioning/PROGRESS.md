@@ -8,11 +8,17 @@ The Windows package built at `4ecbd1fb` produced three fresh images and 14 compo
 
 After removing runtime distillation from ordinary startup, the packaged Windows build cold-installed directly from R1, opened an S0 USER fixture and discovered R2. The new executable confirmed `UPDATE_HEALTHY E1` with the standard 30-second deadline. Native controls displayed `R2 / E1 / en`, the earlier Unicode document, its separate USER label, and the inherited S1 badge. This verification used the normal graphical update controls and the local component store. The packaged Windows authority CLI also passed the separate private-file and stdin test and exposes the distribution publication commands.
 
+Fresh Windows installations were also opened directly from the full R0 and R2 images. R0 used E0, showed the optional Russian entry, and had the S0 badge. R2 used E1, showed S1, and prepared the 262,198-byte Bitmap in LOCAL without requiring an upgrade. The latest Windows download/cache CTests passed 2/2 and covered durable partial resume independently of the manual list interaction.
+
+In the corrected R2/E1 Windows window, selecting Russian obtained `language/2/ru` from the local store and changed the active language after all 432 bytes arrived. The USER clone label was preserved. A TCP probe to the public Æther registrar timed out from Windows as it did from the cloud VM.
+
 The Windows fault CTest passed in 47.60 seconds. It ran separate processes for model fault, UI logic fault and malformed publication, verified cold USER state, and reproduced each fault through standalone replay. On the test VM the new distribution handler, CLI and unchanged native component provider passed their isolated production-code fixture. The updated account service restored its existing endpoint. Remote publisher authentication and real provider push remain separate tests.
 
 GitHub Actions run [48443755300](https://github.com/apptraverse/apptraverse/actions/runs/48443755300) passed the actual macOS startup and first SwiftUI projection. The iOS Simulator build and launch step also passed. The iOS job then failed to upload its evidence because the GitHub artifact endpoint timed out. This run does not cover native editing on the two Apple platforms.
 
 The same startup and first-projection scope subsequently passed on both platforms in [48512449040](https://github.com/apptraverse/apptraverse/actions/runs/48512449040), including evidence upload. This run predates the native mobile Google adapters.
+
+The version using the embedded UI supply and the native Google adapters passed both Apple startup and first-projection jobs in [48520312989](https://github.com/apptraverse/apptraverse/actions/runs/48520312989). Android APK build, signing verification and native model projection also passed on API 31. An unrelated foreground overlay prevented the Android native-control run. This evidence covers startup and executable packaging. Interactive Google consent remains unverified.
 
 The [hosted editor](https://aether-test-server.aethernet.io/simplenote/shared-editor/) runs the native WebAssembly build. Over public HTTPS, Chrome restored an actual pre-account S0 USER, edited Unicode text, applied Undo and Redo, and retained the edit across pagehide and cold reopen. The Google sign-in control rendered. A fresh device with no saved identity displayed its connection status while waiting for registration. The VM's TCP connection to the configured Æther registrar on port 9010 timed out. Interactive Google consent and delivery to a real push device remain unverified.
 
