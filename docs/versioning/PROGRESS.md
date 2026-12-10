@@ -1,3 +1,9 @@
+## Paired USER and LOCAL snapshot tree — 2026-12-10
+
+The common opt-in snapshot API publishes both native partitions in one device-local node archive. Each non-root node records its parent and two sparse deltas. Loading reconstructs the selected branch in private RAM and commits both stores together. Listing returns numeric ID, parent ID and stored size. The existing `user.bin` paths, numbered USER chain, portable USER export and SharedNode persistence remain available through their existing APIs.
+
+Windows x64 Debug and Linux x64 Debug (WSL) passed the storage, scope, USER/BACKING overlay and MinimalApp headless tests (4/4 each). The storage test covers branching after restoration, unchanged ancestors, deletion and inheritance in separate USER and LOCAL namespaces, staging files and a broken sibling. The MinimalApp scenario cold-opens two independent branches and their common parent through the embedded model lifecycle. Each opens with its own USER window title and LOCAL window width and theme. [Snapshot storage contract](../architecture/AppTraverse_Architecture_RU.md)
+
 ## Numbered USER snapshots — 2026-12-10
 
 The common storage API now supports an opt-in numbered chain for ordinary USER state. `user0.bin` is a native full image. Each later file stores changed object/class/version layers, removals and scope changes. The loader opens the requested generation or the latest numeric generation and follows its predecessors. Saving an unchanged current generation avoids rewriting it. Same-generation replacement and appending the next generation use atomic publication. SharedNode and the default `user.bin` lifecycle retain their existing entry points.
