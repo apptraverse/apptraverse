@@ -57,7 +57,7 @@ class IEditorAccounts {
   virtual void WakeGrant(std::string, ae::ObjId, std::string, std::string, Completion done) {
     done({false, {}, "Document wake authorization is unavailable"});
   }
-  virtual void EnrollTelemetry(std::string, std::string, std::string, std::string, std::string, Completion done) {
+  virtual void EnrollTelemetry(std::string, std::string, std::string, std::string, std::string, std::string, Completion done) {
     done({false,{},"Telemetry enrollment is unavailable"});
   }
   virtual void UploadDiagnostic(std::string, EditorDebugRecord, Completion done) {

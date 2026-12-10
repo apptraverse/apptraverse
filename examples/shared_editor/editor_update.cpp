@@ -3,6 +3,7 @@
 #include "../update_lab/install.h"
 #include <atomic>
 #include <algorithm>
+#include <map>
 #include <condition_variable>
 #include <deque>
 #include <future>
@@ -117,6 +118,14 @@ struct EditorUpdateSession::Impl {
   std::deque<std::function<void()>> commands;
   std::thread thread;
   EditorUpdateView view;
+  // Publication cache only: immutable installed supply/localization are not
+  // decoded and reserialized for each durable byte-progress Event.
+  bool presentation_valid{};
+  unsigned presentation_release{};
+  std::string presentation_supply_id, presentation_locale;
+  std::map<std::string, unsigned> presentation_resources;
+  std::vector<std::string> presentation_text;
+  std::vector<std::uint8_t> presentation_native;
   ae::RamDomainStorage preferences_store, transfer_store;
   std::unique_ptr<ae::Domain> preferences_domain, transfer_domain;
   PreferencesNode::ptr preferences;
@@ -178,6 +187,23 @@ struct EditorUpdateSession::Impl {
     definition = ReleaseDefinition::ptr{domain.get(), kEditorReleaseId, {}, loaded};
     return true;
   }
+  bool RefreshPresentation() {
+    auto const& pref = preferences->value;
+    if (presentation_valid && presentation_release == pref.installed.release.id &&
+        presentation_supply_id == pref.installed.release.supply && presentation_locale == pref.locale &&
+        presentation_resources == pref.installed.resources) return true;
+    ae::RamDomainStorage backing; std::unique_ptr<ae::Domain> domain; ReleaseDefinition::ptr definition;
+    if (!Compose(backing, definition, domain)) return false;
+    auto localized = ReleaseLocalization::ptr::Declare(ae::CreateWith{*domain}.with_id(EditorLocaleId(pref.locale))).Load();
+    if (!localized || localized->locale != pref.locale) return false;
+    std::vector<std::uint8_t> native;
+    if (!SerializeNativeStorage(backing, native)) return false;
+    presentation_release = pref.installed.release.id;
+    presentation_supply_id = pref.installed.release.supply;
+    presentation_locale = pref.locale; presentation_resources = pref.installed.resources;
+    presentation_text = localized->text; presentation_native = std::move(native); presentation_valid = true;
+    return true;
+  }
   void Publish() {
     EditorUpdateView next;
     next.status = status;
@@ -198,18 +224,8 @@ struct EditorUpdateSession::Impl {
       for (auto const& locale : pref.installed.release.languages)
         if (locale.full.empty() || pref.installed.resources.contains(locale.locale))
           next.installed_locales.push_back(locale.locale);
-      ae::RamDomainStorage backing;
-      std::unique_ptr<ae::Domain> domain;
-      ReleaseDefinition::ptr definition;
-      if (Compose(backing, definition, domain)) {
-        auto localized = ReleaseLocalization::ptr::Declare(
-            ae::CreateWith{*domain}.with_id(EditorLocaleId(pref.locale))).Load();
-        if (localized && localized->locale == pref.locale) {
-          next.text = localized->text;
-          next.ready = !failed;
-          bool const serialized = SerializeNativeStorage(backing, next.native_supply);
-          if (!serialized) next.ready = false;
-        }
+      if (RefreshPresentation()) {
+        next.text = presentation_text; next.native_supply = presentation_native; next.ready = !failed;
       }
     }
     if (transfer.is_valid()) {

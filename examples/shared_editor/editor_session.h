@@ -9,6 +9,7 @@
 #include "apptraverse/connection_runtime.h"
 #include "editor_accounts.h"
 #include "editor_google_login.h"
+#include "editor_telemetry.h"
 #include "editor_debug.h"
 
 namespace apptraverse::example::shared_editor {
@@ -45,6 +46,7 @@ class EditorSession {
   void Start();
   void ConfigureMailbox(std::string service_uid);
   void ConfigurePush(std::string service_uid);
+  void SetTelemetryBuild(EditorTelemetryBuild build);
   void UpdatePushToken(std::string provider, std::string address);
   void RemovePushToken();
   void SendDebugRecord(EditorDebugRecord record, std::function<void(bool)> completion);

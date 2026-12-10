@@ -149,18 +149,21 @@ int main(int argc, char** argv) {
   EditorUpdateOptions slow{root / "slow-default", {}, store_root, {}, 0};
   CHECK(slow.bytes_per_second == 64);
   std::uint64_t durable_offset{};
+  std::vector<std::uint8_t> english_supply; std::vector<std::string> english_text;
   Bytes source_bytes; CHECK(ReadFile(store / "ru.ats", source_bytes));
   ae::RamDomainStorage edit_store; ae::Domain edit_domain{edit_store};
   auto editing = CreateDocument(edit_domain);
   {
     EditorUpdateSession session{slow, {}};
     session.Start(); Until([&] { return session.View().ready; });
+    english_supply=session.View().native_supply; english_text=session.View().text;
     session.ChooseLocale("ru");
     Until([&] { auto value = session.View(); for (auto const& item : value.downloads)
       if (item.key == LanguageId(0,"ru") && item.received > 0 && item.received < item.total) return true; return false; });
     auto edit = ReplaceEvent::ptr::Create(ae::CreateWith{edit_domain});
     CHECK(editing->PrepareReplace(*edit,0,0,"edited during resource transfer","owner")); editing->Commit(edit);
     CHECK(editing->TextUtf8() == "edited during resource transfer" && session.View().locale == "en");
+    CHECK(session.View().native_supply==english_supply && session.View().text==english_text);
     session.Pause();
     Until([&] { auto value=session.View(); return !value.downloads.empty() && value.downloads.front().phase=="paused"; });
     for (auto const& item : session.View().downloads) if (item.key==LanguageId(0,"ru")) durable_offset=item.received;

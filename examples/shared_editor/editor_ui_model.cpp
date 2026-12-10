@@ -1,4 +1,5 @@
 #include "editor_ui_model.h"
+#include "editor_ui_user.h"
 #include <cstdlib>
 #include <optional>
 #include <algorithm>
@@ -15,6 +16,7 @@ APPTRAVERSE_REGISTER(EditorUi);
 APPTRAVERSE_REGISTER(EditorText);
 APPTRAVERSE_REGISTER(EditorButton);
 APPTRAVERSE_REGISTER(EditorUiEvent);
+APPTRAVERSE_REGISTER(CrashUiLogicEvent);
 APPTRAVERSE_REGISTER(EditorLogoPresenter);
 APPTRAVERSE_REGISTER(EditorChoice);
 APPTRAVERSE_REGISTER(EditorChoiceEvent);
@@ -33,10 +35,12 @@ void EnsureUiRegistration() {
   (void)&g_apptraverse_registrar_EditorText;
   (void)&g_apptraverse_registrar_EditorButton;
   (void)&g_apptraverse_registrar_EditorUiEvent;
+  (void)&g_apptraverse_registrar_CrashUiLogicEvent;
   (void)&g_apptraverse_registrar_EditorLogoPresenter;
   (void)&g_apptraverse_registrar_EditorChoice;
   (void)&g_apptraverse_registrar_EditorChoiceEvent;
   EnsureEditorReleaseRegistration();
+  EnsureEditorUiUserRegistration();
 }
 void ConfigureFactories(UiFactories value) {
   if (!value.window || !value.text || !value.document || !value.button ||
@@ -48,6 +52,7 @@ void PrepareUiDevice(EditorUi& root) {
   factories->prepare_device(*root.device_state);
 }
 void EditorText::HandleTextEdited() {
+  if(role==kPrefabLabel)owner->EditPrefabLabel(text);
   if (role == kInvite) owner->EditInvite(text);
   if (role == kEmail) owner->EditAccount(text);
   if (role == kLocale || role == kRelease) owner->EditUpdateInput(role,text);
@@ -96,10 +101,11 @@ void EditorUi::ClipboardResult(bool success){
 }
 void EditorUi::SyncAccountLayout(){
   auto root=layout_state->definition->root;
+  if(!control_clone.is_valid())root.children.erase(root.children.begin()+9);
   if(!diagnostics_enabled)root.children.erase(root.children.begin()+8);
   auto& account=root.children.at(2).children;
-  if(view.signed_in){account.erase(account.begin()+1,account.begin()+3);}
-  else account.erase(account.begin()+3);
+  if(view.signed_in){account.erase(account.begin()+1,account.begin()+4);}
+  else account.erase(account.begin()+4);
   if(!updates_enabled)root.children.erase(root.children.begin()+6,root.children.begin()+8);
   if(logo->active){
     ui::UiLayoutNode row;row.flow=ui::UiLayoutFlow::kHorizontal;row.gap=8;
@@ -113,8 +119,9 @@ void EditorUi::EditUpdateInput(unsigned role,std::string value){
 }
 void EditorUi::AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr definition){
   value.native_supply.clear();
+  bool layout_changed=!updates_enabled||logo->active!=(definition.is_valid()&&definition->release>=2);
   std::vector<std::string> releases;for(auto release:value.available_releases)releases.push_back(std::to_string(release));
-  if(!updates_enabled&&!value.locale.empty())EditUpdateInput(kLocale,value.desired_locale.empty()?value.locale:value.desired_locale);
+  if(update.locale.empty()&&!value.locale.empty())EditUpdateInput(kLocale,value.desired_locale.empty()?value.locale:value.desired_locale);
   if(!releases.empty()&&std::find(releases.begin(),releases.end(),release_input)==releases.end())EditUpdateInput(kRelease,releases.front());
   for(auto const& choice:choices){
     auto options=choice->role==kLocale?value.available_locales:releases;
@@ -123,7 +130,7 @@ void EditorUi::AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr defini
     choice->SetOptions(std::move(options),std::move(labels),choice->role==kLocale?locale_input:release_input);
   }
   auto event=Make(*this,UiAction::Update);event->update=std::move(value);event->definition=std::move(definition);Commit(event);
-  SyncAccountLayout();
+  if(layout_changed)SyncAccountLayout();
   if(!update.text.empty()){
     for(auto const& choice:choices){
       auto text=update.text.at(choice->role==kLocale?UpdateLanguage:UpdateReleaseCode);
@@ -134,6 +141,7 @@ void EditorUi::AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr defini
       switch(button->action){
         case kJoin:slot=UpdateJoin;break;case kUndo:slot=UpdateUndo;break;case kRedo:slot=UpdateRedo;break;
         case kLogin:slot=UpdateSignIn;break;case kRegister:slot=UpdateRegister;break;case kLogout:slot=UpdateSignOut;break;
+        case kGoogleLogin:slot=UpdateGoogleSignIn;break;
         case kInviteUser:slot=UpdateInvite;break;case kShareInvite:slot=UpdateCopyInvite;break;case kUseLocale:slot=UpdateUseLanguage;break;case kDownloadLocale:slot=UpdateDownloadLocale;break;
         case kRefreshUpdates:slot=UpdateCheck;break;case kDownloadRelease:slot=UpdateDownloadRelease;break;case kApplyRelease:slot=UpdateApplyData;break;
         case kRestartApply:slot=UpdateRestartApply;break;case kPause:slot=UpdatePause;break;case kResume:slot=UpdateResume;break;
@@ -187,7 +195,8 @@ void EditorUi::Action(unsigned action) {
   auto event = Make(*this, UiAction::Command);
   event->command = action;
   Commit(event);
-  if(action>=kCrashModel&&action<=kReplayFault){diagnostic_action(action);return;}
+  if(action==kGoogleLogin){google_login();return;}
+  if((action>=kCrashModel&&action<=kReplayFault)||action==kCrashDecode){diagnostic_action(action);return;}
   if (action == kUndo && view.can_undo) undo();
   if (action == kRedo && view.can_redo) redo();
   if (action == kLogout && view.signed_in) sign_out();
@@ -197,7 +206,19 @@ void EditorUi::Action(unsigned action) {
 }
 void EditorUi::EnableDiagnostics(){auto event=Make(*this,UiAction::Diagnostic);event->command=1;Commit(event);SyncAccountLayout();}
 void EditorUi::DiagnosticResult(std::string message){if(feedback==message)return;auto event=Make(*this,UiAction::Diagnostic);event->text=std::move(message);Commit(event);}
+void EditorUi::AcceptControlClone(ReleaseControlPrefab::ptr clone){auto event=Make(*this,UiAction::ControlClone);event->control_clone=std::move(clone);Commit(event);SyncAccountLayout();}
+void EditorUi::EditPrefabLabel(std::string label){auto event=Make(*this,UiAction::PrefabLabel);event->text=label;Commit(event);edit_prefab_label(std::move(label));}
+void EditorUi::Apply(CrashUiLogicEvent const& event){
+  ui_logic_fault_armed=false;
+  if(event.width==event.trigger_width)std::abort();
+  NoteMaterializedChange();
+}
+bool EditorUi::ReplayUiDiagnosticEvent(Event const& event){
+  if(event.TargetClassId()!=EditorUi::kClassId||!event.CanApplyTo(*this))return false;
+  ApplyEvent(event);return true;
+}
 void EditorUi::Apply(EditorUiEvent const& event) {
+  if(event.action==UiAction::ControlClone)control_clone=event.control_clone;
   if(event.action==UiAction::Diagnostic){if(event.command==1)diagnostics_enabled=true;else feedback=event.text;}
   if (event.action == UiAction::View){view = event.view;invitation_ready=event.start!=0;}
   if(event.action==UiAction::Clipboard)feedback=event.text;
@@ -239,6 +260,8 @@ void EditorUi::Refresh() {
                : text->role == kShareInvite ? view.invite
                : text->role == kLocale ? locale_input
                : text->role == kRelease ? release_input
+               : text->role==kPrefabLabel&&control_clone.is_valid()?control_clone->label
+               : text->role==kPrefabBadge&&control_clone.is_valid()?"Prefab: "+(control_clone->badge.empty()?std::string{"S0"}:control_clone->badge)
                : text->role == kUpdateStatus ? "R"+std::to_string(update.installed_release)+" / E"+std::to_string(update.executable)+" / "+update.locale+" | "+update.status
                : view.status + (view.account_status.empty() ? "" : " | " + view.account_status)+(feedback.empty()?"":" | "+feedback);
     auto enabled = text->role == kDocument ? view.in_room : true;
@@ -248,6 +271,7 @@ void EditorUi::Refresh() {
     if(text->role>=kLocale&&!updates_enabled)shown=false;
     if(text->role==kUpdateStatus)for(auto const& file:update.downloads)value+=" | "+file.label+" "+file.phase+" "+std::to_string(file.received)+"/"+std::to_string(file.total);
     readonly=readonly||text->role==kUpdateStatus;
+    if(text->role==kPrefabLabel||text->role==kPrefabBadge){shown=control_clone.is_valid();readonly=text->role==kPrefabBadge;}
     text->Materialize(std::move(value), {}, enabled, shown, readonly);
     if(!update.text.empty()){
       unsigned label=EditorUpdateTextCount;
@@ -262,10 +286,12 @@ void EditorUi::Refresh() {
                   ((button->action!=kLogout&&button->action!=kInviteUser)||view.signed_in);
     if(button->action>=kDownloadLocale&&!updates_enabled)button->shown=false;
     if(button->action>=kCrashModel)button->shown=diagnostics_enabled;
+    if(button->action==kGoogleLogin)button->shown=!view.signed_in;
     bool downloading=std::any_of(update.downloads.begin(),update.downloads.end(),[](auto const& file){return file.phase=="queued"||file.phase=="catalog"||file.phase=="progress";});
     bool paused=std::any_of(update.downloads.begin(),update.downloads.end(),[](auto const& file){return file.phase=="paused";});
     bool offered=std::find(update.available_locales.begin(),update.available_locales.end(),locale_input)!=update.available_locales.end();
-    auto enabled = button->action == kCrashModel ? view.in_room
+    auto enabled = button->action==kGoogleLogin?!view.account_busy
+                   : button->action == kCrashModel ? view.in_room
                    : button->action>=kCrashUi ? diagnostics_enabled
                    : button->action == kUndo ? view.can_undo
                    : button->action == kRedo ? view.can_redo
@@ -325,7 +351,7 @@ void BuildUiBacking(ae::RamDomainStorage& backing) {
   account.flow = ui::UiLayoutFlow::kVertical;
   account.gap = 8;
   account.children = {row({leaf(kEmailLabel),leaf(kEmail,1,120)}),row({leaf(kPasswordLabel),leaf(kPassword,1,120)}),
-                      row({leaf(kLogin),leaf(kRegister)}),row({leaf(kLogout),leaf(kInviteUser)})};
+                      row({leaf(kLogin),leaf(kRegister)}),row({leaf(kGoogleLogin,1)}),row({leaf(kLogout),leaf(kInviteUser)})};
   ui::UiLayoutNode updates;updates.flow=ui::UiLayoutFlow::kVertical;updates.gap=8;
   updates.children={row({leaf(kLocale,1,100,78),leaf(kUseLocale)}),row({leaf(kDownloadLocale),leaf(kRefreshUpdates)}),
     row({leaf(kRelease,1,100,78),leaf(kDownloadRelease)}),row({leaf(kApplyRelease),leaf(kRestartApply)}),row({leaf(kPause),leaf(kResume)})};
@@ -334,23 +360,26 @@ void BuildUiBacking(ae::RamDomainStorage& backing) {
   definition->root.padding = 12;
   // Keep the primary editing surface in the initial viewport. Optional update
   // controls follow it in the common host's native overflow scroller.
-  definition->root.children = {leaf(kUid),leaf(kStatus,0,0,24),account,toolbar,leaf(kShareInvite),leaf(kDocument,1,220,160),updates,leaf(kUpdateStatus,0,0,24),row({leaf(kCrashModel),leaf(kCrashUi),leaf(kReplayFault)})};
+  ui::UiLayoutNode diagnostics;diagnostics.flow=ui::UiLayoutFlow::kVertical;diagnostics.gap=8;
+  diagnostics.children={row({leaf(kCrashModel),leaf(kCrashUi)}),row({leaf(kReplayFault),leaf(kCrashDecode)})};
+  definition->root.children = {leaf(kUid),leaf(kStatus,0,0,24),account,toolbar,leaf(kShareInvite),leaf(kDocument,1,220,160),updates,leaf(kUpdateStatus,0,0,24),diagnostics,row({leaf(kPrefabLabel,1,150),leaf(kPrefabBadge)})};
   auto layout = ui::UiLayoutState::ptr::Create(ae::CreateWith{domain});
   auto initial_layout=definition->root;
+  initial_layout.children.erase(initial_layout.children.begin()+9);
   initial_layout.children.erase(initial_layout.children.begin()+8);
-  initial_layout.children[2].children.erase(initial_layout.children[2].children.begin()+3);
+  initial_layout.children[2].children.erase(initial_layout.children[2].children.begin()+4);
   initial_layout.children.erase(initial_layout.children.begin()+6,initial_layout.children.begin()+8);
   layout->Bootstrap(definition,true,std::move(initial_layout));
   auto device = ui::UiDeviceState::ptr::Create(ae::CreateWith{domain});
   device->Bootstrap({}, {});
   ui::ComposePresentedWindow(root, window, string("SharedNode Editor"), locale, layout, device);
   root->BootstrapFrame(0, 0, 900, 620);
-  for (auto role : {kUid, kInvite, kDocument, kStatus, kEmail, kPassword, kEmailLabel, kPasswordLabel,kUpdateStatus}) {
+  for (auto role : {kUid, kInvite, kDocument, kStatus, kEmail, kPassword, kEmailLabel, kPasswordLabel,kUpdateStatus,kPrefabLabel,kPrefabBadge}) {
     auto text = EditorText::ptr::Create(ae::CreateWith{domain});
     text->owner = root;
     text->role = role;
     text->kind = role == kDocument ? ui::UiTextControlKind::kMultiline
-                 : (role == kInvite || role == kUid || role == kEmail || role == kPassword || role == kShareInvite||role==kLocale||role==kRelease) ? ui::UiTextControlKind::kEdit
+                 : (role == kInvite || role == kUid || role == kEmail || role == kPassword || role == kShareInvite||role==kLocale||role==kRelease||role==kPrefabLabel) ? ui::UiTextControlKind::kEdit
                                    : ui::UiTextControlKind::kLabel;
     text->accessible_label = role == kDocument ? "Shared document"
                              : role == kInvite ? "Host ID"
@@ -359,7 +388,7 @@ void BuildUiBacking(ae::RamDomainStorage& backing) {
                              : role == kShareInvite ? "Account invitation"
                              : role == kLocale ? "Language code"
                              : role == kRelease ? "Release number"
-                             : role == kUid ? "My Aether ID" : "Editor status";
+                             : role == kUid ? "My Aether ID" : role==kPrefabLabel?"Personal control label":role==kPrefabBadge?"Native prefab schema badge":"Editor status";
     root->texts.push_back(text);
     auto presenter = (role == kDocument ? factories->document : (role == kPassword||role==kInvite) ? factories->credentials : factories->text)(domain);
     presenter->control = text;
@@ -372,14 +401,14 @@ void BuildUiBacking(ae::RamDomainStorage& backing) {
     auto presenter=factories->choice(domain);presenter->container=choice;presenter->window_presenter=window;presenter->control_id=role;presenter->notify_list_selection_change=true;
     presenter->layout_x=presenter->layout_y=presenter->layout_width=presenter->layout_height=0;root->presenters.push_back(presenter);
   }
-  for (auto action : {kJoin, kUndo, kRedo, kLogin, kRegister, kLogout, kInviteUser,kShareInvite,kDownloadLocale,kUseLocale,kRefreshUpdates,kDownloadRelease,kApplyRelease,kPause,kResume,kRestartApply,kCrashModel,kCrashUi,kReplayFault}) {
+  for (auto action : {kJoin, kUndo, kRedo, kLogin, kRegister, kLogout, kInviteUser,kShareInvite,kDownloadLocale,kUseLocale,kRefreshUpdates,kDownloadRelease,kApplyRelease,kPause,kResume,kRestartApply,kCrashModel,kCrashUi,kReplayFault,kCrashDecode,kGoogleLogin}) {
     auto button = EditorButton::ptr::Create(ae::CreateWith{domain});
     button->owner = root;
     button->action = action;
     button->label = string(action == kJoin ? "Join" : action == kUndo ? "Undo" : action == kRedo ? "Redo"
                           : action == kLogin ? "Sign in" : action == kRegister ? "Register" : action == kLogout ? "Sign out" : action==kInviteUser?"Create invite"
                           : action==kShareInvite?"Copy invite":action==kDownloadLocale?"Download language":action==kUseLocale?"Language":action==kRefreshUpdates?"Check for updates":action==kDownloadRelease?"Download release"
-                          : action==kApplyRelease?"Apply data":action==kPause?"Pause":action==kResume?"Resume":action==kCrashModel?"Crash model":action==kCrashUi?"Crash UI":action==kReplayFault?"Replay last fault":"Restart and apply");
+                          : action==kApplyRelease?"Apply data":action==kPause?"Pause":action==kResume?"Resume":action==kCrashModel?"Crash model":action==kCrashUi?"Crash UI logic":action==kReplayFault?"Replay last fault":action==kCrashDecode?"Corrupt UI ingress":action==kGoogleLogin?"Sign in with Google":"Restart and apply");
     button->BootstrapSetEnabled(false);
     root->buttons.push_back(button);
     auto presenter = factories->button(domain);

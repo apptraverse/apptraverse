@@ -4,6 +4,7 @@
 #include "editor_transfer.h"
 #include "editor_push.h"
 #include "editor_push_local.h"
+#include "editor_endpoint.h"
 
 #include <algorithm>
 #include <atomic>
@@ -242,6 +243,9 @@ struct EditorSession::Impl {
   };
   std::map<std::string,DebugUpload> debug_uploads;
   std::uint64_t debug_generation{};
+  EditorTelemetryBuild telemetry_build;
+  std::uint64_t telemetry_generation{},next_enrollment{};
+  bool enrollment_busy{},telemetry_enrolled{};
   std::string invitation, admission_grant, public_invite;
   bool signed_in{}, account_busy{}, creating{}, claiming{}, legacy_local{}, account_validated{};
   std::set<std::string> pending_admissions;
@@ -328,6 +332,7 @@ struct EditorSession::Impl {
     // acceptance/ACK must wait for the supplied asynchronous IDBFS completion.
     if (flush && !flush()) return false;
     storage = std::move(checkpoint);
+    EDITOR_TELE_INFO(EditorReplicaCheckpoint,"Replica checkpoint accepted");
     return true;
   }
   void Observe() {
@@ -599,6 +604,7 @@ struct EditorSession::Impl {
             }
             if (accepted) admitted_requests[source].insert(frame.request);
             else Error("Could not admit the participant");
+            if(accepted)EDITOR_TELE_INFO(EditorPeerAdmitted,"Peer admission accepted");
           });
     } else if (frame.kind == Kind::Denied) {
       if (source == joining_host) {
@@ -652,6 +658,7 @@ struct EditorSession::Impl {
       Error("Could not commit the edit"); return;
     }
     QueuePushPeers();
+    EDITOR_TELE_INFO(EditorReplaceCommitted,"Replace committed inserted={} erased={}",event->inserted.size(),event->erased.size());
     // Subsequent native input may retain the same observed UI revision.
     // Advance only that input's basis, preserving remote-only IDs in Document.
     prior.ids.erase(prior.ids.begin() + prefix, prior.ids.begin() + old_end);
@@ -696,6 +703,7 @@ struct EditorSession::Impl {
       Error("Could not commit undo/redo"); return;
     }
     QueuePushPeers();
+    EDITOR_TELE_INFO(EditorToggleCommitted,"Edit toggle committed enabled={}",enabled);
     dirty = true;
   }
 
@@ -839,7 +847,7 @@ struct EditorSession::Impl {
           if(!authorized.ok){push_busy=false;push_targets.insert(target);return;}
           push->Wake(document_id,target,[this,generation,target](PushResult result){
             if(generation!=push_generation)return;push_busy=false;
-            if(result.ok)next_push=0;else push_targets.insert(target);
+            if(result.ok){next_push=0;EDITOR_TELE_INFO(EditorPushAccepted,"Document wake accepted");}else push_targets.insert(target);
           });
         });
       });return;
@@ -877,6 +885,7 @@ struct EditorSession::Impl {
         auto found=debug_uploads.find(id);
         if(found==debug_uploads.end()||generation!=debug_generation||found->second.generation!=generation)return;
         if(receipt.ok&&receipt.value==id){
+          EDITOR_TELE_INFO(EditorDebugAccepted,"Diagnostic immutable receipt accepted");
           auto done=std::move(found->second.done);debug_uploads.erase(found);if(done)done(true);
         }else{
           auto& retry=found->second;retry.sending=false;retry.next=now+retry.delay;
@@ -887,6 +896,27 @@ struct EditorSession::Impl {
       // only one attempt per worker iteration; never retain the erased iterator.
       return;
     }
+  }
+  void SetTelemetry(EditorTelemetryBuild build) {
+    bool platform=build.platform=="windows"||build.platform=="linux"||build.platform=="android"||build.platform=="web"||build.platform=="macos"||build.platform=="ios";
+    bool commit=(build.commit.size()==40||build.commit.size()==64)&&build.commit.find_first_not_of("0123456789abcdef")==std::string::npos;
+    bool release=!build.release.empty()&&build.release.size()<=64&&build.release.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")==std::string::npos;
+    bool epoch=build.build_id.size()==64&&build.build_id.find_first_not_of("0123456789abcdef")==std::string::npos;
+    if(!platform||!commit||!release||build.product.empty()||build.product.size()>256||!epoch){
+      telemetry_build={};telemetry_enrolled=enrollment_busy=false;next_enrollment=0;++telemetry_generation;return;
+    }
+    if(telemetry_build==build)return;
+    telemetry_build=std::move(build);telemetry_enrolled=enrollment_busy=false;next_enrollment=0;++telemetry_generation;
+  }
+  void ServiceEnrollment() {
+    if(!accounts||!signed_in||!account_validated||telemetry_build.product.empty()||telemetry_enrolled||enrollment_busy||now<next_enrollment)return;
+    enrollment_busy=true;auto generation=telemetry_generation;next_enrollment=now+30000000;
+    auto const& build=telemetry_build;
+    accounts->EnrollTelemetry(account_token,build.platform,build.release,build.product,build.commit,build.build_id,[this,generation](AccountResult receipt){
+      if(generation!=telemetry_generation)return;
+      enrollment_busy=false;telemetry_enrolled=receipt.ok;
+      if(receipt.ok)EDITOR_TELE_INFO(EditorBuildEnrolled,"Native build enrollment accepted");
+    });
   }
 
   void DrainCommands() {
@@ -1021,6 +1051,7 @@ struct EditorSession::Impl {
     return true;
   }
   void DetachNetwork() {
+    ++telemetry_generation;enrollment_busy=false;
     ++debug_generation;
     for(auto& [id,upload]:debug_uploads){upload.sending=false;upload.next=std::max(upload.next,now+250000);}
     ++push_generation;push_busy=false;push.reset();next_push=0;
@@ -1037,6 +1068,7 @@ struct EditorSession::Impl {
     next_connection = now + retry_delay;
     retry_delay = std::min<std::uint64_t>(retry_delay * 2, 8000000);
     Status(document.is_valid() ? "Document ready locally; reconnecting" : "Connection retry scheduled");
+    EDITOR_TELE_INFO(EditorReconnectScheduled,"Connection retry scheduled delay_us={}",retry_delay);
   }
   void Run() {
     {std::lock_guard lock{google_callback_gate->mutex};google_callback_gate->owner=this;}
@@ -1048,6 +1080,8 @@ struct EditorSession::Impl {
       }
     } finish{*this};
     failed = finished = false;
+    enrollment_busy=telemetry_enrolled=false;next_enrollment=0;++telemetry_generation;
+    EDITOR_TELE_INFO(EditorWorkerStarted,"Editor worker started");
     dirty = true;
     status = "Connecting...";
     storage = {};
@@ -1075,7 +1109,7 @@ struct EditorSession::Impl {
     if (error) { Error("Could not create the editor profile"); Publish(); return; }
     std::filesystem::create_directories(replica_store, error);
     if (error) { Error("Could not create the replica store"); Publish(); return; }
-    profile_lock = std::make_unique<update_lab::FileLock>(profile / "editor-session.lock");
+    profile_lock = std::make_unique<update_lab::FileLock>(EditorEndpointLockPath(profile));
     replica_lock = std::make_unique<update_lab::FileLock>(replica_store / "editor-replica.lock");
     if (!profile_lock->acquired() || !replica_lock->acquired()) {
       Error("Editor profile or replica is already open"); Publish();
@@ -1091,7 +1125,7 @@ struct EditorSession::Impl {
       auto const time = ReadConnectionTime();
       now = time.monotonic_us;
       if (!connection && !failed && now >= next_connection) {
-        auto adapters = factory ? factory(profile / "sdk") : ConnectionAdapters{};
+        auto adapters = factory ? factory(EditorEndpointSdkPath(profile)) : ConnectionAdapters{};
         if (adapters.transport && adapters.presence) {
           connection = std::make_unique<ConnectionRuntime>(std::move(adapters));
           native = &connection->Transport();
@@ -1112,6 +1146,7 @@ struct EditorSession::Impl {
         DrainCommands();
         ServicePush();
         ServiceDebugUploads();
+        ServiceEnrollment();
         if (networking_ready) ServiceRouting();
         sync->Service(now);
         if (sync->failed()) Error("Shared document synchronization failed");
@@ -1122,6 +1157,7 @@ struct EditorSession::Impl {
     if (push_local && !failed) DrainLocalCommands();
     if (sync && !failed) DrainCommands();
     finished = true;
+    EDITOR_TELE_INFO(EditorWorkerStopped,"Editor worker stopped");
     Status("Stopped");
     Publish();
     if (flush) (void)flush();
@@ -1178,6 +1214,11 @@ void EditorSession::ConfigureMailbox(std::string service_uid) {
 void EditorSession::ConfigurePush(std::string service_uid) {
   std::lock_guard lock{impl_->lifecycle_mutex};
   if(!impl_->thread.joinable())impl_->push_uid=std::move(service_uid);
+}
+void EditorSession::SetTelemetryBuild(EditorTelemetryBuild build) {
+  std::lock_guard lock{impl_->lifecycle_mutex};
+  if(!impl_->thread.joinable())impl_->SetTelemetry(std::move(build));
+  else impl_->EnqueueLocal([owner=impl_.get(),build=std::move(build)]()mutable{owner->SetTelemetry(std::move(build));});
 }
 void EditorSession::UpdatePushToken(std::string provider,std::string address) {
   impl_->EnqueueLocal([owner=impl_.get(),provider=std::move(provider),address=std::move(address)]()mutable{

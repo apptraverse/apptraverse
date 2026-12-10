@@ -12,7 +12,7 @@ try {
         -DAPPTRAVERSE_BUILD_EXAMPLES=OFF -DAPPTRAVERSE_BUILD_SHARED_EDITOR=ON `
         -DAPPTRAVERSE_BUILD_AETHER_LINK=ON -DBUILD_TESTING=ON "-DCPM_SOURCE_CACHE=$Cache"
     if ($LASTEXITCODE) { throw "Shared editor configure failed" }
-    & cmake --build $BuildDirectory --config Debug --target shared_editor shared_editor_e1 shared_editor_bitmap_cache_e0 shared_editor_bitmap_cache_e1 shared_editor_pack shared_editor_launcher apptraverse_shared_editor_release_test --parallel $Parallel
+    & cmake --build $BuildDirectory --config Debug --target shared_editor shared_editor_e1 shared_editor_bitmap_cache_e0 shared_editor_bitmap_cache_e1 shared_editor_pack shared_editor_launcher shared_editor_push_cli shared_editor_authority_cli apptraverse_shared_editor_release_test --parallel $Parallel
     if ($LASTEXITCODE) { throw "Shared editor incremental Debug build failed" }
     & ctest --test-dir $BuildDirectory -C Debug -R '^apptraverse_shared_editor_release_test$' --output-on-failure
     if ($LASTEXITCODE) { throw "Native release acceptance failed" }
@@ -31,7 +31,7 @@ try {
     foreach ($binary in $binaries) {
         $dependencies = & $inspector /dependents (Join-Path $BuildDirectory $binary)
         if ($LASTEXITCODE) { throw "Could not inspect $binary" }
-        if (($dependencies -join "`n") -match '(?im)^\s*(?:MSVCP\d+D|VCRUNTIME\d+(?:_\d+)?D|ucrtbased)\.dll\s*$') {
+        if (($dependencies -join "`n") -match '(?im)^\s*(?:MSVCP\d+(?:_\d+)?D|VCRUNTIME\d+(?:_\d+)?D|ucrtbased)\.dll\s*$') {
             throw "Packaged executable imports a Debug CRT DLL: $binary"
         }
         Write-Host "CRT dependency check PASS: $binary"

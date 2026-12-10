@@ -34,7 +34,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   if (!arguments) apptraverse::FatalWin32("Editor arguments", GetLastError());
   bool host = true, valid = true,suppress_health=false;
   std::wstring name = L"Host", invited, accounts, mailbox,provider,health_token;
-  std::filesystem::path profile, supply,installation,store,health_file;
+  std::filesystem::path profile, supply,installation,store,health_file,google_python,google_helper;
   for (int i = 1; i < count; ++i) {
     std::wstring argument = arguments[i];
     if (argument == L"--host") host = true;
@@ -45,6 +45,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     } else if (argument == L"--name" && i + 1 < count) name = arguments[++i];
     else if (argument == L"--accounts-service" && i + 1 < count) accounts = arguments[++i];
     else if (argument == L"--mailbox-service" && i + 1 < count) mailbox = arguments[++i];
+    else if(argument==L"--google-python"&&i+1<count)google_python=std::filesystem::absolute(arguments[++i]);
+    else if(argument==L"--google-helper"&&i+1<count)google_helper=std::filesystem::absolute(arguments[++i]);
     else if (argument == L"--profile" && i + 1 < count) profile = arguments[++i];
     else if (argument == L"--install" && i + 1 < count) installation = arguments[++i];
     else if ((argument == L"--store"||argument==L"--update-store") && i + 1 < count) store = arguments[++i];
@@ -135,6 +137,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         messages.NotifyPublished(apptraverse::ApplicationPublicationKind::Incremental);
       });
   session->SetExecutableRevision(APPTRAVERSE_EDITOR_EXECUTABLE_VERSION);
+  if(!google_python.empty()||!google_helper.empty())session->ConfigureGoogle({{},google_python,google_helper});
   if(accounts.empty())if(auto value=std::getenv("APPTRAVERSE_EDITOR_ACCOUNTS_UID"))accounts=apptraverse::ui::windows::Utf8ToWide(value);
   if(mailbox.empty())if(auto value=std::getenv("APPTRAVERSE_EDITOR_MAILBOX_UID"))mailbox=apptraverse::ui::windows::Utf8ToWide(value);
   if(!accounts.empty())session->ConfigureAccounts(apptraverse::ui::windows::WideToUtf8(accounts));

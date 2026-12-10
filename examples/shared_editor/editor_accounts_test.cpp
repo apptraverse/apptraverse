@@ -50,8 +50,10 @@ class AccountTransport final : public IConnectionTransport {
     commands.push_back(frame->kind);
     std::string value;
     if (frame->kind == 77) {
-      CHECK(request.Text() == "desktop");
-      value = "{\"schema\":1,\"configured\":true,\"type\":\"desktop\",\"client_id\":\"native-client.apps.googleusercontent.com\",\"generation\":1}";
+      auto type=request.Text();CHECK(type=="desktop"||type=="web");
+      value = "{\"schema\":1,\"configured\":true,\"type\":\""+type+"\",\"client_id\":\"native-client.apps.googleusercontent.com\",\"generation\":1}";
+    } else if(frame->kind==75) {
+      CHECK(request.Number()==0);CHECK(request.Text()=="web");value="isolated-web-nonce";
     } else if (frame->kind == 10 || frame->kind == 11) {
       CHECK(request.Text() == "account@example.test");
       CHECK(request.Text() == "runtime-only-password");
@@ -61,6 +63,12 @@ class AccountTransport final : public IConnectionTransport {
     } else {
       CHECK(request.Text() == "endpoint-bound-scoped-token");
       if (frame->kind == 74) value = "account@example.test";
+      else if(frame->kind==14){
+        CHECK(request.Text()=="windows");CHECK(request.Text()=="R2");CHECK(request.Text()=="shared-editor");CHECK(request.Text()==std::string(40,'a'));CHECK(request.Text()==std::string(64,'b'));
+      }
+      else if(frame->kind==86){
+        CHECK(request.Number()==123);CHECK(request.Text()=="member-endpoint");CHECK(request.Text()=="push-service");value=std::string(1400,'g');
+      }
       else if(frame->kind==30){
         diagnostic_id=request.Text();CHECK(request.Text()=="model-event");CHECK(request.Text()=="isolated-native-upload");
         CHECK(request.Number()==2);CHECK(request.Number()==1);CHECK(request.Text()=="en");CHECK(request.Number()==9);CHECK(request.Number()==123);CHECK(request.Number()>60000);
@@ -93,8 +101,10 @@ class AccountTransport final : public IConnectionTransport {
     CHECK(request.offset == request.bytes.size());
     std::vector<std::uint8_t> payload;
     auto const size = static_cast<std::uint64_t>(value.size());
-    for (unsigned i = 0; i < 8; ++i) payload.push_back(static_cast<std::uint8_t>(size >> (8 * i)));
-    payload.insert(payload.end(), value.begin(), value.end());
+    if(frame->kind!=14){
+      for (unsigned i = 0; i < 8; ++i) payload.push_back(static_cast<std::uint8_t>(size >> (8 * i)));
+      payload.insert(payload.end(), value.begin(), value.end());
+    }
     auto encoded = update_lab::Encode(update_lab::Frame{0x534e0001, 90, {}, 0, payload, frame->request});
     auto const middle = encoded.size() / 2;
     // The raw channel may deliver native frame pieces out of order.
@@ -150,6 +160,10 @@ void TestNativeScopedAccountWire() {
       CHECK(result.ok && result.value == expected); done = true;
     };
   };
+  done=false;accounts->GooglePublicConfigFor("web",[&](AccountResult result){CHECK(result.ok&&result.value.find("\"type\":\"web\"")!=std::string::npos);done=true;});pump(done);
+  done=false;accounts->GoogleChallengeFor("web",false,{},complete("isolated-web-nonce"));pump(done);
+  done=false;accounts->EnrollTelemetry(token,"windows","R2","shared-editor",std::string(40,'a'),std::string(64,'b'),complete(""));pump(done);
+  done=false;accounts->WakeGrant(token,ae::ObjId{123},"member-endpoint","push-service",complete(std::string(1400,'g')));pump(done);
   done = false; accounts->Identity(token, complete("account@example.test")); pump(done);
   done = false; accounts->OwnDocument(token, ae::ObjId{123}, complete("")); pump(done);
   done = false; accounts->Invite(token, ae::ObjId{123}, "member@example.test", complete("account-invitation")); pump(done);

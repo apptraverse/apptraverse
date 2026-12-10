@@ -40,7 +40,7 @@ struct Application {
 };
 }
 int main(int argc, char** argv) {
-  std::filesystem::path profile = "shared-editor-host", supply,installation,store,health_file;
+  std::filesystem::path profile = "shared-editor-host", supply,installation,store,health_file,google_python,google_helper;
   std::string name = "Host", invite, accounts, mailbox,provider,health_token;
   bool host = true,suppress_health=false;
   for (int i = 1; i < argc; ++i) {
@@ -52,6 +52,8 @@ int main(int argc, char** argv) {
     } else if (argument == "--profile" && i + 1 < argc) profile = argv[++i];
     else if (argument == "--accounts-service" && i + 1 < argc) accounts = argv[++i];
     else if (argument == "--mailbox-service" && i + 1 < argc) mailbox = argv[++i];
+    else if(argument=="--google-python"&&i+1<argc)google_python=std::filesystem::absolute(argv[++i]);
+    else if(argument=="--google-helper"&&i+1<argc)google_helper=std::filesystem::absolute(argv[++i]);
     else if (argument == "--install" && i + 1 < argc) installation = argv[++i];
     else if ((argument == "--store"||argument=="--update-store") && i + 1 < argc) store = argv[++i];
     else if ((argument == "--provider"||argument=="--update-provider") && i + 1 < argc) provider = argv[++i];
@@ -80,6 +82,7 @@ int main(int argc, char** argv) {
   };
   application.session = std::make_unique<gui::Session>(profile, name, host, invite, [&] { application.Publish(); });
   application.session->SetExecutableRevision(APPTRAVERSE_EDITOR_EXECUTABLE_VERSION);
+  if(!google_python.empty()||!google_helper.empty())application.session->ConfigureGoogle({{},google_python,google_helper});
   if(accounts.empty())if(auto value=std::getenv("APPTRAVERSE_EDITOR_ACCOUNTS_UID"))accounts=value;
   if(mailbox.empty())if(auto value=std::getenv("APPTRAVERSE_EDITOR_MAILBOX_UID"))mailbox=value;
   if(!accounts.empty())application.session->ConfigureAccounts(accounts);

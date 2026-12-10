@@ -15,9 +15,10 @@ inline constexpr unsigned kUid = 201, kInvite = 202, kJoin = 203,
     kEmailLabel = 215, kPasswordLabel = 216,kLogo=217,kLocale=218,
     kDownloadLocale=219,kUseLocale=220,kRefreshUpdates=221,kRelease=222,
     kDownloadRelease=223,kApplyRelease=224,kPause=225,kResume=226,
-    kRestartApply=227,kUpdateStatus=228,kCrashModel=229,kCrashUi=230,kReplayFault=231;
+    kRestartApply=227,kUpdateStatus=228,kCrashModel=229,kCrashUi=230,kReplayFault=231,kPrefabLabel=232,kPrefabBadge=233,kCrashDecode=234,kGoogleLogin=235;
 class EditorUi;
 class EditorUiEvent;
+class CrashUiLogicEvent;
 class EditorChoiceEvent;
 class EditorChoice:public NodeFor<EditorChoice,ui::UiListContainer>{
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::EditorChoice",EditorChoice,ui::UiListContainer,0)
@@ -109,6 +110,7 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   EditorUpdateView update;
   ReleaseDefinition::ptr release_definition;
   ReleaseDeployment::ptr deployment;
+  ReleaseControlPrefab::ptr control_clone;
   EditorLogoPresenter::ptr logo;
   std::string locale_input{"ru"},release_input{"1"};
   bool updates_enabled{};
@@ -121,15 +123,15 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   std::vector<EditorButton::ptr> buttons;
   std::vector<EditorChoice::ptr> choices;
   std::vector<Presenter::ptr> presenters;
-  AE_OBJECT_REFLECT(AE_MMBR(release_definition),AE_MMBR(deployment),AE_MMBR(logo),AE_MMBR(texts),AE_MMBR(buttons),AE_MMBR(choices),AE_MMBR(presenters))
+  AE_OBJECT_REFLECT(AE_MMBR(release_definition),AE_MMBR(deployment),AE_MMBR(control_clone),AE_MMBR(logo),AE_MMBR(texts),AE_MMBR(buttons),AE_MMBR(choices),AE_MMBR(presenters))
   template<class D> void Load(ae::Version<0>, D& d) {
     d(base_,view,invite,account_input,credential_request,credential_mode);
-    d(update,release_definition,deployment,logo);d(locale_input,release_input,updates_enabled,invitation_ready,diagnostics_enabled);
+    d(update,release_definition,deployment,logo);d(control_clone);d(locale_input,release_input,updates_enabled,invitation_ready,diagnostics_enabled);
     d(copy_request,join_request,feedback);d(texts,buttons,choices,presenters);
   }
   template<class D> void Save(ae::Version<0>, D& d) const {
     d(base_,view,invite,account_input,credential_request,credential_mode);
-    d(update,release_definition,deployment,logo);d(locale_input,release_input,updates_enabled,invitation_ready,diagnostics_enabled);
+    d(update,release_definition,deployment,logo);d(control_clone);d(locale_input,release_input,updates_enabled,invitation_ready,diagnostics_enabled);
     d(copy_request,join_request,feedback);d(texts,buttons,choices,presenters);
   }
   void Accept(EditorView value);
@@ -140,6 +142,12 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   void SubmitPrivateJoin(std::string invitation);
   void EnableDiagnostics();
   void DiagnosticResult(std::string message);
+  void AcceptControlClone(ReleaseControlPrefab::ptr clone);
+  void EditPrefabLabel(std::string label);
+  void ArmUiLogicFault(){ui_logic_fault_armed=true;}
+  bool CanApply(CrashUiLogicEvent const&)const{return ui_logic_fault_armed;}
+  void Apply(CrashUiLogicEvent const& event);
+  bool ReplayUiDiagnosticEvent(Event const& event);
   void EditUpdateInput(unsigned role,std::string value);
   void AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr definition);
   void ReplaceText(std::uint64_t revision, std::string value, std::uint64_t sequence);
@@ -158,8 +166,11 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   std::function<void(std::string)> invite_user;
   std::function<void(unsigned,std::string)> update_action;
   std::function<void(unsigned)> diagnostic_action;
+  std::function<void(std::string)> edit_prefab_label;
+  std::function<void()> google_login;
+  bool ui_logic_fault_armed{}; // Runtime opt-in, never serialized/replicated.
 };
-enum class UiAction : unsigned { View, Invite, Edit, Caret, Command, AccountInput, Authenticate,Update,UpdateInput,Clipboard,Diagnostic };
+enum class UiAction : unsigned { View, Invite, Edit, Caret, Command, AccountInput, Authenticate,Update,UpdateInput,Clipboard,Diagnostic,ControlClone,PrefabLabel };
 class EditorUiEvent : public EventFor<EditorUi, EditorUiEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::EditorUiEvent", EditorUiEvent, Event, 0)
  protected:
@@ -173,9 +184,20 @@ class EditorUiEvent : public EventFor<EditorUi, EditorUiEvent> {
   unsigned command{};
   EditorUpdateView update;
   ReleaseDefinition::ptr definition;
-  AE_OBJECT_REFLECT(AE_MMBR(definition))
-  template<class D>void Load(ae::Version<0>,D& d){d(base_,action,view);d(text,revision,start,end,command);d(update,definition);}
-  template<class D>void Save(ae::Version<0>,D& d)const{d(base_,action,view);d(text,revision,start,end,command);d(update,definition);}
+  ReleaseControlPrefab::ptr control_clone;
+  AE_OBJECT_REFLECT(AE_MMBR(definition),AE_MMBR(control_clone))
+  template<class D>void Load(ae::Version<0>,D& d){d(base_,action,view);d(text,revision,start,end,command);d(update,definition,control_clone);}
+  template<class D>void Save(ae::Version<0>,D& d)const{d(base_,action,view);d(text,revision,start,end,command);d(update,definition,control_clone);}
+};
+class CrashUiLogicEvent:public EventFor<EditorUi,CrashUiLogicEvent>{
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::gui::CrashUiLogicEvent",CrashUiLogicEvent,Event,0)
+ protected:CrashUiLogicEvent()=default;
+ public:
+  explicit CrashUiLogicEvent(ae::ObjProp p):EventFor{p}{}
+  std::int32_t width{},trigger_width{};
+  AE_OBJECT_REFLECT(AE_MMBR(width),AE_MMBR(trigger_width))
+  template<class D>void Load(ae::Version<0>,D& d){d(base_,width,trigger_width);}
+  template<class D>void Save(ae::Version<0>,D& d)const{d(base_,width,trigger_width);}
 };
 struct UiFactories {
   std::function<ui::UiDesktopWindowPresenter::ptr(ae::Domain&)> window;
