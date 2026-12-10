@@ -1,0 +1,20 @@
+diff --git a/src/aether-objects/obj/obj_id.cpp b/src/aether-objects/obj/obj_id.cpp
+--- a/src/aether-objects/obj/obj_id.cpp
++++ b/src/aether-objects/obj/obj_id.cpp
+@@ -17,10 +17,16 @@
+ #include "aether-objects/obj/obj_id.h"
+ 
+ #include <limits>
++#include <mutex>
+ #include <random>
+ 
+ namespace ae {
+ ObjId ObjId::GenerateUnique() {
++  // Domains on independent model/transport workers share this generator.
++  // Serialize the complete engine/distribution access without changing the
++  // existing ID representation, distribution or persisted identities.
++  static std::mutex rng_mutex;
++  std::lock_guard lock{rng_mutex};
+   static std::random_device dev;
+   static std::mt19937 rng(dev());
+   static std::uniform_int_distribution<std::mt19937::result_type> dist6(
