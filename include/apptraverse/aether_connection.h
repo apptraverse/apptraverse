@@ -11,7 +11,8 @@ std::shared_ptr<AetherConnection> OpenAetherConnection(
     std::filesystem::path profile, std::string client_name,
     std::string telemetry_keeper_uid = {}, bool telemetry_owner = true,
     bool connect_client = true,
-    std::shared_ptr<std::atomic<bool>> network_requested = {});
+    std::shared_ptr<std::atomic<bool>> network_requested = {},
+    std::string registration_parent_uid = {});
 std::unique_ptr<IConnectionTransport> MakeAetherTransport(
     std::shared_ptr<AetherConnection>);
 std::unique_ptr<IPresenceSource> MakeAetherPresence(
@@ -20,5 +21,6 @@ ConnectionAdapters MakeAetherConnectionAdapters(
     std::filesystem::path profile, std::string client_name,
     std::string telemetry_keeper_uid = {}, bool telemetry_owner = true,
     bool connect_client = true,
-    std::shared_ptr<std::atomic<bool>> network_requested = {});
+    std::shared_ptr<std::atomic<bool>> network_requested = {},
+    std::string registration_parent_uid = {});
 }  // namespace apptraverse

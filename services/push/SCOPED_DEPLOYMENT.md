@@ -55,12 +55,48 @@ role, rotation, restart and wire regression tests.
 Build `shared_editor_push_cli` in an existing Debug Shared Editor configuration
 with `APPTRAVERSE_BUILD_AETHER_LINK=ON`. `--help` also works in an SDK-OFF build.
 The CLI has its own source/target and does not modify the account service CLI.
-On the test VM the deployed launcher is `/opt/apptraverse/shared_editor_push_cli`.
-The installed Linux client passed the private-stdin check with both inputs redacted.
+
+It also builds independently through the standalone account/release project:
+
+```sh
+cmake -S services/release_diagnostics/backend -B build/release-console \
+  -DAPPTRAVERSE_SOURCE="$PWD" -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/release-console --target shared_editor_push_cli
+cmake --install build/release-console --component editor-push-cli --prefix /private/tools
+/private/tools/bin/shared_editor_push_cli --help
+```
+
+Both projects use `examples/shared_editor/editor_push_cli.cmake` and the same
+canonical native sources. The standalone target links the common service
+clients, debug-record codec, existing wire/resolve implementation, AppTraverse
+and native Æther transport. It builds no editor Document/session/UI. Its direct
+application sources are `main_push.cpp`, `editor_accounts.cpp`, `editor_push.cpp`,
+`editor_private_input.cpp`, `editor_debug.cpp` and their headers. No provider
+credential or SDK identity is embedded in the executable or installation.
+On the test VM use `shared_editor_push_cli` and `shared_editor_authority_cli` from PATH.
+The installed Linux clients passed the protected-input checks. The deployed native
+account handler issued two ordinary collaborators document-specific wake grants.
+The deployed Java implementation accepted both directions using those grants
+and rejected an unauthorized recipient. This interoperability check used an
+isolated test application authority and a substituted provider network sink.
 Use a distinct private profile directory per running native endpoint. The
 profile lock rejects a second owner. The same profile must be used for login,
 grant acquisition and push authorization; the authority binds the real native
 sender UID, application, capability, destination push UID and five-minute expiry.
+
+`register`, `remove` and `wake` require an explicit `--identity gui`, `headless`
+or `operator`. GUI selects the unchanged `shared-node-editor` client name;
+headless selects `shared-editor`; operator preserves `shared-editor-push-cli`.
+Administrative commands default to operator. An existing device replica requires
+an explicit selector even for administration, preventing an accidental new UID.
+Use the editor's actual profile root with the editor stopped: SDK identity lives
+in `PROFILE/sdk`, and `PROFILE/ui` holds only the UI graph. No transport child is
+added by `gui::Session`. Do not pass the sdk/ui child as the profile. The CLI and
+editor use the same `editor-session.lock`; `--operation check-profile` tests the
+public name/path/lock without opening the SDK or contacting a registrar. For a
+new explicit device identity, supply the application's actual public
+`--registration-parent UID` when required by its deployment. Existing SDK client
+names and identities are preserved; no profile is renamed or copied.
 
 ```sh
 shared_editor_push_cli --operation authority-key --profile /private/admin \
@@ -90,7 +126,7 @@ rotation. Credential JSON formats: Firebase service-account JSON; APNs
 `team_id,key_id,private_key`; Web Push `public_key,private_key,subject`.
 Only the real app owner may configure providers. Status shows public metadata.
 
-`register --provider fcm --input-file /private/device-token` updates the native
+`register --identity gui --provider fcm --input-file /private/device-token` updates the native
 sender's delivery address under the signed-in account. Use the actual device
 endpoint profile, never an administrator's profile for another device. `remove`
 removes only that sender/account's address. `notify --target DEVICE_UID` obtains
@@ -100,7 +136,7 @@ credentials and current device registration from the database.
 Ordinary editor participants use `wake`, not the administrative `notify` path:
 
 ```sh
-shared_editor_push_cli --operation wake --profile /private/member \
+shared_editor_push_cli --operation wake --identity gui --profile /private/member \
   --accounts-service ACCOUNT_UID --push-service PUSH_UID --app shared-editor \
   --email member@example.com --password-file /private/password \
   --document NATIVE_DOCUMENT_ID --target MEMBER_DEVICE_UID
