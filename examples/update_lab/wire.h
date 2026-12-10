@@ -159,6 +159,7 @@ Release const* FindRelease(Catalog const&, unsigned);
 bool ValidPack(LanguagePack const&, std::string const&);
 std::string Platform();
 std::string BinaryName();
+std::string BinaryName(std::string_view base_name);
 std::string LanguageId(unsigned, std::string const&);
 std::string ExecutableId(unsigned);
 std::string FileId(std::string id);
