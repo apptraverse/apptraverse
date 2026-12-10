@@ -1,6 +1,7 @@
 #include "editor_accounts.h"
 #include "editor_private_input.h"
 #include "editor_push.h"
+#include "editor_endpoint.h"
 #include "../update_lab/wire.h"
 #include <chrono>
 #include <charconv>
@@ -17,10 +18,14 @@
 namespace {
 char const usage[]=
 "Usage: shared_editor_push_cli --operation OP [options]\n"
-"OP: configure, register, remove, notify, wake, status, authority-key, check-input\n"
+"OP: configure, register, remove, notify, wake, status, authority-key, check-input, check-profile\n"
 "  --profile PATH --accounts-service UID --push-service UID --app APP --email EMAIL\n"
 "  --provider fcm|apns|web --target UID --registration-parent UID\n"
 "  --document N (wake: exact shared document, caller and target must be members)\n"
+"  --identity gui|headless|operator (admin default operator preserves CLI profiles)\n"
+"Device register/remove/wake: select the actual GUI/headless identity explicitly.\n"
+"--profile is the application profile root; SDK is PROFILE/sdk, not PROFILE/ui.\n"
+"check-profile resolves public identity/path and checks the exclusive profile lock.\n"
 "  --password-file PRIVATE_FILE | --password-stdin\n"
 "  --input-file PRIVATE_FILE | --input-stdin\n"
 "  --upload-id UUID (optional stable configure operation for interrupted retries)\n"
@@ -35,7 +40,7 @@ bool Allowed(std::string const& name){
   return name=="--operation"||name=="--profile"||name=="--accounts-service"||
     name=="--push-service"||name=="--app"||name=="--email"||name=="--provider"||
     name=="--target"||name=="--registration-parent"||name=="--password-file"||
-    name=="--input-file"||name=="--upload-id"||name=="--document";
+    name=="--input-file"||name=="--upload-id"||name=="--document"||name=="--identity";
 }
 }
 int main(int argc,char** argv){
@@ -49,12 +54,17 @@ int main(int argc,char** argv){
     else if(Allowed(name)&&i+1<argc)args[name]=argv[++i];else{std::cerr<<usage;return 2;}
   }
   auto const operation=args["--operation"];
+  auto identity=ParseEditorEndpointIdentity(args.contains("--identity")?args["--identity"]:"operator");
+  if(!identity){std::cerr<<usage;return 2;}
+  if((operation=="register"||operation=="remove"||operation=="wake")&&!args.contains("--identity")){
+    std::cerr<<"Device operations require --identity gui, headless or operator\n";return 2;
+  }
   bool input=operation=="configure"||operation=="register"||operation=="check-input";
   if((args.contains("--input-file")&&args.contains("--input-stdin"))||
       (args.contains("--password-file")&&args.contains("--password-stdin"))||
       (input&&!args.contains("--input-file")&&!args.contains("--input-stdin"))||
       (operation!="configure"&&operation!="register"&&operation!="remove"&&
-       operation!="notify"&&operation!="wake"&&operation!="status"&&operation!="authority-key"&&operation!="check-input")){
+       operation!="notify"&&operation!="wake"&&operation!="status"&&operation!="authority-key"&&operation!="check-input"&&operation!="check-profile")){
     std::cerr<<usage;return 2;
   }
   std::uint32_t document=0;
@@ -62,9 +72,31 @@ int main(int argc,char** argv){
     auto const& text=args["--document"];auto number=std::from_chars(text.data(),text.data()+text.size(),document);
     if(number.ec!=std::errc{}||number.ptr!=text.data()+text.size()||!document||args["--target"].empty()){std::cerr<<usage;return 2;}
   }
-  if(operation!="check-input"&&(args["--profile"].empty()||args["--accounts-service"].empty()||
+  if(operation!="check-input"&&operation!="check-profile"&&(args["--profile"].empty()||args["--accounts-service"].empty()||
       args["--app"].empty()||args["--email"].empty()||
       (operation!="authority-key"&&args["--push-service"].empty()))){std::cerr<<usage;return 2;}
+  std::filesystem::path profile;
+  std::unique_ptr<update_lab::FileLock> profile_lock;
+  if(operation!="check-input"){
+    if(args["--profile"].empty()){std::cerr<<usage;return 2;}
+    std::error_code error;profile=std::filesystem::absolute(std::filesystem::u8path(args["--profile"]),error);
+    if(!error)profile=std::filesystem::weakly_canonical(profile,error);
+    if(error){std::cerr<<"Cannot resolve endpoint profile\n";return 3;}
+    auto leaf=profile.filename().string();
+    if((leaf=="sdk"||leaf=="ui")&&std::filesystem::is_directory(profile.parent_path()/"sdk",error)&&
+        !(*identity==EditorEndpointIdentity::Operator&&std::filesystem::is_directory(EditorEndpointSdkPath(profile),error))){
+      std::cerr<<"Use the application profile root, not its sdk/ui child\n";return 2;
+    }
+    if(!args.contains("--identity")&&std::filesystem::is_regular_file(profile/"replica"/"user.bin",error)){
+      std::cerr<<"Existing device profile requires explicit --identity gui, headless or operator\n";return 2;
+    }
+    profile_lock=std::make_unique<update_lab::FileLock>(EditorEndpointLockPath(profile));
+    if(!profile_lock->acquired()){std::cerr<<"Endpoint profile is already open or unavailable\n";return 3;}
+    if(operation=="check-profile"){
+      std::cout<<"identity="<<(args.contains("--identity")?args["--identity"]:"operator")<<"\nclient="<<EditorEndpointClientName(*identity)
+        <<"\nsdk="<<EditorEndpointSdkPath(profile).generic_string()<<"\nlock=editor-session.lock\n";return 0;
+    }
+  }
   std::string password,secret;
   auto fail_input=[&]{WipePrivate(password);WipePrivate(secret);std::cerr<<"Private input unavailable or invalid\n";return 3;};
   if(operation!="check-input"){
@@ -81,10 +113,7 @@ int main(int argc,char** argv){
 #ifndef APPTRAVERSE_PUSH_NATIVE_NETWORK
   WipePrivate(password);WipePrivate(secret);std::cerr<<"Native network adapter is not built\n";return 4;
 #else
-  std::error_code error;auto profile=std::filesystem::absolute(std::filesystem::u8path(args["--profile"]),error);
-  if(error)return fail_input();std::filesystem::create_directories(profile,error);if(error)return fail_input();
-  update_lab::FileLock lock{profile/"editor-session.lock"};if(!lock.acquired())return fail_input();
-  auto adapters=MakeAetherConnectionAdapters(profile/"sdk","shared-editor-push-cli",{},true,true,{},args["--registration-parent"]);
+  auto adapters=MakeAetherConnectionAdapters(EditorEndpointSdkPath(profile),EditorEndpointClientName(*identity),{},true,true,{},args["--registration-parent"]);
   if(!adapters.transport||!adapters.presence){WipePrivate(password);WipePrivate(secret);std::cerr<<"Native connection unavailable\n";return 4;}
   ConnectionRuntime connection{std::move(adapters)};auto& transport=connection.Transport();
   std::unique_ptr<IEditorAccounts> accounts;std::unique_ptr<EditorPush> push;
