@@ -1,3 +1,15 @@
+## Shared Editor — Windows demo recheck, 2026-12-16
+
+Two fresh Win32 profiles registered and signed in through the deployed Æther account authority. The initial concurrent run observed a transport timeout despite successful registration replies at the authority. A second run registered the windows sequentially and passed the named invitation, native bidirectional edits, named carets, author-scoped Undo/Redo and a cold reopen with the same UID and catch-up. The client treats an authority timeout during invitation claim or admission as retryable. A definite denial still rejects the invitation.
+
+The rebuilt Windows Debug and Linux WSL tests passed for UI projection, account wire and the editor session. The session test interrupts both invitation claim and host admission once, then completes admission without requiring a new invitation. It also checks Google linking with an isolated provider. The isolated push protocol, diagnostics abort/replay, and release lifecycle tests passed separately.
+
+The live Windows mailbox check observed a new stored receipt for an addressed edit and stopped the sender. The returning recipient kept its UID and recovered the edited text with the sender offline. The sender later reopened with the same UID and final text. Live provider push and end-to-end dashboard ingestion were not verified.
+
+In the packaged Windows demo, the downloaded Russian language paused at 240 of 425 bytes. The same offset and English UI returned after cold start, and Russian activated after Resume completed. R1 applied on E0 and offered German. R2 installed E1, prepared the Bitmap and displayed the inherited S1 badge beside the saved USER label. A reverse transition and a separate trial with the health signal suppressed recovered R1/E0 and S0, preserving the label, language and UID.
+
+The Windows launcher forwards the optional mailbox UID and resolves the repository Google browser helper when given Python. The editor provides an explicit Google link action after password sign-in. A live public configuration query against the deployed authority found no desktop OAuth client configured for this app. Live Google consent was not run. [Demo and Google acceptance](../../examples/shared_editor/ACCEPTANCE.md) · [Launcher options](../../tools/shared_editor_release.md)
+
 ## Paired USER and LOCAL snapshot tree — 2026-12-10
 
 The common opt-in snapshot API publishes both native partitions in one device-local node archive. Each non-root node records its parent and two sparse deltas. Loading reconstructs the selected branch in private RAM and commits both stores together. Listing returns numeric ID, parent ID and stored size. The existing `user.bin` paths, numbered USER chain, portable USER export and SharedNode persistence remain available through their existing APIs.

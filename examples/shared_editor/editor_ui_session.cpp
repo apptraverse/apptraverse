@@ -308,7 +308,7 @@ struct Session::Impl {
       root.authenticate = [this](bool create, std::string email, std::string password) {
         editor.Authenticate(create, std::move(email), std::move(password));
       };
-      root.google_login=[this]{editor.LoginWithGoogle();};
+      root.google_login = [this](bool link) { editor.LoginWithGoogle(link); };
       root.sign_out = [this] { editor.SignOut(); };
       root.invite_user = [this](std::string email) { editor.CreateInvite(std::move(email)); };
       root.update_action=[this](unsigned action,std::string argument){UpdateAction(action,std::move(argument));};

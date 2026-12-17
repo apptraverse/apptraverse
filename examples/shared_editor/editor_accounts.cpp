@@ -77,7 +77,7 @@ class Accounts final : public IEditorAccounts {
     if (!configured_ || now >= first.deadline) {
       auto callback = std::move(first.completion);
       Wipe(first.frame.payload); Wipe(first.encoded); pending_.pop_front();
-      if (callback) callback({false, {}, configured_ ? "Account service unavailable" : "Account transport unavailable"});
+      if (callback) callback({false, {}, configured_ ? "Account service unavailable" : "Account transport unavailable", configured_});
       return;
     }
     if (now < first.next) return;
@@ -231,7 +231,7 @@ class Accounts final : public IEditorAccounts {
   }
   void Queue(unsigned command, Fields fields, Completion callback) {
     if (pending_.size() >= 32) {
-      Wipe(fields.bytes); callback({false, {}, "Account request queue is full"}); return;
+      Wipe(fields.bytes); callback({false, {}, "Account request queue is full", true}); return;
     }
     // Native random identity avoids reusing service receipt IDs after restart.
     auto const unique = ae::ObjId::GenerateUnique().id();

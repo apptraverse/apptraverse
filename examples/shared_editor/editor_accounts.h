@@ -13,6 +13,7 @@ namespace apptraverse::example::shared_editor {
 struct AccountResult {
   bool ok{};
   std::string value, error;
+  bool retryable{};
 };
 // Worker-affine authority capability. Production uses the scoped account
 // service; isolated tests supply an explicit authority implementation.

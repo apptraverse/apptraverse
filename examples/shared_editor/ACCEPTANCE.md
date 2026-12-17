@@ -15,7 +15,7 @@ The common UI uses native control IDs across Win32, GTK, Android and Web:
 | 230 | Deliberate UI-logic Event fault, conditioned on the observed viewport width |
 | 231 | Replay the last local fault in an isolated native runtime |
 | 234 | Separate deliberate malformed UI-publication decoder fault |
-| 235 | Normal Google sign-in through the account authority |
+| 235 | Sign in with Google or link a Google identity to the signed-in account |
 
 The primary document precedes the optional lifecycle controls. Use the host's
 native overflow scroller to reach the diagnostic and personal-control rows.
@@ -79,6 +79,15 @@ operator does not supply an arbitrary audience. Web uses command 77 for `web`,
 binds command 75 to that type and the real sender, then returns the transient GIS
 proof through the same native command 76. There is no JavaScript account/merge
 model, and the editor remains event-driven while the provider UI is open.
+
+For a new Google linkage, first sign in with the editor account password. Choose
+**Link Google account**, complete consent in the browser, and check **Google
+account linked** in the status. Sign out and use **Sign in with Google** to
+verify the linkage. Linking requires the account session even when the two
+email addresses match. On desktop, **Google browser helper is not configured**
+means the two local paths are missing. **Google sign-in is not configured for
+this platform by the application owner** means the service has no usable
+published OAuth configuration for that client type.
 
 Android now uses native Credential Manager's explicit Google button flow with
 the authority's server/web client ID and nonce. The Debug APK built with the
