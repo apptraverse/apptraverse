@@ -34,6 +34,15 @@ class BrowserPkceTests(unittest.TestCase):
             self.assertIsNone(attempt.callback(target))
         self.assertEqual(attempt.callback("/oauth/callback?state=state&code=accepted"), "accepted")
 
+    def test_callback_issuer_must_match_google_if_present(self):
+        attempt = Attempt("client", "nonce", "redirect", "state", "verifier")
+        callback = "/oauth/callback?state=state&code=accepted&"
+        issuer = "https://accounts.google.com"
+        self.assertEqual(attempt.callback(callback + urllib.parse.urlencode({"iss": issuer})), "accepted")
+        for invalid in ("", "https://example.test"):
+            self.assertIsNone(attempt.callback(callback + urllib.parse.urlencode({"iss": invalid})))
+        self.assertIsNone(attempt.callback(callback + urllib.parse.urlencode([("iss", issuer), ("iss", issuer)])))
+
     def test_actual_loopback_listener_and_system_browser_capability(self):
         threads = []
 
