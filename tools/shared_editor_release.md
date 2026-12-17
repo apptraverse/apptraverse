@@ -74,6 +74,10 @@ desktop browser flow. The script uses the repository's
 `services/shared_editor_accounts/google_login.py` by default. Set
 `-GoogleHelper PATH` to use a different copy. The account authority must also
 have the real desktop OAuth client ID provisioned for the application.
+If Google requires a client secret for the Desktop client, pass its private
+installed OAuth JSON to `-GoogleCredentials PATH`. The launcher's subprocesses
+inherit the file path. Keep the JSON outside the repository and the release
+store. The helper checks its client ID against the published ID.
 
 Use a fresh installation/profile for the first launch. Reuse those exact paths
 afterward to exercise persistent downloads, language selection, data activation,

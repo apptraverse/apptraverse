@@ -10,7 +10,8 @@ param(
     [string]$GooglePython = "",
     [string]$GoogleHelper = "",
     [string]$MailboxService = "",
-    [switch]$Joiner
+    [switch]$Joiner,
+    [string]$GoogleCredentials = ""
 )
 $ErrorActionPreference = "Stop"
 $storePath = (Resolve-Path -LiteralPath $Store).Path
@@ -36,5 +37,13 @@ if ($GooglePython) {
 }
 # This is the interactive product launcher, with its actual health/rollback
 # protocol. It preserves the supplied profile and installation on exit.
-& $launcher @arguments
-if ($LASTEXITCODE) { throw "Shared editor launcher exited $LASTEXITCODE" }
+$previousGoogleCredentials = $env:APPTRAVERSE_EDITOR_GOOGLE_CREDENTIALS
+try {
+    if ($GoogleCredentials) {
+        $env:APPTRAVERSE_EDITOR_GOOGLE_CREDENTIALS = (Resolve-Path -LiteralPath $GoogleCredentials).Path
+    }
+    & $launcher @arguments
+    if ($LASTEXITCODE) { throw "Shared editor launcher exited $LASTEXITCODE" }
+} finally {
+    if ($GoogleCredentials) { $env:APPTRAVERSE_EDITOR_GOOGLE_CREDENTIALS = $previousGoogleCredentials }
+}
