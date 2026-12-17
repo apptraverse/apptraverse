@@ -110,7 +110,8 @@ class Attempt:
         if parts.scheme or parts.netloc or parts.path != CALLBACK or parts.fragment:
             return None
         values = urllib.parse.parse_qs(parts.query, keep_blank_values=True)
-        if (set(values) - {"code", "state", "scope", "authuser", "prompt", "hd"} or
+        if (set(values) - {"code", "state", "scope", "authuser", "prompt", "hd", "iss"} or
+                values.get("iss", [ISSUER]) != [ISSUER] or
                 len(values.get("state", [])) != 1 or len(values.get("code", [])) != 1 or
                 not secrets.compare_digest(values["state"][0], self.state)):
             return None
