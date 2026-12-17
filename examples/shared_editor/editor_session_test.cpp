@@ -19,6 +19,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/telemetry.h"
@@ -144,6 +145,7 @@ struct Authority {
   std::map<ae::ObjId, std::string> owners;
   std::map<std::string, Invite> invites;
   std::map<std::string, Grant> grants;
+  bool interrupt_next_claim{}, interrupt_next_admission{};
   unsigned debug_attempts{};
   std::vector<std::string> debug_ids;
   unsigned enrollment_attempts{};
@@ -216,19 +218,23 @@ class Accounts final : public IEditorAccounts {
     {std::lock_guard lock{authority_.mutex};authority_.google_types.push_back(type);}
     done({type=="web","{\"schema\":1,\"configured\":true,\"type\":\"web\",\"client_id\":\"isolated-web.apps.googleusercontent.com\",\"generation\":1}",type=="web"?"":"Wrong Google client type"});
   }
-  void GoogleChallengeFor(std::string type,bool link,std::string,Completion done) override {
+  void GoogleChallengeFor(std::string type,bool link,std::string token,Completion done) override {
     AccountResult result;
     {std::lock_guard lock{authority_.mutex};authority_.google_types.push_back(type);
-      if(type=="web"&&!link){result.ok=true;result.value="isolated-nonce-"+uid_+"-"+std::to_string(++authority_.sequence);authority_.google_nonces[uid_]=result.value;}
+      auto known = authority_.tokens.find(token);
+      if(type=="web"&&(!link||(known!=authority_.tokens.end()&&known->second.uid==uid_))){result.ok=true;result.value="isolated-nonce-"+uid_+"-"+std::to_string(++authority_.sequence);authority_.google_nonces[uid_]=result.value;}
       else result.error="Wrong Google challenge type";}
     done(std::move(result));
   }
-  void GoogleFinish(bool link,std::string,std::string nonce,std::string proof,Completion done) override {
+  void GoogleFinish(bool link,std::string token,std::string nonce,std::string proof,Completion done) override {
     AccountResult result;
     {std::lock_guard lock{authority_.mutex};++authority_.google_finishes;
-      if(!link&&authority_.google_nonces[uid_]==nonce&&proof=="isolated-proof:"+nonce){
+      auto known = authority_.tokens.find(token);
+      if((!link||(known!=authority_.tokens.end()&&known->second.uid==uid_))&&
+         authority_.google_nonces[uid_]==nonce&&proof=="isolated-proof:"+nonce){
         result={true,"PRIVATE_GOOGLE_SESSION_"+uid_,{}};
-        authority_.tokens[result.value]={uid_,"google@example.test"};authority_.google_nonces.erase(uid_);
+        auto email = link ? known->second.email : "google@example.test";
+        authority_.tokens[result.value]={uid_,std::move(email)};authority_.google_nonces.erase(uid_);
       }else result.error="Google proof rejected";}
     done(std::move(result));
   }
@@ -251,7 +257,9 @@ class Accounts final : public IEditorAccounts {
       std::lock_guard lock{authority_.mutex};
       auto account = authority_.tokens.find(token);
       auto invite = authority_.invites.find(invitation);
-      if (account != authority_.tokens.end() && account->second.uid == uid_ &&
+      if (std::exchange(authority_.interrupt_next_claim, false))
+        result = {false, {}, "Account service unavailable", true};
+      else if (account != authority_.tokens.end() && account->second.uid == uid_ &&
           invite != authority_.invites.end() && invite->second.document == document &&
           invite->second.email == account->second.email && authority_.owners[document] == host) {
         result = {true, "grant-" + std::to_string(++authority_.sequence), {}};
@@ -266,7 +274,9 @@ class Accounts final : public IEditorAccounts {
     {
       std::lock_guard lock{authority_.mutex};
       auto found = authority_.grants.find(grant);
-      if (authority_.tokens.contains(token) && authority_.tokens[token].uid == uid_ &&
+      if (std::exchange(authority_.interrupt_next_admission, false))
+        result = {false, {}, "Account service unavailable", true};
+      else if (authority_.tokens.contains(token) && authority_.tokens[token].uid == uid_ &&
           authority_.owners[document] == uid_ && found != authority_.grants.end() &&
           found->second.document == document && found->second.identity.uid == peer)
         result = {true, found->second.identity.email, {}};
@@ -638,6 +648,26 @@ void TestAccountGateAndRejectedInvite() {
   std::cout << "PASS account-gated edits, wrong credentials and account-specific invitation rejection\n";
 }
 
+void TestInvitationRecoversAfterAuthorityTimeout() {
+  Fixture fixture;
+  auto returning = fixture.Make("D", "Delayed guest");
+  returning->Start();
+  Until([&] { return returning->View().ready; });
+  fixture.Login(*returning, "returning@example.test");
+  auto invitation = fixture.Invite("returning@example.test");
+  {
+    std::lock_guard lock{fixture.authority.mutex};
+    fixture.authority.interrupt_next_claim = true;
+    fixture.authority.interrupt_next_admission = true;
+  }
+  returning->JoinRoom(std::move(invitation));
+  Until([&] { return returning->View().status.find("Retrying the invitation") != std::string::npos; });
+  Until([&] { return fixture.a->View().status.find("Retrying participant authorization") != std::string::npos; });
+  Until([&] { return returning->View().in_room; });
+  returning->Stop();
+  std::cout << "PASS claim and admission resume after account transport timeouts\n";
+}
+
 void TestFailedRecipientCheckpointDoesNotConfirmDelivery() {
   Fixture fixture{true};
   fixture.a->EditText(fixture.a->View().revision, "durable base");
@@ -847,7 +877,16 @@ void TestNativeEnrollmentAndSeparateApplicationTelemetry() {
   std::cout<<"PASS exact authenticated native build enrollment and separate app/framework local events without document payload\n";
 }
 void TestTypedWebGoogleRuntimeCallback() {
-  Fixture fixture;auto session=fixture.Make("D","Google callback");
+  Fixture fixture;
+  {
+    auto no_helper = fixture.Make("U", "No browser helper");
+    no_helper->Start();Until([&]{return no_helper->View().ready;});
+    no_helper->LoginWithGoogle();
+    Until([&]{return no_helper->View().account_status == "Google browser helper is not configured";});
+    CHECK(!no_helper->View().signed_in && !no_helper->View().account_busy);
+    no_helper->Stop();
+  }
+  auto session=fixture.Make("D","Google callback");
   std::mutex mutex;std::deque<std::pair<std::string,GoogleInteractiveCompletion>> pending;
   std::atomic<unsigned> cancelled{};
   GoogleBrowserOptions options;options.type="web";
@@ -856,7 +895,7 @@ void TestTypedWebGoogleRuntimeCallback() {
   };
   options.cancel_interactive=[&]{++cancelled;};
   session->ConfigureGoogle(std::move(options));session->Start();Until([&]{return session->View().ready;});
-  auto offer=[&]{session->LoginWithGoogle();Until([&]{std::lock_guard lock{mutex};return !pending.empty();});
+  auto offer=[&](bool link = false){session->LoginWithGoogle(link);Until([&]{std::lock_guard lock{mutex};return !pending.empty();});
     std::lock_guard lock{mutex};auto result=std::move(pending.front());pending.pop_front();return result;};
   auto rejected=offer();rejected.second({"isolated-proof:wrong-nonce",{}});
   Until([&]{return !session->View().account_busy&&session->View().account_status=="Google proof rejected";});
@@ -866,8 +905,13 @@ void TestTypedWebGoogleRuntimeCallback() {
   CHECK(session->View().account_email=="google@example.test"&&session->View().text.empty());
   std::string safe=session->View().account_status+session->View().account_email+session->View().status+session->View().text;
   CHECK(safe.find(proof)==std::string::npos&&safe.find("PRIVATE_GOOGLE_SESSION_")==std::string::npos);
+  session->Authenticate(false, "existing@example.test", "isolated-test-password");
+  Until([&]{return session->View().account_email=="existing@example.test";});
+  auto link = offer(true);link.second({"isolated-proof:"+link.first,{}});
+  Until([&]{return session->View().account_status=="Google account linked";});
+  CHECK(session->View().signed_in&&session->View().account_email=="existing@example.test");
   auto late=offer();unsigned finishes;
-  {std::lock_guard lock{fixture.authority.mutex};finishes=fixture.authority.google_finishes;CHECK(finishes==2);CHECK(fixture.authority.google_types==std::vector<std::string>({"web","web","web","web","web","web"}));}
+  {std::lock_guard lock{fixture.authority.mutex};finishes=fixture.authority.google_finishes;CHECK(finishes==3);CHECK(fixture.authority.google_types==std::vector<std::string>(8,"web"));}
   session->Stop();auto stopped=session->View();late.second({"isolated-proof:"+late.first,{}});CHECK(session->View()==stopped);
   session.reset();late.second({"isolated-proof:"+late.first,{}});
   {std::lock_guard lock{fixture.authority.mutex};CHECK(fixture.authority.google_finishes==finishes);}
@@ -955,6 +999,7 @@ int main(int argc, char** argv) {
   TestMailboxStoredThenDeliveredWithSenderAbsent();
   TestOwnedDocumentBeforeTransportReadyAndSingleWriter();
   TestAccountGateAndRejectedInvite();
+  TestInvitationRecoversAfterAuthorityTimeout();
   TestFailedRecipientCheckpointDoesNotConfirmDelivery();
   TestPortableUserMergeRetainsDestinationLocal();
   TestTerminalAdapterFailureRecoversWithinRunningSession();

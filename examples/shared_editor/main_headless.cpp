@@ -251,6 +251,7 @@ int main(int argc, char** argv) {
   enum class Wait { None, Ready, Room, Text, Checkpoint, SignIn, Invite, Google };
   Wait waiting = Wait::Ready;
   std::uint64_t google_revision{};
+  bool google_linking{};
   std::string expected_text, previous_invite;
   bool initial_action = options.create || !options.host.empty();
   bool initial_auth = !options.email.empty();
@@ -308,7 +309,8 @@ int main(int argc, char** argv) {
         (waiting == Wait::Ready && view.ready) ||
         (waiting == Wait::Room && view.in_room) ||
         (waiting == Wait::SignIn && view.signed_in) ||
-        (waiting == Wait::Google && view.revision > google_revision && view.signed_in && view.account_status == "Signed in") ||
+        (waiting == Wait::Google && view.revision > google_revision && !view.account_busy &&
+            view.signed_in && view.account_status == (google_linking ? "Google account linked" : "Signed in")) ||
         (waiting == Wait::Invite && !view.invite.empty() && view.invite != previous_invite) ||
         (waiting == Wait::Text && view.text == expected_text);
     if (waiting == Wait::Checkpoint) {
@@ -403,7 +405,8 @@ int main(int argc, char** argv) {
         exit_code = 2; break;
       }
       google_revision = view.revision;
-      session.LoginWithGoogle(verb == "google-link"); waiting = Wait::Google;
+      google_linking = verb == "google-link";
+      session.LoginWithGoogle(google_linking); waiting = Wait::Google;
       deadline = Clock::now() + std::chrono::milliseconds{options.timeout_ms};
       continue;
     }

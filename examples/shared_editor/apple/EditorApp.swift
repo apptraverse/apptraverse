@@ -224,12 +224,12 @@ struct EditorPanel: View {
                 EditorCredentialsField(presenter:presenter).layoutValue(key:EditorControlKey.self,value:209)
                 Button(presenter.label(210)){presenter.action(210)}.disabled(!presenter.enabled(210)).layoutValue(key:EditorControlKey.self,value:210)
                 Button(presenter.label(211)){presenter.action(211)}.disabled(!presenter.enabled(211)).layoutValue(key:EditorControlKey.self,value:211)
-                Button(presenter.label(235)){presenter.action(235)}.disabled(!presenter.enabled(235)).layoutValue(key:EditorControlKey.self,value:235)
                 Text(presenter.text(216)).layoutValue(key:EditorControlKey.self,value:216)
             } else {
                 Button(presenter.label(212)){presenter.action(212)}.disabled(!presenter.enabled(212)).layoutValue(key:EditorControlKey.self,value:212)
                 Button(presenter.label(213)){presenter.action(213)}.disabled(!presenter.enabled(213)).layoutValue(key:EditorControlKey.self,value:213)
             }
+            Button(presenter.label(235)){presenter.action(235)}.disabled(!presenter.enabled(235)).layoutValue(key:EditorControlKey.self,value:235)
             Button(presenter.label(214)){presenter.action(214)}.disabled(!presenter.enabled(214)).layoutValue(key:EditorControlKey.self,value:214)
             Text(presenter.text(215)).layoutValue(key:EditorControlKey.self,value:215)
             if let logo=presenter.logo{Image(decorative:logo,scale:1).resizable().scaledToFit().frame(width:64,height:64).layoutValue(key:EditorControlKey.self,value:217)}

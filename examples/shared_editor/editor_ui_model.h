@@ -94,6 +94,7 @@ class EditorButton : public NodeFor<EditorButton, ui::UiPushButton> {
   template<class D> void Load(ae::Version<0>, D& d) { d(base_, owner, action,shown); }
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, owner, action,shown); }
   void CollectHistoricalCaptureLiveReferenceIds(std::set<ae::ObjId>& ids) const override { ids.insert(owner.id()); }
+  void QueueClickFromUi(ModelObjectProxy& proxy) const override;
   void HandlePushButtonClicked() override;
 };
 class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
@@ -153,6 +154,7 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   void ReplaceText(std::uint64_t revision, std::string value, std::uint64_t sequence);
   void MoveCaret(std::uint64_t revision, std::uint64_t start, std::uint64_t end);
   void Action(unsigned action);
+  void SubmitGoogle(bool link);
   void Apply(EditorUiEvent const& event);
   void Refresh();
   void SyncAccountLayout();
@@ -167,7 +169,7 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   std::function<void(unsigned,std::string)> update_action;
   std::function<void(unsigned)> diagnostic_action;
   std::function<void(std::string)> edit_prefab_label;
-  std::function<void()> google_login;
+  std::function<void(bool)> google_login;
   bool ui_logic_fault_armed{}; // Runtime opt-in, never serialized/replicated.
 };
 enum class UiAction : unsigned { View, Invite, Edit, Caret, Command, AccountInput, Authenticate,Update,UpdateInput,Clipboard,Diagnostic,ControlClone,PrefabLabel };

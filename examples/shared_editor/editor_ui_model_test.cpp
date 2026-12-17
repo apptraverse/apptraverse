@@ -88,8 +88,16 @@ int main() {
   CHECK(edits == 1 && moves == 1 && undos == 1 && redos == 1);
   CHECK(root->view.text == view.text); // Only authoritative publication changes the projection.
   unsigned authentications{};
-  unsigned google_requests{};root->google_login=[&]{++google_requests;};
-  proxy.Invoke(root.id(),&gui::EditorUi::Action,gui::kGoogleLogin);work.front()(domain);work.clear();CHECK(google_requests==1);
+  auto google = std::find_if(root->buttons.begin(), root->buttons.end(), [](auto const& button) {
+    return button->action == gui::kGoogleLogin;
+  });
+  CHECK(google != root->buttons.end());
+  CHECK((*google)->visible() && (*google)->enabled());
+  CHECK((*google)->label->Resolve(0) == "Sign in with Google");
+  std::vector<bool> google_requests;
+  root->google_login = [&](bool link) { google_requests.push_back(link); };
+  (*google)->QueueClickFromUi(proxy);
+  work.front()(domain);work.clear();CHECK(google_requests == std::vector<bool>{false});
   std::string const secret="transient-password-never-published";
   root->authenticate=[&](bool create,std::string email,std::string password){CHECK(!create&&email=="alice@example.test"&&password==secret);++authentications;};
   root->EditAccount("alice@example.test");root->Action(gui::kLogin);
@@ -97,9 +105,27 @@ int main() {
   proxy.Invoke(gui::RootId(),&gui::EditorUi::SubmitCredentials,gui::kLogin,secret);
   CHECK(authentications==0&&work.size()==1);work.front()(domain);work.clear();CHECK(authentications==1);
   unsigned invites{};root->invite_user=[&](std::string email){CHECK(email=="alice@example.test");++invites;};
+  (*google)->QueueClickFromUi(proxy);
   view.signed_in=true;root->Accept(view);auto credential_sequence=root->credential_request;
+  work.front()(domain);work.clear();CHECK(google_requests == std::vector<bool>{false});
+  CHECK((*google)->visible() && (*google)->label->Resolve(0) == "Link Google account");
+  auto const account_layout = root->layout_state->EffectiveRoot().children.at(2);
+  CHECK(std::any_of(account_layout.children.begin(), account_layout.children.end(), [](auto const& row) {
+    return row.children.size() == 1 && row.children.front().control_id == gui::kGoogleLogin;
+  }));
+  (*google)->QueueClickFromUi(proxy);
+  work.front()(domain);work.clear();CHECK((google_requests == std::vector<bool>{false, true}));
   root->Action(gui::kInviteUser);CHECK(invites==1&&root->credential_request==credential_sequence);
   view.signed_in=false;root->Accept(view);
+  CHECK((*google)->label->Resolve(0) == "Sign in with Google");
+  auto login_error = view;
+  login_error.account_status = "Google browser helper is not configured";
+  root->Accept(login_error);
+  auto status = std::find_if(root->texts.begin(), root->texts.end(), [](auto const& text) {
+    return text->role == gui::kStatus;
+  });
+  CHECK(status != root->texts.end() && (*status)->text == "Ready | Google browser helper is not configured");
+  root->Accept(view);
   unsigned notifications{};
   root->BindMaterializedChangeNotifier(&notifications, [](void* opaque, Node&) { ++*static_cast<unsigned*>(opaque); });
   root->Accept(view);CHECK(notifications == 0);
