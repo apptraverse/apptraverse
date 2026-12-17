@@ -162,7 +162,15 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
   }
   session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::ClipboardResult,static_cast<bool>(copied));
 }
-- (void)action:(unsigned)action {if(!stopped)session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::Action,action);}
+- (void)action:(unsigned)action {
+  if(stopped)return;
+  if(action==gui::kGoogleLogin){
+    if(auto* model=session->Mirror())
+      session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::SubmitGoogle,model->view.signed_in);
+    return;
+  }
+  session->Proxy().Invoke(gui::RootId(),&gui::EditorUi::Action,action);
+}
 #if TARGET_OS_OSX
 - (void)observeEnvironment {
   auto* model=session->Mirror();if(stopped||!started||!model)return;

@@ -402,9 +402,13 @@ struct EditorSession::Impl {
     dirty = true;
   }
   void Google(bool link_account) {
-    if (!accounts || account_busy || google_pending ||
-        (!google_options.interactive&&(google_options.python.empty() || google_options.helper.empty()))) {
-      account_status = "Google sign-in is not configured"; dirty = true; return;
+    if (account_busy || google_pending) return;
+    if (!accounts) {
+      account_status = "Account service is not configured"; dirty = true; return;
+    }
+    if (!google_options.interactive &&
+        (google_options.python.empty() || google_options.helper.empty())) {
+      account_status = "Google browser helper is not configured"; dirty = true; return;
     }
     if (link_account && !signed_in) {
       account_status = "Sign in normally before linking Google"; dirty = true; return;
@@ -455,23 +459,23 @@ struct EditorSession::Impl {
                 erase(); dirty = true; return;
               }
               accounts->GoogleFinish(link_account, account_token, nonce, std::move(result->proof),
-                  [this, generation](AccountResult reply) {
+                  [this, link_account, generation](AccountResult reply) {
                     if (generation != google_generation) return;
                     if (!reply.ok) {
                       google_pending = account_busy = false; account_status = reply.error; dirty = true; return;
                     }
                     auto token = std::move(reply.value);
-                    accounts->Identity(token, [this, generation, token](AccountResult identity) {
+                    accounts->Identity(token, [this, link_account, generation, token](AccountResult identity) {
                       if (generation != google_generation) return;
                       google_pending = account_busy = false;
-                      if (!identity.ok || (document.is_valid() && !account_email.empty() &&
+                      if (!identity.ok || ((link_account || document.is_valid()) && !account_email.empty() &&
                                            account_email != identity.value)) {
                         account_status = "Google identity does not match this replica's account";
                         dirty = true; return;
                       }
                       account_token = token; account_email = std::move(identity.value);
                       signed_in = account_validated = true; legacy_local = false;
-                      account_status = "Signed in";
+                      account_status = link_account ? "Google account linked" : "Signed in";
                       if (!Persist()) Error("Could not store Google account session");
                       BindAuthorizedLink(); dirty = true;
                     });
@@ -591,6 +595,10 @@ struct EditorSession::Impl {
           [this, source, frame](AccountResult result) {
             pending_admissions.erase(source);
             if (!result.ok) {
+              if (result.retryable) {
+                Status("Account service unavailable. Retrying participant authorization.");
+                return;
+              }
               Frame denied; denied.kind = Kind::Denied; denied.document = document.id();
               (void)link->SendFrame(source, denied);
               Status("Participant account authorization rejected"); return;
@@ -774,6 +782,8 @@ struct EditorSession::Impl {
               [this](AccountResult result) {
                 claiming = false;
                 if (result.ok) { admission_grant = std::move(result.value); next_join = 0; }
+                else if (result.retryable)
+                  Status("Account service unavailable. Retrying the invitation.");
                 else Status("The account invitation was rejected");
               });
         }

@@ -7,6 +7,7 @@
 #ifdef APPTRAVERSE_EDITOR_UI_PRODUCER
 #include "apptraverse/distill.h"
 #endif
+#include "apptraverse/model_object_proxy.h"
 #include "apptraverse/object_serialization.h"
 #include "apptraverse/ui/ui_presented_window_composition.h"
 #include "apptraverse/runtime_node.h"
@@ -35,6 +36,27 @@ EditorUiEvent::ptr Make(EditorUi& root, UiAction action) {
   event->definition = {};
   event->control_clone = {};
   return event;
+}
+void SyncGoogleCaption(EditorUi& root) {
+  auto button = std::find_if(root.buttons.begin(), root.buttons.end(),
+                            [](auto const& item) { return item->action == kGoogleLogin; });
+  // Link mode was added after the original language packs. Its captions must
+  // also be available when one of those packs is active after a rollback.
+  std::string caption;
+  if (root.view.signed_in) {
+    if (root.update.locale == "ru") caption = "Привязать аккаунт Google";
+    else if (root.update.locale == "de") caption = "Google-Konto verknüpfen";
+    else caption = "Link Google account";
+  } else {
+    caption = root.update.text.empty() ? "Sign in with Google"
+                                      : root.update.text.at(UpdateGoogleSignIn);
+  }
+  auto& label = *(*button)->label;
+  if (label.Resolve(0) == caption) return;
+  auto event = ui::SetUiLocalizationSlotUtf8Event::ptr::Create(ae::CreateWith{*root.domain});
+  event->slot_index = 0;
+  event->utf8 = std::move(caption);
+  label.Commit(event);
 }
 }
 void EnsureUiRegistration() {
@@ -69,6 +91,13 @@ void EditorText::HandleTextEdited() {
 void EditorText::HandleTextAccepted() {
   if (role == kInvite) owner->Action(kJoin);
 }
+void EditorButton::QueueClickFromUi(ModelObjectProxy& proxy) const {
+  if (action == kGoogleLogin) {
+    proxy.Invoke(owner.id(), &EditorUi::SubmitGoogle, owner->view.signed_in);
+    return;
+  }
+  ui::UiPushButton::QueueClickFromUi(proxy);
+}
 void EditorButton::HandlePushButtonClicked() { owner->Action(action); }
 void EditorChoice::SetOptions(std::vector<std::string> options,std::vector<std::string> labels,std::string selected){
   auto found=std::find(options.begin(),options.end(),selected);
@@ -101,7 +130,10 @@ void EditorUi::Accept(EditorView value) {
   event->view = std::move(value);
   event->start=ready?1:0;
   Commit(event);
-  if(layout_changed)SyncAccountLayout();
+  if (layout_changed) {
+    SyncAccountLayout();
+    SyncGoogleCaption(*this);
+  }
 }
 void EditorUi::ClipboardResult(bool success){
   auto event=Make(*this,UiAction::Clipboard);
@@ -113,7 +145,7 @@ void EditorUi::SyncAccountLayout(){
   if(!control_clone.is_valid())root.children.erase(root.children.begin()+9);
   if(!diagnostics_enabled)root.children.erase(root.children.begin()+8);
   auto& account=root.children.at(2).children;
-  if(view.signed_in){account.erase(account.begin()+1,account.begin()+4);}
+  if(view.signed_in){account.erase(account.begin()+1,account.begin()+3);}
   else account.erase(account.begin()+4);
   if(!updates_enabled)root.children.erase(root.children.begin()+6,root.children.begin()+8);
   if(logo->active){
@@ -140,6 +172,7 @@ void EditorUi::AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr defini
   }
   auto event=Make(*this,UiAction::Update);event->update=std::move(value);event->definition=std::move(definition);Commit(event);
   if(layout_changed)SyncAccountLayout();
+  SyncGoogleCaption(*this);
   if(!update.text.empty()){
     for(auto const& choice:choices){
       auto text=update.text.at(choice->role==kLocale?UpdateLanguage:UpdateReleaseCode);
@@ -150,7 +183,6 @@ void EditorUi::AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr defini
       switch(button->action){
         case kJoin:slot=UpdateJoin;break;case kUndo:slot=UpdateUndo;break;case kRedo:slot=UpdateRedo;break;
         case kLogin:slot=UpdateSignIn;break;case kRegister:slot=UpdateRegister;break;case kLogout:slot=UpdateSignOut;break;
-        case kGoogleLogin:slot=UpdateGoogleSignIn;break;
         case kInviteUser:slot=UpdateInvite;break;case kShareInvite:slot=UpdateCopyInvite;break;case kUseLocale:slot=UpdateUseLanguage;break;case kDownloadLocale:slot=UpdateDownloadLocale;break;
         case kRefreshUpdates:slot=UpdateCheck;break;case kDownloadRelease:slot=UpdateDownloadRelease;break;case kApplyRelease:slot=UpdateApplyData;break;
         case kRestartApply:slot=UpdateRestartApply;break;case kPause:slot=UpdatePause;break;case kResume:slot=UpdateResume;break;
@@ -204,7 +236,6 @@ void EditorUi::Action(unsigned action) {
   auto event = Make(*this, UiAction::Command);
   event->command = action;
   Commit(event);
-  if(action==kGoogleLogin){google_login();return;}
   if((action>=kCrashModel&&action<=kReplayFault)||action==kCrashDecode){diagnostic_action(action);return;}
   if (action == kUndo && view.can_undo) undo();
   if (action == kRedo && view.can_redo) redo();
@@ -212,6 +243,15 @@ void EditorUi::Action(unsigned action) {
   if(action==kInviteUser&&view.signed_in&&view.in_room)invite_user(account_input);
   if(action>=kDownloadLocale&&action<=kRestartApply&&action!=kRelease)
     update_action(action,(action==kDownloadLocale||action==kUseLocale)?locale_input:release_input);
+}
+void EditorUi::SubmitGoogle(bool link) {
+  // A click issued from the previous projection must not switch from login
+  // to linking an existing account (or vice versa).
+  if (view.account_busy || view.signed_in != link) return;
+  auto event = Make(*this, UiAction::Command);
+  event->command = kGoogleLogin;
+  Commit(event);
+  google_login(link);
 }
 void EditorUi::EnableDiagnostics(){auto event=Make(*this,UiAction::Diagnostic);event->command=1;Commit(event);SyncAccountLayout();}
 void EditorUi::DiagnosticResult(std::string message){if(feedback==message)return;auto event=Make(*this,UiAction::Diagnostic);event->text=std::move(message);Commit(event);}
@@ -295,7 +335,7 @@ void EditorUi::Refresh() {
                   ((button->action!=kLogout&&button->action!=kInviteUser)||view.signed_in);
     if(button->action>=kDownloadLocale&&!updates_enabled)button->shown=false;
     if(button->action>=kCrashModel)button->shown=diagnostics_enabled;
-    if(button->action==kGoogleLogin)button->shown=!view.signed_in;
+    if(button->action==kGoogleLogin)button->shown=true;
     bool downloading=std::any_of(update.downloads.begin(),update.downloads.end(),[](auto const& file){return file.phase=="queued"||file.phase=="catalog"||file.phase=="progress";});
     bool paused=std::any_of(update.downloads.begin(),update.downloads.end(),[](auto const& file){return file.phase=="paused";});
     bool offered=std::find(update.available_locales.begin(),update.available_locales.end(),locale_input)!=update.available_locales.end();

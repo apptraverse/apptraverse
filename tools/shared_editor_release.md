@@ -61,6 +61,20 @@ For a local packaged acceptance run, first create a store with the same producer
 ./tools/start_shared_editor.ps1 -Store artifacts/editor-acceptance -Installation artifacts/editor-installed -Profile artifacts/editor-user -Release 0
 ```
 
+For a two-device smoke test, use different installation and profile directories
+and pass `-AccountsService UID` to both launches. Start the guest with
+`-Joiner` so it waits for an invitation after sign-in. The default launch
+creates the host's own document. Add `-MailboxService UID` to
+test delivery while the sender is stopped. Use a fresh email and a password of
+at least ten characters with Register. For an existing email, use the password
+already associated with that account. Register immediately signs in if successful.
+
+Pass `-GooglePython PATH` with the path to a Python executable to enable the
+desktop browser flow. The script uses the repository's
+`services/shared_editor_accounts/google_login.py` by default. Set
+`-GoogleHelper PATH` to use a different copy. The account authority must also
+have the real desktop OAuth client ID provisioned for the application.
+
 Use a fresh installation/profile for the first launch. Reuse those exact paths
 afterward to exercise persistent downloads, language selection, data activation,
 E1 executable replacement and rollback through the actual launcher. The launcher
