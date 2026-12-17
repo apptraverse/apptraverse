@@ -2,7 +2,8 @@
 
 The native caller supplies the authority-owned nonce and receives the ID token
 through its private child-process stdout pipe. This helper never logs tokens,
-authorization codes, callback URLs, passwords or the PKCE verifier.
+authorization codes, callback URLs, passwords, the PKCE verifier or the optional
+Desktop client secret.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import base64
 import hashlib
 import http.server
 import json
+import os
 import secrets
 import ssl
 import sys
@@ -18,7 +20,8 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 
 DISCOVERY = "https://accounts.google.com/.well-known/openid-configuration"
 ISSUER = "https://accounts.google.com"
@@ -27,6 +30,31 @@ JWKS = "https://www.googleapis.com/oauth2/v3/certs"
 
 class VerificationError(Exception):
     pass
+
+
+def desktop_client_secret(credentials_file: str | None, client_id: str) -> str:
+    if credentials_file is None:
+        return ""
+    path = Path(credentials_file)
+    if not path.is_absolute() or not path.is_file():
+        raise VerificationError("Google Desktop credentials require an absolute file path")
+    maximum = 16 * 1024
+    try:
+        with path.open("rb") as source:
+            contents = source.read(maximum + 1)
+        if len(contents) > maximum:
+            raise VerificationError("Google Desktop credentials file is too large")
+        credentials = json.loads(contents)
+    except (OSError, ValueError) as error:
+        raise VerificationError("Could not read Google Desktop credentials") from error
+    installed = credentials.get("installed") if isinstance(credentials, dict) else None
+    if not isinstance(installed, dict) or installed.get("client_id") != client_id:
+        raise VerificationError("Google Desktop credentials do not match the published client")
+    value = installed.get("client_secret")
+    if (not isinstance(value, str) or not 1 <= len(value) <= 1024 or
+            any(not 33 <= ord(character) <= 126 for character in value)):
+        raise VerificationError("Google Desktop credentials lack a valid client secret")
+    return value
 
 
 def trusted_json(url: str) -> dict:
@@ -67,6 +95,7 @@ class Attempt:
     redirect_uri: str
     state: str
     verifier: str
+    client_secret: str = field(default="", repr=False)
 
     def url(self) -> str:
         return AUTHORIZATION + "?" + urllib.parse.urlencode({
@@ -99,10 +128,13 @@ def configuration(fetch=trusted_json) -> dict:
 
 
 def exchange(attempt: Attempt, code: str, opener=None) -> str:
-    payload = urllib.parse.urlencode({
+    parameters = {
         "client_id": attempt.client_id, "code": code, "code_verifier": attempt.verifier,
         "grant_type": "authorization_code", "redirect_uri": attempt.redirect_uri,
-    }).encode("ascii")
+    }
+    if attempt.client_secret:
+        parameters["client_secret"] = attempt.client_secret
+    payload = urllib.parse.urlencode(parameters).encode("ascii")
     request = urllib.request.Request(TOKEN, data=payload, method="POST", headers={
         "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json",
     })
@@ -127,7 +159,7 @@ def exchange(attempt: Attempt, code: str, opener=None) -> str:
 
 
 def login(client_id: str, nonce: str, open_browser=webbrowser.open, fetch=trusted_json,
-          exchange_code=exchange, timeout=120) -> str:
+          exchange_code=exchange, timeout=120, *, client_secret: str = "") -> str:
     if (not client_id or len(client_id) > 256 or not nonce or len(nonce) > 256):
         raise VerificationError("Google sign-in is not configured")
     configuration(fetch)
@@ -151,7 +183,7 @@ def login(client_id: str, nonce: str, open_browser=webbrowser.open, fetch=truste
         listener.timeout = 1
         attempt = Attempt(client_id, nonce,
                           f"http://127.0.0.1:{listener.server_port}{CALLBACK}",
-                          secrets.token_urlsafe(32), secrets.token_urlsafe(64))
+                          secrets.token_urlsafe(32), secrets.token_urlsafe(64), client_secret)
         if not open_browser(attempt.url(), new=1, autoraise=True):
             raise VerificationError("Could not open the system browser")
         deadline = time.monotonic() + timeout
@@ -172,7 +204,9 @@ def main() -> int:
         print("A private native result pipe is required", file=sys.stderr)
         return 2
     try:
-        token = login(arguments.client_id, arguments.nonce)
+        client_secret = desktop_client_secret(os.environ.get("APPTRAVERSE_EDITOR_GOOGLE_CREDENTIALS"),
+                                              arguments.client_id)
+        token = login(arguments.client_id, arguments.nonce, client_secret=client_secret)
         sys.stdout.write(token)
         sys.stdout.flush()
         return 0
