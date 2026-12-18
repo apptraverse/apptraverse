@@ -208,28 +208,34 @@ class AetherConnection {
     if (restored && link) link->NetworkAvailable();
   }
   PresenceReading Observe(PresenceTarget const& target, ConnectionTime time) {
-    PresenceReading reading{{target, "aether.native", PresenceState::Unknown,
-                             0, AetherLinkOptions{}.presence_result_ttl_us}, 0};
-    if (target.scope != PresenceScope::Endpoint || !link || failed) {
-      return reading;
-    }
+    PresenceReading reading{};
+    reading.value.target = target;
+    reading.value.source = "aether.native";
+    reading.value.valid_for_us = AetherLinkOptions{}.presence_result_ttl_us;
+    if (target.scope != PresenceScope::Endpoint || !link || failed) return reading;
+
     auto const observation = link->ReadPresence(target.id);
     reading.observed_monotonic_us = observation.observed_monotonic_us;
-    reading.value.state =
-        observation.availability == LinkAvailability::Online ? PresenceState::Online
-        : observation.availability == LinkAvailability::Offline ? PresenceState::Offline
-                                                    : PresenceState::Unknown;
-    auto const confirmed = reading.observed_monotonic_us;
-    if (reading.value.state != PresenceState::Unknown && confirmed &&
-        confirmed <= time.monotonic_us) {
-      auto& record = confirmations[target.id];
-      if (confirmed != record.monotonic) {
-        record.monotonic = confirmed;
-        record.utc = time.utc_us -
-                     static_cast<std::int64_t>(time.monotonic_us - confirmed);
-      }
-      reading.value.confirmed_utc_us = record.utc;
+    switch (observation.availability) {
+      case LinkAvailability::Online:
+        reading.value.state = PresenceState::Online;
+        break;
+      case LinkAvailability::Offline:
+        reading.value.state = PresenceState::Offline;
+        break;
+      case LinkAvailability::Unknown:
+        return reading;
     }
+    auto const confirmed = observation.observed_monotonic_us;
+    if (confirmed == 0 || confirmed > time.monotonic_us) return reading;
+
+    auto& record = confirmations[target.id];
+    if (confirmed != record.monotonic) {
+      record.monotonic = confirmed;
+      record.utc = time.utc_us -
+                   static_cast<std::int64_t>(time.monotonic_us - confirmed);
+    }
+    reading.value.confirmed_utc_us = record.utc;
     return reading;
   }
 };
