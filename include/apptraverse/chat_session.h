@@ -87,6 +87,7 @@ struct ParticipantView {
   std::string uid;
   Presence presence{Presence::Unknown};
   ConnectionRoute route{ConnectionRoute::Unknown};
+  bool initial_state_confirmed{};
   bool operator==(ParticipantView const&) const = default;
 };
 
@@ -100,6 +101,8 @@ struct ChatMessageView {
   bool delivered{false};
   // Sender-local elapsed time from commit to all-recipient ACK; absent on replay.
   std::optional<std::uint64_t> ack_elapsed_us;
+  // Shared-text client timestamp when a live Append first becomes visible.
+  std::optional<std::int64_t> received_at_utc_us{};
   bool operator==(ChatMessageView const&) const = default;
 };
 
@@ -107,6 +110,7 @@ struct ChatView {
   SessionObservation connection;
   std::string local_uid;
   std::string invite;
+  std::string document_text;
   std::string status;
   std::vector<ParticipantView> participants;
   std::vector<std::string> messages;
@@ -161,7 +165,12 @@ class ChatSession {
   // Ordered model-worker checkpoint using the selected replica store.
   // Keeps the model, transport and presenters alive during native deactivation.
   void Checkpoint(std::function<void(bool)> completion);
+  // Select before Start and use a dedicated replica profile.
+  void EnableSharedText();
   void CreateRoom();
+  void AppendText(std::string line, std::function<void(bool)> committed);
+  void RemoveParticipant(std::string uid, std::function<void(bool)> committed);
+  void LeaveRoom(std::function<void(bool)> completed);
   // Resolve the selected host's current room over the selected transport, then join it.
   // Only the host UID is user-visible; room object IDs stay in the protocol.
   void JoinRoom(std::string host_uid);

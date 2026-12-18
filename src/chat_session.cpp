@@ -112,6 +112,8 @@ class Room : public NodeFor<Room, SharedNode> {
   bool CanApply(JoinEvent const&) const;
   void Apply(TextEvent const&);
   void Apply(JoinEvent const&);
+  void RecordText(Participant::ptr const& author, std::string const& text,
+                  ae::ObjId event_id);
   std::string host_uid;
   std::vector<Participant::ptr> participants;
   std::vector<ChatMessage> messages;
@@ -172,14 +174,18 @@ bool Room::CanApply(JoinEvent const& event) const {
          });
 }
 void Room::Apply(TextEvent const& event) {
-  auto const& author_uid = event.author->link->endpoint_uid;
-  messages.push_back({event.author->name, event.text,
-                      author_uid + ":" + std::to_string(event.obj_id.id()),
+  RecordText(event.author, event.text, event.obj_id);
+}
+void Room::RecordText(Participant::ptr const& author, std::string const& text,
+                      ae::ObjId event_id) {
+  auto const& author_uid = author->link->endpoint_uid;
+  messages.push_back({author->name, text,
+                      author_uid + ":" + std::to_string(event_id.id()),
                       author_uid});
   // Read the retained event record while it is being applied, including replay.
   // Persist the timestamp in materialized state before the journal is compacted.
   auto record=std::find_if(journal.begin(),journal.end(),[&](auto const& entry) {
-    return entry.event.id()==event.obj_id;
+    return entry.event.id() == event_id;
   });
   if(record!=journal.end()) message_times[messages.back().id]=record->order.timestamp_us;
   NoteMaterializedChange();
@@ -187,6 +193,92 @@ void Room::Apply(TextEvent const& event) {
 void Room::Apply(JoinEvent const& event) {
   participants.push_back(event.person);
   links.push_back(event.person->link);
+  NoteMaterializedChange();
+}
+
+class AppendTextEvent;
+class RemoveParticipantEvent;
+
+class TextRoom : public NodeFor<TextRoom, Room> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::TextRoom", TextRoom, Room, 0)
+ protected:
+  TextRoom() = default;
+
+ public:
+  explicit TextRoom(ae::ObjProp prop) : NodeFor{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(text))
+  template <typename Dnv>
+  void Load(ae::Version<0>, Dnv& d) { d(base_, text); }
+  template <typename Dnv>
+  void Save(ae::Version<0>, Dnv& d) const { d(base_, text); }
+
+  using Room::Apply;
+  using Room::CanApply;
+  bool CanApply(AppendTextEvent const&) const;
+  void Apply(AppendTextEvent const&);
+  bool CanApply(RemoveParticipantEvent const&) const;
+  void Apply(RemoveParticipantEvent const&);
+
+  std::string text;
+};
+
+class AppendTextEvent : public EventFor<TextRoom, AppendTextEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::AppendTextEvent", AppendTextEvent, Event, 0)
+ protected:
+  AppendTextEvent() = default;
+
+ public:
+  explicit AppendTextEvent(ae::ObjProp prop) : EventFor{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(line))
+  template <typename Dnv>
+  void Load(ae::Version<0>, Dnv& d) { d(base_, line); }
+  template <typename Dnv>
+  void Save(ae::Version<0>, Dnv& d) const { d(base_, line); }
+
+  std::string line;
+};
+
+class RemoveParticipantEvent : public EventFor<TextRoom, RemoveParticipantEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::RemoveParticipantEvent",
+                           RemoveParticipantEvent, Event, 0)
+ protected:
+  RemoveParticipantEvent() = default;
+
+ public:
+  explicit RemoveParticipantEvent(ae::ObjProp prop) : EventFor{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(uid))
+  template <typename Dnv>
+  void Load(ae::Version<0>, Dnv& d) { d(base_, uid); }
+  template <typename Dnv>
+  void Save(ae::Version<0>, Dnv& d) const { d(base_, uid); }
+
+  std::string uid;
+};
+
+bool TextRoom::CanApply(AppendTextEvent const& event) const {
+  return !participants.empty() && event.line.size() <= 8192;
+}
+
+void TextRoom::Apply(AppendTextEvent const& event) {
+  text += event.line;
+  text += '\n';
+  RecordText(participants.front(), event.line, event.obj_id);
+}
+
+bool TextRoom::CanApply(RemoveParticipantEvent const& event) const {
+  return event.uid != host_uid &&
+         std::any_of(links.begin(), links.end(), [&](auto const& link) {
+           return link->endpoint_uid == event.uid;
+         });
+}
+
+void TextRoom::Apply(RemoveParticipantEvent const& event) {
+  std::erase_if(participants, [&](auto const& person) {
+    return person->link->endpoint_uid == event.uid;
+  });
+  std::erase_if(links, [&](auto const& link) {
+    return link->endpoint_uid == event.uid;
+  });
   NoteMaterializedChange();
 }
 
@@ -311,6 +403,9 @@ void Application::Apply(IdentityEvent const& event) {
 }
 APPTRAVERSE_REGISTER(Participant);
 APPTRAVERSE_REGISTER(Room);
+APPTRAVERSE_REGISTER(TextRoom);
+APPTRAVERSE_REGISTER(AppendTextEvent);
+APPTRAVERSE_REGISTER(RemoveParticipantEvent);
 APPTRAVERSE_REGISTER(TextEvent);
 APPTRAVERSE_REGISTER(JoinEvent);
 APPTRAVERSE_REGISTER(Application);
@@ -331,7 +426,8 @@ Participant::ptr MakeParticipant(ae::Domain& domain, std::string uid,
 }
 
 enum class ChatFrameKind : std::uint8_t {
-  Sync = 1, JoinRequest = 2, ResolveRequest = 3, ResolveReply = 4
+  Sync = 1, JoinRequest = 2, ResolveRequest = 3, ResolveReply = 4,
+  LeaveRequest = 5, LeaveReply = 6
 };
 // Application routing, not an alternative graph format: both this frame and
 // the enclosed SharedNode messages use the SDK's ordinary BinaryArchive.
@@ -364,16 +460,24 @@ bool DecodeFrame(std::vector<std::uint8_t> const& bytes, ChatFrame& frame) {
           (frame.kind == ChatFrameKind::ResolveRequest &&
            !frame.room.is_valid() && frame.name.empty() && frame.bytes.empty()) ||
           (frame.kind == ChatFrameKind::ResolveReply &&
-           frame.room.is_valid() && frame.name.empty() && frame.bytes.empty()));
+           frame.room.is_valid() && frame.name.empty() && frame.bytes.empty()) ||
+          ((frame.kind == ChatFrameKind::LeaveRequest ||
+            frame.kind == ChatFrameKind::LeaveReply) &&
+           frame.room.is_valid() && frame.join_request.is_valid() &&
+           frame.name.empty() && frame.bytes.empty()));
 }
 
 class ChatLink final : public IByteLink {
  public:
   using Join = std::function<void(std::string const&, ae::ObjId, std::string, ae::ObjId)>;
   using Resolve = std::function<void(std::string const&, ae::ObjId)>;
-  ChatLink(IByteLink& native, Join on_join, Resolve on_resolve)
+  using Leave = std::function<void(std::string const&, ae::ObjId, ae::ObjId, bool)>;
+  using Accept = std::function<bool(std::string const&, std::vector<std::uint8_t> const&)>;
+  ChatLink(IByteLink& native, Join on_join, Resolve on_resolve,
+           Leave on_leave, Accept accept)
       : native_{native}, on_join_{std::move(on_join)},
-        on_resolve_{std::move(on_resolve)} {
+        on_resolve_{std::move(on_resolve)}, on_leave_{std::move(on_leave)},
+        accept_{std::move(accept)} {
     native_.SetReceiver([this](auto const& source, auto const& bytes) {
       ChatFrame frame;
       if (!DecodeFrame(bytes, frame)) {
@@ -384,7 +488,11 @@ class ChatLink final : public IByteLink {
       } else if (frame.kind == ChatFrameKind::ResolveRequest ||
                  frame.kind == ChatFrameKind::ResolveReply) {
         on_resolve_(source, frame.room);
-      } else if (receiver_) {
+      } else if (frame.kind == ChatFrameKind::LeaveRequest ||
+                 frame.kind == ChatFrameKind::LeaveReply) {
+        on_leave_(source, frame.room, frame.join_request,
+                  frame.kind == ChatFrameKind::LeaveReply);
+      } else if (receiver_ && accept_(source, frame.bytes)) {
         receiver_(source, frame.bytes);
       }
     });
@@ -422,16 +530,39 @@ class ChatLink final : public IByteLink {
     return EncodeFrame(frame, encoded) && native_.Send(peer, encoded);
   }
 
+  bool LeaveRoom(std::string const& peer, ae::ObjId room,
+                 ae::ObjId membership, bool reply) {
+    ChatFrame frame;
+    frame.kind = reply ? ChatFrameKind::LeaveReply : ChatFrameKind::LeaveRequest;
+    frame.room = room;
+    frame.join_request = membership;
+    std::vector<std::uint8_t> encoded;
+    return EncodeFrame(frame, encoded) && native_.Send(peer, encoded);
+  }
+
  private:
   IByteLink& native_;
   Join on_join_;
   Resolve on_resolve_;
+  Leave on_leave_;
+  Accept accept_;
   Receiver receiver_;
 };
 
 }  // namespace
 
 struct ChatSession::Impl {
+  bool shared_text{};
+  bool text_view_attached{};
+  std::map<std::string, std::optional<std::int64_t>> text_received;
+  std::function<void(bool)> leaving;
+  std::uint64_t next_leave_request{};
+  ae::ObjId leaving_membership;
+  std::map<std::string, std::pair<ae::ObjId, ae::ObjId>> leave_replies;
+
+  std::uint32_t RoomClass() const {
+    return shared_text ? TextRoom::kClassId : Room::kClassId;
+  }
   std::string push_service, push_token;
   std::string registered_token;
   std::uint8_t push_registration_method{1};
@@ -548,7 +679,7 @@ struct ChatSession::Impl {
       return nullptr;
     }
     auto held = domain->Find(app->room.id());
-    if (!held || held->GetClassId() != Room::kClassId) {
+    if (!held || held->GetClassId() != RoomClass()) {
       return nullptr;
     }
     return held.as<Room>();
@@ -619,7 +750,7 @@ struct ChatSession::Impl {
     // after discovery but before the initial snapshot arrived.
     joining_request = ae::ObjId::GenerateUnique();
     WatchPeer(app->source);
-    sync->ExpectInitialState(app->expected, app->source, Room::kClassId,
+    sync->ExpectInitialState(app->expected, app->source, RoomClass(),
                              [this](SharedNode::ptr value) {
                                Observe(*value);
                                app->Attach(std::move(value));
@@ -679,6 +810,9 @@ struct ChatSession::Impl {
     }
 #endif
     (void)first_launch;
+    // The local session root owns only the current attachment. Fold detached
+    // room links out of its history so a later join can import a fresh snapshot.
+    if (shared_text) app->SetImmediateEventCompaction(true);
     Observe(*app);
     link = std::make_unique<ChatLink>(
         *native,
@@ -687,6 +821,17 @@ struct ChatSession::Impl {
         },
         [this](auto const& source, ae::ObjId room) {
           OnResolveRoom(source, room);
+        },
+        [this](auto const& source, ae::ObjId room, ae::ObjId membership, bool reply) {
+          OnLeave(source, room, membership, reply);
+        },
+        [this](auto const& source, auto const& bytes) {
+          if (!shared_text) return true;
+          auto* room = CurrentRoom();
+          if (room && room->host_uid == source) return true;
+          SharedSyncMessage message;
+          return DeserializeSharedSyncMessage(bytes, message) &&
+                 message.kind != SharedSyncKind::Event;
         });
     sync = std::make_unique<SharedSyncRuntime>(
         *domain, *model_storage, *link,
@@ -710,7 +855,12 @@ struct ChatSession::Impl {
       return;
     }
     auto host = MakeParticipant(*domain, native->EndpointId(), app->name);
-    auto room = Room::ptr::Create(ae::CreateWith{*domain});
+    Room::ptr room;
+    if (shared_text) {
+      room = TextRoom::ptr::Create(ae::CreateWith{*domain});
+    } else {
+      room = Room::ptr::Create(ae::CreateWith{*domain});
+    }
     room->host_uid = native->EndpointId();
     room->participants = {host};
     room->links = {host->link};
@@ -768,7 +918,73 @@ struct ChatSession::Impl {
     next_join_request = 0;
   }
 
+  bool AppendText(std::string line) {
+    auto* room = CurrentRoom();
+    if (!shared_text || failed || !sync || !room ||
+        room->host_uid != native->EndpointId() || line.size() > 8192) {
+      return false;
+    }
+    auto event = AppendTextEvent::ptr::Create(ae::CreateWith{*domain});
+    event->line = std::move(line);
+    return sync->CommitLocal(room->obj_id, std::move(event));
+  }
+
+  bool RemoveParticipant(std::string const& uid) {
+    auto* room = CurrentRoom();
+    if (!shared_text || failed || !sync || !room ||
+        room->host_uid != native->EndpointId()) {
+      return false;
+    }
+    auto event = RemoveParticipantEvent::ptr::Create(ae::CreateWith{*domain});
+    event->uid = uid;
+    return sync->CommitLocal(room->obj_id, std::move(event));
+  }
+
+  void LeaveRoom(std::function<void(bool)> completed) {
+    auto* room = CurrentRoom();
+    if (!shared_text || failed || !sync || !room || leaving ||
+        room->host_uid == native->EndpointId()) {
+      completed(false);
+      return;
+    }
+    auto const member = std::find_if(room->links.begin(), room->links.end(),
+                                     [&](auto const& link) {
+      return link->endpoint_uid == native->EndpointId();
+    });
+    if (member == room->links.end()) {
+      completed(false);
+      return;
+    }
+    leaving_membership = member->id();
+    leaving = std::move(completed);
+    next_leave_request = 0;
+  }
+
+  void OnLeave(std::string const& source, ae::ObjId room_id,
+               ae::ObjId membership, bool reply) {
+    auto* room = CurrentRoom();
+    if (!shared_text || failed || !sync || !room || room->obj_id != room_id) return;
+    if (reply) {
+      if (!leaving || room->host_uid != source ||
+          leaving_membership != membership) return;
+      auto completed = std::exchange(leaving, {});
+      sync->UnregisterNode(room_id);
+      app->Attach({});
+      completed(CommitReplica());
+      return;
+    }
+    if (room->host_uid != native->EndpointId() || source == room->host_uid) return;
+    auto const member = std::any_of(room->links.begin(), room->links.end(),
+                                    [&](auto const& link) {
+      return link.id() == membership && link->endpoint_uid == source;
+    });
+    if (!member || RemoveParticipant(source)) {
+      leave_replies.insert_or_assign(source, std::pair{room_id, membership});
+    }
+  }
+
   bool Send(std::string text) {
+    if (shared_text) return false;
     text = Trim(std::move(text));
     auto* room = CurrentRoom();
     if (failed || !sync || !room || text.empty()) {
@@ -882,6 +1098,7 @@ struct ChatSession::Impl {
     }
     if (auto* room = CurrentRoom()) {
       next.in_room = true;
+      if (shared_text) next.document_text = static_cast<TextRoom*>(room)->text;
       next.retained_events = room->journal.size();
       for (auto const& peer : room->local_state->peers) {
         next.pending_packets += peer->pending_packets.size();
@@ -910,8 +1127,19 @@ struct ChatSession::Impl {
                                        [&](auto const& entry) { return entry.first == uid; });
         auto const route = path == last_peer_paths.routes.end()
                                ? ConnectionRoute::Unknown : path->second;
-        next.participants.push_back({person->name, uid, presence, route});
+        auto const state = std::find_if(room->local_state->peers.begin(),
+                                        room->local_state->peers.end(),
+                                        [&](auto const& peer) {
+          return peer->link.id() == person->link.id();
+        });
+        bool const confirmed = uid == next.local_uid ||
+            (state != room->local_state->peers.end() && (*state)->initial_complete);
+        next.participants.push_back({person->name, uid, presence, route, confirmed});
       }
+      auto const published_at_utc_us = shared_text && text_view_attached
+          ? std::optional<std::int64_t>{std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count()}
+          : std::nullopt;
       for (auto const& message : room->messages) {
         bool delivered = false;
         auto separator = message.id.rfind(':');
@@ -946,11 +1174,19 @@ struct ChatSession::Impl {
                                         local_message_ack_elapsed_us.contains(message.id)
                                             ? std::optional<std::uint64_t>{local_message_ack_elapsed_us.at(message.id)}
                                             : std::nullopt});
+        if (shared_text && message.author_uid != next.local_uid) {
+          next.message_records.back().received_at_utc_us =
+              text_received.try_emplace(message.id, published_at_utc_us).first->second;
+        }
       }
     } else if (app.is_valid() && app->expected.is_valid()) {
       next.invite = app->source;
     } else if (!resolving_host.empty()) {
       next.invite = resolving_host;
+    }
+    if (shared_text) {
+      text_view_attached = next.in_room;
+      if (!next.in_room) text_received.clear();
     }
     next.connection.graph_attached=next.in_room;
     next.connection.pending_data=next.pending_packets-next.pending_progress_packets;
@@ -977,6 +1213,9 @@ struct ChatSession::Impl {
     last_peer_paths = {};
     view_dirty = true;
     room_replies.clear();
+    leave_replies.clear();
+    text_view_attached = false;
+    text_received.clear();
     if (prepare_profile && !prepare_profile()) {
       SetError(ChatStatus::OpenProfileFailed);
       finished = true;
@@ -1047,7 +1286,15 @@ struct ChatSession::Impl {
           return link->ResolveRoom(reply.first, reply.second);
         });
         DrainCommands();
+        std::erase_if(leave_replies, [this](auto const& reply) {
+          return link->LeaveRoom(reply.first, reply.second.first,
+                                 reply.second.second, true);
+        });
         if (auto* room = CurrentRoom()) {
+          if (leaving && now >= next_leave_request) {
+            link->LeaveRoom(room->host_uid, room->obj_id, leaving_membership, false);
+            next_leave_request = now + 1000000ULL;
+          }
           for (auto const& peer : room->links) {
             if (peer->endpoint_uid != native->EndpointId()) {
               WatchPeer(peer->endpoint_uid);
@@ -1091,6 +1338,7 @@ struct ChatSession::Impl {
     if (!failed && sync) {
       DrainCommands();
     }
+    if (leaving) std::exchange(leaving, {})(false);
     finished = true;
     if (!failed) {
       SetStatus(ChatStatus::Stopped);
@@ -1204,6 +1452,27 @@ void ChatSession::Checkpoint(std::function<void(bool)> completion) {
         if (!ok) impl->SetError(ChatStatus::CheckpointFailed);
         completion(ok);
       }, std::move(reject));
+}
+void ChatSession::EnableSharedText() { impl_->shared_text = true; }
+void ChatSession::AppendText(std::string line, std::function<void(bool)> committed) {
+  auto reject = [committed] { committed(false); };
+  impl_->Enqueue([impl = impl_.get(), line = std::move(line),
+                  committed = std::move(committed)](ae::Domain&) {
+    committed(impl->AppendText(line));
+  }, std::move(reject));
+}
+void ChatSession::RemoveParticipant(std::string uid, std::function<void(bool)> committed) {
+  auto reject = [committed] { committed(false); };
+  impl_->Enqueue([impl = impl_.get(), uid = std::move(uid),
+                  committed = std::move(committed)](ae::Domain&) {
+    committed(impl->RemoveParticipant(uid));
+  }, std::move(reject));
+}
+void ChatSession::LeaveRoom(std::function<void(bool)> completed) {
+  auto reject = [completed] { completed(false); };
+  impl_->Enqueue([impl = impl_.get(), completed = std::move(completed)](ae::Domain&) mutable {
+    impl->LeaveRoom(std::move(completed));
+  }, std::move(reject));
 }
 void ChatSession::CreateRoom() {
   impl_->proxy.EnqueueModelWork(
