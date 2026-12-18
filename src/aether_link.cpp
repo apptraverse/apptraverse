@@ -50,7 +50,41 @@ bool ParseUid(std::string const& text, ae::Uid& uid) {
 
 std::string UidText(ae::Uid const& uid) { return ae::Format("{}", uid); }
 
+LinkAvailability ToAvailability(ae::PeerPresenceState state) {
+  switch (state) {
+    case ae::PeerPresenceState::kOnline:
+      return LinkAvailability::Online;
+    case ae::PeerPresenceState::kOffline:
+      return LinkAvailability::Offline;
+    case ae::PeerPresenceState::kUnknown:
+      return LinkAvailability::Unknown;
+  }
+  return LinkAvailability::Unknown;
+}
+
 }  // namespace
+
+bool HasDirectPresence(ae::OnlineType types) {
+  auto const direct_types = ae::OnlineType::kLan | ae::OnlineType::kDirectIp |
+                            ae::OnlineType::kHolePunching;
+  return ae::HasOnlineType(types, direct_types);
+}
+
+AetherPeerObservation ObserveDirectPresence(ae::PeerPresence const& presence,
+                                            bool cloud_online,
+                                            std::uint64_t now_us) {
+  if (HasDirectPresence(presence.online_types)) {
+    return {LinkAvailability::Online, now_us};
+  }
+  // The SDK exposes an expired, previously confirmed direct path as Offline
+  // without a server observation. Loss of the local cloud alone is Unknown.
+  if (!cloud_online &&
+      presence.aether_state == ae::PeerPresenceState::kUnknown &&
+      presence.state == ae::PeerPresenceState::kOffline) {
+    return {LinkAvailability::Offline, now_us};
+  }
+  return {};
+}
 
 void AetherPresenceSnapshot::Observe(
     ae::Result<ae::PeerPresence, int> const& result,
@@ -60,11 +94,13 @@ void AetherPresenceSnapshot::Observe(
     return;
   }
   state_ = result.value().state;
+  cloud_state_ = result.value().aether_state;
   query_started_us_ = query_started_us;
 }
 
 void AetherPresenceSnapshot::Forget() {
   state_ = ae::PeerPresenceState::kUnknown;
+  cloud_state_ = ae::PeerPresenceState::kUnknown;
   query_started_us_.reset();
 }
 
@@ -77,15 +113,17 @@ LinkAvailability AetherPresenceSnapshot::Availability(
       now_us - *query_started_us_ > ttl_us) {
     return LinkAvailability::Unknown;
   }
-  switch (state_) {
-    case ae::PeerPresenceState::kOnline:
-      return LinkAvailability::Online;
-    case ae::PeerPresenceState::kOffline:
-      return LinkAvailability::Offline;
-    case ae::PeerPresenceState::kUnknown:
-      return LinkAvailability::Unknown;
+  return ToAvailability(state_);
+}
+
+AetherPeerObservation AetherPresenceSnapshot::CloudObservation(
+    bool cloud_online, std::uint64_t now_us, std::uint64_t ttl_us) const {
+  if (!cloud_online || !query_started_us_ || now_us < *query_started_us_ ||
+      now_us - *query_started_us_ >= ttl_us ||
+      cloud_state_ == ae::PeerPresenceState::kUnknown) {
+    return {};
   }
-  return LinkAvailability::Unknown;
+  return {ToAvailability(cloud_state_), *query_started_us_};
 }
 
 struct AetherByteLink::Impl {
@@ -110,8 +148,10 @@ struct AetherByteLink::Impl {
                                                max_message_bytes}} {}
     ae::Uid uid;
     AetherPresenceSnapshot presence;
+    AetherPeerObservation direct_presence;
     bool presence_watched{false};
     std::uint64_t next_query_us{0};
+    std::uint64_t next_direct_sample_us{0};
     bool clock_started{false};
     std::uint64_t generation{0};
     std::uint64_t session_started_us{0};
@@ -244,6 +284,33 @@ struct AetherByteLink::Impl {
     return peer.presence.Availability(client->IsLocallyOnline(), now_us,
                                       options.presence_result_ttl_us);
   }
+  bool WatchesPresence(Peer const& peer) const {
+    return options.use_presence &&
+           (!options.explicit_presence_watches || peer.presence_watched);
+  }
+  void SampleDirectPresence(Peer& peer, bool cloud_online) {
+    if (now_us < peer.next_direct_sample_us) {
+      return;
+    }
+    peer.direct_presence = ObserveDirectPresence(
+        client->GetPeerPresence(peer.uid), cloud_online, now_us);
+    peer.next_direct_sample_us =
+        AddSaturated(now_us, options.presence_query_interval_us);
+  }
+  AetherPeerObservation ReadPresence(Peer const& peer, bool cloud_online) const {
+    auto const& direct = peer.direct_presence;
+    auto const fresh_direct =
+        now_us >= direct.observed_monotonic_us &&
+        now_us - direct.observed_monotonic_us < options.presence_result_ttl_us;
+    if (fresh_direct && direct.availability == LinkAvailability::Online) {
+      return direct;
+    }
+    if (cloud_online) {
+      return peer.presence.CloudObservation(true, now_us,
+                                            options.presence_result_ttl_us);
+    }
+    return fresh_direct ? direct : AetherPeerObservation{};
+  }
   void CapturePresenceDiagnostics() {
     auto& peer = query_peer->statistics;
     peer.presence_cloud_servers = query_action->peer_cloud_server_ids().size();
@@ -272,9 +339,8 @@ struct AetherByteLink::Impl {
           ++query_peer->statistics.presence_timeouts;
           query_timed_out = true;
         }
-        // Keep this subscription and its original start time until the action
-        // finishes or a different due UID replaces it below. Querying the same
-        // UID would return this unfinished action, not start a fresh request.
+        // Keep the original start time until this action finishes or we
+        // observe a different peer. The same unfinished query may be reused.
       } else {
         if (!query_done) {
           query_peer->presence.Forget();
@@ -289,7 +355,10 @@ struct AetherByteLink::Impl {
         query_action = nullptr;
       }
     }
-    if (peers.empty() || !client->IsLocallyOnline()) {
+    auto const can_query = options.gate_delivery_on_presence
+                               ? client->IsLocallyOnline()
+                               : client->IsAetherOnline();
+    if (peers.empty() || !can_query) {
       return;
     }
     auto next = peers.upper_bound(last_queried);
@@ -298,7 +367,8 @@ struct AetherByteLink::Impl {
     }
     for (std::size_t count = 0; count < peers.size(); ++count) {
       auto& peer = *next->second;
-      if ((!options.explicit_presence_watches || peer.presence_watched) && &peer != query_peer && now_us >= peer.next_query_us) {
+      if (WatchesPresence(peer) && &peer != query_peer &&
+          now_us >= peer.next_query_us) {
         query_sub.Reset();
         last_queried = next->first;
         query_peer = &peer;
@@ -309,11 +379,15 @@ struct AetherByteLink::Impl {
             AddSaturated(now_us, options.presence_query_interval_us);
         ++statistics.presence_queries;
         ++peer.statistics.presence_queries;
-        // A different UID replaces/cancels the old Client-owned query.
+        // The Client owns the request; this adapter observes one at a time.
         query_action = &client->QueryPeerPresence(peer.uid);
         query_sub =
             query_action->result_event().Subscribe([this](auto const& result) {
               if (stopped || query_peer == nullptr) {
+                return;
+              }
+              query_done = true;
+              if (!WatchesPresence(*query_peer)) {
                 return;
               }
               CapturePresenceDiagnostics();
@@ -339,9 +413,8 @@ struct AetherByteLink::Impl {
                     break;
                 }
               }
-              query_done = true;
             });
-        return;  // No catch-up requests or concurrent Client-owned actions.
+        return;  // One observed query at a time, without catch-up requests.
       }
       if (++next == peers.end()) {
         next = peers.begin();
@@ -546,8 +619,27 @@ bool AetherByteLink::WatchPeer(std::string const& endpoint) {
   auto* peer = impl_->Watch(endpoint);
   return peer && peer->Stream();
 }
-void AetherByteLink::SetPresenceWatch(std::string const& endpoint,bool enabled) {
-  if(auto* peer=impl_->Watch(endpoint)){peer->presence_watched=enabled;if(!enabled)peer->presence.Forget();}
+void AetherByteLink::SetPresenceWatch(std::string const& endpoint, bool enabled) {
+  if (enabled) {
+    if (auto* peer = impl_->Watch(endpoint); peer && !peer->presence_watched) {
+      peer->presence_watched = true;
+      if (impl_->WatchesPresence(*peer)) {
+        impl_->SampleDirectPresence(*peer, impl_->client->IsAetherOnline());
+      }
+    }
+    return;
+  }
+  ae::Uid uid;
+  if (!ParseUid(endpoint, uid)) {
+    return;
+  }
+  auto const peer = impl_->peers.find(UidText(uid));
+  if (peer != impl_->peers.end()) {
+    peer->second->presence_watched = false;
+    peer->second->presence.Forget();
+    peer->second->direct_presence = {};
+    peer->second->next_direct_sample_us = 0;
+  }
 }
 void AetherByteLink::NetworkAvailable() {
   for (auto const& [key, peer] : impl_->peers) peer->presence.Forget();
@@ -566,20 +658,30 @@ void AetherByteLink::Service(std::uint64_t now_us) {
   if (impl_->options.use_presence) {
     impl_->QueryPresence();
   }
+  auto const cloud_online =
+      impl_->options.use_presence && impl_->client->IsAetherOnline();
   for (auto const& [key, peer] : impl_->peers) {
     if (!peer->clock_started) {
       peer->clock_started = true;
       peer->session_started_us = now_us;
       peer->last_write_progress_us = now_us;
     }
+    if (impl_->WatchesPresence(*peer)) {
+      impl_->SampleDirectPresence(*peer, cloud_online);
+    }
     impl_->Pump(*peer);
   }
   bool changed = !impl_->observed_local_online || *impl_->observed_local_online != impl_->client->IsLocallyOnline();
   impl_->observed_local_online = impl_->client->IsLocallyOnline();
   for (auto const& [key, peer] : impl_->peers) {
-    auto value = impl_->Availability(*peer);
+    auto const value = impl_->WatchesPresence(*peer)
+        ? impl_->ReadPresence(*peer, cloud_online).availability
+        : LinkAvailability::Unknown;
     auto [it, inserted] = impl_->observed_presence.emplace(key, value);
-    if (inserted || it->second != value) { it->second = value; changed = true; }
+    if (inserted || it->second != value) {
+      it->second = value;
+      changed = true;
+    }
   }
   impl_->serviced = true;
   if (changed && impl_->options.on_presence_changed) impl_->options.on_presence_changed();
@@ -626,22 +728,11 @@ bool AetherByteLink::Send(std::string const& destination,
 }
 LinkAvailability AetherByteLink::Availability(
     std::string const& destination) const {
-  if (impl_->options.use_presence &&
-      !impl_->options.gate_delivery_on_presence) {
-    ae::Uid uid;
-    return ParseUid(destination, uid) && uid != impl_->client->uid()
-               ? LinkAvailability::Unknown
-               : LinkAvailability::Offline;
-  }
-  return ObservedPresence(destination);
-}
-LinkAvailability AetherByteLink::ObservedPresence(
-    std::string const& destination) const {
   ae::Uid uid;
   if (!ParseUid(destination, uid) || uid == impl_->client->uid()) {
     return LinkAvailability::Offline;
   }
-  if (!impl_->options.use_presence) {
+  if (!impl_->options.use_presence || !impl_->options.gate_delivery_on_presence) {
     return LinkAvailability::Unknown;
   }
   if (!impl_->client->IsLocallyOnline()) {
@@ -650,6 +741,22 @@ LinkAvailability AetherByteLink::ObservedPresence(
   auto const found = impl_->peers.find(UidText(uid));
   return found == impl_->peers.end() ? LinkAvailability::Unknown
                                      : impl_->Availability(*found->second);
+}
+LinkAvailability AetherByteLink::ObservedPresence(
+    std::string const& destination) const {
+  return ReadPresence(destination).availability;
+}
+AetherPeerObservation AetherByteLink::ReadPresence(
+    std::string const& destination) const {
+  ae::Uid uid;
+  if (!ParseUid(destination, uid) || uid == impl_->client->uid()) {
+    return {LinkAvailability::Offline, impl_->now_us};
+  }
+  auto const found = impl_->peers.find(UidText(uid));
+  if (found == impl_->peers.end() || !impl_->WatchesPresence(*found->second)) {
+    return {};
+  }
+  return impl_->ReadPresence(*found->second, impl_->client->IsAetherOnline());
 }
 std::uint64_t AetherByteLink::PresenceQueryStarted(std::string const& destination) const {
   auto it=impl_->peers.find(destination);

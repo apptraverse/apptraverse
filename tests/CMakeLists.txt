@@ -80,6 +80,16 @@ add_executable(apptraverse_shared_three_peer_test shared_three_peer_test.cpp)
 target_link_libraries(apptraverse_shared_three_peer_test PRIVATE apptraverse_shared_node)
 add_test(NAME apptraverse_shared_three_peer_test COMMAND apptraverse_shared_three_peer_test)
 
+add_executable(apptraverse_native_object_graph_serialization_test
+  native_object_graph_serialization_test.cpp)
+target_link_libraries(apptraverse_native_object_graph_serialization_test PRIVATE apptraverse)
+add_test(NAME apptraverse_native_object_graph_serialization_test
+  COMMAND apptraverse_native_object_graph_serialization_test)
+
+add_executable(apptraverse_connection_runtime_test connection_runtime_test.cpp)
+target_link_libraries(apptraverse_connection_runtime_test PRIVATE apptraverse_shared_node)
+add_test(NAME apptraverse_connection_runtime_test COMMAND apptraverse_connection_runtime_test)
+
 set_tests_properties(apptraverse_network_local_ptr_test
   apptraverse_memory_link_test apptraverse_p2p_message_fragments_test
   apptraverse_shared_node_memory_test
@@ -98,6 +108,10 @@ add_custom_target(apptraverse_shared_node_headless_check
     apptraverse_native_object_graph_serialization_test
   WORKING_DIRECTORY ${PROJECT_BINARY_DIR}
   VERBATIM)
+
+if(APPTRAVERSE_SHARED_NODE_TESTS_ONLY)
+  return()
+endif()
 
 include(${PROJECT_SOURCE_DIR}/cmake/apptraverse_catalog_binary_contract.cmake)
 if(APPTRAVERSE_MINIMUM_64 AND NOT MSVC AND NOT APPLE AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
@@ -837,19 +851,6 @@ if(APPTRAVERSE_BUILD_EVOLUTION_TESTS)
     LABELS "serialization;prefab;evolution;lifecycle"
   )
 endif()
-
-add_executable(apptraverse_native_object_graph_serialization_test
-  native_object_graph_serialization_test.cpp
-)
-
-target_link_libraries(apptraverse_native_object_graph_serialization_test PRIVATE
-  apptraverse
-)
-
-add_test(
-  NAME apptraverse_native_object_graph_serialization_test
-  COMMAND apptraverse_native_object_graph_serialization_test
-)
 
 if(APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
 
@@ -2022,10 +2023,6 @@ if(EMSCRIPTEN)
       "APPTRAVERSE_FIXTURE_NODE=${CMAKE_CROSSCOMPILING_EMULATOR}")
   endforeach()
 endif()
-
-add_executable(apptraverse_connection_runtime_test connection_runtime_test.cpp)
-target_link_libraries(apptraverse_connection_runtime_test PRIVATE apptraverse_shared_node)
-add_test(NAME apptraverse_connection_runtime_test COMMAND apptraverse_connection_runtime_test)
 
 foreach(_catalog_consumer IN ITEMS
     linux_window_catalog_demo

@@ -87,6 +87,58 @@ void FailedAndExpiredNativeQueriesStayUnknown() {
   CHECK(snapshot.Availability(true, 8000, 5000) == LinkAvailability::Unknown);
 }
 
+void NativeDirectPresenceSurvivesCloudLoss() {
+  ae::PeerPresence native;
+  native.state = ae::PeerPresenceState::kOnline;
+  native.aether_state = ae::PeerPresenceState::kOffline;
+  for (auto route : {ae::OnlineType::kLan, ae::OnlineType::kDirectIp,
+                     ae::OnlineType::kHolePunching}) {
+    native.online_types = route;
+    auto const observation = ObserveDirectPresence(native, false, 100);
+    CHECK(observation.availability == LinkAvailability::Online);
+    CHECK(observation.observed_monotonic_us == 100);
+  }
+  native.online_types = ae::OnlineType::kNone;
+  native.state = ae::PeerPresenceState::kOffline;
+  native.aether_state = ae::PeerPresenceState::kOnline;
+  CHECK(ObserveDirectPresence(native, false, 200).availability ==
+        LinkAvailability::Unknown);
+  native.aether_state = ae::PeerPresenceState::kUnknown;
+  CHECK(ObserveDirectPresence(native, false, 300).availability ==
+        LinkAvailability::Offline);
+  native.state = ae::PeerPresenceState::kUnknown;
+  CHECK(ObserveDirectPresence(native, false, 400).availability ==
+        LinkAvailability::Unknown);
+}
+
+void CloudPresenceRequiresFreshServerEvidence() {
+  AetherPresenceSnapshot snapshot;
+  ae::PeerPresence native;
+  native.state = ae::PeerPresenceState::kOnline;
+  native.online_types = ae::OnlineType::kLan;
+  snapshot.Observe(ae::Ok{native}, 100);
+  CHECK(snapshot.CloudObservation(true, 100, 5000).availability ==
+        LinkAvailability::Unknown);
+
+  native.aether_state = ae::PeerPresenceState::kOnline;
+  snapshot.Observe(ae::Ok{native}, 200);
+  auto observation = snapshot.CloudObservation(true, 5199, 5000);
+  CHECK(observation.availability == LinkAvailability::Online);
+  CHECK(observation.observed_monotonic_us == 200);
+  CHECK(snapshot.CloudObservation(true, 5200, 5000).availability ==
+        LinkAvailability::Unknown);
+  CHECK(snapshot.CloudObservation(false, 201, 5000).availability ==
+        LinkAvailability::Unknown);
+
+  native.aether_state = ae::PeerPresenceState::kOffline;
+  snapshot.Observe(ae::Ok{native}, 6000);
+  CHECK(snapshot.CloudObservation(true, 6001, 5000).availability ==
+        LinkAvailability::Offline);
+  snapshot.Observe(ae::Error{3}, 6002);
+  CHECK(snapshot.CloudObservation(true, 6003, 5000).availability ==
+        LinkAvailability::Unknown);
+}
+
 // Preserve the working streaming fix when adding native presence: TCP's
 // unlimited advertised budget must never allocate/encrypt a trial payload.
 void SdkUnlimitedTcpBudgetIsBounded() {
@@ -132,6 +184,8 @@ int main() {
   NativeTimingMatchesServerFieldOrder();
   NativePresenceStatesAndLocalSendGate();
   FailedAndExpiredNativeQueriesStayUnknown();
+  NativeDirectPresenceSurvivesCloudLoss();
+  CloudPresenceRequiresFreshServerEvidence();
   SdkFramingPreservesBusinessBytesAndBoundaries();
   SdkUnlimitedTcpBudgetIsBounded();
   std::cout << "aether_link_test OK\n";

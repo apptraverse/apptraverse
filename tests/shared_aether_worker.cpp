@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -23,6 +24,7 @@
 #include "aether-miscpp/format/format.h"
 #include "aether/ae_actions/select_client.h"
 #include "aether/aether_app.h"
+#include "aether/client_messages/p2p_message_stream_manager.h"
 #if AE_ENABLE_STREAM_HIERARCHY
 #  include "aether/streams/stream_hierarchy.h"
 #endif
@@ -82,6 +84,32 @@ std::string Arg(int argc, char** argv, std::string const& key,
     }
   }
   return fallback;
+}
+bool ValidEndpoint(std::string_view uid) {
+  if (uid.size() != 36) {
+    return false;
+  }
+  for (std::size_t i = 0; i < uid.size(); ++i) {
+    auto const c = uid[i];
+    auto const dash = i == 8 || i == 13 || i == 18 || i == 23;
+    auto const hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                     (c >= 'A' && c <= 'F');
+    if (dash ? c != '-' : !hex) {
+      return false;
+    }
+  }
+  return uid != "00000000-0000-0000-0000-000000000000";
+}
+char const* PresenceName(ae::PeerPresenceState state) {
+  switch (state) {
+    case ae::PeerPresenceState::kOnline:
+      return "online";
+    case ae::PeerPresenceState::kOffline:
+      return "offline";
+    case ae::PeerPresenceState::kUnknown:
+      return "unknown";
+  }
+  return "unknown";
 }
 std::string Digest(std::string const& text) {
   std::uint64_t value = 14695981039346656037ULL;
@@ -412,6 +440,7 @@ struct Worker {
   std::string error;
   bool compact_status{false};
   std::uint64_t production_remaining{0}, produced{0};
+  std::uint64_t production_started_us{0}, production_confirmed_us{0};
   std::size_t production_payload{0};
   Room* room() const {
     if (!app.is_valid() || !app->room.is_valid()) {
@@ -579,6 +608,8 @@ struct Worker {
       production_remaining = count;
       production_payload = bytes;
       produced = 0;
+      production_started_us = Micros();
+      production_confirmed_us = 0;
       return true;
     }
     if (command == "seed") {
@@ -659,6 +690,19 @@ struct Worker {
     ++produced;
     --production_remaining;
   }
+  void ObserveProductionCompletion() {
+    auto const* current = room();
+    if (!current || !production_started_us || production_remaining ||
+        production_confirmed_us) {
+      return;
+    }
+    auto const& peers = current->local_state->peers;
+    if (std::all_of(peers.begin(), peers.end(), [](auto const& peer) {
+          return peer->pending_packets.empty();
+        })) {
+      production_confirmed_us = Micros() - production_started_us;
+    }
+  }
   void Commands() {
     std::vector<std::filesystem::path> files;
     for (auto const& entry : std::filesystem::directory_iterator{"commands"}) {
@@ -730,7 +774,9 @@ struct Worker {
                      ? current->text.substr(kBaseSize)
                      : "")
         << ",\"produced\":" << produced
-        << ",\"production_remaining\":" << production_remaining << ",\"index\":"
+        << ",\"production_remaining\":" << production_remaining
+        << ",\"production_confirmed_us\":" << production_confirmed_us
+        << ",\"index\":"
         << (current
                 ? current->local_state->ReceivedPrefix(link.EndpointId()).index
                 : 0);
@@ -741,6 +787,12 @@ struct Worker {
       for (auto const& peer : current->local_state->peers) {
         auto const& uid = peer->link->endpoint_uid;
         auto const native = link.PeerStats(uid);
+        auto const peer_uid =
+            ae::Uid::FromString(ae::UidString{std::string_view{uid}});
+        auto const presence = stream_client->GetPeerPresence(peer_uid);
+        auto const routes =
+            stream_client->message_stream_manager().Statistics(peer_uid, 0);
+        auto const observed = link.ObservedPresence(uid);
         if (!first) {
           out << ',';
         }
@@ -755,6 +807,15 @@ struct Worker {
                      : link.Availability(uid) == LinkAvailability::Offline
                          ? "offline"
                          : "unknown")
+            << ",\"observed_presence\":"
+            << Quote(observed == LinkAvailability::Online
+                         ? "online"
+                     : observed == LinkAvailability::Offline ? "offline"
+                                                              : "unknown")
+            << ",\"cloud_presence\":"
+            << Quote(PresenceName(presence.aether_state))
+            << ",\"online_types\":" << static_cast<unsigned>(presence.online_types)
+            << ",\"presence_query_started_us\":" << link.PresenceQueryStarted(uid)
             << ",\"pending\":" << peer->pending_packets.size()
             << ",\"event_attempts\":" << count(counted.attempts, uid)
             << ",\"old_event_attempts\":"
@@ -771,7 +832,19 @@ struct Worker {
             << ",\"presence_errors\":" << native.presence_errors
             << ",\"tcp\":" << (native.linked_tcp_endpoint ? "true" : "false")
             << ",\"udp\":" << (native.linked_udp_endpoint ? "true" : "false")
-            << ",\"last_presence_error\":" << native.last_presence_error << '}';
+            << ",\"last_presence_error\":" << native.last_presence_error
+            << ",\"routes\":{";
+        constexpr std::array names{"relay", "direct_ip", "lan", "hole_punch"};
+        static_assert(names.size() == ae::kPeerRouteCount);
+        for (std::size_t route = 0; route < names.size(); ++route) {
+          if (route) {
+            out << ',';
+          }
+          out << Quote(names[route]) << ":{\"sent\":"
+              << routes[route].sent_messages << ",\"received\":"
+              << routes[route].received_messages << '}';
+        }
+        out << "}}";
         pending += peer->pending_packets.size();
       }
     }
@@ -787,6 +860,16 @@ int main(int argc, char** argv) {
   apptraverse::EnsureSharedNodeRegistration();
   auto const name = Arg(argc, argv, "--name", "shared-node-live");
   auto const use_hierarchy = Arg(argc, argv, "--hierarchy", "0") == "1";
+  auto const diagnostic_route = Arg(argc, argv, "--diagnostic-route", "");
+  auto const rendezvous_uid = Arg(argc, argv, "--rendezvous-uid", "");
+  if ((!diagnostic_route.empty() && diagnostic_route != "relay" &&
+       diagnostic_route != "lan" && diagnostic_route != "auto" &&
+       diagnostic_route != "punch") ||
+      (!rendezvous_uid.empty() && !ValidEndpoint(rendezvous_uid)) ||
+      (diagnostic_route == "punch" && rendezvous_uid.empty())) {
+    std::cerr << "Invalid diagnostic route or rendezvous UID\n";
+    return 1;
+  }
 #if !AE_ENABLE_STREAM_HIERARCHY
   if (use_hierarchy) {
     std::cerr << "Build with the stream hierarchy to run this fixture\n";
@@ -826,6 +909,23 @@ int main(int argc, char** argv) {
       return 2;
     }
     if (okay && !worker) {
+#if AE_SUPPORT_P2P
+      if (!diagnostic_route.empty()) {
+        ae::PeerSettings settings;
+        settings.app_id =
+            ae::Uid::FromString("3ac93165-3d37-4970-87a6-fa4ee27744e4");
+        settings.discovery =
+            diagnostic_route == "lan" || diagnostic_route == "auto";
+#  if AE_SUPPORT_HOLE_PUNCH
+        if (!rendezvous_uid.empty() &&
+            (diagnostic_route == "punch" || diagnostic_route == "auto")) {
+          settings.rendezvous = ae::RendezvousSettings{
+              ae::Uid::FromString(ae::UidString{std::string_view{rendezvous_uid}})};
+        }
+#  endif
+        client->ConfigurePeer(std::move(settings));
+      }
+#endif
       client->connectivity_policy()
           .Load()
           ->ConfigureRxTimings()
@@ -833,6 +933,8 @@ int main(int argc, char** argv) {
               ae::RxTimingConf::Every(std::chrono::milliseconds{1000}));
       apptraverse::AetherLinkOptions options;
       options.use_presence = Arg(argc, argv, "--presence", "0") == "1";
+      options.gate_delivery_on_presence =
+          Arg(argc, argv, "--gate-delivery-on-presence", "1") == "1";
 #if AE_ENABLE_STREAM_HIERARCHY
       options.require_attached_streams = use_hierarchy;
 #endif
@@ -861,6 +963,7 @@ int main(int argc, char** argv) {
       link->Service(now);
       worker->counted.service_clock_us = now;
       worker->sync->Service(now);
+      worker->ObserveProductionCompletion();
       if (now >= next_status || worker->stopped) {
         if (!AtomicText("status.json",
                         worker->Status(client->IsLocallyOnline()))) {
