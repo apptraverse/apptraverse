@@ -33,6 +33,12 @@ if(WIN32 AND NOT APPTRAVERSE_CHAT_IPV4_MINIMUM)
     set(ROOT_DIR "${_sdk_root}")
     add_subdirectory("${_sdk_root}/tests/test-peer"
       "${CMAKE_CURRENT_BINARY_DIR}/shared-aether-peer-tests")
+    if(MSVC)
+      # Test fixtures place several large Shared Node SDK event pools on the stack.
+      foreach(peer_test IN ITEMS test-peer test-peer-paths)
+        target_link_options(${peer_test} PRIVATE /STACK:16777216)
+      endforeach()
+    endif()
   endblock()
 endif()
 
