@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -8,6 +9,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -25,6 +27,10 @@
 #include "aether/ae_actions/select_client.h"
 #include "aether/aether_app.h"
 #include "aether/client_messages/p2p_message_stream_manager.h"
+#include "aether/types/address.h"
+#if AE_SUPPORT_P2P && AE_SUPPORT_HOLE_PUNCH
+#  include "aether/peer/rendezvous_client.h"
+#endif
 #if AE_ENABLE_STREAM_HIERARCHY
 #  include "aether/streams/stream_hierarchy.h"
 #endif
@@ -99,6 +105,47 @@ bool ValidEndpoint(std::string_view uid) {
     }
   }
   return uid != "00000000-0000-0000-0000-000000000000";
+}
+std::optional<ae::AddressPort> ParseRendezvousEndpoint(std::string_view value) {
+  auto const parse = [](std::string_view text,
+                        unsigned max) -> std::optional<unsigned> {
+    if (text.empty()) {
+      return {};
+    }
+    unsigned result{};
+    auto const end = text.data() + text.size();
+    auto const parsed = std::from_chars(text.data(), end, result);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || result > max) {
+      return {};
+    }
+    return result;
+  };
+  auto const colon = value.find(':');
+  if (colon == std::string_view::npos) {
+    return {};
+  }
+  auto const port = parse(value.substr(colon + 1), 65535);
+  if (!port || !*port) {
+    return {};
+  }
+  auto address = value.substr(0, colon);
+  ae::IpV4Addr ipv4{};
+  for (std::size_t i = 0; i < std::size(ipv4.ipv4_value); ++i) {
+    auto const dot = address.find('.');
+    auto const last = i + 1 == std::size(ipv4.ipv4_value);
+    if ((dot == std::string_view::npos) != last) {
+      return {};
+    }
+    auto const parsed = parse(address.substr(0, dot), 255);
+    if (!parsed) {
+      return {};
+    }
+    ipv4.ipv4_value[i] = static_cast<std::uint8_t>(*parsed);
+    if (!last) {
+      address.remove_prefix(dot + 1);
+    }
+  }
+  return ae::AddressPort{ae::Address{ipv4}, static_cast<std::uint16_t>(*port)};
 }
 char const* PresenceName(ae::PeerPresenceState state) {
   switch (state) {
@@ -761,6 +808,25 @@ struct Worker {
         << ",\"presence_timing_samples\":"
         << link.stats().presence_timing_samples
         << ",\"foreign_relay\":" << counted.foreign_relay;
+#if AE_SUPPORT_P2P && AE_SUPPORT_HOLE_PUNCH
+    auto const* rendezvous = stream_client->rendezvous_client();
+    auto const& rendezvous_settings = stream_client->peer_settings().rendezvous;
+    out << ",\"rendezvous_configured\":"
+        << (rendezvous_settings ? "true" : "false")
+        << ",\"rendezvous_endpoint_pinned\":"
+        << (rendezvous_settings && !rendezvous_settings->DiscoverEndpoint()
+                ? "true" : "false")
+        << ",\"rendezvous_active\":" << (rendezvous ? "true" : "false")
+        << ",\"rendezvous_registered_sockets\":"
+        << (rendezvous ? rendezvous->registered_sockets() : 0);
+    if (rendezvous_settings) {
+      auto const control = stream_client->message_stream_manager().Statistics(
+          rendezvous_settings->uid, ae::kRendezvousStream);
+      auto const& relay = control[static_cast<std::size_t>(ae::PeerRoute::kCloud)];
+      out << ",\"rendezvous_control_sent\":" << relay.sent_messages
+          << ",\"rendezvous_control_received\":" << relay.received_messages;
+    }
+#endif
     auto* current = room();
     out << ",\"room_id\":" << (current ? current->obj_id.id() : 0)
         << ",\"participants\":" << (current ? current->participants.size() : 0)
@@ -862,6 +928,8 @@ int main(int argc, char** argv) {
   auto const use_hierarchy = Arg(argc, argv, "--hierarchy", "0") == "1";
   auto const diagnostic_route = Arg(argc, argv, "--diagnostic-route", "");
   auto const rendezvous_uid = Arg(argc, argv, "--rendezvous-uid", "");
+  auto const rendezvous_address = Arg(argc, argv, "--rendezvous-endpoint", "");
+  std::optional<ae::AddressPort> rendezvous_endpoint;
   if ((!diagnostic_route.empty() && diagnostic_route != "relay" &&
        diagnostic_route != "lan" && diagnostic_route != "auto" &&
        diagnostic_route != "punch") ||
@@ -869,6 +937,14 @@ int main(int argc, char** argv) {
       (diagnostic_route == "punch" && rendezvous_uid.empty())) {
     std::cerr << "Invalid diagnostic route or rendezvous UID\n";
     return 1;
+  }
+  if (!rendezvous_address.empty()) {
+    rendezvous_endpoint = ParseRendezvousEndpoint(rendezvous_address);
+    if (!rendezvous_endpoint || rendezvous_uid.empty() ||
+        (diagnostic_route != "punch" && diagnostic_route != "auto")) {
+      std::cerr << "Rendezvous endpoint requires IPv4:port and a broker UID\n";
+      return 1;
+    }
   }
 #if !AE_ENABLE_STREAM_HIERARCHY
   if (use_hierarchy) {
@@ -921,6 +997,9 @@ int main(int argc, char** argv) {
             (diagnostic_route == "punch" || diagnostic_route == "auto")) {
           settings.rendezvous = ae::RendezvousSettings{
               ae::Uid::FromString(ae::UidString{std::string_view{rendezvous_uid}})};
+          if (rendezvous_endpoint) {
+            settings.rendezvous->endpoint = *rendezvous_endpoint;
+          }
         }
 #  endif
         client->ConfigurePeer(std::move(settings));
