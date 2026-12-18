@@ -28,7 +28,8 @@ struct AetherLinkOptions {
   // durable SharedSync ACK/retry loop establish delivery.
   bool use_presence{false};
   bool explicit_presence_watches{false};
-  // Observe status without blocking durable delivery on an Unknown result.
+  // Optional availability gate for legacy callers. SharedNode uses observation
+  // independently of its durable delivery and retry path.
   bool gate_delivery_on_presence{true};
   std::uint64_t presence_query_interval_us{1000000};
   std::uint64_t presence_result_ttl_us{5000000};
@@ -46,8 +47,17 @@ struct AetherLinkOptions {
 #endif
 };
 
-// Cache of the native Client::QueryPeerPresence result, with no presence
-// inference from data, ACKs, request errors or elapsed time. Expiry is Unknown.
+struct AetherPeerObservation {
+  LinkAvailability availability{LinkAvailability::Unknown};
+  std::uint64_t observed_monotonic_us{};
+};
+
+bool HasDirectPresence(ae::OnlineType types);
+AetherPeerObservation ObserveDirectPresence(ae::PeerPresence const& presence,
+                                            bool cloud_online,
+                                            std::uint64_t now_us);
+
+// Cache of the native Client::QueryPeerPresence result. Expiry is Unknown.
 // Query start time bounds freshness even if the native result arrives late.
 class AetherPresenceSnapshot {
  public:
@@ -57,9 +67,12 @@ class AetherPresenceSnapshot {
   std::uint64_t QueryStarted() const { return query_started_us_.value_or(0); }
   LinkAvailability Availability(bool locally_online, std::uint64_t now_us,
                                 std::uint64_t ttl_us) const;
+  AetherPeerObservation CloudObservation(bool cloud_online, std::uint64_t now_us,
+                                         std::uint64_t ttl_us) const;
 
  private:
   ae::PeerPresenceState state_{ae::PeerPresenceState::kUnknown};
+  ae::PeerPresenceState cloud_state_{ae::PeerPresenceState::kUnknown};
   std::optional<std::uint64_t> query_started_us_;
 };
 
@@ -89,12 +102,12 @@ struct AetherLinkStatistics {
 };
 
 // Model-thread adapter. The context, Client and its AetherApp must outlive it.
-// Owns this Client's peer-port subscription. When use_presence is enabled it
-// also owns QueryPeerPresence; another consumer must not replace that action.
+// Owns this Client's peer-port subscription and optionally subscribes to
+// Client-owned presence requests for its watched peers.
 // Multiple SharedNodes share this one byte link. Service uses one monotonic
 // local timeline; it does not update AetherApp. With presence disabled, valid
 // destinations report Unknown and sends need no Online result. The optional
-// presence mode requires native local Online and a fresh remote Online result.
+// delivery gate requires native local Online and a fresh remote Online result.
 // One business message per peer can be queued/in flight. Failure remains the
 // SharedSyncRuntime's durable retry obligation, rather than a second SDK queue.
 // An unwritable SDK stream retains that one frame for stall/recovery handling.
@@ -134,6 +147,7 @@ class AetherByteLink final : public IByteLink {
             std::vector<std::uint8_t> const& bytes) override;
   LinkAvailability Availability(std::string const& destination) const override;
   LinkAvailability ObservedPresence(std::string const& destination) const;
+  AetherPeerObservation ReadPresence(std::string const& destination) const;
   std::uint64_t PresenceQueryStarted(std::string const& destination) const;
   AetherLinkStatistics const& stats() const;
   AetherLinkStatistics PeerStats(std::string const& destination) const;
