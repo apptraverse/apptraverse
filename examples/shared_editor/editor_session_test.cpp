@@ -654,7 +654,14 @@ void TestInvitationRecoversAfterAuthorityTimeout() {
   returning->Start();
   Until([&] { return returning->View().ready; });
   fixture.Login(*returning, "returning@example.test");
-  auto invitation = fixture.Invite("returning@example.test");
+  fixture.Invite("returning@example.test");
+  fixture.a->CreateInvite("not-an-email");
+  Until([&] {
+    auto const view = fixture.a->View();
+    return view.invite.empty() && view.account_status == "Enter the invitee's editor account email";
+  });
+  auto invitation = fixture.Invite("  returning@example.test  ");
+  CHECK(fixture.a->View().account_status == "Invitation ready. Copy it for the invitee.");
   {
     std::lock_guard lock{fixture.authority.mutex};
     fixture.authority.interrupt_next_claim = true;
