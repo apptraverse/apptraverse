@@ -124,6 +124,7 @@ option(APPTRAVERSE_BUILD_EXAMPLES
 option(APPTRAVERSE_SHARED_NODE_TESTS_ONLY
   "Configure only SharedNode headless acceptance tests" OFF)
 option(APPTRAVERSE_BUILD_UPDATE_LAB "Build the persistent S1/device update example" OFF)
+option(APPTRAVERSE_BUILD_CALENDAR_DEMO "Build the native Windows Google Calendar prototype" OFF)
 option(APPTRAVERSE_BUILD_LEGACY_EXAMPLES
   "Build historical demos (main window, dynamic objects) and their tests" OFF)
 option(APPTRAVERSE_BUILD_LINUX_GUI "Build Linux GTK hosts and native GUI tests" ON)
@@ -579,6 +580,9 @@ if(APPTRAVERSE_BUILD_EXAMPLES OR (BUILD_TESTING AND NOT APPTRAVERSE_SHARED_NODE_
 endif()
 
 include(CTest)
+if(WIN32 AND APPTRAVERSE_BUILD_CALENDAR_DEMO)
+  add_subdirectory(examples/calendar_demo)
+endif()
 if(APPTRAVERSE_BUILD_SHARED_EDITOR)
   add_subdirectory(examples/shared_editor)
 endif()

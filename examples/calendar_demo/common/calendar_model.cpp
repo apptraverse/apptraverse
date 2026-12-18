@@ -1,0 +1,277 @@
+#include "calendar_model.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <ctime>
+#include <utility>
+
+#include "apptraverse/runtime_node.h"
+#include "apptraverse/ui/ui_presented_window_lifecycle.h"
+
+namespace apptraverse::example::calendar {
+
+class CalendarPresentationEvent
+    : public EventFor<CalendarApplication, CalendarPresentationEvent> {
+  APPTRAVERSE_NAMED_OBJECT(
+      "apptraverse::example::calendar::CalendarPresentationEvent",
+      CalendarPresentationEvent, Event, 0)
+ protected:
+  CalendarPresentationEvent() = default;
+
+ public:
+  explicit CalendarPresentationEvent(ae::ObjProp property) : EventFor{property} {}
+
+  CalendarStatus status{};
+  std::string clock;
+  std::string next_meeting;
+  std::string reminder_id;
+  std::string reminder_title;
+  std::string reminder_url;
+  AE_OBJECT_REFLECT(AE_MMBR(status), AE_MMBR(clock), AE_MMBR(next_meeting),
+                    AE_MMBR(reminder_id), AE_MMBR(reminder_title),
+                    AE_MMBR(reminder_url))
+};
+
+class CalendarWindowVisibilityEvent
+    : public EventFor<CalendarApplication, CalendarWindowVisibilityEvent> {
+  APPTRAVERSE_NAMED_OBJECT(
+      "apptraverse::example::calendar::CalendarWindowVisibilityEvent",
+      CalendarWindowVisibilityEvent, Event, 0)
+ protected:
+  CalendarWindowVisibilityEvent() = default;
+
+ public:
+  explicit CalendarWindowVisibilityEvent(ae::ObjProp property) : EventFor{property} {}
+
+  CalendarWindowVisibility value;
+  AE_OBJECT_REFLECT(AE_MMBR(value))
+};
+
+namespace {
+
+std::string const& StatusText(CalendarStatus status) {
+  static const std::string unconfigured = "Google OAuth client is not configured";
+  static const std::string disconnected = "Connect Google Calendar to see your events";
+  static const std::string connecting = "Waiting for Google Calendar";
+  static const std::string ready = "Google Calendar connected";
+  static const std::string reconnect = "Google Calendar needs to be reconnected";
+  static const std::string authorization_failed = "Google connection failed. Select Connect to retry.";
+  static const std::string offline = "Google Calendar unavailable. Select Refresh to retry.";
+  switch (status) {
+    case CalendarStatus::Unconfigured: return unconfigured;
+    case CalendarStatus::Disconnected: return disconnected;
+    case CalendarStatus::Connecting: return connecting;
+    case CalendarStatus::Ready: return ready;
+    case CalendarStatus::Reconnect: return reconnect;
+    case CalendarStatus::AuthorizationFailed: return authorization_failed;
+    case CalendarStatus::Offline: return offline;
+  }
+  return offline;
+}
+
+std::string FormatTime(std::int64_t seconds, char const* pattern, bool utc = false) {
+  std::tm parts{};
+  auto native_time = static_cast<std::time_t>(seconds);
+#ifdef _WIN32
+  auto success = (utc ? gmtime_s(&parts, &native_time) : localtime_s(&parts, &native_time)) == 0;
+#else
+  auto success = (utc ? gmtime_r(&native_time, &parts) : localtime_r(&native_time, &parts)) != nullptr;
+#endif
+  std::array<char, 40> formatted{};
+  if (!success || std::strftime(formatted.data(), formatted.size(), pattern, &parts) == 0) {
+    return {};
+  }
+  return formatted.data();
+}
+
+std::string EventLabel(CalendarEvent const& meeting) {
+  auto when = meeting.all_day
+      ? FormatTime(meeting.start_unix_seconds, "%a, %b %d", true) + " (all day)"
+      : FormatTime(meeting.start_unix_seconds, "%a, %b %d %H:%M");
+  return when + "   " + meeting.title;
+}
+
+std::string const kNoTimedMeeting = "No upcoming timed meetings";
+
+APPTRAVERSE_REGISTER(CalendarApplication);
+APPTRAVERSE_REGISTER(CalendarButton);
+APPTRAVERSE_REGISTER(CalendarPresentationEvent);
+APPTRAVERSE_REGISTER(CalendarWindowVisibilityEvent);
+
+}  // namespace
+
+void RegisterCalendarModel() {
+  (void)&g_apptraverse_registrar_CalendarApplication;
+  (void)&g_apptraverse_registrar_CalendarButton;
+  (void)&g_apptraverse_registrar_CalendarPresentationEvent;
+  (void)&g_apptraverse_registrar_CalendarWindowVisibilityEvent;
+}
+
+void CalendarButton::HandlePushButtonClicked() {
+  application->Submit(command);
+}
+
+void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
+  submit_ = std::move(submit);
+  ui::LoadPresentedWindow(main_window);
+  ui::LoadPresentedWindow(widget_window);
+  main_window->presenter->title.Load();
+  main_window->presenter->locale.Load();
+  widget_window->presenter->title.Load();
+  widget_window->presenter->locale.Load();
+  controls.status_text.Load();
+  controls.clock_text.Load();
+  controls.next_meeting_text.Load();
+  controls.meetings.Load();
+  for (auto& button : {controls.connect, controls.refresh, controls.disconnect}) {
+    button.Load();
+    button->label.Load();
+  }
+  for (auto& presenter : presenters) presenter.Load();
+  auto const no_history = JournalRetentionPolicy{.max_events = 0};
+  SetJournalRetentionPolicy(no_history);
+  controls.meetings->SetJournalRetentionPolicy(no_history);
+  main_window->device_state->SetJournalRetentionPolicy(no_history);
+  visible_rows_ = ui::ResolvePresentedListRowPrimaryTexts(*controls.meetings, 0);
+  AdvanceClock();
+}
+
+void CalendarApplication::Submit(CalendarCommand command) {
+  // External I/O is issued at ingress, never while applying or replaying an Event.
+  if ((command == CalendarCommand::Connect && !controls.connect->enabled()) ||
+      (command == CalendarCommand::Refresh && !controls.refresh->enabled()) ||
+      (command == CalendarCommand::Disconnect && !controls.disconnect->enabled())) {
+    return;
+  }
+  if (command == CalendarCommand::Connect) PublishPresentation(CalendarStatus::Connecting);
+  submit_(command);
+}
+
+void CalendarApplication::Receive(CalendarSnapshot snapshot) {
+  events_ = std::move(snapshot.events);
+  UpdateMeetingList();
+  PublishPresentation(snapshot.status);
+}
+
+void CalendarApplication::AdvanceClock() {
+  PublishPresentation(status);
+}
+
+void CalendarApplication::RequestWindowAction(CalendarWindowAction action) {
+  auto desired = visibility;
+  switch (action) {
+    case CalendarWindowAction::ShowCalendar: desired.main = true; break;
+    case CalendarWindowAction::HideCalendar: desired.main = false; break;
+    case CalendarWindowAction::ToggleWidget: desired.widget = !desired.widget; break;
+    case CalendarWindowAction::HideWidget: desired.widget = false; break;
+  }
+  if (desired == visibility) return;
+  auto change = CalendarWindowVisibilityEvent::ptr::Create(ae::CreateWith{*domain});
+  change->value = desired;
+  Commit(std::move(change));
+}
+
+void CalendarApplication::UpdateMeetingList() {
+  std::vector<std::string> rows;
+  rows.reserve(events_.size());
+  for (auto const& meeting : events_) rows.push_back(EventLabel(meeting));
+  if (rows == visible_rows_) return;
+  visible_rows_ = std::move(rows);
+
+  auto change = ui::ReplaceUiListRowsEvent::ptr::Create(ae::CreateWith{*domain});
+  change->selection_index = -1;
+  change->rows.reserve(visible_rows_.size());
+  for (auto const& text : visible_rows_) {
+    auto row = ui::UiListRow::ptr::Create(ae::CreateWith{*domain});
+    auto value = ui::UiString::ptr::Create(ae::CreateWith{*domain});
+    value->utf8 = text;
+    row->primary_text = ui::UiLocalizationString::ptr::Create(ae::CreateWith{*domain});
+    row->primary_text->strings.push_back(std::move(value));
+    InitializeRuntimeNode(*row->primary_text, *row);
+    InitializeRuntimeNode(*row, *controls.meetings);
+    change->rows.push_back(std::move(row));
+  }
+  controls.meetings->Commit(std::move(change));
+}
+
+void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
+  auto const now = std::chrono::duration_cast<std::chrono::seconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count();
+  auto const clock = FormatTime(now, "%H:%M");
+  auto const upcoming = std::min_element(events_.begin(), events_.end(),
+      [now](CalendarEvent const& left, CalendarEvent const& right) {
+        auto const left_future = !left.all_day && left.start_unix_seconds >= now;
+        auto const right_future = !right.all_day && right.start_unix_seconds >= now;
+        if (left_future != right_future) return left_future;
+        return left.start_unix_seconds < right.start_unix_seconds;
+      });
+  bool const has_meeting = upcoming != events_.end() && !upcoming->all_day &&
+                           upcoming->start_unix_seconds >= now;
+  auto const next_meeting = has_meeting
+      ? EventLabel(*upcoming)
+      : (next_status == CalendarStatus::Ready ? kNoTimedMeeting : StatusText(next_status));
+
+  std::string new_reminder_id, new_reminder_title, new_reminder_url;
+  std::size_t due_count = 0;
+  if (next_status == CalendarStatus::Ready || next_status == CalendarStatus::Offline) {
+    for (auto const& meeting : events_) {
+      if (meeting.all_day || meeting.start_unix_seconds < now ||
+          meeting.start_unix_seconds - now > 300) continue;
+      auto identity = meeting.id + "@" + std::to_string(meeting.start_unix_seconds);
+      if (!reminded_.insert(identity).second) continue;
+      if (++due_count == 1) {
+        new_reminder_id = std::move(identity);
+        new_reminder_title = meeting.title;
+        new_reminder_url = meeting.meeting_url;
+      }
+    }
+  }
+  if (due_count > 1) {
+    new_reminder_title += " and " + std::to_string(due_count - 1) + " more";
+    new_reminder_url.clear();
+  }
+  if (status == next_status && controls.clock_text->text == clock &&
+      controls.next_meeting_text->text == next_meeting && new_reminder_id.empty()) {
+    return;
+  }
+
+  auto event = CalendarPresentationEvent::ptr::Create(ae::CreateWith{*domain});
+  event->status = next_status;
+  event->clock = clock;
+  event->next_meeting = next_meeting;
+  event->reminder_id = std::move(new_reminder_id);
+  event->reminder_title = std::move(new_reminder_title);
+  event->reminder_url = std::move(new_reminder_url);
+  Commit(std::move(event));
+}
+
+void CalendarApplication::Apply(CalendarPresentationEvent const& event) {
+  status = event.status;
+  controls.status_text->Materialize(StatusText(status), {}, true, true, true);
+  controls.clock_text->Materialize(event.clock, {}, true, true, true);
+  controls.next_meeting_text->Materialize(event.next_meeting, {}, true, true, true);
+  controls.connect->MaterializeEnabled(status == CalendarStatus::Disconnected ||
+      status == CalendarStatus::Reconnect || status == CalendarStatus::AuthorizationFailed);
+  controls.refresh->MaterializeEnabled(status == CalendarStatus::Ready || status == CalendarStatus::Offline);
+  controls.disconnect->MaterializeEnabled(status == CalendarStatus::Connecting || status == CalendarStatus::Ready ||
+                                         status == CalendarStatus::Offline || status == CalendarStatus::Reconnect);
+  if (!event.reminder_id.empty()) {
+    reminder_id = event.reminder_id;
+    reminder_title = event.reminder_title;
+    reminder_url = event.reminder_url;
+  } else if (status == CalendarStatus::Disconnected || status == CalendarStatus::Reconnect ||
+             status == CalendarStatus::AuthorizationFailed) {
+    reminder_id.clear();
+    reminder_title.clear();
+    reminder_url.clear();
+  }
+  NoteMaterializedChange();
+}
+
+void CalendarApplication::Apply(CalendarWindowVisibilityEvent const& event) {
+  visibility = event.value;
+  NoteMaterializedChange();
+}
+
+}  // namespace apptraverse::example::calendar
