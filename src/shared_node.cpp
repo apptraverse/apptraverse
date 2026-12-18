@@ -18,6 +18,7 @@ APPTRAVERSE_REGISTER(ConfirmSharedAdmissionEvent);
 APPTRAVERSE_REGISTER(ConfirmSharedStreamPrefixEvent);
 APPTRAVERSE_REGISTER(SharedNodeLocalState);
 APPTRAVERSE_REGISTER(AddSharedPeerStateEvent);
+APPTRAVERSE_REGISTER(RemoveSharedPeerStateEvent);
 APPTRAVERSE_REGISTER(NoteSharedLocalEventEvent);
 APPTRAVERSE_REGISTER(RememberSharedLocalFrameEvent);
 APPTRAVERSE_REGISTER(RememberSharedStreamEvent);
@@ -39,6 +40,7 @@ void EnsureSharedNodeRegistration() {
   (void)&g_apptraverse_registrar_ConfirmSharedStreamPrefixEvent;
   (void)&g_apptraverse_registrar_SharedNodeLocalState;
   (void)&g_apptraverse_registrar_AddSharedPeerStateEvent;
+  (void)&g_apptraverse_registrar_RemoveSharedPeerStateEvent;
   (void)&g_apptraverse_registrar_NoteSharedLocalEventEvent;
   (void)&g_apptraverse_registrar_RememberSharedLocalFrameEvent;
   (void)&g_apptraverse_registrar_RememberSharedStreamEvent;
@@ -334,6 +336,19 @@ void SharedPeerState::Apply(RememberSharedInitialEvent const& event) {
   for (auto id : event.covered_events) {
     AddDelivered(id);
   }
+  NoteMaterializedChange();
+}
+
+void SharedNodeLocalState::RemovePeer(std::string const& endpoint) {
+  auto event = RemoveSharedPeerStateEvent::ptr::Create(ae::CreateWith{*domain});
+  event->endpoint = endpoint;
+  Commit(std::move(event));
+}
+
+void SharedNodeLocalState::Apply(RemoveSharedPeerStateEvent const& event) {
+  std::erase_if(peers, [&](auto const& peer) {
+    return peer->link->endpoint_uid == event.endpoint;
+  });
   NoteMaterializedChange();
 }
 

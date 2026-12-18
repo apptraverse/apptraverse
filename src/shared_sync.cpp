@@ -560,7 +560,35 @@ void SharedSyncRuntime::RegisterNode(SharedNode::ptr node) {
   nodes_[node.id()] = std::move(node);
 }
 
+void SharedSyncRuntime::UnregisterNode(ae::ObjId node_id) {
+  nodes_.erase(node_id);
+  expected_.erase(node_id);
+  std::erase_if(next_send_, [&](auto const& item) {
+    return std::get<0>(item.first) == node_id;
+  });
+  std::erase_if(deferred_acks_, [&](auto const& item) {
+    return std::get<0>(item.first) == node_id;
+  });
+}
+
 void SharedSyncRuntime::ReconcilePeers(SharedNode& node) {
+  auto const peers = node.local_state->peers;
+  for (auto const& peer : peers) {
+    auto const& endpoint = peer->link->endpoint_uid;
+    if (std::none_of(node.links.begin(), node.links.end(), [&](auto const& link) {
+          return link.id() == peer->link.id();
+        })) {
+      node.local_state->RemovePeer(endpoint);
+      std::erase_if(next_send_, [&](auto const& item) {
+        return std::get<0>(item.first) == node.obj_id &&
+               std::get<1>(item.first) == endpoint;
+      });
+      std::erase_if(deferred_acks_, [&](auto const& item) {
+        return std::get<0>(item.first) == node.obj_id &&
+               std::get<1>(item.first) == endpoint;
+      });
+    }
+  }
   // Membership changes in the local metadata subtree are local Events.
   for (auto const& descriptor : node.links) {
     if (descriptor->endpoint_uid == local_endpoint_ ||
@@ -759,6 +787,7 @@ bool SharedSyncRuntime::CommitLocal(ae::ObjId node_id, Event::ptr event,
     return false;
   }
   InsertValidated(*node, std::move(event), timestamp_us);
+  ReconcilePeers(*node);
   node->local_state->RememberLocalFrame(std::move(origin));
   // The payload is the immutable pre-Apply closure. A newly learned mutable
   // dependency must not arrive with post-Event state and be changed twice.
@@ -1216,9 +1245,9 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
   if (sequenced) {
     node->local_state->RememberStreamEvent(message.stamp);
   }
+  ReconcilePeers(*node);
   if (HasAdmission(plan)) {
-    // Install suppression BEFORE discovering/queueing uncovered own Events.
-    ReconcilePeers(*node);
+    // Install suppression BEFORE queueing uncovered own Events.
     if (!InstallAdmission(*node, plan) || !QueueLocalEvents(*node)) {
       failed_ = true;
       return false;

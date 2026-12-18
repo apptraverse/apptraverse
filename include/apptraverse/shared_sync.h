@@ -75,6 +75,7 @@ class SharedSyncRuntime {
   // is prepared once, rather than reconstructed by shared replay or reconnect.
   static void InitializeLocalState(SharedNode& node);
   void RegisterNode(SharedNode::ptr node);
+  void UnregisterNode(ae::ObjId node_id);
   SharedNode::ptr FindNode(ae::ObjId node_id) const;
   void ExpectInitialState(ae::ObjId node_id, std::string source_endpoint,
                           std::uint32_t expected_class_id,

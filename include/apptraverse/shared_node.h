@@ -468,6 +468,7 @@ class ConfirmSharedStreamPrefixEvent
 };
 
 class AddSharedPeerStateEvent;
+class RemoveSharedPeerStateEvent;
 class NoteSharedLocalEventEvent;
 class RememberSharedLocalFrameEvent;
 class RememberSharedStreamEvent;
@@ -559,6 +560,8 @@ class SharedNodeLocalState : public NodeFor<SharedNodeLocalState> {
   std::uint64_t checkpoint_us{0};
 
   void AddPeer(SharedPeerState::ptr peer);
+  void RemovePeer(std::string const& endpoint);
+  void Apply(RemoveSharedPeerStateEvent const& event);
   void NoteLocalEvent(ae::ObjId event_id);
   void RememberLocalFrame(SharedPendingPacket frame);
   SharedPendingPacket const* FindLocalFrame(ae::ObjId event_id) const;
@@ -707,6 +710,25 @@ class AddSharedPeerStateEvent
   }
 
   SharedPeerState::ptr peer;
+};
+
+class RemoveSharedPeerStateEvent
+    : public EventFor<SharedNodeLocalState, RemoveSharedPeerStateEvent> {
+  APPTRAVERSE_OBJECT(RemoveSharedPeerStateEvent, Event, 0)
+
+ protected:
+  RemoveSharedPeerStateEvent() = default;
+
+ public:
+  explicit RemoveSharedPeerStateEvent(ae::ObjProp prop) : EventFor{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(endpoint))
+
+  template <typename Dnv>
+  void Load(ae::Version<0>, Dnv& dnv) { dnv(base_, endpoint); }
+  template <typename Dnv>
+  void Save(ae::Version<0>, Dnv& dnv) const { dnv(base_, endpoint); }
+
+  std::string endpoint;
 };
 
 class AddSharedLinkEvent;
