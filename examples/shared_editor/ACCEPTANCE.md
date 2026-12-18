@@ -20,6 +20,12 @@ The common UI uses native control IDs across Win32, GTK, Android and Web:
 The primary document precedes the optional lifecycle controls. Use the host's
 native overflow scroller to reach the diagnostic and personal-control rows.
 
+The status area shows the signed-in editor account. The document owner has
+an Invitee email field for the guest's editor account. A failed submission
+clears the copyable invitation and reports the error. After a successful
+submission, wait for Invitation ready, then use Copy invitation. The guest
+pastes the entire invitation into the join field and selects Join.
+
 For the USER clone acceptance, launch a packaged R0 image with a private profile,
 edit control 232, close and reopen the same profile, then install R2. The same
 typed clone retains its own S0 label and inherits `S1 / R2` in control 233. A

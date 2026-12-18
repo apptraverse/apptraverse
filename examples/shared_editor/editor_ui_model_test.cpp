@@ -100,13 +100,30 @@ int main() {
   work.front()(domain);work.clear();CHECK(google_requests == std::vector<bool>{false});
   std::string const secret="transient-password-never-published";
   root->authenticate=[&](bool create,std::string email,std::string password){CHECK(!create&&email=="alice@example.test"&&password==secret);++authentications;};
+  auto text_for = [&](unsigned role) {
+    auto found = std::find_if(root->texts.begin(), root->texts.end(), [&](auto const& text) {
+      return text->role == role;
+    });
+    CHECK(found != root->texts.end());
+    return *found;
+  };
+  auto const email_input = text_for(gui::kEmail);
+  auto const email_label = text_for(gui::kEmailLabel);
+  auto const status = text_for(gui::kStatus);
   root->EditAccount("alice@example.test");root->Action(gui::kLogin);
+  CHECK(email_input->visible && email_input->text == "alice@example.test");
   CHECK(authentications==0&&root->credential_request==1);
   proxy.Invoke(gui::RootId(),&gui::EditorUi::SubmitCredentials,gui::kLogin,secret);
   CHECK(authentications==0&&work.size()==1);work.front()(domain);work.clear();CHECK(authentications==1);
-  unsigned invites{};root->invite_user=[&](std::string email){CHECK(email=="alice@example.test");++invites;};
+  unsigned invites{};root->invite_user=[&](std::string email){CHECK(email=="boris@example.test");++invites;};
   (*google)->QueueClickFromUi(proxy);
-  view.signed_in=true;root->Accept(view);auto credential_sequence=root->credential_request;
+  view.signed_in=true;
+  view.can_invite=true;
+  view.account_email="alice@example.test";
+  root->Accept(view);auto credential_sequence=root->credential_request;
+  CHECK(email_input->visible && email_input->text.empty());
+  CHECK(email_label->text == "Invitee email" && email_input->accessible_label == email_label->text);
+  CHECK(status->text.find("Signed in as alice@example.test") != std::string::npos);
   work.front()(domain);work.clear();CHECK(google_requests == std::vector<bool>{false});
   CHECK((*google)->visible() && (*google)->label->Resolve(0) == "Link Google account");
   auto const account_layout = root->layout_state->EffectiveRoot().children.at(2);
@@ -115,16 +132,30 @@ int main() {
   }));
   (*google)->QueueClickFromUi(proxy);
   work.front()(domain);work.clear();CHECK((google_requests == std::vector<bool>{false, true}));
+  root->EditAccount("boris@example.test");
+  CHECK(email_input->text == "boris@example.test");
+  CHECK(status->text.find("Signed in as alice@example.test") != std::string::npos);
+  CHECK(status->text.find("boris@example.test") == std::string::npos);
   root->Action(gui::kInviteUser);CHECK(invites==1&&root->credential_request==credential_sequence);
-  view.signed_in=false;root->Accept(view);
+  auto waiting_guest = view;
+  waiting_guest.in_room = false;
+  waiting_guest.can_invite = false;
+  root->Accept(waiting_guest);
+  CHECK(!email_input->visible && !email_label->visible);
+  CHECK(status->text.find("Signed in as alice@example.test") != std::string::npos);
+  waiting_guest.in_room = true;
+  root->Accept(waiting_guest);
+  CHECK(!email_input->visible && !email_label->visible);
+  view.signed_in=false;
+  view.can_invite=false;
+  view.account_email.clear();
+  root->Accept(view);
+  CHECK(email_input->visible && email_label->visible && email_input->text.empty());
   CHECK((*google)->label->Resolve(0) == "Sign in with Google");
   auto login_error = view;
   login_error.account_status = "Google browser helper is not configured";
   root->Accept(login_error);
-  auto status = std::find_if(root->texts.begin(), root->texts.end(), [](auto const& text) {
-    return text->role == gui::kStatus;
-  });
-  CHECK(status != root->texts.end() && (*status)->text == "Ready | Google browser helper is not configured");
+  CHECK(status->text == "Ready | Google browser helper is not configured");
   root->Accept(view);
   unsigned notifications{};
   root->BindMaterializedChangeNotifier(&notifications, [](void* opaque, Node&) { ++*static_cast<unsigned*>(opaque); });
@@ -184,6 +215,29 @@ int main() {
   update.available_locales={"en","ru"};update.installed_locales={"en"};update.available_releases={0,1,2};update.text=strings->text;
   std::vector<std::pair<unsigned,std::string>> actions;root->update_action=[&](unsigned action,std::string value){actions.emplace_back(action,std::move(value));};
   root->AcceptUpdate(update,definition);CHECK((*locale)->values==update.available_locales);
+  {
+    auto signed_in = view;
+    signed_in.signed_in = true;
+    signed_in.can_invite = true;
+    signed_in.account_email = "alice@example.test";
+    root->Accept(signed_in);
+    for (auto const& [code, caption] : {std::pair{"ru", "Email приглашённого"},
+                                       std::pair{"de", "E-Mail des Gasts"}}) {
+      auto localized = update;
+      localized.locale = code;
+      ae::RamDomainStorage localized_storage = editor::BuildEditorLocale(code);
+      ae::Domain localized_domain{localized_storage};
+      auto translations = editor::ReleaseLocalization::ptr::Declare(
+          ae::CreateWith{localized_domain}.with_id(editor::EditorLocaleId(code))).Load();
+      CHECK(translations);
+      localized.text = translations->text;
+      root->AcceptUpdate(std::move(localized), definition);
+      CHECK(email_label->text == caption && email_input->accessible_label == email_label->text);
+      CHECK(status->text.find("alice@example.test") != std::string::npos);
+    }
+    root->Accept(view);
+    root->AcceptUpdate(update, definition);
+  }
   auto row=(*locale)->rows.at(1).id();proxy.Invoke((*locale).id(),&ui::UiListContainer::SubmitListRowSelectionChangedById,row);
   work.front()(domain);work.clear();CHECK(root->locale_input=="ru"&&root->update.locale=="en"&&actions.back()==(std::pair{gui::kUseLocale,std::string{"ru"}}));
   auto later=editor::BuildEditorRelease(1,APPTRAVERSE_EDITOR_TEST_ASSETS);CHECK(SerializeNativeStorage(later,native));CHECK(editor::AdoptEditorReleaseSupply(backing,domain,native,definition));

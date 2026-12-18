@@ -85,6 +85,7 @@ final class EditorPresenter: ObservableObject {
     func text(_ id:Int)->String {controls[String(id)]!["text"] as! String}
     func accessible(_ id:Int)->String {controls[String(id)]!["accessible"] as! String}
     func enabled(_ id:Int)->Bool {buttons[String(id)]!["enabled"] as! Bool}
+    func controlVisible(_ id:Int)->Bool {controls[String(id)]!["visible"] as! Bool}
     func select(_ value: TextSelection?) {
         guard !applying, let value else { return }
         if case let .selection(range) = value.indices {
@@ -219,7 +220,10 @@ struct EditorPanel: View {
             Button(presenter.label(205)) { presenter.action(205) }.disabled(!presenter.enabled(205)).layoutValue(key: EditorControlKey.self,value: 205)
             EditorDocument(presenter: presenter).layoutValue(key: EditorControlKey.self,value: 206)
             Text(presenter.status).layoutValue(key: EditorControlKey.self,value: 207)
-            TextField(presenter.accessible(208),text:$presenter.accountInput).textFieldStyle(.roundedBorder).layoutValue(key:EditorControlKey.self,value:208)
+            if presenter.controlVisible(208) {
+                TextField(presenter.accessible(208),text:$presenter.accountInput).textFieldStyle(.roundedBorder).layoutValue(key:EditorControlKey.self,value:208)
+                Text(presenter.text(215)).layoutValue(key:EditorControlKey.self,value:215)
+            }
             if !presenter.signedIn {
                 EditorCredentialsField(presenter:presenter).layoutValue(key:EditorControlKey.self,value:209)
                 Button(presenter.label(210)){presenter.action(210)}.disabled(!presenter.enabled(210)).layoutValue(key:EditorControlKey.self,value:210)
@@ -231,7 +235,6 @@ struct EditorPanel: View {
             }
             Button(presenter.label(235)){presenter.action(235)}.disabled(!presenter.enabled(235)).layoutValue(key:EditorControlKey.self,value:235)
             Button(presenter.label(214)){presenter.action(214)}.disabled(!presenter.enabled(214)).layoutValue(key:EditorControlKey.self,value:214)
-            Text(presenter.text(215)).layoutValue(key:EditorControlKey.self,value:215)
             if let logo=presenter.logo{Image(decorative:logo,scale:1).resizable().scaledToFit().frame(width:64,height:64).layoutValue(key:EditorControlKey.self,value:217)}
             if presenter.updatesEnabled{
                 Picker(presenter.choices["218"]!["label"] as! String,selection:$presenter.localeInput){

@@ -268,7 +268,7 @@ static ui::UiDeviceEnvironment InitialMobileEnvironment(){
     [carets addObject:@{@"uid":Text(peer.uid),@"name":Text(peer.name),@"start":@(peer.start),@"end":@(peer.end)}];
   }
   return @{@"loaded":@YES,@"text":Text(root->view.text),@"uid":Text(root->view.local_uid),
-    @"status":Text(root->view.status+" | "+root->view.account_status),@"invite":Text(root->invite),@"revision":@(root->view.revision),
+    @"status":controls[@"207"][@"text"],@"invite":Text(root->invite),@"revision":@(root->view.revision),
     @"sequence":@(root->view.edit_sequence),@"ready":@(root->view.ready),@"inRoom":@(root->view.in_room),
     @"canUndo":@(root->view.can_undo),@"canRedo":@(root->view.can_redo),@"carets":carets,
     @"accountInput":Text(root->account_input),@"signedIn":@(root->view.signed_in),@"accountBusy":@(root->view.account_busy),

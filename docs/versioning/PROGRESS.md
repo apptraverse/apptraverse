@@ -1,3 +1,11 @@
+## Shared Editor — account and invitation fields, 2026-12-18
+
+The live authority rejected the first Windows invitation request and accepted a later one for the same document. The previous error remained visible after the successful retry. Alice's authenticated account and endpoint matched the durable owner record. The initial rejection cause was not distinguishable from the old reply.
+
+The editor now shows its actual signed-in account and gives the document owner a separate invitee email field. It clears stale copy state when a new request starts and reports acceptance or failure for that request. The session regression exercises invalid input after an existing invitation, then a successful retry with surrounding whitespace. The UI test covers the owner and the admitted guest, plus English, Russian and German labels.
+
+Boris accepted the existing live invitation over Æther. The two native Windows controls then displayed the same nonempty document. Both windows reopened from the rebuilt R0/E0 packages using their original profiles. Both signed-in accounts and document views survived, including the guest's Russian locale.
+
 ## Shared Editor — Windows demo recheck, 2026-12-16
 
 Two fresh Win32 profiles registered and signed in through the deployed Æther account authority. The initial concurrent run observed a transport timeout despite successful registration replies at the authority. A second run registered the windows sequentially and passed the named invitation, native bidirectional edits, named carets, author-scoped Undo/Redo and a cold reopen with the same UID and catch-up. The client treats an authority timeout during invitation claim or admission as retryable. A definite denial still rejects the invitation.
