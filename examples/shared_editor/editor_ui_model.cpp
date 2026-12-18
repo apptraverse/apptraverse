@@ -37,6 +37,16 @@ EditorUiEvent::ptr Make(EditorUi& root, UiAction action) {
   event->control_clone = {};
   return event;
 }
+std::string InviteeEmailCaption(std::string const& locale) {
+  if (locale == "ru") return "Email приглашённого";
+  if (locale == "de") return "E-Mail des Gasts";
+  return "Invitee email";
+}
+std::string AccountCaption(std::string const& locale, std::string const& email) {
+  if (locale == "ru") return "Аккаунт " + email;
+  if (locale == "de") return "Angemeldet als " + email;
+  return "Signed in as " + email;
+}
 void SyncGoogleCaption(EditorUi& root) {
   auto button = std::find_if(root.buttons.begin(), root.buttons.end(),
                             [](auto const& item) { return item->action == kGoogleLogin; });
@@ -125,10 +135,12 @@ void EditorChoice::HandleListRowSelectionChanged(std::size_t index){
 void EditorUi::Accept(EditorView value) {
   bool ready=!value.invite.empty();value.invite.clear();
   if (view == value&&invitation_ready==ready) return;
-  bool layout_changed=view.signed_in!=value.signed_in;
+  bool layout_changed=view.signed_in!=value.signed_in ||
+      view.can_invite!=value.can_invite;
   auto event = Make(*this, UiAction::View);
   event->view = std::move(value);
   event->start=ready?1:0;
+  event->end=event->view.can_invite?1:0;
   Commit(event);
   if (layout_changed) {
     SyncAccountLayout();
@@ -142,10 +154,13 @@ void EditorUi::ClipboardResult(bool success){
 }
 void EditorUi::SyncAccountLayout(){
   auto root=layout_state->definition->root;
+  if (view.signed_in) root.children.at(1).min_height = 44;
   if(!control_clone.is_valid())root.children.erase(root.children.begin()+9);
   if(!diagnostics_enabled)root.children.erase(root.children.begin()+8);
   auto& account=root.children.at(2).children;
-  if(view.signed_in){account.erase(account.begin()+1,account.begin()+3);}
+  if(view.signed_in){
+    account.erase(account.begin()+(view.can_invite ? 1 : 0),account.begin()+3);
+  }
   else account.erase(account.begin()+4);
   if(!updates_enabled)root.children.erase(root.children.begin()+6,root.children.begin()+8);
   if(logo->active){
@@ -240,7 +255,7 @@ void EditorUi::Action(unsigned action) {
   if (action == kUndo && view.can_undo) undo();
   if (action == kRedo && view.can_redo) redo();
   if (action == kLogout && view.signed_in) sign_out();
-  if(action==kInviteUser&&view.signed_in&&view.in_room)invite_user(account_input);
+  if(action==kInviteUser&&view.can_invite&&!view.account_busy)invite_user(account_input);
   if(action>=kDownloadLocale&&action<=kRestartApply&&action!=kRelease)
     update_action(action,(action==kDownloadLocale||action==kUseLocale)?locale_input:release_input);
 }
@@ -269,7 +284,17 @@ bool EditorUi::ReplayUiDiagnosticEvent(Event const& event){
 void EditorUi::Apply(EditorUiEvent const& event) {
   if(event.action==UiAction::ControlClone)control_clone=event.control_clone;
   if(event.action==UiAction::Diagnostic){if(event.command==1)diagnostics_enabled=true;else feedback=event.text;}
-  if (event.action == UiAction::View){view = event.view;invitation_ready=event.start!=0;}
+  if (event.action == UiAction::View){
+    if (view.signed_in != event.view.signed_in ||
+        view.account_email != event.view.account_email ||
+        view.can_invite != (event.end != 0)) {
+      account_input.clear();
+    }
+    if (invitation_ready && event.start == 0) feedback.clear();
+    view = event.view;
+    view.can_invite=event.end!=0;
+    invitation_ready=event.start!=0;
+  }
   if(event.action==UiAction::Clipboard)feedback=event.text;
   if (event.action == UiAction::Invite) invite = event.text;
   if (event.action == UiAction::AccountInput) account_input = event.text;
@@ -290,6 +315,14 @@ void EditorUi::Apply(EditorUiEvent const& event) {
   NoteMaterializedChange();
 }
 void EditorUi::Refresh() {
+  auto const email_caption = view.signed_in
+      ? InviteeEmailCaption(update.locale)
+      : (update.text.empty() ? std::string{"Email"} : update.text.at(UpdateEmail));
+  auto status = view.status;
+  if (!view.account_status.empty()) status += " | " + view.account_status;
+  if (!feedback.empty()) status += " | " + feedback;
+  if (view.signed_in && !view.account_email.empty())
+    status = AccountCaption(update.locale, view.account_email) + "\n" + status;
   for(auto const& choice:choices)choice->shown=updates_enabled;
   for (auto const& text : texts) {
     if (text->role == kDocument) text->document = view;
@@ -304,7 +337,7 @@ void EditorUi::Refresh() {
                : text->role == kDocument ? view.text
                : text->role == kEmail ? account_input
                : text->role == kPassword ? std::string{}
-               : text->role == kEmailLabel ? (update.text.empty()?std::string{"Email"}:update.text.at(UpdateEmail))
+               : text->role == kEmailLabel ? email_caption
                : text->role == kPasswordLabel ? (update.text.empty()?std::string{"Password"}:update.text.at(UpdatePassword))
                : text->role == kShareInvite ? view.invite
                : text->role == kLocale ? locale_input
@@ -312,19 +345,22 @@ void EditorUi::Refresh() {
                : text->role==kPrefabLabel&&control_clone.is_valid()?control_clone->label
                : text->role==kPrefabBadge&&control_clone.is_valid()?"Prefab: "+(control_clone->badge.empty()?std::string{"S0"}:control_clone->badge)
                : text->role == kUpdateStatus ? "R"+std::to_string(update.installed_release)+" / E"+std::to_string(update.executable)+" / "+update.locale+" | "+update.status
-               : view.status + (view.account_status.empty() ? "" : " | " + view.account_status)+(feedback.empty()?"":" | "+feedback);
+               : status;
     auto enabled = text->role == kDocument ? view.in_room : true;
     auto readonly = text->role == kUid || text->role == kStatus || text->role == kShareInvite ||
                     (text->role == kInvite && view.in_room);
     bool shown=!(view.signed_in&&(text->role==kPassword||text->role==kPasswordLabel));
+    if (text->role == kEmail || text->role == kEmailLabel)
+      shown = !view.signed_in || view.can_invite;
     if(text->role>=kLocale&&!updates_enabled)shown=false;
     if(text->role==kUpdateStatus)for(auto const& file:update.downloads)value+=" | "+file.label+" "+file.phase+" "+std::to_string(file.received)+"/"+std::to_string(file.total);
     readonly=readonly||text->role==kUpdateStatus;
     if(text->role==kPrefabLabel||text->role==kPrefabBadge){shown=control_clone.is_valid();readonly=text->role==kPrefabBadge;}
     text->Materialize(std::move(value), {}, enabled, shown, readonly);
+    if (text->role == kEmail) text->MaterializeAccessibleLabel(email_caption);
     if(!update.text.empty()){
       unsigned label=EditorUpdateTextCount;
-      if(text->role==kEmail)label=UpdateEmail;else if(text->role==kPassword)label=UpdatePassword;
+      if(text->role==kPassword)label=UpdatePassword;
       else if(text->role==kInvite)label=UpdateHostId;else if(text->role==kDocument)label=UpdateSharedDocument;
       else if(text->role==kRelease)label=UpdateReleaseCode;else if(text->role==kLocale)label=UpdateLanguage;
       if(label<EditorUpdateTextCount)text->MaterializeAccessibleLabel(update.text.at(label));
@@ -346,7 +382,7 @@ void EditorUi::Refresh() {
                    : button->action == kRedo ? view.can_redo
                    : button->action == kLogin || button->action == kRegister ? !view.account_busy
                    : button->action == kLogout ? view.signed_in && !view.account_busy
-                   : button->action == kInviteUser ? view.signed_in && view.in_room && !view.account_busy
+                   : button->action == kInviteUser ? view.can_invite && !view.account_busy
                    : button->action == kShareInvite ? invitation_ready
                    : button->action == kApplyRelease ? update.candidate_ready&&update.can_switch
                    : button->action == kRestartApply ? update.candidate_ready&&!update.can_switch

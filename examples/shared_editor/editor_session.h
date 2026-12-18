@@ -26,6 +26,9 @@ struct EditorView {
   std::uint64_t revision{}, edit_sequence{};
   std::uint64_t mailbox_stored{}, mailbox_delivered{};
   bool ready{}, in_room{}, can_undo{}, can_redo{}, signed_in{}, account_busy{};
+  // Runtime ownership projection. EditorUi carries it in the View event
+  // flags without changing the persisted EditorView format.
+  bool can_invite{};
   AE_REFLECT_MEMBERS(local_uid, text, status, account_email, account_status,
                      carets, revision, edit_sequence,
                      mailbox_stored, mailbox_delivered, ready, in_room,

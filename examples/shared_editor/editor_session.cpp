@@ -487,11 +487,27 @@ struct EditorSession::Impl {
     if (!accounts || !signed_in || !document.is_valid() || document->host_uid != Uid()) {
       Status("Sign in as the document owner to invite an account"); return;
     }
+    if (account_busy) return;
+    public_invite.clear();
+    auto const first = allowed_email.find_first_not_of(" \t\r\n");
+    auto const last = allowed_email.find_last_not_of(" \t\r\n");
+    allowed_email = first == std::string::npos ? std::string{} : allowed_email.substr(first, last - first + 1);
+    auto const at = allowed_email.find('@');
+    if (allowed_email.size() > 254 || at == std::string::npos || at == 0 ||
+        at + 1 == allowed_email.size() || at != allowed_email.rfind('@') ||
+        !std::all_of(allowed_email.begin(), allowed_email.end(),
+            [](unsigned char c) { return c > 32 && c < 127; })) {
+      account_status = "Enter the invitee's editor account email"; dirty = true; return;
+    }
+    account_status = "Creating invitation...";
     account_busy = true; dirty = true;
     accounts->Invite(account_token, document.id(), std::move(allowed_email),
         [this](AccountResult result) {
           account_busy = false;
-          if (result.ok) public_invite = Uid() + "#" + result.value;
+          if (result.ok) {
+            public_invite = Uid() + "#" + result.value;
+            account_status = "Invitation ready. Copy it for the invitee.";
+          }
           else account_status = result.error;
           dirty = true;
         });
@@ -727,6 +743,7 @@ struct EditorSession::Impl {
     next.edit_sequence = edit_sequence;
     next.account_email = account_email; next.account_status = account_status;
     next.signed_in = signed_in; next.account_busy = account_busy;
+    next.can_invite = signed_in && document.is_valid() && document->host_uid == next.local_uid;
     next.invite = public_invite;
     if (mailbox) {
       auto const stats = mailbox->Stats();
