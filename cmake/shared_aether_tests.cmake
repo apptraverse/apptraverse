@@ -28,6 +28,14 @@ endforeach()
 set_tests_properties(apptraverse_aether_native_presence_test PROPERTIES
   LABELS "aether;headless;sdk" TIMEOUT 60)
 
+if(WIN32 AND NOT APPTRAVERSE_CHAT_IPV4_MINIMUM)
+  block(SCOPE_FOR VARIABLES)
+    set(ROOT_DIR "${_sdk_root}")
+    add_subdirectory("${_sdk_root}/tests/test-peer"
+      "${CMAKE_CURRENT_BINARY_DIR}/shared-aether-peer-tests")
+  endblock()
+endif()
+
 add_executable(apptraverse_aether_channels_test
   "${PROJECT_SOURCE_DIR}/tests/aether_channels_main.cpp"
   "${_sdk_root}/tests/test-server-connection/test_cloud_persistence.cpp")

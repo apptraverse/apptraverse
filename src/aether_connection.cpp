@@ -58,7 +58,7 @@ class AetherConnection {
   std::string client_name;
   std::string registration_parent_uid;
   std::shared_ptr<std::atomic<bool>> network_requested;
-  bool selected{false}, failed{false}, presence_enabled{false};
+  bool selected{false}, failed{false};
   NetworkObservation network;
   std::string endpoint;
   std::uint64_t started{0}, serviced{0};
@@ -172,7 +172,9 @@ class AetherConnection {
               ae::RxTimingConf::Every(std::chrono::milliseconds{1000}));
       sdk->aether().Save();
       AetherLinkOptions options;
-      options.use_presence = presence_enabled;
+      // Only explicitly watched peers are sampled. The transport may be
+      // opened before its presence provider is attached.
+      options.use_presence = true;
       options.explicit_presence_watches = true;
       options.gate_delivery_on_presence = false;
       link = std::make_unique<AetherByteLink>(*sdk->aether(), client, options);
@@ -188,9 +190,11 @@ class AetherConnection {
     if (failed) return TransportPhase::Failed;
     if (!connect_client) return TransportPhase::Stopped;
     if (!link) return TransportPhase::Starting;
-    return network.network != Reachability::Unavailable &&
-                   network.internet != Reachability::Unavailable &&
-                   client->IsLocallyOnline()
+    auto const presence = client->GetPresence();
+    auto const usable_cloud = presence.aether_online &&
+        network.network != Reachability::Unavailable &&
+        network.internet != Reachability::Unavailable;
+    return usable_cloud || HasDirectPresence(presence.online_types)
                ? TransportPhase::Connected
                : TransportPhase::Disconnected;
   }
@@ -203,28 +207,30 @@ class AetherConnection {
     network = v;
     if (restored && link) link->NetworkAvailable();
   }
-  PresenceObservation Observe(PresenceTarget const& target,
-                              ConnectionTime time) {
-    PresenceObservation result{target, "aether.native", PresenceState::Unknown,
-                               0, 5000000};
-    if (target.scope != PresenceScope::Endpoint || !link) return result;
-    auto availability = Phase() == TransportPhase::Connected
-                            ? link->ObservedPresence(target.id)
-                            : LinkAvailability::Unknown;
-    result.state =
-        availability == LinkAvailability::Online    ? PresenceState::Online
-        : availability == LinkAvailability::Offline ? PresenceState::Offline
-                                                    : PresenceState::Unknown;
-    auto confirmed = link->PresenceQueryStarted(target.id);
-    auto& record = confirmations[target.id];
-    if (result.state != PresenceState::Unknown && confirmed &&
-        confirmed != record.monotonic) {
-      record.monotonic = confirmed;
-      record.utc = time.utc_us -
-                   static_cast<std::int64_t>(time.monotonic_us - confirmed);
+  PresenceReading Observe(PresenceTarget const& target, ConnectionTime time) {
+    PresenceReading reading{{target, "aether.native", PresenceState::Unknown,
+                             0, AetherLinkOptions{}.presence_result_ttl_us}, 0};
+    if (target.scope != PresenceScope::Endpoint || !link || failed) {
+      return reading;
     }
-    result.confirmed_utc_us = record.utc;
-    return result;
+    auto const observation = link->ReadPresence(target.id);
+    reading.observed_monotonic_us = observation.observed_monotonic_us;
+    reading.value.state =
+        observation.availability == LinkAvailability::Online ? PresenceState::Online
+        : observation.availability == LinkAvailability::Offline ? PresenceState::Offline
+                                                    : PresenceState::Unknown;
+    auto const confirmed = reading.observed_monotonic_us;
+    if (reading.value.state != PresenceState::Unknown && confirmed &&
+        confirmed <= time.monotonic_us) {
+      auto& record = confirmations[target.id];
+      if (confirmed != record.monotonic) {
+        record.monotonic = confirmed;
+        record.utc = time.utc_us -
+                     static_cast<std::int64_t>(time.monotonic_us - confirmed);
+      }
+      reading.value.confirmed_utc_us = record.utc;
+    }
+    return reading;
   }
 };
 namespace {
@@ -274,9 +280,7 @@ class Presence final : public IPresenceSource {
 
  public:
   explicit Presence(std::shared_ptr<AetherConnection> c)
-      : connection_{std::move(c)} {
-    connection_->presence_enabled = true;
-  }
+      : connection_{std::move(c)} {}
   ~Presence() override {
     if (connection_->link) {
       for (auto const& target : targets_) {
@@ -300,11 +304,7 @@ class Presence final : public IPresenceSource {
     for (auto const& target : targets_) {
       if (connection_->link && target.scope == PresenceScope::Endpoint)
         connection_->link->SetPresenceWatch(target.id, true);
-      auto value = connection_->Observe(target, time);
-      auto confirmed = connection_->link
-                           ? connection_->link->PresenceQueryStarted(target.id)
-                           : 0;
-      observations_.push_back({std::move(value), confirmed});
+      observations_.push_back(connection_->Observe(target, time));
     }
   }
   void NetworkChanged(NetworkObservation n) override {

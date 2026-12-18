@@ -121,6 +121,8 @@ target_link_libraries(${_objects_target} PRIVATE apptraverse_compile_policy)
 
 option(APPTRAVERSE_BUILD_EXAMPLES
   "Build the window catalog and minimal application" ON)
+option(APPTRAVERSE_SHARED_NODE_TESTS_ONLY
+  "Configure only SharedNode headless acceptance tests" OFF)
 option(APPTRAVERSE_BUILD_UPDATE_LAB "Build the persistent S1/device update example" OFF)
 option(APPTRAVERSE_BUILD_LEGACY_EXAMPLES
   "Build historical demos (main window, dynamic objects) and their tests" OFF)
@@ -568,11 +570,11 @@ if(APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
   add_subdirectory(examples/dynamic_objects_demo)
 endif()
 
-if(APPTRAVERSE_BUILD_EXAMPLES OR BUILD_TESTING)
+if(APPTRAVERSE_BUILD_EXAMPLES OR (BUILD_TESTING AND NOT APPTRAVERSE_SHARED_NODE_TESTS_ONLY))
   add_subdirectory(examples/window_catalog)
 endif()
 
-if(APPTRAVERSE_BUILD_EXAMPLES OR BUILD_TESTING)
+if(APPTRAVERSE_BUILD_EXAMPLES OR (BUILD_TESTING AND NOT APPTRAVERSE_SHARED_NODE_TESTS_ONLY))
   add_subdirectory(examples/minimal_app)
 endif()
 

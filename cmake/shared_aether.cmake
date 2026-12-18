@@ -24,6 +24,8 @@ option(APPTRAVERSE_AETHER_NATIVE_WEBSOCKET
   ${_apptraverse_native_websocket_default})
 set(APPTRAVERSE_AETHER_CLIENT_SOURCE "" CACHE PATH "Optional clean SDK checkout at the pinned upstream revision")
 option(APPTRAVERSE_AETHER_USE_WORKSPACE_SOURCE "Build directly from an explicitly selected SDK working tree" OFF)
+option(APPTRAVERSE_AETHER_ENABLE_SDK_EXCEPTIONS
+  "Enable unwinding for a workspace SDK with recoverable socket exceptions" OFF)
 if(EMSCRIPTEN)
   set(_apptraverse_shared_aether_default_config "${CMAKE_CURRENT_LIST_DIR}/shared_aether_web_config.h")
 else()
@@ -137,11 +139,15 @@ function(apptraverse_add_shared_aether)
     message(FATAL_ERROR "Shared transport telemetry requires the coordinated SDK sources. Select APPTRAVERSE_AETHER_CLIENT_SOURCE and APPTRAVERSE_AETHER_USE_WORKSPACE_SOURCE=ON; publish coordinated dependency commits before consuming updated remote pins.")
   endif()
   if(WIN32)
+    set(_sdk_exception_flags /EHs-c-)
+    if(APPTRAVERSE_AETHER_ENABLE_SDK_EXCEPTIONS)
+      set(_sdk_exception_flags /EHsc)
+    endif()
     target_compile_definitions(aether PRIVATE
       WINVER=0x0601 _WIN32_WINNT=0x0601 _STL_WIN32_WINNT=0x0601
       _HAS_EXCEPTIONS=0)
     target_compile_options(aether PRIVATE
-      /GR- /EHs-c- /utf-8 /Zc:preprocessor /Zc:__cplusplus /Zc:externConstexpr /bigobj
+      /GR- ${_sdk_exception_flags} /utf-8 /Zc:preprocessor /Zc:__cplusplus /Zc:externConstexpr /bigobj
       $<$<CONFIG:MinSizeRel>:/GS->
       $<$<AND:$<CONFIG:MinSizeRel>,$<BOOL:${APPTRAVERSE_MINSIZE_INLINE_ANY}>>:/Ob2>
       $<$<AND:$<CONFIG:MinSizeRel>,$<BOOL:${APPTRAVERSE_MINSIZE_FAST_MATH}>>:/fp:fast>)
