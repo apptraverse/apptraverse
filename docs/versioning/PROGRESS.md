@@ -1,3 +1,24 @@
+## Calendar — application and UI canon conformance, 2026-12-19
+
+The three desktop supplies author typed lazy references to Calendar Event and
+meeting-row prefabs. The headless model checks clone identity, replay, language
+changes, and native USER and LOCAL restore. The profile layouts stay compatible
+with the preceding Calendar build.
+
+Windows x64 MinSizeRel passed five headless and three native tests. The native
+fixture exercised a 144 → 192 → 144 DPI widget drag, dropdown selection,
+placement and scroll restore, offline startup, and synchronization recovery.
+The 1,097,216-byte shipping executable opened the existing profile twice,
+showed six real Google events in each process, and preserved settings, window
+visibility, monitor selection, and widget pinning. Neither launch required
+renewed Google consent.
+
+Linux x64 MinSizeRel passed five headless tests and the GTK acceptance test in
+Xvfb. The fixture recovered its native top row and cached events offline, kept
+its scroll offset across clock updates, and resumed synchronization. The
+634,728-byte shipping ELF opened both windows without arguments and saved
+USER and LOCAL. Its native acceptance ran on X11.
+
 ## Calendar — live Google restart in Linux Mint, 2026-12-19
 
 The 612,368-byte Linux x64 MinSizeRel executable from `ef8788b1` ran in
