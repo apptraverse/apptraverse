@@ -1,36 +1,81 @@
 # AppTraverse application canon
 
-Use this canon for new AppTraverse applications. Enable the [distribution canon](DistributionCanon.md) only when the application explicitly requires managed delivery, updates, or rollback.
+This core canon applies to every AppTraverse application. Applications with an
+interface also follow the [UI architecture canon](UIArchitectureCanon.md).
+Authors of controls and native adapters follow the [UI component canon](UIComponentCanon.md).
+Applications that support version transitions or managed delivery follow the
+[versioning and distribution canon](DistributionCanon.md).
 
-1. Build a complete object graph with all required links before dependent code runs. During distillation, author the initial graph and prepare the supply prefabs for runtime instances created from templates. Follow the required [Prefab and Clone contract](PrefabAndClone.md) when authoring or instantiating prefabs.
-2. Check required operations at their boundary and report failures with their cause. Stop the affected operation immediately. If the failure prevents a valid application session, fail startup or end the session. Continue in an offline or optional mode only when the application explicitly supports that state. Once the object system has established its graph, prefab, and Clone guarantees, rely on them in dependent code. Treat a missing required link as an invariant violation. Avoid repeated validation, silent skips, and fallback objects for required dependencies.
-3. Set persistent defaults explicitly in the supply builder, loader, or event producer.
-4. Represent real lifecycle states, including lazy, closed, disabled, and waiting for a parent.
-5. Keep the model authoritative. After initial construction or load, change model state only by applying Events on the model thread. Route UI commands through a presenter and the model proxy. Publish the result to the UI mirror.
-6. Keep presenters thin. They translate platform input, measure content, and apply the published projection. Business decisions belong in the model.
-7. Use the common application host, sessions, layout, and controls. Library code stays independent of individual examples.
-8. Register the required types at the application entry point.
-9. Use a fresh graph for ordinary Debug runs. Produce the distilled supply with a separate build tool target invoked by the build system. Use a dedicated test executable for fixture controls and persistence tests.
-10. Build the shipping MinSizeRel executable as a consumer of its embedded distilled supply. Its entry point takes no application arguments and contains no argument parser, distillation mode, or fixture switches. Verify the build composition and artifact size.
-11. Use separate ordinary RAM stores for USER, LOCAL, and BACKING according to their ownership.
-12. Persist portable business state in **USER**. Persist device-owned UI state in **LOCAL**, including local appearance preferences, window placement, monitor choice, and scroll position, when those values are intended to survive restarts. Resolve their directories automatically through the platform's standard per-user storage locations. Keep transient UI state and native handles in runtime. Apply the platform's standard lifecycle persistence boundary.
-13. Use native AppTraverse serialization for the graph, snapshots, and Events. Platform credential stores own credentials such as OAuth refresh tokens.
-14. Keep graph and native resource lifetimes explicit.
-15. Preserve Domain ownership and reference identities. Use the library's Clone contract for new instance identities.
-16. Treat BACKING as the authored supply. Define mutable and constant objects through the library's ownership metadata.
-17. Preserve lazy references without forcing unrelated windows or subgraphs to load.
-18. Preserve the base, journal, and replay contract. Retention may be zero where the model supports it.
-19. Distinguish hiding, unloading, and deleting. Reopening a retained window continues the same instance.
-20. Resolve required localized labels for the active language. Keep inactive resources lazy where supported.
-21. Use standard window placement, system settings, and layout paths. Native geometry and display observations become model Events where applicable.
-22. Build and run a separate headless test target for the application. Exercise business rules, model Events, and applicable state save and restore through the real model and session without starting a native UI. Verify native input and presentation separately with targeted UI tests.
-23. Start prototypes with an explicit S0 schema. Define compatibility and migration when the application requires they be supported.
-24. Handle real platform, storage, and service failures at their boundaries. Execute side effects in every build configuration.
-25. Reuse AppTraverse components and presenters when they meet the application's requirements. Generate missing components and presenters in the project's own component library, following the same model and presentation contracts. Contributors can propose reusable implementations for inclusion in AppTraverse. Add platform or service capabilities when the task calls for them.
-26. Follow the library's C++20 build profile and object system. Keep platform types at the native boundary.
-27. Build Debug incrementally by default. Build other configurations when requested and verify the actual artifact.
-28. Include synchronization and distribution clients only for explicitly enabled features. Direct access to an external API uses that API's own service boundary.
-29. Record what was verified and under which conditions. Exercise the affected behavior before claiming it works.
-30. Work on the assigned branch and publish according to the repository's integration instructions.
+1. Build a complete object graph. Distillation authors the initial graph and
+   prepares the prefabs used at runtime. Construction and loading establish all
+   required fields and links before dependent code runs.
+2. Check required operations at their boundaries and report the cause of a
+   failure. Stop the affected operation. Fail startup or end the session if a
+   valid session cannot continue. Continue in a restricted mode only when the
+   application explicitly supports that state. Rely on graph and prefab
+   guarantees established by the object system. Missing required links are
+   invariant violations. Avoid repeated checks, silent skips, and substitute
+   objects for required dependencies.
+3. Set persistent initial values explicitly. Supply builders, runtime
+   producers, loaders, and migrations assign the persistent values they own.
+   Cloning carries the prefab's state into the new instance. Persistent
+   semantics must not depend on in-class member initializers or constructor
+   defaults. Initialize transient implementation state safely before use.
+4. Represent legitimate lifecycle states explicitly. Lazy references, closed
+   windows, disabled commands, optional components, parent readiness, pending
+   publications, and queued commands whose target was removed have defined
+   handling. Required dependencies still obey the graph contract.
+5. Instantiate application prefabs through typed object references. Retain
+   those references and keep them unloaded until needed. Use the same path
+   for application-produced Events. Clone the event prefab, explicitly set
+   occurrence-specific data, and commit the instance. The journal refers to
+   committed instances. Follow the required [Prefab and Clone contract](PrefabAndClone.md).
+6. Change the authoritative model through Events. After construction or load,
+   apply domain and UI model changes on the model thread. Submit external
+   commands and observations through the model boundary. Publish the result
+   from the model. Applying and replaying Events must yield deterministic
+   model state. Keep external operations such as network requests and native
+   resource creation outside Event application and replay.
+7. Use the common application host, session, command routing, and publication
+   infrastructure where applicable. Keep shared infrastructure independent of
+   individual examples.
+8. Register the required object types before loading the graph. Each executable
+   entry point explicitly registers the types it can encounter in its graph,
+   prefabs, saved state, and journal. Keep a link-time reference to required
+   factories in static builds.
+9. Separate supply authoring, test fixtures, and the shipping consumer.
+   Ordinary development can construct a fresh graph. A load-only test path
+   exercises persistent state with a matching supply. The delivery profile
+   defines how the shipped program obtains the supply and which application
+   arguments it accepts.
+10. Separate USER, LOCAL, and BACKING by ownership. Use independent instances of
+    ordinary RAM storage. USER contains portable application state. LOCAL
+    contains device-owned state. BACKING contains the authored supply, which
+    can be embedded or packaged separately. Resolve persistent profiles from
+    standard platform locations. Native handles, callbacks, subscriptions,
+    host bindings, and transient queues stay in runtime state.
+11. Separate in-memory materialization from disk persistence. Unload can retain
+    the necessary layers in session RAM for a later load. Flush USER and LOCAL
+    at the application's declared persistence boundaries. Ordinary movement,
+    resizing, and child-window closure do not each trigger disk writes.
+12. Declare object roles using scope metadata. Constant supply objects remain
+    shared where their contract calls for sharing. Mutable instances store
+    changes in the appropriate writable layer. Scope describes the instance
+    independently of its C++ pointer type and loaded state. Events leave the
+    authored supply unchanged.
+13. Load on demand and release when finished. Give objects, domains, storage,
+    and native resources explicit owners. Resolve only the subgraphs required
+    by an active consumer. Release unused objects and resources while
+    preserving retained lazy references for future use. Intentional retention
+    belongs to an explicit ownership policy. Avoid global or thread-local
+    references that mask incorrect lifetime.
+14. Preserve native serialization and replay. Use the object system's native
+    format for state, scopes, Events, history, and publication. Compaction
+    preserves the base and replay contract. Zero retained Events is permitted
+    when the model supports it and restores the same canonical state.
+15. Exercise the real model and session without native UI. A dedicated
+    headless target covers business rules, Events, save and restore, and
+    applicable replay. Native input and presentation are separate contracts.
 
-In a build prompt, say: “Build this application using the AppTraverse application canon.” Specify the business behavior and acceptance tests. Standard window and persistence behavior comes from the canon.
+The [November architecture compendium](AppTraverse_Architecture_RU.md) records
+the earlier architecture and the scope of its historical evidence.

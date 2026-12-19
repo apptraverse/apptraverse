@@ -20,8 +20,10 @@ and executable updates and shares an Æther provider with other app IDs.
 ## Application architecture
 
 Use the [application canon](docs/architecture/ApplicationCanon.md) when building
-an AppTraverse application. For applications with managed updates, also follow
-the [distribution canon](docs/architecture/DistributionCanon.md).
+an AppTraverse application. Add the [UI architecture canon](docs/architecture/UIArchitectureCanon.md)
+for applications with an interface and the [UI component canon](docs/architecture/UIComponentCanon.md)
+when authoring controls or adapters. For updates and rollback, follow the
+[versioning and distribution canon](docs/architecture/DistributionCanon.md).
 
 ## Requirements
 

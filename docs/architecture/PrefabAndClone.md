@@ -12,6 +12,11 @@ and declare ownership and constant scopes using the library's metadata.
 Keep lazy references lazy. Attach the new instance to its required application
 dependencies before dependent logic or presenters run.
 
+Store typed references to prefab roots in the graph. Runtime code clones through
+those references. The object system resolves an unloaded prefab when the
+operation requires it. Explicit registration makes its type available to the
+loader and retains the corresponding factory in the executable.
+
 ## Creating an instance
 
 Use the library's Clone operation. Clone takes current canonical state,
@@ -26,6 +31,14 @@ Each cloned node retains its own stable origin as a lazy reference and starts
 its own history from the copied state. The source journal stays with the
 source. Runtime cloning does not require a write to the file-backed USER
 profile.
+
+## Event prefabs
+
+Author application event prefabs in the supply. The event producer clones the
+typed prefab reference, fills the fields for that occurrence, and commits the
+new instance. The model applies that instance through its Event contract. A
+journal records committed instances. It uses registration to restore the
+instance type during load and replay.
 
 ## Evolving a prefab
 
