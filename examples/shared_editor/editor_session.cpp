@@ -18,8 +18,11 @@
 #include <utility>
 
 #include "aether-miscpp/serialization/binary_archive.h"
+#include "apptraverse/distilled_domain_export.h"
 #include "apptraverse/model_object_proxy.h"
+#include "apptraverse/object_clone.h"
 #include "apptraverse/object_serialization.h"
+#include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/shared_sync.h"
 #include "apptraverse/single_file_user_storage.h"
@@ -106,6 +109,58 @@ void SessionRoot::Apply(SessionStateEvent const& event) {
 }
 APPTRAVERSE_REGISTER(SessionRoot);
 APPTRAVERSE_REGISTER(SessionStateEvent);
+
+class SessionEventPrefabs final : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT(
+      "apptraverse::example::shared_editor::SessionEventPrefabs",
+      SessionEventPrefabs, ae::Obj, 0)
+ protected:
+  SessionEventPrefabs() = default;
+
+ public:
+  explicit SessionEventPrefabs(ae::ObjProp prop) : Obj{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(state))
+  template <typename Archive>
+  void Load(ae::Version<0>, Archive& archive) {
+    archive(base_, state);
+  }
+  template <typename Archive>
+  void Save(ae::Version<0>, Archive& archive) const {
+    archive(base_, state);
+  }
+
+  SessionStateEvent::ptr state;
+};
+APPTRAVERSE_REGISTER(SessionEventPrefabs);
+
+constexpr ae::ObjId kSessionPrefabs{0x7e001000};
+
+void AuthorSessionEventPrefabs(ae::RamDomainStorage& backing) {
+  backing = {};
+  ae::RamDomainStorage scratch;
+  ae::Domain author{scratch};
+  auto prefabs = SessionEventPrefabs::ptr::Create(
+      ae::CreateWith{author}.with_id(kSessionPrefabs));
+  prefabs->state = SessionStateEvent::ptr::Create(
+      ae::CreateWith{author}.with_id(ae::ObjId{0x7e001001}));
+  auto event_scope = prefabs->state->object_scope();
+  event_scope.is_constant = true;
+  prefabs->state->SetObjectScope(event_scope);
+  prefabs->state.SetFlags(prefabs->state.flags() | ae::ObjFlags::kUnloadedByDefault);
+  prefabs->state->document = {};
+  prefabs->state->joining_host.clear();
+  prefabs->state->expected = {};
+  prefabs->state->undo.clear();
+  prefabs->state->redo.clear();
+  prefabs->state->account_token.clear();
+  prefabs->state->account_email.clear();
+  prefabs->state->invitation.clear();
+
+  auto scope = prefabs->object_scope();
+  scope.is_constant = true;
+  prefabs->SetObjectScope(scope);
+  SavePersistedObjectGraphToRam(*prefabs, backing);
+}
 
 enum class Kind : std::uint8_t { Sync = 1, Discover, Offer, Join, Caret, Denied };
 struct Frame {
@@ -277,8 +332,10 @@ struct EditorSession::Impl {
   std::atomic<bool> stopping{};
   std::thread thread;
   ModelObjectProxy proxy;
-  ae::RamDomainStorage storage;
+  ae::RamDomainStorage storage, backing;
+  std::unique_ptr<OverlayDomainStorage> model_storage;
   std::unique_ptr<ae::Domain> domain;
+  SessionEventPrefabs::ptr prefabs;
   SessionRoot::ptr root;
   Document::ptr document;
   std::unique_ptr<ConnectionRuntime> connection;
@@ -307,6 +364,22 @@ struct EditorSession::Impl {
   void Error(std::string value) {
     failed = true; Status(std::move(value)); RejectCommands(); CancelDebugUploads();
   }
+  SessionStateEvent::ptr InstantiateStateEvent() {
+    auto const& source = prefabs->state;
+    auto lazy = source;
+    auto loaded = lazy.Load();
+    if (!loaded) {
+      Error("Could not load the editor event prefab");
+      return {};
+    }
+    auto result = CloneCanonicalRoot(*domain, *loaded, *domain,
+        {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
+    if (!result) {
+      Error("Could not clone the editor event prefab");
+      return {};
+    }
+    return SessionStateEvent::ptr{result.root};
+  }
   bool Member(std::string const& uid) const {
     return document.is_valid() && std::any_of(
         document->members.begin(), document->members.end(),
@@ -318,7 +391,8 @@ struct EditorSession::Impl {
         root->expected != expected || root->undo != undo || root->redo != redo ||
         root->account_token != account_token || root->account_email != account_email ||
         root->invitation != invitation) {
-      auto event = SessionStateEvent::ptr::Create(ae::CreateWith{*domain});
+      auto event = InstantiateStateEvent();
+      if (!event.is_valid()) return false;
       event->document = document; event->joining_host = joining_host;
       event->expected = expected; event->undo = undo; event->redo = redo;
       event->account_token = account_token; event->account_email = account_email;
@@ -353,7 +427,7 @@ struct EditorSession::Impl {
   void CrashModel(){
     if(!document.is_valid()||!fault_recorder||recording_apply)return;
     if(!Persist()){Status("Could not checkpoint before the model fault");return;}
-    auto event=CrashDocumentEvent::ptr::Create(ae::CreateWith{*domain});
+    auto event = CrashDocumentEvent::ptr::Create(ae::CreateWith{*domain});
     EditorDebugRecord record;record.id=NewEditorDebugId();record.source="model-event";
     record.scenario="local-model-apply-fault";record.failure="Intentional Document Apply abort";
     record.target=document.id();record.sequence=++diagnostic_sequence;
@@ -984,7 +1058,7 @@ struct EditorSession::Impl {
   }
   void InitializeSync() {
     deferred = std::make_unique<DeferredLink>();
-    sync = std::make_unique<SharedSyncRuntime>(*domain, storage, *deferred,
+    sync = std::make_unique<SharedSyncRuntime>(*domain, *model_storage, *deferred,
         Uid(), [this] { return Persist(); });
     if (document.is_valid()) {
       Observe(); sync->RegisterNode(document); Status("Document restored locally");
@@ -1001,9 +1075,17 @@ struct EditorSession::Impl {
   }
   bool LoadLocal() {
     if (!LoadUserStorageFile(storage, replica_store)) return false;
-    domain = std::make_unique<ae::Domain>(storage);
+    AuthorSessionEventPrefabs(backing);
+    model_storage = std::make_unique<OverlayDomainStorage>(storage, backing,
+        CollectStoredObjectIds(backing));
+    domain = std::make_unique<ae::Domain>(*model_storage);
+    ae::DomainGraph graph{domain.get()};
+    auto supply = graph.LoadRoot(kSessionPrefabs);
+    if (!supply || supply->GetClassId() != SessionEventPrefabs::kClassId)
+      return false;
+    prefabs = SessionEventPrefabs::ptr{domain.get(), kSessionPrefabs, {},
+                                     std::move(supply)};
     if (!storage.state.empty()) {
-      ae::DomainGraph graph{domain.get()};
       auto held = graph.LoadRoot(kSessionId);
       if (!held || held->GetClassId() != SessionRoot::kClassId) return false;
       root = SessionRoot::ptr{domain.get(), kSessionId, {}, held};
@@ -1026,7 +1108,16 @@ struct EditorSession::Impl {
     local_uid = native->EndpointId();
     if (!root.is_valid()) {
       root = SessionRoot::ptr::Create(ae::CreateWith{*domain}.with_id(kSessionId));
-      root->endpoint = Uid(); InitializeRuntimeNode(*root);
+      root->endpoint = Uid();
+      root->document = {};
+      root->joining_host.clear();
+      root->expected = {};
+      root->undo.clear();
+      root->redo.clear();
+      root->account_token.clear();
+      root->account_email.clear();
+      root->invitation.clear();
+      InitializeRuntimeNode(*root);
     }
     if(!push_uid.empty()) {
       push=std::make_unique<EditorPush>(*native,push_uid,"shared-editor");
@@ -1196,7 +1287,10 @@ struct EditorSession::Impl {
     cancel_google.store(true);
     if (google_worker.joinable()) google_worker.join();
     if (document.is_valid()) document->ClearMaterializedChangeNotifier();
-    DetachNetwork(); sync.reset(); deferred.reset(); document.Reset(); root.Reset(); domain.reset();
+    DetachNetwork(); sync.reset(); deferred.reset(); document.Reset(); root.Reset();
+    prefabs.Reset();
+    domain.reset(); model_storage.reset();
+    backing = {};
     push_local.reset();
     profile_lock.reset(); replica_lock.reset();
   }
@@ -1316,7 +1410,7 @@ void EditorSession::ImportUser(std::filesystem::path directory, TransferCompleti
     bool imported = false;
     if (!owner->document.is_valid()) error = "Open or admit the document before merging portable USER";
     else if (ReadEditorUser(directory, transfer, error) &&
-             MergeEditorUser(*owner->document, owner->storage, transfer, error)) {
+             MergeEditorUser(*owner->document, *owner->model_storage, transfer, error)) {
       owner->sync->RegisterNode(owner->document);
       imported = owner->Persist();
       if (!imported) { error = "Could not persist imported USER"; owner->Error(error); }
