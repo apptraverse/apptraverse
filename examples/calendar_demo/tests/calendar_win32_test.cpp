@@ -347,10 +347,19 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
       !child.Wait([&] { return !IsWindowVisible(info.hwndList); }) ||
       !next_tick() || !selected_is(selected)) return fail_phase("mouse commit");
 
-  bool const closed_arrows = Send(combo, WM_KEYDOWN, direction, 0, result) && next_tick() &&
-         selected_is(target) && Send(combo, WM_KEYDOWN, direction == VK_DOWN ? VK_UP : VK_DOWN, 0, result) &&
-         next_tick() && selected_is(selected);
-  return closed_arrows || fail_phase("closed arrow commit");
+  // A clock publication can have been queued before the selection command.
+  // Wait for the native projection to settle, then verify that another clock
+  // publication preserves the committed choice before reversing direction.
+  auto committed_selection = [&](DWORD_PTR expected) {
+    return next_tick() && child.Wait([&] { return selected_is(expected); }) &&
+           next_tick() && child.Wait([&] { return selected_is(expected); });
+  };
+  if (!Send(combo, WM_KEYDOWN, direction, 0, result) || !committed_selection(target))
+    return fail_phase("closed arrow forward commit");
+  if (!Send(combo, WM_KEYDOWN, direction == VK_DOWN ? VK_UP : VK_DOWN, 0, result) ||
+      !committed_selection(selected))
+    return fail_phase("closed arrow reverse commit");
+  return true;
 }
 
 bool VerifyClock(ChildProcess const& child, HWND widget) {
