@@ -278,7 +278,7 @@ class CalendarShell {
   CalendarReminderDelivery reminder_delivery_;
 };
 
-int RunCalendar(std::filesystem::path const& local_profile) {
+int RunCalendar(DesktopProfileDirectories const& profile) {
   ui::windows::EnsureWinProcessDpiAwareness();
   auto const startup_environment = ui::windows::WinUiEnvironment{nullptr}.snapshot();
   ApplicationModelRuntime runtime;
@@ -293,7 +293,11 @@ int RunCalendar(std::filesystem::path const& local_profile) {
   callbacks.run_model = [&](ApplicationPublishedCallback publish) {
     ae::RamDomainStorage user, local;
 #ifndef APPTRAVERSE_CALENDAR_DEBUG_SUPPLY
-    if (!local_profile.empty() && !LoadUserStorageFile(local, local_profile)) {
+    if (!profile.user.empty() && !LoadUserStorageFile(user, profile.user)) {
+      WriteFatalStderr("Could not load Calendar user state\n");
+      return;
+    }
+    if (!profile.local.empty() && !LoadUserStorageFile(local, profile.local)) {
       WriteFatalStderr("Could not load Calendar device state\n");
       return;
     }
@@ -305,9 +309,17 @@ int RunCalendar(std::filesystem::path const& local_profile) {
                                                           ui::UiEnvironmentReason::kStartup);
     };
     hooks.persist = [&](CalendarApplication& root) {
-      if (local_profile.empty()) return 0;
-      // Save only the LOCAL roots. Calendar data stays in this session and
-      // credentials have their own OS store.
+      int status = 0;
+      if (!profile.user.empty()) {
+        auto const& calendar = root.user_state;
+        ae::DomainGraph graph{calendar.domain()};
+        auto const saved = graph.SaveRoot(calendar.cached(), calendar.id());
+        if (saved.IsErr() || !SaveUserStorageFile(user, profile.user)) {
+          WriteFatalStderr("Could not save Calendar user state\n");
+          status = 1;
+        }
+      }
+      if (profile.local.empty()) return status;
       auto const& device = root.main_window->device_state;
       ae::DomainGraph graph{device.domain()};
       auto const saved = graph.SaveRoot(device.cached(), device.id());
@@ -316,11 +328,11 @@ int RunCalendar(std::filesystem::path const& local_profile) {
       ae::DomainGraph view_graph{root.local.view.domain()};
       auto const view_saved = view_graph.SaveRoot(root.local.view.cached(), root.local.view.id());
       if (saved.IsErr() || settings_saved.IsErr() || view_saved.IsErr() ||
-          !SaveUserStorageFile(local, local_profile)) {
+          !SaveUserStorageFile(local, profile.local)) {
         WriteFatalStderr("Could not save Calendar device state\n");
         return 1;
       }
-      return 0;
+      return status;
     };
 #ifdef APPTRAVERSE_CALENDAR_DEBUG_SUPPLY
     ae::RamDomainStorage backing;
@@ -372,26 +384,26 @@ int wmain() {
   RegisterCalendarModel();
   EnsureCalendarPresenterRegistration();
 
-  std::filesystem::path local_profile;
+  DesktopProfileDirectories profile;
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
   if (argc == 3 && std::wstring_view{argv[1]} == L"--state-dir") {
-    auto profile = std::filesystem::path{argv[2]};
+    auto directory = std::filesystem::path{argv[2]};
 #ifdef APPTRAVERSE_CALENDAR_DEBUG_SUPPLY
-    profile /= "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
+    directory /= "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
 #endif
-    local_profile = profile / "local";
+    profile = {directory, directory / "local"};
   } else if (argc != 1) {
     WriteFatalStderr("Invalid Calendar fixture arguments\n");
     return 1;
   }
 #elif !defined(APPTRAVERSE_CALENDAR_DEBUG_SUPPLY)
-  auto standard_profile = DesktopProfileDirectory("CalendarPrototype", DesktopProfileKind::Local);
+  auto standard_profile = ResolveDesktopProfile("CalendarPrototype");
   if (!standard_profile) {
     WriteFatalStderr("Could not resolve Calendar's Windows application data folder\n");
     return 1;
   }
-  local_profile = std::move(*standard_profile);
+  profile = std::move(*standard_profile);
 #endif
   FreeConsole();
-  return RunCalendar(local_profile);
+  return RunCalendar(profile);
 }

@@ -1,3 +1,23 @@
+## Calendar — offline USER persistence, 2026-12-18
+
+The Windows Calendar model stores successful snapshots and sync time in a
+separate USER root. Native Events replace the snapshot and expire completed
+meetings using their end time or exclusive local end date. The LOCAL layout
+and settings stay in the existing profile. The Google authorization controls
+which cache can be shown. A new grant or Disconnect clears the previous
+calendar. Shutdown also finishes queued local credential deletion.
+
+The Calendar headless suite passed 5/5 in Debug and MinSizeRel. Native
+tests passed 4/4 in Debug and 3/3 in MinSizeRel, including isolated USER
+cold restore and refresh with different synthetic data. A real-Google MinSizeRel fixture
+saved USER, opened the same six events after a cold start
+with the service forced offline, and fetched real events again after the
+test restored connectivity and sent a resume message. The forced failure is
+available only in test builds. A scoped Windows Firewall probe was denied,
+so the shipping executable was tested with a live connection. It saved
+USER and reopened after tray Exit without another sign-in. Its size is
+1,070,592 bytes and its embedded supply matches the Debug distiller output.
+
 ## Calendar — Windows application canon, 2026-12-18
 
 The Calendar model now journals service snapshots, grouped reminders and

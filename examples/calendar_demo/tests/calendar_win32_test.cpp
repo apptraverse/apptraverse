@@ -7,6 +7,8 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -217,15 +219,29 @@ bool PositionWidgetInsideWorkArea(HWND widget, RECT& work) {
 bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned id) {
   auto const combo = GetDlgItem(app.main, id);
   DWORD_PTR result{}, item_height{}, count{}, selected{};
+  auto const started = GetTickCount64();
+  auto fail_phase = [&](char const* phase) {
+    DWORD_PTR current{}, dropped{};
+    bool const current_read = Send(combo, CB_GETCURSEL, 0, 0, current);
+    bool const dropped_read = Send(combo, CB_GETDROPPEDSTATE, 0, 0, dropped);
+    DWORD exit_code{};
+    bool const exit_read = GetExitCodeProcess(child.info.hProcess, &exit_code) != FALSE;
+    std::fprintf(stderr,
+        "Dropdown %u failed phase=%s after %llu ms, initial=%zu current=%zu (read=%d), "
+        "dropped=%zu (read=%d), count=%zu height=%zu process_exit=%lu (read=%d)\n",
+        id, phase, GetTickCount64() - started, selected, current, current_read,
+        dropped, dropped_read, count, item_height, exit_code, exit_read);
+    return false;
+  };
   if (!Send(combo, CB_GETITEMHEIGHT, 0, 0, item_height) ||
       !Send(combo, CB_GETCOUNT, 0, 0, count) || count < 2 ||
       !Send(combo, CB_GETCURSEL, 0, 0, selected) || selected >= count ||
-      !Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result)) return false;
+      !Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result)) return fail_phase("open and read sizing");
   COMBOBOXINFO info{sizeof(info)};
   RECT popup{};
   if (!GetComboBoxInfo(combo, &info) || !IsWindowVisible(info.hwndList) ||
       !GetClientRect(info.hwndList, &popup) ||
-      popup.bottom - popup.top < static_cast<LONG>(item_height * count)) return false;
+      popup.bottom - popup.top < static_cast<LONG>(item_height * count)) return fail_phase("popup bounds");
 
   auto const hovered = (selected + 1) % count;
   auto const point = MAKELPARAM(popup.right / 2, item_height * hovered + item_height / 2);
@@ -234,7 +250,7 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
       !Send(info.hwndList, LB_GETCURSEL, 0, 0, highlighted) || highlighted != hovered) {
     std::fprintf(stderr, "Dropdown %u did not highlight row %zu on hover (got %zu)\n",
                  id, hovered, highlighted);
-    return false;
+    return fail_phase("mouse hover");
   }
 
   auto const clock = GetDlgItem(app.widget, 106);
@@ -243,10 +259,10 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
       !child.Wait([&] {
         return Send(clock, WM_GETTEXT, after.size(), reinterpret_cast<LPARAM>(after.data()), result) &&
                before != after;
-      })) return false;
+      })) return fail_phase("clock tick during hover");
   if (!Send(info.hwndList, LB_GETCURSEL, 0, 0, highlighted) || highlighted != hovered) {
     std::fprintf(stderr, "Dropdown %u reset its highlight after the clock tick\n", id);
-    return false;
+    return fail_phase("hover after clock tick");
   }
   auto next_tick = [&] {
     if (!Send(clock, WM_GETTEXT, before.size(), reinterpret_cast<LPARAM>(before.data()), result)) return false;
@@ -259,7 +275,7 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
     return Send(combo, CB_GETCURSEL, 0, 0, result) && result == expected;
   };
   if (!Send(combo, WM_KEYDOWN, VK_ESCAPE, 0, result) ||
-      IsWindowVisible(info.hwndList) || !selected_is(selected)) return false;
+      IsWindowVisible(info.hwndList) || !selected_is(selected)) return fail_phase("hover Escape");
 
   // Unlike mouse hover, native arrow preview emits CBN_SELCHANGE. It must
   // survive unrelated publications, then disappear on Esc without a model Event.
@@ -269,7 +285,7 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
       !Send(combo, WM_KEYDOWN, direction, 0, result) || !selected_is(target) ||
       !next_tick() || !selected_is(target) ||
       !Send(combo, WM_KEYDOWN, VK_ESCAPE, 0, result) ||
-      IsWindowVisible(info.hwndList) || !next_tick() || !selected_is(selected)) return false;
+      IsWindowVisible(info.hwndList) || !next_tick() || !selected_is(selected)) return fail_phase("arrow preview and Escape");
 
   // Enter must commit the exact same preview, and a native mouse choice must
   // commit too. Wait for model publications after each to detect lost commands.
@@ -279,16 +295,36 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
       IsWindowVisible(info.hwndList) || !next_tick() || !selected_is(target) ||
       !Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result) ||
       !GetComboBoxInfo(combo, &info) || !GetClientRect(info.hwndList, &popup) ||
-      !Send(combo, CB_GETITEMHEIGHT, 0, 0, item_height)) return false;
-  auto const restore_point = MAKELPARAM(popup.right / 2, item_height * selected + item_height / 2);
-  if (!Send(info.hwndList, WM_MOUSEMOVE, 0, restore_point, result) ||
-      !Send(info.hwndList, WM_LBUTTONDOWN, MK_LBUTTON, restore_point, result) ||
-      !Send(info.hwndList, WM_LBUTTONUP, 0, restore_point, result) ||
-      IsWindowVisible(info.hwndList) || !next_tick() || !selected_is(selected)) return false;
+      !Send(combo, CB_GETITEMHEIGHT, 0, 0, item_height)) return fail_phase("Enter commit and mouse popup");
+  RECT item{};
+  POINT previous_cursor{};
+  if (!Send(info.hwndList, LB_GETITEMRECT, selected, reinterpret_cast<LPARAM>(&item), result) ||
+      result == static_cast<DWORD_PTR>(LB_ERR) || !GetCursorPos(&previous_cursor))
+    return fail_phase("mouse item bounds");
+  POINT click{(item.left + item.right) / 2, (item.top + item.bottom) / 2};
+  auto const restore_point = MAKELPARAM(click.x, click.y);
+  struct RestoreCursor {
+    POINT previous;
+    ~RestoreCursor() { SetCursorPos(previous.x, previous.y); }
+  } restore_cursor{previous_cursor};
+  if (!ClientToScreen(info.hwndList, &click) || !SetCursorPos(click.x, click.y) ||
+      !Send(info.hwndList, WM_MOUSEMOVE, 0, restore_point, result) ||
+      !Send(info.hwndList, LB_GETCURSEL, 0, 0, highlighted) || highlighted != selected)
+    return fail_phase("mouse positioning");
+  // Native combo popups consult pointer/capture state while completing a
+  // selection. Send real button input with the pointer over the measured row.
+  std::array<INPUT, 2> buttons{};
+  for (auto& button : buttons) button.type = INPUT_MOUSE;
+  buttons[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+  buttons[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+  if (SendInput(static_cast<UINT>(buttons.size()), buttons.data(), sizeof(INPUT)) != buttons.size() ||
+      !child.Wait([&] { return !IsWindowVisible(info.hwndList); }) ||
+      !next_tick() || !selected_is(selected)) return fail_phase("mouse commit");
 
-  return Send(combo, WM_KEYDOWN, direction, 0, result) && next_tick() &&
+  bool const closed_arrows = Send(combo, WM_KEYDOWN, direction, 0, result) && next_tick() &&
          selected_is(target) && Send(combo, WM_KEYDOWN, direction == VK_DOWN ? VK_UP : VK_DOWN, 0, result) &&
          next_tick() && selected_is(selected);
+  return closed_arrows || fail_phase("closed arrow commit");
 }
 
 bool VerifyClock(ChildProcess const& child, HWND widget) {
@@ -352,6 +388,8 @@ struct DeviceProfile {
   std::wstring path;
   ~DeviceProfile() {
     if (path.empty()) return;
+    DeleteFileW((path + L"\\user.bin").c_str());
+    DeleteFileW((path + L"\\offline.marker").c_str());
     DeleteFileW((path + L"\\local\\user.bin").c_str());
     RemoveDirectoryW((path + L"\\local").c_str());
     RemoveDirectoryW(path.c_str());
@@ -399,6 +437,73 @@ bool EndFixtureSession(ChildProcess const& child, HWND target,
   DWORD exit{};
   return WaitForSingleObject(child.info.hProcess, 5000) == WAIT_OBJECT_0 &&
          GetExitCodeProcess(child.info.hProcess, &exit) && exit == 0;
+}
+
+int VerifyOfflineRestore(wchar_t const* executable) {
+  DeviceProfile profile;
+  if (!profile.Create()) return Fail("Could not create an isolated offline profile");
+  auto const marker = profile.path + L"\\offline.marker";
+  wchar_t* previous_value{};
+  std::size_t previous_length{};
+  if (_wdupenv_s(&previous_value, &previous_length,
+                  L"APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE")) return Fail("Could not read fixture environment");
+  struct RestoreEnvironment {
+    wchar_t* value;
+    ~RestoreEnvironment() {
+      _wputenv_s(L"APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE", value ? value : L"");
+      std::free(value);
+    }
+  } restore{previous_value};
+  if (_wputenv_s(L"APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE", marker.c_str()))
+    return Fail("Could not set fixture environment");
+  auto status_contains = [](HWND main, std::wstring_view expected) {
+    std::array<wchar_t, 1024> text{};
+    DWORD_PTR length{};
+    return Send(GetDlgItem(main, 101), WM_GETTEXT, text.size(),
+                reinterpret_cast<LPARAM>(text.data()), length) &&
+           std::wstring_view{text.data()}.find(expected) != std::wstring_view::npos;
+  };
+  std::wstring initial_row;
+  auto first_row = [](HWND main) {
+    std::array<wchar_t, 2048> row{};
+    DWORD_PTR length{};
+    if (!Send(GetDlgItem(main, 105), LB_GETTEXTLEN, 0, 0, length) ||
+        length == static_cast<DWORD_PTR>(LB_ERR) || length >= row.size() ||
+        !Send(GetDlgItem(main, 105), LB_GETTEXT, 0,
+              reinterpret_cast<LPARAM>(row.data()), length)) return std::wstring{};
+    return std::wstring{row.data()};
+  };
+  {
+    ChildProcess online;
+    if (!online.Start(executable, profile.path)) return Fail("Could not start online USER producer");
+    AppWindows app{online.info.dwProcessId};
+    if (!WaitForDemo(online, app)) return Fail("Online producer did not receive fixture events");
+    initial_row = first_row(app.main);
+    if (initial_row.empty() || !online.Stop(app.main)) return Fail("Could not persist online USER");
+  }
+  WIN32_FILE_ATTRIBUTE_DATA file{};
+  if (!GetFileAttributesExW((profile.path + L"\\user.bin").c_str(), GetFileExInfoStandard, &file) ||
+      (file.nFileSizeHigh == 0 && file.nFileSizeLow == 0)) return Fail("Native USER file is missing");
+  {
+    std::ofstream offline{std::filesystem::path{marker}};
+    if (!offline) return Fail("Could not create offline fixture marker");
+  }
+  ChildProcess offline;
+  if (!offline.Start(executable, profile.path)) return Fail("Could not start offline USER consumer");
+  AppWindows app{offline.info.dwProcessId};
+  if (!WaitForDemo(offline, app) || first_row(app.main) != initial_row ||
+      !offline.Wait([&] { return status_contains(app.main, L"Offline") &&
+          status_contains(app.main, L"Last synced"); }))
+    return Fail("Offline startup did not preserve the saved calendar or report its status");
+  if (!VerifyClock(offline, app.widget)) return Fail("Offline widget clock stopped");
+  if (!DeleteFileW(marker.c_str()) || !Click(app.main, 103) ||
+      !offline.Wait([&] { return status_contains(app.main, L"connected") &&
+          RowCount(app.main, apptraverse::example::calendar::kFixtureEventCount) &&
+          first_row(app.main).find(L"Focus day after reconnect") != std::wstring::npos; }))
+    return Fail("Calendar did not recover after connectivity returned and Refresh");
+  if (!offline.Stop(app.main)) return Fail("Could not exit recovered calendar");
+  std::printf("Native USER cold offline restore and refresh recovery passed\n");
+  return 0;
 }
 
 int VerifyDeviceRestore(wchar_t const* executable) {
@@ -467,7 +572,8 @@ int VerifyDeviceRestore(wchar_t const* executable) {
       if (!Send(target, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF, result) || result != TRUE ||
           !Send(target, WM_ENDSESSION, FALSE, ENDSESSION_LOGOFF, result) ||
           WaitForSingleObject(child.info.hProcess, 0) != WAIT_TIMEOUT ||
-          GetFileAttributesW((profile.path + L"\\local\\user.bin").c_str()) != INVALID_FILE_ATTRIBUTES) {
+          GetFileAttributesW((profile.path + L"\\local\\user.bin").c_str()) != INVALID_FILE_ATTRIBUTES ||
+          GetFileAttributesW((profile.path + L"\\user.bin").c_str()) != INVALID_FILE_ATTRIBUTES) {
         return Fail("A cancelled native session stopped or persisted the calendar");
       }
     }
@@ -539,9 +645,11 @@ int VerifyDeviceRestore(wchar_t const* executable) {
     }
   }
   std::printf("Distinct monitors exercised: %s\n", saved_main_monitor != saved_widget_monitor ? "yes" : "no");
-  if (GetFileAttributesW((profile.path + L"\\local\\user.bin").c_str()) == INVALID_FILE_ATTRIBUTES ||
-      GetFileAttributesW((profile.path + L"\\user.bin").c_str()) != INVALID_FILE_ATTRIBUTES) {
-    return Fail("Expected a device-local file and no portable file");
+  for (auto const* suffix : {L"\\local\\user.bin", L"\\user.bin"}) {
+    WIN32_FILE_ATTRIBUTE_DATA file{};
+    if (!GetFileAttributesExW((profile.path + suffix).c_str(), GetFileExInfoStandard, &file) ||
+        (file.nFileSizeHigh == 0 && file.nFileSizeLow == 0))
+      return Fail("Expected separate nonempty native USER and LOCAL files");
   }
   ChildProcess child;
   if (!child.Start(executable, profile.path)) return Fail("Could not launch LOCAL consumer");
@@ -592,12 +700,17 @@ int VerifyDeviceRestore(wchar_t const* executable) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  if (_wputenv_s(L"APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE", L""))
+    return Fail("Could not select synthetic Calendar fixtures");
   using SetDpiContext = BOOL(WINAPI*)(HANDLE);
   auto const set_dpi = reinterpret_cast<SetDpiContext>(GetProcAddress(
       GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
   if (!set_dpi || !set_dpi(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)))) SetProcessDPIAware();
   if (argc == 3 && std::wstring_view{argv[2]} == L"--local-restore") {
     return VerifyDeviceRestore(argv[1]);
+  }
+  if (argc == 3 && std::wstring_view{argv[2]} == L"--offline-restore") {
+    return VerifyOfflineRestore(argv[1]);
   }
   ChildProcess child;
   if (argc != 2 || !child.Start(argv[1])) return Fail("Could not launch calendar demo");

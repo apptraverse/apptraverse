@@ -235,6 +235,15 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
     app->CaptureBaseState();
   }
 
+  {
+    ae::Domain::ObjectIdSequence user_ids{domain, kCalendarUserStateId, ae::ObjId{4999}};
+    app->user_state = CalendarUserState::ptr::Create(ae::CreateWith{domain});
+    app->user_state->meetings.clear();
+    app->user_state->last_sync_unix_seconds = 0;
+    app->user_state->cache_owner.clear();
+    FinalizeDistilledGraph(*app);
+    app->CaptureBaseState();
+  }
   SaveDistilledRoot(*app);
 }
 

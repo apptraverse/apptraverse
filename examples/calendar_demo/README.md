@@ -81,12 +81,19 @@ Calendar scope. [Desktop OAuth](https://developers.google.com/identity/protocols
 · [Google OAuth audiences](https://support.google.com/cloud/answer/15549945).
 
 The service replaces its event list only after it has received every page of the
-next 30 days of events. It refreshes every five minutes and keeps the last
-successful list in memory during network interruptions. The model accepts
-service snapshots and records reminder decisions through Events. Native
-replay works in RAM without calling Google. Only the device settings and
-window state go into the LOCAL profile. Only the service and the
-operating-system credential store handle OAuth tokens.
+next 30 days of events. It refreshes every five minutes or on request from
+the window or tray. The model records successful snapshots in USER through
+native Events. The embedded build saves USER on normal exit or confirmed
+Windows session end in `%APPDATA%\AppTraverse\CalendarPrototype\user.bin`.
+Device settings and window state go into the separate LOCAL profile.
+Only the service and the operating-system credential store handle OAuth tokens.
+
+When Google is temporarily unavailable, the list and widget use the saved
+calendar for the existing connection and the main window shows the last
+successful sync time. The model removes events through an expiration Event
+once they end, even offline. All-day events expire on their exclusive end
+date in the local calendar. Reconnecting fetches the current Google data.
+Selecting **Disconnect** clears the saved calendar.
 
 ## Components and tests
 
