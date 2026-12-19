@@ -1335,6 +1335,13 @@ void WinListContainerPresenter::SyncFromMirror() {
     Desktop()->RefreshLayout();
   };
   int const language_index = window_presenter->locale->language_index();
+  auto const accessible_title =
+      window_presenter->ResolvePresentedWindowTitle(language_index);
+  if (accessible_title.empty()) {
+    accessible_name_.Clear(hwnd_);
+  } else {
+    accessible_name_.Set(hwnd_, accessible_title);
+  }
   std::vector<std::string> const labels =
       ResolveListRowPrimaryTexts(language_index);
   std::vector<std::wstring> desired;
@@ -1401,6 +1408,7 @@ void WinListContainerPresenter::OnModelChanged() { SyncFromMirror(); }
 
 void WinListContainerPresenter::OnUnload() {
   Desktop()->UnregisterChildControl(hwnd_);
+  accessible_name_.Clear(hwnd_);
   SetUserData(hwnd_, nullptr);
   if (DestroyWindow(hwnd_) == 0) {
     FatalWin32("DestroyWindow Ui list", GetLastError());
