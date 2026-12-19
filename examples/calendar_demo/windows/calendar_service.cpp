@@ -1,6 +1,7 @@
 #include "calendar_service.h"
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
 #include "tests/calendar_fixture_events.h"
+#include <filesystem>
 #endif
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <deque>
 #include <iterator>
 #include <mutex>
@@ -105,10 +107,29 @@ EventsResult FetchEvents(std::string_view access_token, std::stop_token stop) {
 }
 
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+bool FixtureOffline() {
+  auto const path = Environment("APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE");
+  if (path.empty()) return false;
+  std::error_code error;
+  bool const exists = std::filesystem::exists(path, error);
+  return exists || static_cast<bool>(error);
+}
+
+bool FixtureRealGoogle() {
+  return Environment("APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE") == "1";
+}
+
 std::vector<CalendarEvent> FixtureEvents() {
   auto const now = UnixNow();
   auto const day_seconds = std::chrono::seconds{std::chrono::days{1}}.count();
-  auto const midnight = now - now % day_seconds;
+  auto const wall_clock = static_cast<std::time_t>(now);
+  std::tm local{};
+  localtime_s(&local, &wall_clock);
+  auto const local_date = std::chrono::year{local.tm_year + 1900} /
+      std::chrono::month{static_cast<unsigned>(local.tm_mon + 1)} /
+      std::chrono::day{static_cast<unsigned>(local.tm_mday)};
+  auto const midnight = std::chrono::duration_cast<std::chrono::seconds>(
+      std::chrono::sys_days{local_date}.time_since_epoch()).count();
   std::vector<CalendarEvent> events{{"focus-day", "Focus day", {}, midnight, midnight + day_seconds, true},
           {"team-sync", kLongFixtureTitle, {}, now + 75, now + 1875, false},
           {"design-review", "Design review", {}, now + 7200, now + 9000, false}};
@@ -139,6 +160,13 @@ class CalendarService::Impl {
     }
     wake_.notify_all();
     worker_.join();
+    // A requested logout can still be waiting when shutdown stops the worker.
+    // The model already cleared USER at command ingress. Complete the local
+    // credential deletion here so the next launch cannot silently reconnect.
+    if (std::find(commands_.begin(), commands_.end(), CalendarCommand::Disconnect) != commands_.end() &&
+        !DeleteLocalGrant()) {
+      std::fputs("Calendar: local credential deletion failed during shutdown.\n", stderr);
+    }
   }
 
   void Submit(CalendarCommand command) {
@@ -156,19 +184,20 @@ class CalendarService::Impl {
  private:
   void Run(std::stop_token stop) {
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
-    snapshot_.events = FixtureEvents();
-    Publish(CalendarStatus::Ready);
-#else
-    if (credentials_.client_id.empty()) {
-      Publish(CalendarStatus::Unconfigured);
-    } else {
-      auto stored = LoadGoogleRefreshToken(credentials_.client_id);
-      refresh_token_ = std::move(stored.token);
-      auto const status = refresh_token_.empty() ? CalendarStatus::Disconnected
-                                                  : CalendarStatus::Connecting;
-      Publish(stored.error ? CalendarStatus::AuthorizationFailed : status);
-    }
+    if (!FixtureRealGoogle()) ReadCalendar(stop);
+    else
 #endif
+    {
+      if (credentials_.client_id.empty()) {
+        Publish(CalendarStatus::Unconfigured);
+      } else {
+        auto stored = LoadGoogleRefreshToken(credentials_.client_id);
+        refresh_token_ = std::move(stored.token);
+        auto const status = refresh_token_.empty() ? CalendarStatus::Disconnected
+                                                    : CalendarStatus::Connecting;
+        Publish(stored.error ? CalendarStatus::AuthorizationFailed : status);
+      }
+    }
 
     auto next_refresh = Clock::now();
     while (!stop.stop_requested()) {
@@ -210,11 +239,12 @@ class CalendarService::Impl {
 
   void Connect(std::stop_token stop) {
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
-    if (snapshot_.status != CalendarStatus::Ready) {
-      snapshot_.events = FixtureEvents();
-      Publish(CalendarStatus::Ready);
+    if (!FixtureRealGoogle()) {
+      snapshot_.events.clear();
+      Publish(CalendarStatus::Connecting, true);
+      ReadCalendar(stop);
+      return;
     }
-    return;
 #endif
     if (credentials_.client_id.empty()) {
       return;
@@ -224,7 +254,12 @@ class CalendarService::Impl {
       ReadCalendar(stop);
       return;
     }
-    Publish(CalendarStatus::Connecting);
+    if (refresh_token_.empty()) {
+      snapshot_.events.clear();
+      Publish(CalendarStatus::Connecting, true);
+    } else {
+      Publish(CalendarStatus::Connecting);
+    }
     auto token = AuthorizeGoogle(credentials_, stop);
     if (stop.stop_requested()) {
       return;
@@ -233,26 +268,30 @@ class CalendarService::Impl {
       Publish(upgrading ? CalendarStatus::PrimaryReady : CalendarStatus::AuthorizationFailed);
       return;
     }
+    snapshot_.events.clear();
+    Publish(CalendarStatus::Connecting, true);
     if (UseToken(std::move(token))) {
       ReadCalendar(stop);
     }
   }
 
+  bool DeleteLocalGrant() const {
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+    if (!FixtureRealGoogle()) return true;
+#endif
+    return credentials_.client_id.empty() || DeleteGoogleRefreshToken(credentials_.client_id);
+  }
+
   void Disconnect(std::stop_token stop) {
-#ifndef APPTRAVERSE_CALENDAR_TEST_FIXTURE
-    if (credentials_.client_id.empty()) {
-      return;
-    }
-    if (!DeleteGoogleRefreshToken(credentials_.client_id)) {
+    if (!DeleteLocalGrant()) {
       Publish(CalendarStatus::Offline);
       return;
     }
-#endif
     auto revoke_token = std::exchange(refresh_token_, {});
     access_token_.clear();
     snapshot_.events.clear();
-    Publish(CalendarStatus::Disconnected);
-    if (!revoke_token.empty()) {
+    Publish(CalendarStatus::Disconnected, true);
+    if (!revoke_token.empty() && !stop.stop_requested()) {
       if (!RevokeGoogle(revoke_token, stop)) {
         std::fputs("Calendar: Google token revocation did not complete; local disconnect succeeded.\n", stderr);
       }
@@ -261,7 +300,14 @@ class CalendarService::Impl {
 
   void ReadCalendar(std::stop_token stop) {
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
-    if (snapshot_.status == CalendarStatus::Ready) {
+    if (FixtureOffline()) {
+      Publish(CalendarStatus::Offline);
+      return;
+    }
+    if (!FixtureRealGoogle()) {
+      if (snapshot_.status != CalendarStatus::Ready) snapshot_.events = FixtureEvents();
+      if (snapshot_.status == CalendarStatus::Offline)
+        snapshot_.events.front().title = "Focus day after reconnect";
       Publish(CalendarStatus::Ready);
       return;
     }
@@ -330,8 +376,13 @@ class CalendarService::Impl {
     Publish(removed ? CalendarStatus::Reconnect : CalendarStatus::Offline);
   }
 
-  void Publish(CalendarStatus status) {
+  void Publish(CalendarStatus status, bool clear_user_state = false) {
     snapshot_.status = status;
+    snapshot_.clear_user_state = clear_user_state;
+    snapshot_.cache_owner = credentials_.client_id;
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+    if (!FixtureRealGoogle()) snapshot_.cache_owner = "calendar-fixture-client";
+#endif
     publish_(snapshot_);
   }
 

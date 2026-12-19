@@ -41,3 +41,7 @@ endforeach()
 add_test(NAME apptraverse_calendar_local_restore_test COMMAND apptraverse_calendar_win32_test
   $<TARGET_FILE:calendar_embedded_fixture> --local-restore)
 set_tests_properties(apptraverse_calendar_local_restore_test PROPERTIES RUN_SERIAL TRUE TIMEOUT 30 LABELS "calendar_native")
+
+add_test(NAME apptraverse_calendar_offline_restore_test COMMAND apptraverse_calendar_win32_test
+  $<TARGET_FILE:calendar_embedded_fixture> --offline-restore)
+set_tests_properties(apptraverse_calendar_offline_restore_test PROPERTIES RUN_SERIAL TRUE TIMEOUT 45 LABELS "calendar_native")

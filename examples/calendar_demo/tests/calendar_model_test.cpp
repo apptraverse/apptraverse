@@ -1,4 +1,5 @@
 #include <chrono>
+#include <ctime>
 #include <cstdlib>
 #include <iostream>
 #include <optional>
@@ -31,7 +32,11 @@ CalendarSnapshot ConnectedCalendar() {
   using namespace std::chrono;
   auto const timestamp = floor<seconds>(system_clock::now());
   auto const now = timestamp.time_since_epoch().count();
-  auto const day = floor<days>(timestamp);
+  auto native = static_cast<std::time_t>(now);
+  std::tm local{};
+  Check(localtime_s(&local, &native) == 0, "read local fixture date");
+  auto const day = sys_days{year{local.tm_year + 1900} / month{static_cast<unsigned>(local.tm_mon + 1)} /
+                            std::chrono::day{static_cast<unsigned>(local.tm_mday)}};
   auto const midnight = duration_cast<seconds>(day.time_since_epoch()).count();
   auto const next_midnight = duration_cast<seconds>((day + days{1}).time_since_epoch()).count();
   auto const distant = now + duration_cast<seconds>(days{5}).count();
@@ -472,6 +477,109 @@ void RunSessionWithoutNativeWindows() {
   CheckRestoredView(user, local, backing, kDefaultCalendarPeriodIndex);
 }
 
+void RunPersistentOfflineCalendar() {
+  using namespace std::chrono;
+  ae::RamDomainStorage backing, user;
+  BuildCalendarSupply(backing);
+  std::tm local{};
+  local.tm_year = 130;
+  local.tm_mon = 5;
+  local.tm_mday = 15;
+  local.tm_hour = 12;
+  local.tm_isdst = -1;
+  auto const now = static_cast<std::int64_t>(std::mktime(&local));
+  Check(now > 0, "construct deterministic local midday for all-day fixture");
+  auto const today = sys_days{year{local.tm_year + 1900} / month{static_cast<unsigned>(local.tm_mon + 1)} /
+                              day{static_cast<unsigned>(local.tm_mday)}};
+  auto const tomorrow = duration_cast<seconds>((today + days{1}).time_since_epoch()).count();
+  auto const yesterday = duration_cast<seconds>((today - days{1}).time_since_epoch()).count();
+  {
+    OverlayDomainStorage overlay{user, backing, CollectCalendarSupplyConstantIds(backing)};
+    ae::Domain domain{overlay};
+    auto app = LoadApplication<CalendarApplication>(domain, kCalendarRootId);
+    app->Prepare([](CalendarCommand) {});
+    Check(app->user_state.id() == kCalendarUserStateId, "USER has a stable independent root identity");
+    app->user_state->SetImmediateEventCompaction(false);
+    app->user_state->SetJournalRetentionPolicy({});
+    app->user_state->SetJournalCompactionBlocked(true);
+    CalendarSnapshot fresh{CalendarStatus::Ready,
+      {{"past", "Expired timed", {}, now - 100, now, false},
+       {"ongoing", "Ongoing timed", {}, now - 20, now + 30, false},
+       {"future", "Future timed", {}, now + 120, now + 600, false},
+       {"today", "Local all-day", {}, tomorrow - 86400, tomorrow, true},
+       {"old-day", "Expired all-day", {}, yesterday - 86400, yesterday, true}}};
+    app->ReceiveAt(fresh, now);
+    Check(app->user_state->meetings.size() == 3 && app->session.meetings.size() == 3 &&
+              app->user_state->last_sync_unix_seconds == now && app->controls.meetings->rows.size() == 3,
+          "successful snapshot persists USER and prunes completed items while keeping ongoing and local all-day items");
+    app->ReceiveAt({CalendarStatus::Offline, {{"bogus", "Stale service cache", {}, now, now + 500, false}}}, now + 1);
+    Check(app->user_state->meetings.size() == 3 && app->user_state->meetings.front().id == "ongoing" &&
+              app->user_state->last_sync_unix_seconds == now &&
+              app->controls.status_text->text.find("Last synced") != std::string::npos,
+          "offline service snapshots preserve USER and expose the last successful synchronization");
+    app->AdvanceClockAt(now + 30);
+    Check(app->user_state->meetings.size() == 2 && app->controls.meetings->rows.size() == 2 &&
+              app->user_state->meetings.front().id == "future",
+          "the clock expires an ongoing item exactly at its end through native Events without network I/O");
+    auto const generation = app->user_state->Generation();
+    app->AdvanceClockAt(now + 31);
+    Check(generation == app->user_state->Generation(), "clock does not journal duplicate expiration decisions");
+    auto const expected = app->user_state->meetings;
+    app->user_state->meetings.clear();
+    Check(app->user_state->TryReplayFromBase() && app->user_state->meetings.size() == expected.size() &&
+              app->user_state->meetings.front().id == expected.front().id && app->user_state->last_sync_unix_seconds == now,
+          "native USER journal replays snapshot and exact expiration decisions");
+    auto const saved = ae::DomainGraph{&domain}.SaveRoot(app->user_state.cached(), kCalendarUserStateId);
+    Check(saved.IsOk(), "save independent USER root to ordinary RAM storage");
+    Check(user.state.contains(kCalendarUserStateId) && !user.state.contains(app->local.view.id()) &&
+              !user.state.contains(app->local.preferences.id()) && !user.state.contains(kCalendarRootId),
+          "persisted USER excludes LOCAL preferences and transient application projection");
+  }
+  std::vector<std::uint8_t> bytes;
+  ae::RamDomainStorage restored;
+  bool const encoded = SerializeUserStorage(user, bytes);
+  bool const decoded = DeserializeUserStorage(restored, bytes);
+  Check(encoded && decoded && !bytes.empty(), "native USER storage roundtrips across a restart");
+  OverlayDomainStorage overlay{restored, backing, CollectCalendarSupplyConstantIds(backing)};
+  ae::Domain domain{overlay};
+  auto app = LoadApplication<CalendarApplication>(domain, kCalendarRootId);
+  app->Prepare([](CalendarCommand) {});
+  app->ReceiveAt({CalendarStatus::Offline, {}}, now + 32);
+  Check(app->user_state->meetings.size() == 2 && app->controls.meetings->rows.size() == 2 &&
+            app->controls.next_meeting_text->text.find("Future timed") != std::string::npos &&
+            app->user_state->last_sync_unix_seconds == now,
+        "cold offline startup restores upcoming events, widget and freshness from USER");
+  app->ReceiveAt({CalendarStatus::Offline, {}, false, "other-client"}, now + 33);
+  app->AdvanceClockAt(now + 601);
+  Check(app->controls.meetings->rows.empty() && app->user_state->last_sync_unix_seconds == now &&
+            app->controls.status_text->text.find("Last synced") == std::string::npos,
+        "a different OAuth client cannot display old USER data even after clock expiration");
+  app->ReceiveAt({CalendarStatus::Ready, {{"bound", "Bound account", {}, now + 4000, now + 8000, false}},
+                  false, "bound-client"}, now + 602);
+  app->ReceiveAt({CalendarStatus::Offline, {}, false, "bound-client"}, now + 603);
+  Check(app->controls.meetings->rows.size() == 1 && app->user_state->cache_owner == "bound-client",
+        "a successful snapshot binds USER cache to the publishing OAuth client");
+  app->ReceiveAt({CalendarStatus::Connecting, {}, true, "bound-client"}, now + 604);
+  app->ReceiveAt({CalendarStatus::Offline, {}, false, "bound-client"}, now + 605);
+  Check(app->controls.meetings->rows.empty() && app->user_state->last_sync_unix_seconds == 0,
+        "a fresh Google grant invalidates old account data before an unsuccessful calendar read");
+  app->ReceiveAt({CalendarStatus::Ready,
+                  {{"future", "Future timed", {}, now + 120, now + 600, false},
+                   {"today", "Local all-day", {}, tomorrow - 86400, tomorrow, true}}}, now + 32);
+  app->ReceiveAt({CalendarStatus::Disconnected, {}}, now + 33);
+  Check(app->controls.meetings->rows.empty() && app->user_state->meetings.size() == 2,
+        "signed-out startup hides cached events while retaining USER");
+  app->ReceiveAt({CalendarStatus::Ready, {{"new", "Updated online", {}, now + 400, now + 800, false}}}, now + 34);
+  Check(app->user_state->meetings.size() == 1 && app->user_state->meetings.front().id == "new" &&
+            app->user_state->last_sync_unix_seconds == now + 34,
+        "successful recovery replaces cached data and advances synchronization time");
+  app->Submit(CalendarCommand::Disconnect);
+  Check(app->user_state->meetings.empty() && app->user_state->last_sync_unix_seconds == 0,
+        "explicit logout clears USER before asynchronous service shutdown");
+  app->ReceiveAt({CalendarStatus::Ready, {{"late", "Late reply", {}, now + 500, now + 900, false}}}, now + 35);
+  Check(app->user_state->meetings.empty(), "a late successful reply cannot repopulate USER during logout");
+}
+
 }  // namespace
 
 int main() {
@@ -482,5 +590,6 @@ int main() {
   RunReminderDeliveryAcknowledgments();
   RunNativeSnapshotAndDecisionReplay();
   RunSessionWithoutNativeWindows();
+  RunPersistentOfflineCalendar();
   return EXIT_SUCCESS;
 }
