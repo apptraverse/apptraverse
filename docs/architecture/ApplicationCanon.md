@@ -1,0 +1,36 @@
+# AppTraverse application canon
+
+Use this canon for new AppTraverse applications. Enable the [distribution canon](DistributionCanon.md) only when the application explicitly requires managed delivery, updates, or rollback.
+
+1. Build a complete object graph with all required links before dependent code runs.
+2. Report failures at the boundary that loads required state or creates native resources.
+3. Set persistent defaults explicitly in the supply builder, loader, or event producer.
+4. Represent real lifecycle states, including lazy, closed, disabled, and waiting for a parent.
+5. Keep the model authoritative. Route UI commands through a presenter and the model proxy, apply Events on the model thread, and publish the result to the UI mirror.
+6. Keep presenters thin. They translate platform input, measure content, and apply the published projection. Business decisions belong in the model.
+7. Use the common application host, sessions, layout, and controls. Library code stays independent of individual examples.
+8. Register the required types at the application entry point.
+9. Use a fresh graph for ordinary Debug runs. Use an explicit load-only variant to test persisted state.
+10. Build distributable executables as consumers of their distilled supply. Verify the build composition and artifact size.
+11. Use separate ordinary RAM stores for USER, LOCAL, and BACKING according to their ownership.
+12. Persist portable business state in **USER**. Persist device-owned UI state in **LOCAL**, including local appearance preferences, window placement, monitor choice, and scroll position, when those values are intended to survive restarts. Keep transient UI state and native handles in runtime. Apply the platform's standard lifecycle persistence boundary.
+13. Use native AppTraverse serialization for the graph, snapshots, and Events. Platform credential stores own credentials such as OAuth refresh tokens.
+14. Keep graph and native resource lifetimes explicit.
+15. Preserve Domain ownership and reference identities. Use the library's Clone contract for new instance identities.
+16. Treat BACKING as the authored supply. Define mutable and constant objects through the library's ownership metadata.
+17. Preserve lazy references without forcing unrelated windows or subgraphs to load.
+18. Preserve the base, journal, and replay contract. Retention may be zero where the model supports it.
+19. Distinguish hiding, unloading, and deleting. Reopening a retained window continues the same instance.
+20. Resolve required localized labels for the active language. Keep inactive resources lazy where supported.
+21. Use standard window placement, system settings, and layout paths. Native geometry and display observations become model Events where applicable.
+22. Verify business behavior headlessly and native input and presentation with targeted UI checks.
+23. Start prototypes with an explicit S0 schema. Define compatibility and migration when the application requires they be supported.
+24. Handle real platform, storage, and service failures at their boundaries. Execute side effects in every build configuration.
+25. Use the components required by the application. Add platform or service capabilities when the task calls for them.
+26. Follow the library's C++20 build profile and object system. Keep platform types at the native boundary.
+27. Build Debug incrementally by default. Build other configurations when requested and verify the actual artifact.
+28. Include synchronization and distribution clients only for explicitly enabled features. Direct access to an external API uses that API's own service boundary.
+29. Record what was verified and under which conditions. Exercise the affected behavior before claiming it works.
+30. Work on the assigned branch and publish according to the repository's integration instructions.
+
+In a build prompt, say: “Build this application using the AppTraverse application canon.” Specify the business behavior and acceptance tests. Standard window and persistence behavior comes from the canon.

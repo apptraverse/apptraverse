@@ -17,6 +17,12 @@ native localization and S1/prefab changes, resumable component downloads over
 full images/state deltas. Its simple Windows lifecycle demo offers data-only
 and executable updates and shares an Æther provider with other app IDs.
 
+## Application architecture
+
+Use the [application canon](docs/architecture/ApplicationCanon.md) when building
+an AppTraverse application. For applications with managed updates, also follow
+the [distribution canon](docs/architecture/DistributionCanon.md).
+
 ## Requirements
 
 - C++20
