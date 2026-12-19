@@ -47,7 +47,7 @@ struct Session::Impl {
     if(auto path=std::getenv("APPTRAVERSE_EDITOR_GOOGLE_PYTHON"))google_options.python=std::filesystem::u8path(path);
     if(auto path=std::getenv("APPTRAVERSE_EDITOR_GOOGLE_HELPER"))google_options.helper=std::filesystem::u8path(path);
   }
-  bool host{}, started{}, initial_action{};
+  bool host{}, started{}, initial_action{}, offline_audit{};
   bool editor_started{},editor_deferred{};
   std::string invite, display_name;
   std::filesystem::path ui_profile,session_profile;
@@ -314,6 +314,15 @@ struct Session::Impl {
       root.update_action=[this](unsigned action,std::string argument){UpdateAction(action,std::move(argument));};
       root.diagnostic_action=[this,&root](unsigned action){DiagnosticAction(action,root);};
       root.edit_prefab_label=[this,&root](std::string label){ui_user->SetLabel(std::move(label));root.AcceptControlClone(ui_user->control);};
+      if (offline_audit) {
+        root.Accept(editor.View());
+        root.SyncAccountLayout();
+        editor.EnableOfflineAudit();
+        editor.Start();
+        editor_started = true;
+        StartupStage("offline-audit-started");
+        return;
+      }
       root.EnableDiagnostics();
       editor.SetFaultRecorder([this](EditorDebugRecord const& record){return RecordDebug(record);});
       // An actionable invite is runtime-only; the UI mirror carries no bearer.
@@ -399,6 +408,10 @@ void Session::Checkpoint(std::function<void(bool)> completion) {
   })) (*shared)(false);
 }
 void Session::RemountPresentation() { if (impl_->ui) impl_->ui->RemountPresentation(); }
+void Session::EnableOfflineAudit() {
+  if (impl_->started) std::abort();
+  impl_->offline_audit = true;
+}
 void Session::Start() {
   if (impl_->started || impl_->stopping.load()) return;
   impl_->started = true;

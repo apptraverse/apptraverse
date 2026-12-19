@@ -47,6 +47,7 @@ class EditorSession {
                 PrepareProfile prepare, FlushProfile flush, AdaptersFactory adapters);
   ~EditorSession();
   EditorSession(EditorSession const&) = delete;
+  void EnableOfflineAudit();
   void Start();
   void ConfigureMailbox(std::string service_uid);
   void ConfigurePush(std::string service_uid);

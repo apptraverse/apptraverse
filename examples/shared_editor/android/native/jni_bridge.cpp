@@ -69,7 +69,7 @@ void Changed(){
 }
 }
 extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity_startNative(
-    JNIEnv* env,jobject activity,jstring path,jstring name,jboolean is_host,jstring invite,jstring mailbox,jstring accounts,jstring update_provider,jstring update_store){
+    JNIEnv* env,jobject activity,jstring path,jstring name,jboolean is_host,jstring invite,jstring mailbox,jstring accounts,jstring update_provider,jstring update_store,jboolean offline_audit){
   if(!activity_class){
     env->GetJavaVM(&vm);auto cls=env->GetObjectClass(activity);activity_class=static_cast<jclass>(env->NewGlobalRef(cls));
     enqueue=env->GetStaticMethodID(cls,"enqueuePublication","()V");env->DeleteLocalRef(cls);
@@ -92,6 +92,11 @@ extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity
       [](ae::Domain& d){return gui::CreateAndroidLogo(d);},
       [](ae::Domain& d){return gui::EditorAndroidChoice::ptr::Create(ae::CreateWith{d});}});
   session=std::make_unique<gui::Session>(JstringToUtf8(env,path),JstringToUtf8(env,name),is_host,JstringToUtf8(env,invite),Changed);
+  if (offline_audit) {
+    session->EnableOfflineAudit();
+    session->Start();
+    return;
+  }
   apptraverse::example::shared_editor::GoogleBrowserOptions google;
   // Credential Manager requests an ID token for the authority's server/web
   // audience, with the exact one-use authority nonce. No mobile secret exists.
