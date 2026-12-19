@@ -27,9 +27,10 @@ profile.
 ## Window and appearance settings
 
 The main window has language and theme dropdowns. English and Russian are
-available, with system, light and dark appearance. Right-click the
+available, with system, light, dark and soft dark appearance. Right-click the
 notification-area icon and select **Keep widget on top** to pin or unpin
-the Next meeting window.
+the Next meeting window. Turning pinning on also shows the widget if it was
+hidden. **Show widget** shows it without changing the pin.
 
 Use **Exit** in the tray to save the profile. The embedded application restores
 language, theme, pinning, window visibility and maximization from LOCAL.
