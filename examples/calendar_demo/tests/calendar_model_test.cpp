@@ -11,11 +11,17 @@
 #include "apptraverse/embedded_application_model_session.h"
 #include "apptraverse/distill.h"
 #include "apptraverse/overlay_domain_storage.h"
-#include "apptraverse/platform/windows/win_ui_presenters.h"
 #include "apptraverse/single_file_user_storage.h"
 #include "common/calendar_model.h"
+#ifdef _WIN32
+#include "apptraverse/platform/windows/win_ui_presenters.h"
 #include "windows/calendar_app_graph.h"
 #include "windows/calendar_presenters.h"
+#else
+#include "apptraverse/platform/linux/linux_ui_registration.h"
+#include "linux/calendar_app_graph.h"
+#include "linux/calendar_presenters.h"
+#endif
 
 namespace {
 
@@ -34,7 +40,11 @@ CalendarSnapshot ConnectedCalendar() {
   auto const now = timestamp.time_since_epoch().count();
   auto native = static_cast<std::time_t>(now);
   std::tm local{};
+#ifdef _WIN32
   Check(localtime_s(&local, &native) == 0, "read local fixture date");
+#else
+  Check(localtime_r(&native, &local) != nullptr, "read local fixture date");
+#endif
   auto const day = sys_days{year{local.tm_year + 1900} / month{static_cast<unsigned>(local.tm_mon + 1)} /
                             std::chrono::day{static_cast<unsigned>(local.tm_mday)}};
   auto const midnight = duration_cast<seconds>(day.time_since_epoch()).count();
@@ -373,7 +383,7 @@ void RunSessionWithoutNativeWindows() {
       case Stage::kInitial:
         Check(app.main_window.id() != app.widget_window.id(), "two distinct supplied windows");
         Check(app.main_window->presenter->NativeChildParentHandle() == nullptr,
-              "headless mirror has no mounted Win32 window");
+              "headless mirror has no mounted native window");
         Check(app.status == CalendarStatus::Unconfigured && !controls.connect->enabled(),
               "unconfigured calendar cannot connect");
         Check(controls.period->selection_index == kDefaultCalendarPeriodIndex &&
@@ -584,7 +594,11 @@ void RunPersistentOfflineCalendar() {
 
 int main() {
   EnsureCoreObjectRegistration();
+#ifdef _WIN32
   ui::windows::EnsureWinControlPresenterRegistration();
+#else
+  ui::linux::EnsureLinuxUiPresenterRegistration();
+#endif
   EnsureCalendarPresenterRegistration();
   RegisterCalendarModel();
   RunReminderDeliveryAcknowledgments();

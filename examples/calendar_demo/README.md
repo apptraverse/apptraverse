@@ -1,11 +1,11 @@
-# Google Calendar for Windows
+# Google Calendar for desktop
 
 This AppTraverse example shows upcoming Google Calendar events in a native
-Windows window and desktop widget. It runs in the notification area, checks
+window and desktop widget on Windows and Linux. It runs in the notification area, checks
 for updates in the background and schedules reminders from the events it
 has already read.
 
-## Build and try the demo
+## Build on Windows
 
 Use the VS 2022 x64 developer shell and configure an ordinary Debug build.
 
@@ -57,6 +57,34 @@ a separate Ninja build with `CMAKE_BUILD_TYPE=MinSizeRel` and
 `APPTRAVERSE_CALENDAR_DEBUG_SUPPLY_HEADER` if the Debug build used a directory
 other than the standard preset. Build the `win32_calendar_demo` target.
 
+## Build on Linux
+
+Use a C++20 compiler, CMake, Ninja, GTK 3, libcurl, GLib/GIO and libsecret
+development packages. For example, Ubuntu provides `libgtk-3-dev`,
+`libcurl4-openssl-dev` and `libsecret-1-dev`. A Secret Service provider in
+the desktop session stores the Google refresh token. The tray icon uses GTK
+status icons where the desktop supports them. The main window menu gives
+access to widget visibility, pinning, refresh and exit on other desktops.
+
+```sh
+cmake -S . -B build/calendar-linux -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+  -DAPPTRAVERSE_BUILD_CALENDAR_DEMO=ON -DAPPTRAVERSE_BUILD_EXAMPLES=OFF \
+  -DAPPTRAVERSE_BUILD_AETHER_LINK=OFF -DBUILD_TESTING=OFF
+cmake --build build/calendar-linux --target linux_calendar_demo
+./build/calendar-linux/examples/calendar_demo/linux/linux_calendar_demo
+```
+
+The Linux build runs a separate distiller. The embedded build automatically
+uses `$XDG_DATA_HOME/AppTraverse/CalendarPrototype` for USER and
+`$XDG_STATE_HOME/AppTraverse/CalendarPrototype/local` for LOCAL. The XDG
+defaults are `~/.local/share` and `~/.local/state`. As on Windows, ordinary
+Debug starts with a fresh graph. For Linux tests, configure with
+`BUILD_TESTING=ON` and `APPTRAVERSE_SHARED_NODE_TESTS_ONLY=ON` to omit
+unrelated desktop example fixtures. Build the Calendar test targets and
+`calendar_embedded_fixture` before running the CTest labels below.
+The native test uses Xvfb when available. Wayland compositors can limit
+absolute placement and keeping the widget above other windows.
+
 ## Connect a Google account
 
 1. Enable the Google Calendar API in your Google Cloud project, configure its
@@ -72,8 +100,9 @@ other than the standard preset. Build the `win32_calendar_demo` target.
    until the new consent succeeds.
 
 The C++ client uses a temporary loopback callback for the OAuth authorization
-code and WinHTTP for Google's token and Calendar endpoints. Windows Credential
-Manager holds the refresh token for the current Windows user. The account can
+code. It uses WinHTTP and Windows Credential Manager on Windows. On Linux
+it uses libcurl for HTTPS, GIO to open the browser and libsecret to store
+the refresh token in Secret Service. The account can
 be disconnected from the application. Google accounts can also revoke access
 from their account settings. External Testing authorizations for Calendar
 expire after seven days. Public release generally requires verification of the
@@ -83,8 +112,9 @@ Calendar scope. [Desktop OAuth](https://developers.google.com/identity/protocols
 The service replaces its event list only after it has received every page of the
 next 30 days of events. It refreshes every five minutes or on request from
 the window or tray. The model records successful snapshots in USER through
-native Events. The embedded build saves USER on normal exit or confirmed
-Windows session end in `%APPDATA%\AppTraverse\CalendarPrototype\user.bin`.
+native Events. The embedded build saves USER on normal exit. On Windows
+it also saves on confirmed Windows session end in
+`%APPDATA%\AppTraverse\CalendarPrototype\user.bin`.
 Device settings and window state go into the separate LOCAL profile.
 Only the service and the operating-system credential store handle OAuth tokens.
 

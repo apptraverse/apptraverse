@@ -100,6 +100,10 @@ bool SetNativeChildFrameIfChanged(HWND hwnd, int x, int y, int width, int height
       height_matches = SendMessageW(hwnd, CB_GETDROPPEDCONTROLRECT, 0,
                                     reinterpret_cast<LPARAM>(&dropped)) &&
                        dropped.bottom - dropped.top >= height;
+      // The themed control normalizes the popup extent. Reapplying a
+      // height-only projection while it owns capture dismisses the list.
+      // Defer that extent adjustment until close when its anchor is stable.
+      if (SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0)) height_matches = true;
     }
   }
   if (native_x == x && native_y == y && native_width == width && height_matches)

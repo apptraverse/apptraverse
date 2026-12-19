@@ -219,6 +219,30 @@ bool PositionWidgetInsideWorkArea(HWND widget, RECT& work) {
 bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned id) {
   auto const combo = GetDlgItem(app.main, id);
   DWORD_PTR result{}, item_height{}, count{}, selected{};
+  POINT previous_cursor{};
+  if (!GetCursorPos(&previous_cursor)) return false;
+  struct RestoreCursor {
+    POINT previous;
+    ~RestoreCursor() { SetCursorPos(previous.x, previous.y); }
+  } restore_cursor{previous_cursor};
+  auto open_dropdown = [&] {
+    auto const thread = GetWindowThreadProcessId(combo, nullptr);
+    if (!AttachThreadInput(GetCurrentThreadId(), thread, TRUE)) return false;
+    SetForegroundWindow(app.main);
+    SetFocus(combo);
+    bool const focused = GetFocus() == combo;
+    AttachThreadInput(GetCurrentThreadId(), thread, FALSE);
+    if (!focused || WaitForInputIdle(child.info.hProcess, 1000) != 0) return false;
+    std::array<INPUT, 2> keys{};
+    for (auto& key : keys) { key.type = INPUT_KEYBOARD; key.ki.wVk = VK_F4; }
+    keys[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    if (SendInput(static_cast<UINT>(keys.size()), keys.data(), sizeof(INPUT)) != keys.size()) return false;
+    if (WaitForInputIdle(child.info.hProcess, 1000) != 0) return false;
+    return child.Wait([&] {
+          DWORD_PTR dropped{};
+          return Send(combo, CB_GETDROPPEDSTATE, 0, 0, dropped) && dropped;
+        });
+  };
   auto const started = GetTickCount64();
   auto fail_phase = [&](char const* phase) {
     DWORD_PTR current{}, dropped{};
@@ -236,7 +260,7 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
   if (!Send(combo, CB_GETITEMHEIGHT, 0, 0, item_height) ||
       !Send(combo, CB_GETCOUNT, 0, 0, count) || count < 2 ||
       !Send(combo, CB_GETCURSEL, 0, 0, selected) || selected >= count ||
-      !Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result)) return fail_phase("open and read sizing");
+      !open_dropdown()) return fail_phase("open and read sizing");
   COMBOBOXINFO info{sizeof(info)};
   RECT popup{};
   if (!GetComboBoxInfo(combo, &info) || !IsWindowVisible(info.hwndList) ||
@@ -244,10 +268,21 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
       popup.bottom - popup.top < static_cast<LONG>(item_height * count)) return fail_phase("popup bounds");
 
   auto const hovered = (selected + 1) % count;
-  auto const point = MAKELPARAM(popup.right / 2, item_height * hovered + item_height / 2);
+  auto place_pointer = [&](DWORD_PTR row) {
+    RECT bounds{};
+    if (!Send(info.hwndList, LB_GETITEMRECT, row, reinterpret_cast<LPARAM>(&bounds), result) ||
+        result == static_cast<DWORD_PTR>(LB_ERR)) return false;
+    POINT position{(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+    auto const local = MAKELPARAM(position.x, position.y);
+    return ClientToScreen(info.hwndList, &position) && SetCursorPos(position.x, position.y) &&
+           Send(info.hwndList, WM_MOUSEMOVE, 0, local, result);
+  };
   DWORD_PTR highlighted{};
-  if (!Send(info.hwndList, WM_MOUSEMOVE, 0, point, result) ||
-      !Send(info.hwndList, LB_GETCURSEL, 0, 0, highlighted) || highlighted != hovered) {
+  if (!place_pointer(hovered) ||
+      !child.Wait([&] {
+        return IsWindowVisible(info.hwndList) &&
+               Send(info.hwndList, LB_GETCURSEL, 0, 0, highlighted) && highlighted == hovered;
+      })) {
     std::fprintf(stderr, "Dropdown %u did not highlight row %zu on hover (got %zu)\n",
                  id, hovered, highlighted);
     return fail_phase("mouse hover");
@@ -281,7 +316,7 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
   // survive unrelated publications, then disappear on Esc without a model Event.
   auto const target = selected + 1 < count ? selected + 1 : selected - 1;
   auto const direction = target > selected ? VK_DOWN : VK_UP;
-  if (!Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result) ||
+  if (!open_dropdown() ||
       !Send(combo, WM_KEYDOWN, direction, 0, result) || !selected_is(target) ||
       !next_tick() || !selected_is(target) ||
       !Send(combo, WM_KEYDOWN, VK_ESCAPE, 0, result) ||
@@ -289,27 +324,18 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
 
   // Enter must commit the exact same preview, and a native mouse choice must
   // commit too. Wait for model publications after each to detect lost commands.
-  if (!Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result) ||
+  if (!open_dropdown() ||
       !Send(combo, WM_KEYDOWN, direction, 0, result) || !selected_is(target) ||
       !Send(combo, WM_KEYDOWN, VK_RETURN, 0, result) ||
       IsWindowVisible(info.hwndList) || !next_tick() || !selected_is(target) ||
-      !Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result) ||
+      !open_dropdown() ||
       !GetComboBoxInfo(combo, &info) || !GetClientRect(info.hwndList, &popup) ||
       !Send(combo, CB_GETITEMHEIGHT, 0, 0, item_height)) return fail_phase("Enter commit and mouse popup");
-  RECT item{};
-  POINT previous_cursor{};
-  if (!Send(info.hwndList, LB_GETITEMRECT, selected, reinterpret_cast<LPARAM>(&item), result) ||
-      result == static_cast<DWORD_PTR>(LB_ERR) || !GetCursorPos(&previous_cursor))
-    return fail_phase("mouse item bounds");
-  POINT click{(item.left + item.right) / 2, (item.top + item.bottom) / 2};
-  auto const restore_point = MAKELPARAM(click.x, click.y);
-  struct RestoreCursor {
-    POINT previous;
-    ~RestoreCursor() { SetCursorPos(previous.x, previous.y); }
-  } restore_cursor{previous_cursor};
-  if (!ClientToScreen(info.hwndList, &click) || !SetCursorPos(click.x, click.y) ||
-      !Send(info.hwndList, WM_MOUSEMOVE, 0, restore_point, result) ||
-      !Send(info.hwndList, LB_GETCURSEL, 0, 0, highlighted) || highlighted != selected)
+  if (!place_pointer(selected) ||
+      !child.Wait([&] {
+        return IsWindowVisible(info.hwndList) &&
+               Send(info.hwndList, LB_GETCURSEL, 0, 0, highlighted) && highlighted == selected;
+      }))
     return fail_phase("mouse positioning");
   // Native combo popups consult pointer/capture state while completing a
   // selection. Send real button input with the pointer over the measured row.

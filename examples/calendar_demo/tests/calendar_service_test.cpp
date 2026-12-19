@@ -17,6 +17,14 @@ namespace {
 using namespace apptraverse::example::calendar;
 using namespace std::chrono_literals;
 
+int PutFixtureEnvironment(char const* key, char const* value) {
+#ifdef _WIN32
+  return _putenv_s(key, value);
+#else
+  return *value ? setenv(key, value, 1) : unsetenv(key);
+#endif
+}
+
 class Observer {
  public:
   void Publish(CalendarSnapshot snapshot) {
@@ -55,6 +63,7 @@ class Observer {
   CalendarSnapshot snapshot_{CalendarStatus::Unconfigured, {}};
 };
 
+#ifdef _WIN32
 bool VerifyQueuedLogout(std::filesystem::path const& marker) {
   auto const client_id = "calendar-queued-logout-" + marker.filename().string();
   auto const* previous_client = std::getenv("APPTRAVERSE_GOOGLE_CALENDAR_CLIENT_ID");
@@ -84,6 +93,7 @@ bool VerifyQueuedLogout(std::filesystem::path const& marker) {
   std::filesystem::remove(marker);
   return !remaining.error && remaining.token.empty();
 }
+#endif
 
 }  // namespace
 
@@ -95,8 +105,8 @@ int main() {
     std::string previous;
     std::string previous_real;
     ~FixtureMarker() {
-      _putenv_s("APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE", previous.c_str());
-      _putenv_s("APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE", previous_real.c_str());
+      PutFixtureEnvironment("APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE", previous.c_str());
+      PutFixtureEnvironment("APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE", previous_real.c_str());
       std::error_code error;
       std::filesystem::remove(path, error);
     }
@@ -104,12 +114,14 @@ int main() {
       ? std::getenv("APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE") : "",
       std::getenv("APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE")
       ? std::getenv("APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE") : ""};
-  if (_putenv_s("APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE", "")) return 1;
-  if (_putenv_s("APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE", marker.string().c_str())) return 1;
+  if (PutFixtureEnvironment("APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE", "")) return 1;
+  if (PutFixtureEnvironment("APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE", marker.string().c_str())) return 1;
+#ifdef _WIN32
   if (!VerifyQueuedLogout(marker)) {
     std::fputs("Queued logout did not clear its synthetic credential at shutdown\n", stderr);
     return 1;
   }
+#endif
   Observer observer;
   CalendarService service{[&](CalendarSnapshot snapshot) { observer.Publish(std::move(snapshot)); }};
   CalendarSnapshot snapshot{CalendarStatus::Unconfigured, {}};

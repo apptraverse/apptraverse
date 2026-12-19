@@ -124,7 +124,11 @@ std::vector<CalendarEvent> FixtureEvents() {
   auto const day_seconds = std::chrono::seconds{std::chrono::days{1}}.count();
   auto const wall_clock = static_cast<std::time_t>(now);
   std::tm local{};
+#ifdef _WIN32
   localtime_s(&local, &wall_clock);
+#else
+  localtime_r(&wall_clock, &local);
+#endif
   auto const local_date = std::chrono::year{local.tm_year + 1900} /
       std::chrono::month{static_cast<unsigned>(local.tm_mon + 1)} /
       std::chrono::day{static_cast<unsigned>(local.tm_mday)};
