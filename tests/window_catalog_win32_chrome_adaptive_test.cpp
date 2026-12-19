@@ -850,6 +850,7 @@ void TestFullscreenNativePresentation() {
     // Scroll the content while the visible exit action remains fixed.
     auto const button_before = ReadChildInParentClient(action);
     SendMessageW(native, WM_VSCROLL, SB_BOTTOM, 0);
+    DispatchPendingWin32Messages();
     auto const button_after = ReadChildInParentClient(action);
     CHECK(button_before.x == button_after.x && button_before.y == button_after.y);
     CHECK(IsWindowVisible(action));
@@ -902,6 +903,7 @@ void TestKeyboardFocusStaysBelowFixedFullscreenAction() {
   SetActiveWindow(h.MainHwnd());
   SetFocus(action);
   SendMessageW(h.MainHwnd(), WM_VSCROLL, SB_BOTTOM, 0);
+  DispatchPendingWin32Messages();
   auto const scrolled = ReadChildInParentClient(list);
   auto const toolbar = ReadChildInParentClient(action);
   CHECK(scrolled.y < toolbar.y + toolbar.height);
