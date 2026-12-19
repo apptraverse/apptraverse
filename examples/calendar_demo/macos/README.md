@@ -3,7 +3,7 @@
 The SwiftUI Calendar runs on macOS 13 and later. Open the main list from
 the status menu. The same menu shows, hides and pins the widget. The widget
 shows the clock and the next timed meeting in its own window. Choose the
-widget horizon, main list period, language and theme in the windows.
+widget horizon, main list period, language and theme in the main window.
 
 ## Build and run
 

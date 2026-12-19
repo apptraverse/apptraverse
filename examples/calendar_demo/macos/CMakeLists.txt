@@ -101,6 +101,7 @@ function(add_calendar_entry target source bridge identifier)
     MACOSX_BUNDLE_BUNDLE_VERSION "1")
 endfunction()
 add_calendar_entry(macos_calendar_demo CalendarMacMain.swift calendar_mac_bridge org.apptraverse.Calendar)
+apptraverse_apple_strip_min_size(macos_calendar_demo)
 
 if(BUILD_TESTING AND CMAKE_BUILD_TYPE STREQUAL "Debug")
   add_executable(apptraverse_calendar_mac_data_test ../tests/calendar_data_test.cpp)

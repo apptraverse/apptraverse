@@ -179,6 +179,8 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         }
     }
 
+    public var statusMenuTitle: String { localized("Google Calendar", "Календарь Google") }
+
     public var statusMenu: some View {
         Group {
             Button(localized("Open calendar", "Открыть календарь"), action: showCalendar)

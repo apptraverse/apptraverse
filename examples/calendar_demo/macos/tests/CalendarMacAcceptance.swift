@@ -49,6 +49,15 @@ private final class CalendarAcceptance {
             if recovery { return true }
             return widget?.clientSize != nil && desktop.host.nativeWindow(for: state.widgetToken) != nil
         }
+        await wait("the main window hosts all pickers and the widget contains only clock and meeting text") { [self] in
+            guard let state = desktop.state, let main = desktop.host.windows[state.mainToken],
+                  let widget = desktop.host.windows[state.widgetToken] else { return false }
+            let pickerIDs = Set(state.choices.map(\.identity))
+            let widgetControls = Set(widget.pendingCustom.values.map(\.controlID))
+            return state.choices.count == 4 && state.choices.allSatisfy { $0.parent == state.mainToken } &&
+                pickerIDs.isSubset(of: main.pendingCustom.keys) &&
+                widgetControls == Set([state.clockControl, state.meetingControl])
+        }
         if recovery { await verifyRecovery() }
         else { await seed() }
         desktop.host.requestStop()
@@ -59,7 +68,7 @@ private final class CalendarAcceptance {
             guard let state = desktop.state else { return false }
             return state.meetingCount == 24 && state.lastSync > 0 &&
                 state.rows.contains { $0.title.contains("Focus day") } &&
-                state.nextMeetingText.contains("Team sync")
+                state.nextMeetingText.contains("Team sync") && desktop.statusMenuTitle == "Google Calendar"
         }
         let state = desktop.state!
         let main = desktop.host.nativeWindow(for: state.mainToken)!
@@ -82,6 +91,9 @@ private final class CalendarAcceptance {
             return state.language == 1 && state.theme == 3 && state.horizon == 1 &&
                 state.period == 3 && state.pinned && widget.level == .floating &&
                 host.windows[state.mainToken]?.softenDark == true
+        }
+        await wait("the menu bar title follows the Russian language selection") { [self] in
+            desktop.statusMenuTitle == "Календарь Google"
         }
 
         let workArea = main.screen!.visibleFrame
@@ -192,8 +204,11 @@ private final class CalendarAcceptance {
                 let state = desktop.state
                 let windows = desktop.host.windows.values.map { ($0.title, String(describing:
                     desktop.host.nativeWindow(for: $0.id)?.frame)) }
+                let settings = state.map { [$0.language, $0.theme, $0.horizon, $0.period, $0.pinned ? 1 : 0] }
                 preconditionFailure("Calendar timeout on \(step). Provider status \(String(describing: state?.status)) " +
-                                    "with \(String(describing: state?.meetingCount)) meetings. Windows \(windows)")
+                                    "with \(String(describing: state?.meetingCount)) meetings. " +
+                                    "Language, theme, horizon, period and pin: \(String(describing: settings)). " +
+                                    "Windows \(windows)")
             }
             try! await Task.sleep(for: .milliseconds(30))
         }
