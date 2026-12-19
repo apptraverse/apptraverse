@@ -83,7 +83,7 @@ int main() {
   CHECK(creates == 1);
   network.in_room = true;
   app->AcceptTransport(network);
-  auto input_control = app->text_controls.at(6);
+  auto input_control = app->native.text.at(6);
   input_control->SetImmediateEventCompaction(true);
   std::uint64_t input_sequence = 0;
   for (auto text : {"a", "ab", "abc"}) {
@@ -97,7 +97,7 @@ int main() {
           input_control->role == static_cast<unsigned>(Control::Input));
   }
   app->EditDraft("");
-  auto send_button = app->action_buttons.at(2);
+  auto send_button = app->native.actions.at(2);
   send_button->SetImmediateEventCompaction(true);
   send_button->NotifyClicked();
   CHECK(send_button->owner.operator->() == &*app);
@@ -226,10 +226,10 @@ int main() {
     auto& mirror = static_cast<ChatUi&>(session.root());
     CHECK(&mirror != &*app && mirror.editing.draft == "retained");
     CHECK(mirror.presenter->presentation_loaded);
-    CHECK(mirror.text_controls.size() == 8 &&
-          mirror.action_buttons.size() == 3);
-    CHECK(mirror.native_presenters.size() == 12);
-    CHECK(mirror.text_controls.front()->owner.id() == mirror.obj_id);
+    CHECK(mirror.native.text.size() == 8 &&
+          mirror.native.actions.size() == 3);
+    CHECK(mirror.native.presenters.size() == 12);
+    CHECK(mirror.native.text.front()->owner.id() == mirror.obj_id);
     CHECK(mirror.device_state.id() == app->device_state.id());
     CHECK(mirror.transcript.id() == TranscriptStateId());
   }
@@ -243,9 +243,9 @@ int main() {
   ae::Domain cold_domain{cold};
   auto restored = LoadApplication<ChatUi>(cold_domain, RootId());
   CHECK(restored->editing.draft == "retained");
-  CHECK(restored->text_controls.size() == 8 &&
-        restored->native_presenters.size() == 12);
-  CHECK(restored->text_controls.front()->owner.id() == RootId());
+  CHECK(restored->native.text.size() == 8 &&
+        restored->native.presenters.size() == 12);
+  CHECK(restored->native.text.front()->owner.id() == RootId());
 #ifdef _WIN32
   ui::windows::EnsureWinControlPresenterRegistration();
   apptraverse::chat::EnsureChatWindowsPresenterRegistration();
@@ -270,7 +270,7 @@ int main() {
     CHECK(loaded->Text(Label::SelectAll) == "Select All");
     CHECK(&*loaded->presenter->window ==
           static_cast<apptraverse::ui::UiWindow*>(&*loaded));
-    CHECK(loaded->text_controls.front()->owner.id() == RootId());
+    CHECK(loaded->native.text.front()->owner.id() == RootId());
     CHECK(loaded->layout_state && loaded->device_state);
 #ifdef _WIN32
     loaded->PrepareLanguage(ui::UiLanguage::kRussian);
@@ -285,7 +285,7 @@ int main() {
           "Не в сети | Некорректный Aether ID хоста");
     CHECK(loaded->participants->rows.front()->primary_text->Resolve(1) ==
           "Zoë");
-    CHECK(loaded->text_controls.at(6)->accessible_label == "Сообщение");
+    CHECK(loaded->native.text.at(6)->accessible_label == "Сообщение");
     remote.status_code = chat::ChatStatus::Unspecified;
     remote.status = "Headless diagnostic";
     loaded->AcceptTransport(remote);

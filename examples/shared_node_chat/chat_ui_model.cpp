@@ -499,7 +499,7 @@ void ChatUi::RefreshControls() {
       status += " | " + connection.status;
     }
   }
-  for (auto const& control : text_controls) {
+  for (auto const& control : native.text) {
     auto const& state = Get(static_cast<Control>(control->role));
     control->Materialize(state.text, state.rows, state.enabled, state.visible,
                          state.read_only);
@@ -511,7 +511,7 @@ void ChatUi::RefreshControls() {
         : role == Control::Messages ? Text(Label::Messages)
                                     : std::string{});
   }
-  for (auto const& button : action_buttons) {
+  for (auto const& button : native.actions) {
     auto const& state = Get(static_cast<Control>(button->action));
     button->MaterializeEnabled(state.enabled);
     button->shown = state.visible;
@@ -713,12 +713,12 @@ ChatUi::ptr BuildUi(ae::Domain& domain) {
     control->owner = app;
     control->role = static_cast<unsigned>(entry.role);
     control->kind = entry.kind;
-    app->text_controls.push_back(control);
+    app->native.text.push_back(control);
     auto presenter = factories.create_text(domain);
     presenter->control = control;
     presenter->window_presenter = window;
     presenter->control_id = entry.id;
-    app->native_presenters.push_back(presenter);
+    app->native.presenters.push_back(presenter);
   }
   struct ButtonDefinition {
     Control role;
@@ -735,7 +735,7 @@ ChatUi::ptr BuildUi(ae::Domain& domain) {
     button->action = static_cast<unsigned>(entry.role);
     button->label = app->labels.at(static_cast<unsigned>(entry.label));
     button->BootstrapSetEnabled(false);
-    app->action_buttons.push_back(button);
+    app->native.actions.push_back(button);
     auto presenter = factories.create_button(domain);
     presenter->button = button;
     presenter->window_presenter = window;
@@ -744,7 +744,7 @@ ChatUi::ptr BuildUi(ae::Domain& domain) {
     presenter->layout_y = 0;
     presenter->layout_width = 0;
     presenter->layout_height = 0;
-    app->native_presenters.push_back(presenter);
+    app->native.presenters.push_back(presenter);
   }
   app->participants = ui::UiListContainer::ptr::Create(ae::CreateWith{domain});
   app->participants->selection_index = -1;
@@ -758,7 +758,7 @@ ChatUi::ptr BuildUi(ae::Domain& domain) {
   list->layout_y = 0;
   list->layout_width = 0;
   list->layout_height = 0;
-  app->native_presenters.push_back(list);
+  app->native.presenters.push_back(list);
   for (unsigned i = first_status_count + 1; i < std::size(status_ru); ++i)
     add_label(ChatStatusText(static_cast<ChatStatus>(i)));
   for (unsigned i = 0; i < std::size(captions); ++i)

@@ -9,7 +9,7 @@ namespace apptraverse::chat::gui {
 
 inline void ApplyLinuxAccessibility(ChatUi const& model) {
   using ui::linux::LinuxListContainerPresenter;
-  for (auto const& presenter : model.native_presenters) {
+  for (auto const& presenter : model.native.presenters) {
     if (presenter->GetClassId() == LinuxListContainerPresenter::kClassId) {
       auto const& list =
           static_cast<LinuxListContainerPresenter const&>(*presenter);
