@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <string>
 #include <string_view>
+#include <vector>
 #include "calendar_fixture_events.h"
 
 namespace {
@@ -247,9 +248,47 @@ bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned i
     std::fprintf(stderr, "Dropdown %u reset its highlight after the clock tick\n", id);
     return false;
   }
-  return Send(combo, WM_KEYDOWN, VK_ESCAPE, 0, result) &&
-         !IsWindowVisible(info.hwndList) &&
-         Send(combo, CB_GETCURSEL, 0, 0, result) && result == selected;
+  auto next_tick = [&] {
+    if (!Send(clock, WM_GETTEXT, before.size(), reinterpret_cast<LPARAM>(before.data()), result)) return false;
+    return child.Wait([&] {
+      return Send(clock, WM_GETTEXT, after.size(), reinterpret_cast<LPARAM>(after.data()), result) &&
+             before != after;
+    });
+  };
+  auto selected_is = [&](DWORD_PTR expected) {
+    return Send(combo, CB_GETCURSEL, 0, 0, result) && result == expected;
+  };
+  if (!Send(combo, WM_KEYDOWN, VK_ESCAPE, 0, result) ||
+      IsWindowVisible(info.hwndList) || !selected_is(selected)) return false;
+
+  // Unlike mouse hover, native arrow preview emits CBN_SELCHANGE. It must
+  // survive unrelated publications, then disappear on Esc without a model Event.
+  auto const target = selected + 1 < count ? selected + 1 : selected - 1;
+  auto const direction = target > selected ? VK_DOWN : VK_UP;
+  if (!Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result) ||
+      !Send(combo, WM_KEYDOWN, direction, 0, result) || !selected_is(target) ||
+      !next_tick() || !selected_is(target) ||
+      !Send(combo, WM_KEYDOWN, VK_ESCAPE, 0, result) ||
+      IsWindowVisible(info.hwndList) || !next_tick() || !selected_is(selected)) return false;
+
+  // Enter must commit the exact same preview, and a native mouse choice must
+  // commit too. Wait for model publications after each to detect lost commands.
+  if (!Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result) ||
+      !Send(combo, WM_KEYDOWN, direction, 0, result) || !selected_is(target) ||
+      !Send(combo, WM_KEYDOWN, VK_RETURN, 0, result) ||
+      IsWindowVisible(info.hwndList) || !next_tick() || !selected_is(target) ||
+      !Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result) ||
+      !GetComboBoxInfo(combo, &info) || !GetClientRect(info.hwndList, &popup) ||
+      !Send(combo, CB_GETITEMHEIGHT, 0, 0, item_height)) return false;
+  auto const restore_point = MAKELPARAM(popup.right / 2, item_height * selected + item_height / 2);
+  if (!Send(info.hwndList, WM_MOUSEMOVE, 0, restore_point, result) ||
+      !Send(info.hwndList, WM_LBUTTONDOWN, MK_LBUTTON, restore_point, result) ||
+      !Send(info.hwndList, WM_LBUTTONUP, 0, restore_point, result) ||
+      IsWindowVisible(info.hwndList) || !next_tick() || !selected_is(selected)) return false;
+
+  return Send(combo, WM_KEYDOWN, direction, 0, result) && next_tick() &&
+         selected_is(target) && Send(combo, WM_KEYDOWN, direction == VK_DOWN ? VK_UP : VK_DOWN, 0, result) &&
+         next_tick() && selected_is(selected);
 }
 
 bool VerifyClock(ChildProcess const& child, HWND widget) {
@@ -276,11 +315,37 @@ int Fail(char const* reason) {
 }
 
 bool WaitForDemo(ChildProcess const& child, AppWindows& app) {
-  return child.Wait([&] {
+  // Initial Debug graph preparation can compete with compiler/linker work.
+  // Give startup its own budget without extending ordinary action deadlines.
+  constexpr ULONGLONG startup_budget_ms = 15000;
+  auto const started = GetTickCount64();
+  DWORD_PTR rows{static_cast<DWORD_PTR>(LB_ERR)};
+  bool rows_read = false;
+  bool widget_ready = false;
+  do {
+    app.main = nullptr;
+    app.widget = nullptr;
     EnumWindows(FindWindows, reinterpret_cast<LPARAM>(&app));
-    return app.main && app.widget &&
-           RowCount(app.main, apptraverse::example::calendar::kFixtureEventCount) && VerifyWidget(app.widget);
-  });
+    rows_read = Send(GetDlgItem(app.main, 105), LB_GETCOUNT, 0, 0, rows);
+    widget_ready = app.widget && VerifyWidget(app.widget);
+    if (app.main && app.widget && rows_read &&
+        rows == apptraverse::example::calendar::kFixtureEventCount && widget_ready) return true;
+    if (WaitForSingleObject(child.info.hProcess, 25) != WAIT_TIMEOUT) break;
+  } while (GetTickCount64() - started < startup_budget_ms);
+
+  auto const process_wait = WaitForSingleObject(child.info.hProcess, 0);
+  DWORD exit_code{};
+  bool const exit_read = GetExitCodeProcess(child.info.hProcess, &exit_code) != FALSE;
+  char const* const process_state = process_wait == WAIT_OBJECT_0 ? "exited" :
+      process_wait == WAIT_TIMEOUT ? "running" : "wait failed";
+  std::fprintf(stderr,
+      "Calendar startup failed after %llu ms: process=%s exit_code=%lu (read=%d), "
+      "main=%p widget=%p rows=%lld/%zu (read=%d) widget_content_ready=%d\n",
+      GetTickCount64() - started, process_state, exit_code, exit_read,
+      static_cast<void*>(app.main), static_cast<void*>(app.widget),
+      static_cast<long long>(rows), apptraverse::example::calendar::kFixtureEventCount,
+      rows_read, widget_ready);
+  return false;
 }
 
 struct DeviceProfile {
@@ -303,11 +368,45 @@ struct DeviceProfile {
   }
 };
 
+bool ReadLocalFile(DeviceProfile const& profile, std::vector<BYTE>& bytes) {
+  HANDLE const file = CreateFileW((profile.path + L"\\local\\user.bin").c_str(),
+      GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return false;
+  LARGE_INTEGER size{};
+  bool ok = GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart <= 32 * 1024 * 1024;
+  if (ok) {
+    bytes.resize(static_cast<std::size_t>(size.QuadPart));
+    DWORD read{};
+    ok = ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) &&
+         read == bytes.size();
+  }
+  CloseHandle(file);
+  return ok;
+}
+
+bool EndFixtureSession(ChildProcess const& child, HWND target,
+                       DeviceProfile const& profile, std::vector<BYTE>& saved) {
+  DWORD owner{};
+  GetWindowThreadProcessId(target, &owner);
+  DWORD_PTR result{};
+  // Never broadcast or use a system-session API: only this isolated child gets
+  // the simulated lifecycle message. Inspect disk before waiting for its exit.
+  if (owner != child.info.dwProcessId ||
+      !SendMessageTimeoutW(target, WM_ENDSESSION, TRUE, ENDSESSION_LOGOFF,
+                           SMTO_BLOCK | SMTO_ABORTIFHUNG, 5000, &result) ||
+      !ReadLocalFile(profile, saved)) return false;
+  DWORD exit{};
+  return WaitForSingleObject(child.info.hProcess, 5000) == WAIT_OBJECT_0 &&
+         GetExitCodeProcess(child.info.hProcess, &exit) && exit == 0;
+}
+
 int VerifyDeviceRestore(wchar_t const* executable) {
   DeviceProfile profile;
   if (!profile.Create()) return Fail("Could not create an isolated LOCAL profile");
   RECT moved{}, widget_moved{};
   HMONITOR saved_main_monitor{}, saved_widget_monitor{};
+  std::vector<BYTE> initial_save;
   auto same_frame = [](RECT const& first, RECT const& second) {
     // The storage uses integer DIPs, so converting back at non-integral scale
     // can legitimately round width or height by one physical pixel.
@@ -364,6 +463,14 @@ int VerifyDeviceRestore(wchar_t const* executable) {
     if (!WaitForDemo(child, app) || !move(app.main, 64, 48, moved, true)) {
       return Fail("Could not change the main window placement");
     }
+    for (HWND const target : {app.main, app.widget}) {
+      if (!Send(target, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF, result) || result != TRUE ||
+          !Send(target, WM_ENDSESSION, FALSE, ENDSESSION_LOGOFF, result) ||
+          WaitForSingleObject(child.info.hProcess, 0) != WAIT_TIMEOUT ||
+          GetFileAttributesW((profile.path + L"\\local\\user.bin").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return Fail("A cancelled native session stopped or persisted the calendar");
+      }
+    }
     AlternateDisplay alternate{MonitorFromWindow(app.main, MONITOR_DEFAULTTONEAREST)};
     EnumDisplayMonitors(nullptr, nullptr, FindAlternateDisplay, reinterpret_cast<LPARAM>(&alternate));
     RECT widget_start{};
@@ -413,7 +520,23 @@ int VerifyDeviceRestore(wchar_t const* executable) {
     }
     saved_main_monitor = MonitorFromWindow(app.main, MONITOR_DEFAULTTONEAREST);
     saved_widget_monitor = MonitorFromWindow(app.widget, MONITOR_DEFAULTTONEAREST);
-    if (!child.Stop(app.main)) return Fail("Could not save the calendar profile");
+    for (unsigned const id : {108u, 109u, 110u, 111u}) {
+      auto const combo = GetDlgItem(app.main, id);
+      DWORD_PTR selection{}, count{};
+      if (!Send(combo, CB_GETCURSEL, 0, 0, selection) ||
+          !Send(combo, CB_GETCOUNT, 0, 0, count) || count < 2 ||
+          !Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result) ||
+          !Send(combo, WM_KEYDOWN, selection + 1 < count ? VK_DOWN : VK_UP, 0, result) ||
+          !Send(combo, WM_KEYDOWN, VK_ESCAPE, 0, result)) {
+        return Fail("Could not cancel native setting previews before persistence");
+      }
+    }
+    // Do not wait for a publication after this accepted native placement Event.
+    // End-session must drain it and persist before SendMessage returns.
+    if (!move(app.main, 16, 12, moved, false) ||
+        !EndFixtureSession(child, app.main, profile, initial_save)) {
+      return Fail("Main-window end-session did not synchronously save pending LOCAL state");
+    }
   }
   std::printf("Distinct monitors exercised: %s\n", saved_main_monitor != saved_widget_monitor ? "yes" : "no");
   if (GetFileAttributesW((profile.path + L"\\local\\user.bin").c_str()) == INVALID_FILE_ATTRIBUTES ||
@@ -443,11 +566,12 @@ int VerifyDeviceRestore(wchar_t const* executable) {
     return Fail("Load-only calendar did not restore its saved window placement");
   }
   DWORD_PTR result{};
+  std::vector<BYTE> widget_save;
   if (!Send(app.main, WM_SYSCOMMAND, SC_MAXIMIZE, 0, result) ||
       !Send(app.main, WM_COMMAND, 2, 0, result) ||
       !child.Wait([&] { return IsZoomed(app.main) && !IsWindowVisible(app.widget); }) ||
-      !child.Stop(app.main)) {
-    return Fail("Could not save maximized and hidden window states");
+      !EndFixtureSession(child, app.widget, profile, widget_save) || widget_save == initial_save) {
+    return Fail("Widget end-session did not synchronously save changed LOCAL state");
   }
   ChildProcess reopened;
   if (!reopened.Start(executable, profile.path)) return Fail("Could not reopen window state");

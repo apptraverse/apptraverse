@@ -74,6 +74,7 @@ class WinApplicationHost {
  private:
   void OnInitialPublished();
   void OnIncrementalPublished();
+  void CompleteEndSession();
 
   static void OnDesktopWindowUserClose(void* opaque, ae::Obj* desktop_window);
 
@@ -84,6 +85,7 @@ class WinApplicationHost {
   WinApplicationLoadingWindow loading_;
   WinApplicationMessageHost message_host_;
   std::optional<ApplicationUiSession> ui_session_;
+  bool session_ending_{false};
 };
 
 }  // namespace windows

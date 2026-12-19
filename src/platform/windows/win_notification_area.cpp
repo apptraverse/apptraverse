@@ -36,7 +36,10 @@ bool WinNotificationArea::Install(HWND owner, UINT identifier, UINT callback, HI
   installed_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
   if (installed_) {
     data.uVersion = NOTIFYICON_VERSION_4;
-    Shell_NotifyIconW(NIM_SETVERSION, &data);
+    if (!Shell_NotifyIconW(NIM_SETVERSION, &data)) {
+      Shell_NotifyIconW(NIM_DELETE, &data);
+      installed_ = false;
+    }
   }
   return installed_;
 }
@@ -50,14 +53,14 @@ void WinNotificationArea::Remove() {
   owner_ = nullptr;
 }
 
-void WinNotificationArea::Notify(std::wstring_view title, std::wstring_view message) const {
-  if (!installed_) return;
+bool WinNotificationArea::Notify(std::wstring_view title, std::wstring_view message) const {
+  if (!installed_) return false;
   auto data = IconData(owner_, identifier_);
   data.uFlags = NIF_INFO;
   data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
   CopyText(data.szInfoTitle, title);
   CopyText(data.szInfo, message);
-  Shell_NotifyIconW(NIM_MODIFY, &data);
+  return Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
 }
 
 UINT WinNotificationArea::ShowMenu(std::span<WinTrayMenuItem const> items, POINT origin) const {

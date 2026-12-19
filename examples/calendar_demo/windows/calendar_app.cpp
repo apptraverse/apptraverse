@@ -21,6 +21,8 @@
 #include "apptraverse/platform/windows/win_ui_utf8.h"
 #include "apptraverse/single_file_user_storage.h"
 #include "common/calendar_model.h"
+#include "common/calendar_reminder_delivery.h"
+#include "calendar_presenters.h"
 
 #ifdef APPTRAVERSE_CALENDAR_DEBUG_SUPPLY
 #include "calendar_app_graph.h"
@@ -63,14 +65,8 @@ class CalendarShell {
     auto* widget_presenter = ui::windows::WinDesktopWindowPresenter::FromNativeWindow(widget_);
     widget_presenter->SetPresentationContentFit(420);
     widget_presenter->SetPresentationBackdrop(ui::windows::WinWindowBackdrop::kBlurred);
-    list_ = GetDlgItem(main_, 105);
-    clock_ = GetDlgItem(widget_, 106);
-    if (!SetWindowSubclass(list_, ListSubclass, kShellSubclass, reinterpret_cast<DWORD_PTR>(this)) ||
-        !SetWindowSubclass(clock_, ClockSubclass, kShellSubclass, reinterpret_cast<DWORD_PTR>(this))) {
-      FatalWin32("SetWindowSubclass Calendar controls", GetLastError());
-    }
-    SendMessageW(clock_, WM_SETFONT, SendMessageW(clock_, WM_GETFONT, 0, 0), TRUE);
     taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
+    if (!taskbar_created_) FatalWin32("RegisterWindowMessageW Calendar taskbar", GetLastError());
     if (!SetWindowSubclass(main_, Subclass, kShellSubclass,
                            reinterpret_cast<DWORD_PTR>(this))) {
       FatalWin32("SetWindowSubclass Calendar shell", GetLastError());
@@ -88,13 +84,6 @@ class CalendarShell {
     auto const next = app.local.preferences->value;
     auto const previous = settings_;
     settings_ = next;
-    auto const count = SendMessageW(list_, LB_GETCOUNT, 0, 0);
-    if (list_replaced_ && count > 0) {
-      list_replaced_ = false;
-      restoring_scroll_ = true;
-      SendMessageW(list_, LB_SETTOPINDEX, std::min<LRESULT>(app.local.view->top_row, count - 1), 0);
-      restoring_scroll_ = false;
-    }
     if (!settings_initialized_ || previous.pinned != next.pinned) {
       ui::windows::WinDesktopWindowPresenter::FromNativeWindow(widget_)
           ->SetPresentationTopmost(next.pinned);
@@ -132,16 +121,11 @@ class CalendarShell {
   }
 
   void PresentReminder(CalendarApplication const& app) {
-    if (app.status == CalendarStatus::Disconnected || app.status == CalendarStatus::Reconnect ||
-        app.status == CalendarStatus::AuthorizationFailed) {
-      active_reminder_url_.clear();
-      return;
-    }
-    if (app.reminder_id.empty() || app.reminder_id == displayed_reminder_) return;
-    displayed_reminder_ = app.reminder_id;
-    active_reminder_url_ = app.reminder_url;
-    tray_.Notify(settings_.language == 1 ? L"Ближайшая встреча" : L"Upcoming meeting",
-                 ui::windows::Utf8ToWide(app.reminder_title));
+    bool const enabled = app.status != CalendarStatus::Disconnected &&
+        app.status != CalendarStatus::Reconnect && app.status != CalendarStatus::AuthorizationFailed;
+    reminder_delivery_.Update(enabled, app.session.reminder_sequence,
+                              app.session.reminder_id, app.session.reminder_title, app.session.reminder_url);
+    TryPresentReminder();
   }
 
  private:
@@ -150,9 +134,23 @@ class CalendarShell {
   }
 
   void AddTrayIcon() {
-    if (!tray_.Install(main_, 1, kTrayMessage, LoadIconW(nullptr, MAKEINTRESOURCEW(32512)),
+    auto const icon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+    if (!icon) FatalWin32("LoadIconW Calendar tray", GetLastError());
+    if (!tray_.Install(main_, 1, kTrayMessage, icon,
                        L"Google Calendar") && !published_visibility_.main) {
       RequestWindowAction(CalendarWindowAction::ShowCalendar);
+    }
+    TryPresentReminder();
+  }
+
+  void TryPresentReminder() {
+    auto const delivered = reminder_delivery_.TryDeliver([this](std::string const& title) {
+      return tray_.Notify(settings_.language == 1 ? L"Ближайшая встреча" : L"Upcoming meeting",
+                          ui::windows::Utf8ToWide(title));
+    });
+    if (delivered) {
+      proxy_.Invoke(kCalendarRootId, &CalendarApplication::AcknowledgeReminder,
+                    reminder_delivery_.displayed_sequence());
     }
   }
 
@@ -249,9 +247,10 @@ class CalendarShell {
         case WM_CONTEXTMENU:
         case WM_RBUTTONUP: OpenTrayMenu(); break;
         case NIN_BALLOONUSERCLICK:
-          if (IsMeetingUrl(active_reminder_url_)) {
-            auto url = ui::windows::Utf8ToWide(active_reminder_url_);
-            ShellExecuteW(window, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+          if (IsMeetingUrl(reminder_delivery_.active_url())) {
+            auto url = ui::windows::Utf8ToWide(reminder_delivery_.active_url());
+            auto const opened = ShellExecuteW(window, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            if (reinterpret_cast<INT_PTR>(opened) <= 32) ShowCalendar();
           } else {
             ShowCalendar();
           }
@@ -267,60 +266,16 @@ class CalendarShell {
     return reinterpret_cast<CalendarShell*>(data)->OnMessage(window, message, word, parameter);
   }
 
-  static LRESULT CALLBACK ClockSubclass(HWND window, UINT message, WPARAM word,
-                                       LPARAM parameter, UINT_PTR, DWORD_PTR data) {
-    auto& shell = *reinterpret_cast<CalendarShell*>(data);
-    if (message == WM_SETFONT && word) {
-      LOGFONTW spec{};
-      if (GetObjectW(reinterpret_cast<HFONT>(word), sizeof(spec), &spec) != sizeof(spec)) {
-        FatalWin32("GetObjectW Calendar clock font", GetLastError());
-      }
-      spec.lfHeight *= 2;
-      spec.lfWidth = 0;
-      auto large = CreateFontIndirectW(&spec);
-      if (!large) FatalWin32("CreateFontIndirectW Calendar clock", GetLastError());
-      auto const result = DefSubclassProc(window, message, reinterpret_cast<WPARAM>(large), parameter);
-      if (shell.clock_font_) DeleteObject(shell.clock_font_);
-      shell.clock_font_ = large;
-      return result;
-    }
-    if (message == WM_NCDESTROY) {
-      RemoveWindowSubclass(window, ClockSubclass, kShellSubclass);
-      auto const result = DefSubclassProc(window, message, word, parameter);
-      if (shell.clock_font_) DeleteObject(std::exchange(shell.clock_font_, nullptr));
-      return result;
-    }
-    return DefSubclassProc(window, message, word, parameter);
-  }
-
-  static LRESULT CALLBACK ListSubclass(HWND window, UINT message, WPARAM word,
-                                      LPARAM parameter, UINT_PTR, DWORD_PTR data) {
-    auto& shell = *reinterpret_cast<CalendarShell*>(data);
-    if (message == WM_NCDESTROY) RemoveWindowSubclass(window, ListSubclass, kShellSubclass);
-    if (message == LB_RESETCONTENT) shell.list_replaced_ = true;
-    auto const result = DefSubclassProc(window, message, word, parameter);
-    if (!shell.restoring_scroll_ && !shell.list_replaced_ && (message == WM_MOUSEWHEEL || message == WM_VSCROLL ||
-        message == WM_KEYDOWN || message == LB_SETTOPINDEX)) {
-      shell.proxy_.Invoke(kCalendarRootId, &CalendarApplication::SetListTop,
-                          static_cast<int>(SendMessageW(window, LB_GETTOPINDEX, 0, 0)));
-    }
-    return result;
-  }
-
   ApplicationModelRuntime& runtime_;
   ModelObjectProxy proxy_{[this](auto work) { runtime_.Post(std::move(work)); }};
   HWND main_{};
   HWND widget_{};
-  HWND list_{}, clock_{};
-  HFONT clock_font_{};
-  bool list_replaced_{true}, restoring_scroll_{};
   UINT taskbar_created_{};
   ui::windows::WinNotificationArea tray_;
   CalendarWindowVisibility published_visibility_;
   CalendarPreferences settings_;
   bool settings_initialized_{};
-  std::string displayed_reminder_;
-  std::string active_reminder_url_;
+  CalendarReminderDelivery reminder_delivery_;
 };
 
 int RunCalendar(std::filesystem::path const& local_profile) {
@@ -370,7 +325,8 @@ int RunCalendar(std::filesystem::path const& local_profile) {
 #ifdef APPTRAVERSE_CALENDAR_DEBUG_SUPPLY
     ae::RamDomainStorage backing;
     BuildCalendarSupply(backing);
-    result = RunClientLocalApplicationModelSession(user, local, backing, {}, kCalendarRootId,
+    result = RunClientLocalApplicationModelSession(user, local, backing,
+                                                   CollectCalendarSupplyConstantIds(backing), kCalendarRootId,
                                                    runtime, std::move(publish), hooks);
 #else
     result = RunEmbeddedApplicationModelSession(user, local,
@@ -414,6 +370,7 @@ int wmain() {
   EnsureCoreObjectRegistration();
   ui::windows::EnsureWinControlPresenterRegistration();
   RegisterCalendarModel();
+  EnsureCalendarPresenterRegistration();
 
   std::filesystem::path local_profile;
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE

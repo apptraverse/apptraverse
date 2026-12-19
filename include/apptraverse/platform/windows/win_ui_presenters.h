@@ -306,6 +306,9 @@ class WinDropDownPresenter : public UiListContainerPresenter {
   HWND hwnd_{};
   std::vector<std::string> displayed_labels_;
   std::int32_t displayed_model_selection_{-1};
+  std::optional<std::int32_t> submitted_selection_;
+  bool dropdown_open_{false};
+  bool dropdown_cancelled_{false};
 };
 
 // The desktop window, push button and list presenters used by Windows apps.

@@ -314,6 +314,65 @@ void TestHostDestructorReleasesLoadingClass() {
   CHECK(UnregisterClassW(kHostTestLoadingClass, instance) != 0);
 }
 
+void TestEndSessionDrainsWithHeldPublication() {
+  EnsureObjectRegistration();
+  ui::EnsureUiPresenterRegistration();
+  ae::RamDomainStorage storage;
+  ae::Domain domain{storage};
+  HostTestRoot::ptr root;
+  BuildModelGraph(domain, root);
+  ApplicationModelRuntime runtime;
+  std::promise<void> release_work;
+  auto released = release_work.get_future();
+  std::promise<void> work_started;
+  auto started = work_started.get_future();
+  std::atomic<int> persisted{-1};
+  std::atomic<int> persist_count{0};
+  std::atomic<int> stop_count{0};
+  windows::WinApplicationHostCallbacks callbacks;
+  callbacks.run_model = [&](ApplicationPublishedCallback publish) {
+    runtime.Run(domain, *root, std::move(publish));
+    persisted = root->value;
+    ++persist_count;
+  };
+  callbacks.request_stop = [&] {
+    runtime.RequestStop();
+    if (++stop_count == 1) release_work.set_value();
+  };
+  callbacks.after_initial = [&](ae::Obj&) {
+    HWND const loading = FindWindowW(kHostTestLoadingClass, nullptr);
+    CHECK(loading != nullptr);
+    CHECK(runtime.IsPublicationBusy()); // Initial UI apply still owns its slot.
+    CHECK(SendMessageW(loading, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF) == TRUE);
+    SendMessageW(loading, WM_ENDSESSION, FALSE, ENDSESSION_LOGOFF);
+    CHECK(persist_count == 0);
+    CHECK(stop_count == 0);
+    CHECK(runtime.TryPost([&](ae::Domain& model_domain) {
+      work_started.set_value();
+      released.wait();
+      CommitBump(*root, model_domain, 2);
+    }));
+    started.wait();
+    CHECK(runtime.TryPost([&](ae::Domain& model_domain) {
+      CommitBump(*root, model_domain, 5);
+    }));
+    SendMessageW(loading, WM_ENDSESSION, TRUE, ENDSESSION_LOGOFF);
+    CHECK(persisted == 7);
+    CHECK(persist_count == 1);
+    CHECK(stop_count == 1);
+    CHECK(!runtime.IsPublicationBusy());
+    CHECK(!runtime.TryPost([](ae::Domain&) {}));
+    SendMessageW(loading, WM_ENDSESSION, TRUE, ENDSESSION_LOGOFF);
+    CHECK(persist_count == 1);
+    CHECK(stop_count == 1);
+  };
+  windows::WinApplicationHost host(runtime,
+      {kHostTestLoadingClass, kHostTestLoadingTitle, kHostTestLoadingMessage,
+       80, 80, 260, 90}, std::move(callbacks));
+  host.Run();
+  CHECK(persisted == 7);
+}
+
 }  // namespace
 }  // namespace apptraverse::test
 
@@ -322,6 +381,7 @@ int main() {
   apptraverse::test::TestHostPublicationLifecycle();
   apptraverse::test::TestHostPublicationLifecycle(true);
   apptraverse::test::TestHostDestructorReleasesLoadingClass();
+  apptraverse::test::TestEndSessionDrainsWithHeldPublication();
   std::cout << "win_application_host_test OK\n";
   return 0;
 }

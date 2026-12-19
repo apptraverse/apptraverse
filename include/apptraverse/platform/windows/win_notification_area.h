@@ -21,7 +21,7 @@ class WinNotificationArea {
   void Remove();
   bool available() const { return installed_; }
 
-  void Notify(std::wstring_view title, std::wstring_view message) const;
+  bool Notify(std::wstring_view title, std::wstring_view message) const;
   UINT ShowMenu(std::span<WinTrayMenuItem const> items, POINT origin) const;
 
  private:

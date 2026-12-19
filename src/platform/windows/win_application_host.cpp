@@ -30,11 +30,16 @@ WinApplicationHost::WinApplicationHost(ApplicationModelRuntime& runtime,
   presentation_host_.opaque = this;
   presentation_host_.on_desktop_window_user_close =
       &WinApplicationHost::OnDesktopWindowUserClose;
+  presentation_host_.on_end_session = [](void* opaque) {
+    static_cast<WinApplicationHost*>(opaque)->CompleteEndSession();
+  };
+  loading_.SetEndSessionCallback([this] { CompleteEndSession(); });
 }
 
 WinApplicationHost::~WinApplicationHost() = default;
 
 void WinApplicationHost::OnInitialPublished() {
+  if (session_ending_) return;
   std::vector<std::uint8_t> bytes = runtime_.TakePublishedCopyForUiApply();
   ui_session_.emplace(bytes, &presentation_host_, model_proxy_,
                       callbacks_.prepare_ui_presenters,
@@ -51,6 +56,7 @@ void WinApplicationHost::OnInitialPublished() {
 }
 
 void WinApplicationHost::OnIncrementalPublished() {
+  if (session_ending_) return;
   std::vector<std::uint8_t> bytes = runtime_.TakePublishedCopyForUiApply(
       callbacks_.take_incremental_sidecar);
   ui_session_->ApplyStructural(bytes);
@@ -58,6 +64,18 @@ void WinApplicationHost::OnIncrementalPublished() {
     callbacks_.after_incremental(ui_session_->root());
   }
   runtime_.NotifyPublicationConsumed();
+}
+
+void WinApplicationHost::CompleteEndSession() {
+  if (session_ending_) return;
+  session_ending_ = true;
+  // The native caller cannot return until run_model has also completed its
+  // persistence hook. Do not pump arbitrary UI messages while joining: a
+  // publication may already be held by an interrupted UI callback. Terminal
+  // abandonment releases that wait while retaining every accepted command.
+  runtime_.AbandonUnconsumedPublicationsForTeardown();
+  if (callbacks_.request_stop) callbacks_.request_stop();
+  message_host_.JoinModelThread();
 }
 
 void WinApplicationHost::OnDesktopWindowUserClose(void* opaque,

@@ -66,6 +66,10 @@ void WinApplicationLoadingWindow::SetText(std::wstring title,
 
 bool WinApplicationLoadingWindow::is_open() const { return hwnd_ != nullptr; }
 
+void WinApplicationLoadingWindow::SetEndSessionCallback(std::function<void()> callback) {
+  on_end_session_ = std::move(callback);
+}
+
 HWND WinApplicationLoadingWindow::hwnd() const { return hwnd_; }
 
 LRESULT CALLBACK WinApplicationLoadingWindow::WndProc(HWND hwnd, UINT msg,
@@ -91,6 +95,11 @@ LRESULT CALLBACK WinApplicationLoadingWindow::WndProc(HWND hwnd, UINT msg,
 
 LRESULT WinApplicationLoadingWindow::Handle(HWND hwnd, UINT msg, WPARAM wparam,
                                             LPARAM lparam) {
+  if (msg == WM_QUERYENDSESSION) return TRUE;
+  if (msg == WM_ENDSESSION) {
+    if (wparam && on_end_session_) on_end_session_();
+    return 0;
+  }
   if (msg == WM_PAINT) {
     PAINTSTRUCT ps{};
     HDC hdc = BeginPaint(hwnd, &ps);

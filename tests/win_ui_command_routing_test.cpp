@@ -161,6 +161,14 @@ void TestPushButtonNativeClickViaProxyAndPublication() {
   CHECK(btn_presenter->model_proxy == &proxy);
   HWND const btn_hwnd = btn_presenter->hwnd();
   CHECK(btn_hwnd != nullptr);
+  // Standalone native sessions deliberately have no application runtime host.
+  // Session notifications must remain safe and leave their command path alive.
+  CHECK(desktop->presentation_host == nullptr);
+  CHECK(SendMessageW(desktop->hwnd(), WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF) == TRUE);
+  CHECK(SendMessageW(desktop->hwnd(), WM_ENDSESSION, FALSE, ENDSESSION_LOGOFF) == 0);
+  CHECK(SendMessageW(desktop->hwnd(), WM_ENDSESSION, TRUE, ENDSESSION_LOGOFF) == 0);
+  CHECK(IsWindow(desktop->hwnd()));
+  CHECK(IsWindow(btn_hwnd));
 
   PumpModelWorkAndApplyStructural(deferred, model_domain, *model_root,
                                   ui_session);
