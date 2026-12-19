@@ -187,7 +187,7 @@ int VerifyDeviceRestore(wchar_t const* executable) {
     DWORD_PTR language{}, theme{};
     return std::wstring_view{title} == L"Календарь Google" &&
            Send(GetDlgItem(app.main, 108), CB_GETCURSEL, 0, 0, language) && language == 1 &&
-           Send(GetDlgItem(app.main, 109), CB_GETCURSEL, 0, 0, theme) && theme == 2 &&
+           Send(GetDlgItem(app.main, 109), CB_GETCURSEL, 0, 0, theme) && theme == 3 &&
            (GetWindowLongPtrW(app.widget, GWL_EXSTYLE) & WS_EX_TOPMOST);
   };
   auto move = [](HWND window, int dx, int dy, RECT& target, bool resize) {
@@ -217,7 +217,7 @@ int VerifyDeviceRestore(wchar_t const* executable) {
     auto const dy = alternate.other ? alternate.work.top + 48 - widget_start.top : 30;
     if (!move(app.widget, dx, dy, widget_moved, true) ||
         (alternate.other && MonitorFromWindow(app.widget, MONITOR_DEFAULTTONEAREST) != alternate.other) ||
-        !choose(app.main, 108, 1) || !choose(app.main, 109, 2) ||
+        !choose(app.main, 108, 1) || !choose(app.main, 109, 3) ||
         !Send(app.main, WM_COMMAND, 5, 0, result) ||
         !child.Wait([&]{ return verify(app); })) {
       return Fail("Could not update and save calendar settings and both windows");
@@ -266,6 +266,9 @@ int VerifyDeviceRestore(wchar_t const* executable) {
       !reopened.Wait([&] { return IsZoomed(restored.main) && !IsWindowVisible(restored.widget); }) ||
       !Send(restored.main, WM_COMMAND, 5, 0, result) ||
       !reopened.Wait([&] { return !(GetWindowLongPtrW(restored.widget, GWL_EXSTYLE) & WS_EX_TOPMOST); }) ||
+      !Send(restored.main, WM_COMMAND, 5, 0, result) ||
+      !reopened.Wait([&] { return IsWindowVisible(restored.widget) &&
+          (GetWindowLongPtrW(restored.widget, GWL_EXSTYLE) & WS_EX_TOPMOST); }) ||
       !reopened.Stop(restored.main)) {
     return Fail("Could not restore maximized/hidden state or unpin the widget");
   }

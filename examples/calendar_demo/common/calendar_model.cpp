@@ -234,8 +234,9 @@ void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
       next.language = value;
       break;
     case CalendarSetting::Theme:
-      if (value < 0 || value > 2) return;
-      next.theme = static_cast<ui::UiThemeMode>(value);
+      if (value < 0 || value > 3) return;
+      next.theme = value == 3 ? ui::UiThemeMode::kDark : static_cast<ui::UiThemeMode>(value);
+      main_window->device_state->SetAppearance({next.theme, value == 3});
       break;
     case CalendarSetting::PinWidget: next.pinned = value != 0; break;
     case CalendarSetting::MainMaximized: next.main_maximized = value != 0; break;
@@ -244,8 +245,8 @@ void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
   }
   if (next == local->value) return;
   local->Set(next);
-  if (setting == CalendarSetting::Theme) {
-    main_window->device_state->SetAppearance({next.theme, false});
+  if (setting == CalendarSetting::PinWidget && next.pinned && !visibility.widget) {
+    RequestWindowAction(CalendarWindowAction::ToggleWidget);
   } else if (setting == CalendarSetting::Language) {
     main_window->presenter->locale->SubmitLanguageIndexFromUi(next.language);
     UpdateMeetingList();
