@@ -95,10 +95,10 @@ class CalendarShell {
       else FillCombo(horizon_, {L"Widget: 1 day", L"Widget: 3 days", L"Widget: 7 days",
                                 L"Widget: 14 days", L"Widget: 30 days"});
     }
-    SendMessageW(language_, CB_SETCURSEL, next.language, 0);
+    SyncComboSelection(language_, next.language);
     auto const appearance = app.main_window->device_state->appearance;
-    SendMessageW(theme_, CB_SETCURSEL, appearance.soften_dark ? 3 : static_cast<WPARAM>(appearance.theme), 0);
-    SendMessageW(horizon_, CB_SETCURSEL, app.local.view->horizon_index, 0);
+    SyncComboSelection(theme_, appearance.soften_dark ? 3 : static_cast<int>(appearance.theme));
+    SyncComboSelection(horizon_, app.local.view->horizon_index);
     auto const count = SendMessageW(list_, LB_GETCOUNT, 0, 0);
     if (list_replaced_ && count > 0) {
       list_replaced_ = false;
@@ -179,6 +179,14 @@ class CalendarShell {
       if (SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(entry)) < 0) {
         FatalWin32("CB_ADDSTRING Calendar settings", ERROR_NOT_ENOUGH_MEMORY);
       }
+    }
+  }
+
+  static void SyncComboSelection(HWND combo, int selection) {
+    // A dropped combo tracks a tentative selection while the pointer moves.
+    if (!SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) &&
+        SendMessageW(combo, CB_GETCURSEL, 0, 0) != selection) {
+      SendMessageW(combo, CB_SETCURSEL, selection, 0);
     }
   }
 
