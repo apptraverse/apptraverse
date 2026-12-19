@@ -43,6 +43,8 @@ class CatalogCloseButton;
 class CatalogListContainer;
 
 class WindowCatalog;
+class CatalogEventPrefabs;
+void BindWindowCatalogEventPrefabs(WindowCatalog& catalog);
 
 class WindowHolder;
 
@@ -306,6 +308,7 @@ class WindowCatalog : public NodeFor<WindowCatalog> {
   void Load(ae::Version<0>, Dnv& dnv) {
 
     dnv(base_, persisted);
+    BindWindowCatalogEventPrefabs(*this);
 
   }
 
@@ -318,6 +321,10 @@ class WindowCatalog : public NodeFor<WindowCatalog> {
   }
 
   WindowCatalogPersisted persisted;
+
+  // Runtime binding of the immutable BACKING entry point, rebuilt on Load.
+  // Deliberately excluded from the portable S0 fields and reflection.
+  ae::ObjPtr<CatalogEventPrefabs> event_prefabs;
 
   void CollectHistoricalCaptureLiveReferenceIds(
       std::set<ae::ObjId>& ids) const override {

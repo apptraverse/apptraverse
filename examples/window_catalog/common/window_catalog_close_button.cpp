@@ -1,4 +1,5 @@
 #include "window_catalog_close_button.h"
+#include "window_catalog_event_prefabs.h"
 #include "window_catalog_chrome_layout.h"
 
 #include "apptraverse/object_macros.h"
@@ -75,7 +76,7 @@ void WindowCatalog::SubmitHolderChildWindowClientSizeFromUi(
       presenter.layout_height == layout.height) {
     return;
   }
-  auto event = SetCatalogChildViewportEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneCatalogEvent(*this, &CatalogEventPrefabs::child_viewport);
   event->width = width;
   event->height = height;
   event->density_dpi = density_dpi;

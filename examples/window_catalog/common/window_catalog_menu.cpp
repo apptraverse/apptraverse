@@ -1,7 +1,10 @@
 #include "window_catalog_menu.h"
+#include "window_catalog_event_prefabs.h"
 #include <algorithm>
 
 namespace apptraverse {
+
+void TouchCatalogFullscreenEventRegistration();
 
 void CatalogMenuDefinition::MaterializeLanguage(int language) {
   for (auto& group : groups) {
@@ -33,7 +36,7 @@ void CatalogUiState::RequestWindowFullscreenFromUi(ae::ObjId window_id,
     if (!holder || !catalog->IsHolderWindowOpen(*holder)) return;
   }
   if (IsWindowFullscreen(window_id) == fullscreen) return;
-  auto event = SetCatalogWindowFullscreenEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneCatalogEvent(*catalog, &CatalogEventPrefabs::fullscreen);
   event->window_id = window_id;
   event->fullscreen = fullscreen;
   CommitLocal(std::move(event));
@@ -111,11 +114,10 @@ void CatalogUiState::ExecuteLayoutCommand(unsigned index) {
 APPTRAVERSE_REGISTER(CatalogUiState);
 APPTRAVERSE_REGISTER(CatalogMenuDefinition);
 APPTRAVERSE_REGISTER(CatalogWindowDisplayMenuDefinition);
-APPTRAVERSE_REGISTER(SetCatalogWindowFullscreenEvent);
 void EnsureCatalogMenuRegistration() {
+  TouchCatalogFullscreenEventRegistration();
   (void)&g_apptraverse_registrar_CatalogUiState;
   (void)&g_apptraverse_registrar_CatalogMenuDefinition;
   (void)&g_apptraverse_registrar_CatalogWindowDisplayMenuDefinition;
-  (void)&g_apptraverse_registrar_SetCatalogWindowFullscreenEvent;
 }
 }  // namespace apptraverse

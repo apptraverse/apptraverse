@@ -1,4 +1,5 @@
 #include "window_catalog_model.h"
+#include "window_catalog_event_prefabs.h"
 #include <algorithm>
 #include <cassert>
 #include <unordered_set>
@@ -35,15 +36,6 @@ ae::ObjFlags SetUnloadedDefault(ae::ObjFlags flags) {
 }
 ae::ObjFlags const kLazyPrefabLinkFlags{
     ae::ObjFlags::kUnloadedByDefault | ae::ObjFlags::kUnloaded};
-ae::ObjId const kWindowPrefabId{
-    window_catalog_demo::ToObjId(window_catalog_demo::ObjId::WindowPrefab)};
-ae::ObjId const kWindowPrefabPresenterId{window_catalog_demo::ToObjId(
-    window_catalog_demo::ObjId::WindowPrefabPresenter)};
-ae::ObjId const kWindowPrefabCloseButtonId{window_catalog_demo::ToObjId(
-    window_catalog_demo::ObjId::WindowPrefabCloseButton)};
-ae::ObjId const kWindowPrefabCloseButtonPresenterId{
-    window_catalog_demo::ToObjId(
-        window_catalog_demo::ObjId::WindowPrefabCloseButtonPresenter)};
 ui::UiPresentedWindow& Presented(CatalogWindow& window) {
   return static_cast<ui::UiPresentedWindow&>(window);
 }
@@ -287,6 +279,13 @@ void WindowCatalog::Apply(SetWindowCatalogMainClientViewportEvent const& event) 
   NoteMaterializedChange();
 }
 
+void BindWindowCatalogEventPrefabs(WindowCatalog& catalog) {
+  catalog.event_prefabs = CatalogEventPrefabs::ptr::Declare(
+      ae::CreateWith{*catalog.domain}
+          .with_id(window_catalog_demo::ToObjId(window_catalog_demo::ObjId::EventPrefabs))
+          .with_flags(kLazyPrefabLinkFlags));
+}
+
 void WindowCatalog::SubmitMainClientViewportFromUi(std::int32_t width,
                                                    std::int32_t height,
                                                    std::int32_t density_dpi) {
@@ -299,8 +298,7 @@ void WindowCatalog::SubmitMainClientViewportFromUi(std::int32_t width,
       dpi == persisted.main_client_viewport.density_dpi) {
     return;
   }
-  auto event = SetWindowCatalogMainClientViewportEvent::ptr::Create(
-      ae::CreateWith{*domain});
+  auto event = CloneCatalogEvent(*this, &CatalogEventPrefabs::main_viewport);
   event->width = width;
   event->height = height;
   event->density_dpi = dpi;
@@ -399,7 +397,7 @@ void WindowCatalog::SetWindowOrderFromObjIds(
           [](auto const& a, auto const& b) { return a.id() == b.id(); })) {
     return;
   }
-  auto event = SetWindowCatalogOrderEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneCatalogEvent(*this, &CatalogEventPrefabs::order);
   event->ordered = std::move(ordered);
   Commit(std::move(event));
 }
@@ -459,8 +457,7 @@ void WindowCatalog::MaterializeCatalogStrings(int language_index) {
   }
 }
 void WindowCatalog::SelectHolder(WindowHolder::ptr holder) {
-  auto event = SetWindowCatalogSelectionEvent::ptr::Create(
-      ae::CreateWith{*domain});
+  auto event = CloneCatalogEvent(*this, &CatalogEventPrefabs::selection);
   event->holder = std::move(holder);
   Commit(std::move(event));
 }
@@ -512,7 +509,6 @@ void WindowCatalog::OpenHolderWindow(WindowHolder& holder) {
     ActivateWindow(holder.window);
     return;
   }
-  ae::Domain& domain = *persisted.list->domain;
   ui::LoadPresentedWindow(holder.window);
   // An open window persists with its presenter (and Close graph) eager.
   Presented(*holder.window).presenter.SetFlags(
@@ -523,8 +519,7 @@ void WindowCatalog::OpenHolderWindow(WindowHolder& holder) {
     holder.window->close_button_presenter.SetFlags(
         OpenObjFlags(holder.window->close_button_presenter.flags()));
   }
-  auto open_event = SetWindowCatalogOpenEvent::ptr::Create(
-      ae::CreateWith{domain});
+  auto open_event = CloneCatalogEvent(*this, &CatalogEventPrefabs::open);
   open_event->holder = WindowHolder::ptr::MakeFromThis(&holder);
   open_event->open = true;
   Commit(std::move(open_event));
@@ -537,8 +532,7 @@ void WindowCatalog::CloseHolderWindow(WindowHolder& holder) {
       pending_focus_window.id() == closing_id) {
     pending_focus_window = {};
   }
-  auto close_event = SetWindowCatalogOpenEvent::ptr::Create(
-      ae::CreateWith{*domain});
+  auto close_event = CloneCatalogEvent(*this, &CatalogEventPrefabs::open);
   close_event->holder = WindowHolder::ptr::MakeFromThis(&holder);
   close_event->open = false;
   Commit(std::move(close_event));
@@ -553,44 +547,8 @@ void WindowCatalog::AddWindow() {
   holder->primary_text = persisted.texts.list_row_title_format;
   holder->delete_button = {};
   holder->presenter = {};
-  // Materialize the prefab in a short-lived child domain. Its ordinary graph
-  // ownership releases the whole source subgraph after cloning.
-  ae::Domain prefab_domain{domain.domain_storage()};
-  prefab_domain.set_parent_domain(&domain);
-  ae::DomainGraph load_graph{&prefab_domain};
-  ae::Ptr<ae::Obj> prefab_root;
-  auto const load_result =
-      load_graph.LoadRoot(persisted.window_prefab.id(), prefab_root);
-  if (load_result.IsErr() || !prefab_root) {
-    WriteFatalStderr("fatal: LoadRoot window prefab failed\n");
-    std::abort();
-  }
-  apptraverse::CloneOptions clone_options{};
-  clone_options.stable_origin = kWindowPrefabId;
-  clone_options.stable_prefab_ids = {kWindowPrefabId, kWindowPrefabPresenterId};
-  clone_options.stable_prefab_ids.insert(ae::ObjId{window_catalog_demo::ToObjId(
-      window_catalog_demo::ObjId::WindowPrefabLayoutState)});
-  // Shared constants and ancestor-owned objects are discovered by the clone
-  // mechanism from the prefab's persisted object-domain membership.
-  auto const& prefab_window = static_cast<CatalogWindow const&>(*prefab_root);
-  if (prefab_window.close_button.is_valid()) {
-    clone_options.stable_prefab_ids.insert(kWindowPrefabCloseButtonId);
-    clone_options.stable_prefab_ids.insert(kWindowPrefabCloseButtonPresenterId);
-  }
-  apptraverse::CloneCanonicalResult const cloned =
-      apptraverse::CloneCanonicalRoot(prefab_domain, *prefab_root, domain,
-                                      clone_options);
-  if (!cloned) {
-    char diagnostic[128];
-    std::snprintf(diagnostic, sizeof(diagnostic),
-                  "fatal: CloneCanonicalRoot catalog window failed (error=%d)\n",
-                  static_cast<int>(cloned.error));
-    WriteFatalStderr(diagnostic);
-    std::abort();
-  }
-  ae::Ptr<CatalogWindow> window_body{ae::Ptr<ae::Obj>{cloned.root.Load()}};
-  CatalogWindow::ptr window =
-      CatalogWindow::ptr::MakeFromThis(window_body.get());
+  auto window = CloneCatalogPrefab(domain, persisted.window_prefab);
+  auto window_body = window.Load();
   holder->window = window;
   holder->window.SetFlags(SetUnloadedDefault(holder->window.flags()));
   Presented(*window_body).presenter.SetFlags(
@@ -602,7 +560,7 @@ void WindowCatalog::AddWindow() {
   // Capture the initial base only after the holder's persistent links exist.
   InitializeRuntimeNode(*holder, *this);
   BindLiveWindowNotifiers(*this, *window_body);
-  auto add = AddWindowCatalogEntryEvent::ptr::Create(ae::CreateWith{domain});
+  auto add = CloneCatalogEvent(*this, &CatalogEventPrefabs::add);
   add->holder = holder;
   Commit(std::move(add));
   if (local_window_lifecycle_enabled)
@@ -631,8 +589,7 @@ void WindowCatalog::DeleteSelected() {
   }
   WindowHolder::ptr target = persisted.selected;
   target.Load();
-  auto remove = RemoveWindowCatalogEntryEvent::ptr::Create(
-      ae::CreateWith{*domain});
+  auto remove = CloneCatalogEvent(*this, &CatalogEventPrefabs::remove);
   remove->holder = target;
   Commit(std::move(remove));
   if (local_window_lifecycle_enabled)

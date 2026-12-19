@@ -29,6 +29,15 @@ enum class ObjId : ae::ObjId::Type {
   MainLayoutState = 21,
   WindowPrefabLayoutState = 22,
   DeviceState = 23,
+  EventPrefabs = 24,
+  AddEventPrefab = 25,
+  RemoveEventPrefab = 26,
+  SelectionEventPrefab = 27,
+  OpenEventPrefab = 28,
+  OrderEventPrefab = 29,
+  MainViewportEventPrefab = 30,
+  ChildViewportEventPrefab = 31,
+  FullscreenEventPrefab = 32,
 };
 
 inline constexpr ae::ObjId::Type ToObjId(ObjId id) {

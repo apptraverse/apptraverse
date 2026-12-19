@@ -20,6 +20,7 @@
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/object_macros.h"
 #include "apptraverse/object_clone.h"
+#include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/ui/ui_presented_window.h"
 #include "apptraverse/ui/ui_presenters.h"
@@ -32,6 +33,8 @@
 #include "window_catalog_list_row_text.h"
 #include "window_catalog_prepare.h"
 #include "window_catalog_model.h"
+#include "window_catalog_event_prefabs.h"
+#include "window_catalog_supply_constant_ids.h"
 #include "window_catalog_list_presenter_mixin.h"
 
 namespace apptraverse::test {
@@ -56,6 +59,65 @@ namespace {
       std::exit(1);                                                          \
     }                                                                        \
   } while (false)
+
+void TestTypedCatalogEventPrefabsAndColdRestore() {
+  ae::RamDomainStorage backing, user;
+  std::set<ae::ObjId> constants;
+  {
+    ae::Domain domain{backing};
+    auto catalog = BuildHeadlessWindowCatalogGraph(domain);
+    FinalizeDistilledGraph(*catalog);
+    SaveDistilledRoot(*catalog);
+    auto ids = CollectWindowCatalogSupplyConstantIds(*catalog);
+    constants.insert(ids.begin(), ids.end());
+  }
+  auto const backing_before = backing.state;
+  auto const scopes_before = backing.object_scopes;
+  OverlayDomainStorage overlay{user, backing, constants};
+  ae::Domain domain{overlay};
+  auto catalog = LoadApplication<WindowCatalog>(domain,
+      ae::ObjId{window_catalog_demo::ToObjId(window_catalog_demo::ObjId::Catalog)});
+  CHECK(catalog->event_prefabs.is_valid());
+  CHECK(!catalog->event_prefabs.is_loaded());
+  auto const prefab_id = ae::ObjId{window_catalog_demo::ToObjId(
+      window_catalog_demo::ObjId::MainViewportEventPrefab)};
+  CHECK(overlay.IsSupplyConstant(prefab_id));
+  auto const user_before = user.state;
+  {
+    auto event = CloneCatalogEvent(*catalog, &CatalogEventPrefabs::main_viewport);
+    CHECK(event.id() != prefab_id);
+    CHECK(event->origin_id() == prefab_id);
+    CHECK(!event->object_scope().is_constant);
+    CHECK(event->width == 0 && event->height == 0 && event->density_dpi == 160);
+    CHECK(user.state == user_before);
+  }
+  CHECK(!domain.Find(prefab_id));
+  CHECK(!catalog->event_prefabs.is_loaded());
+  PrepareWindowCatalogForRun(*catalog);
+  catalog->SetImmediateEventCompaction(false);
+  catalog->SetJournalRetentionPolicy({});
+  catalog->SetJournalCompactionBlocked(true);
+  catalog->SubmitMainClientViewportFromUi(901, 607, 160);
+  CHECK(!catalog->journal.empty());
+  auto const& committed = catalog->journal.back().event;
+  CHECK(committed->GetClassId() == SetWindowCatalogMainClientViewportEvent::kClassId);
+  CHECK(committed->origin_id() == prefab_id);
+  CHECK(!catalog->event_prefabs.is_loaded());
+  CHECK(!domain.Find(prefab_id));
+  SaveWindowCatalogPersistentSnapshot(*catalog);
+  CHECK(backing.state == backing_before);
+  CHECK(backing.object_scopes == scopes_before);
+
+  ae::Domain cold_domain{overlay};
+  auto cold = LoadApplication<WindowCatalog>(cold_domain, catalog.id());
+  CHECK(!cold->event_prefabs.is_loaded());
+  CHECK(cold->persisted.main_client_viewport.width == 901);
+  CHECK(cold->persisted.main_client_viewport.height == 607);
+  cold->SubmitMainClientViewportFromUi(902, 608, 160);
+  CHECK(cold->persisted.main_client_viewport.width == 902);
+  CHECK(!cold->event_prefabs.is_loaded());
+  CHECK(backing.state == backing_before);
+}
 
 void TestIndependentSuppliesHaveStableIdentitiesAndBytes() {
   ae::RamDomainStorage first;
@@ -1808,6 +1870,7 @@ using namespace apptraverse;
 int main() {
   apptraverse::EnsureHeadlessWindowCatalogGraphRegistration();
   apptraverse::EnsureCatalogMenuRegistration();
+  apptraverse::test::TestTypedCatalogEventPrefabsAndColdRestore();
   TestAndroidMenuProjectionIgnoresViewportPublications();
   for (bool compact : {false, true}) {
     TestFullscreenModelAndPublication(compact);
