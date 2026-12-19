@@ -22,11 +22,13 @@ class CalendarWindowVisibilityEvent;
 
 enum class CalendarWindowAction { ShowCalendar, HideCalendar, ToggleWidget, HideWidget };
 
-enum class CalendarSetting { Language, Theme, PinWidget, MainMaximized, WidgetMaximized };
+enum class CalendarSetting { Language, Theme, PinWidget, MainMaximized, WidgetMaximized, Horizon, Period };
 inline constexpr unsigned kCalendarLanguageControl = 108;
 inline constexpr unsigned kCalendarThemeControl = 109;
 inline constexpr unsigned kCalendarHorizonControl = 110;
+inline constexpr unsigned kCalendarPeriodControl = 111;
 inline constexpr std::array kCalendarHorizons{1, 3, 7, 14, 30};
+inline constexpr int kDefaultCalendarPeriodIndex = kCalendarHorizons.size() - 1;
 
 struct CalendarPreferences {
   int language{};
@@ -52,18 +54,24 @@ class CalendarLocal : public NodeFor<CalendarLocal, ClientLocalState> {
 };
 
 class CalendarViewEvent;
+class CalendarPeriodEvent;
 class CalendarViewState : public NodeFor<CalendarViewState, ClientLocalState> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarViewState", CalendarViewState, ClientLocalState, 0)
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarViewState", CalendarViewState, ClientLocalState, 1)
  protected:
   CalendarViewState() = default;
  public:
   explicit CalendarViewState(ae::ObjProp prop) : NodeFor{prop} {}
   int horizon_index{}, top_row{};
-  AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row))
+  int period_index{kDefaultCalendarPeriodIndex};
+  AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row), AE_MMBR(period_index))
   template <class D> void Load(ae::Version<0>, D& d) { d(base_, horizon_index, top_row); }
   template <class D> void Save(ae::Version<0>, D& d) const { d(base_, horizon_index, top_row); }
+  template <class D> void Load(ae::Version<1>, D& d) { d(base_, period_index); }
+  template <class D> void Save(ae::Version<1>, D& d) const { d(base_, period_index); }
   void Set(int horizon, int top);
+  void SetPeriod(int period);
   void Apply(CalendarViewEvent const& e);
+  void Apply(CalendarPeriodEvent const& event);
 };
 
 struct CalendarLocalRoots {
@@ -98,6 +106,26 @@ class CalendarButton : public NodeFor<CalendarButton, ui::UiPushButton> {
   void HandlePushButtonClicked() override;
 };
 
+class CalendarChoice : public NodeFor<CalendarChoice, ui::UiListContainer> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarChoice",
+                           CalendarChoice, ui::UiListContainer, 0)
+ protected:
+  CalendarChoice() = default;
+
+ public:
+  explicit CalendarChoice(ae::ObjProp property) : NodeFor{property} {}
+
+  ae::ObjPtr<CalendarApplication> application;
+  CalendarSetting setting;
+  AE_OBJECT_REFLECT(AE_MMBR(application), AE_MMBR(setting))
+
+  template <class D> void Load(ae::Version<0>, D& d) { d(base_, application, setting); }
+  template <class D> void Save(ae::Version<0>, D& d) const { d(base_, application, setting); }
+
+  void SetSelectedIndex(int index);
+  void HandleListRowSelectionChanged(std::size_t row_index) override;
+};
+
 struct CalendarControls {
   ui::UiTextControl::ptr status_text;
   ui::UiTextControl::ptr clock_text;
@@ -106,8 +134,12 @@ struct CalendarControls {
   CalendarButton::ptr connect;
   CalendarButton::ptr refresh;
   CalendarButton::ptr disconnect;
+  CalendarChoice::ptr language;
+  CalendarChoice::ptr theme;
+  CalendarChoice::ptr horizon;
+  CalendarChoice::ptr period;
   AE_REFLECT_MEMBERS(status_text, clock_text, next_meeting_text, meetings,
-                     connect, refresh, disconnect)
+                     connect, refresh, disconnect, language, theme, horizon, period)
 };
 
 class CalendarApplication : public NodeFor<CalendarApplication> {
@@ -149,12 +181,12 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
   void AdvanceClock();
   void RequestWindowAction(CalendarWindowAction action);
   void SetPreference(CalendarSetting setting, int value);
-  void SetHorizon(int index);
   void SetListTop(int index);
   void Apply(CalendarPresentationEvent const& event);
   void Apply(CalendarWindowVisibilityEvent const& event);
 
  private:
+  void SetHorizon(int index);
   void PublishPresentation(CalendarStatus next_status);
   void UpdateMeetingList();
 

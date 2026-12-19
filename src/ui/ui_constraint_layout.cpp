@@ -281,6 +281,7 @@ UiConstraintLayoutResult Compute(UiLayoutNode const& root, double width,
   double const content_height = std::clamp(std::max(height, prepared.min_height),
                                          prepared.min_height, Maximum(root.max_height));
   UiConstraintLayoutResult result;
+  result.preferred_width = prepared.preferred_width;
   Arrange(prepared, 0, 0, content_width, content_height, result);
   result.overflow_x = result.content_width > width + kEpsilon;
   result.overflow_y = result.content_height > height + kEpsilon;

@@ -8,12 +8,16 @@ add_library(calendar_service STATIC windows/calendar_service.cpp windows/google_
 target_link_libraries(calendar_service PUBLIC calendar_data PRIVATE ${calendar_native_libraries})
 
 if(BUILD_TESTING)
+  add_library(calendar_service_fixture STATIC windows/calendar_service.cpp windows/google_oauth.cpp)
+  target_compile_definitions(calendar_service_fixture PRIVATE APPTRAVERSE_CALENDAR_TEST_FIXTURE)
+  target_link_libraries(calendar_service_fixture PUBLIC calendar_data PRIVATE ${calendar_native_libraries})
+
   add_executable(apptraverse_calendar_data_test tests/calendar_data_test.cpp)
   target_link_libraries(apptraverse_calendar_data_test PRIVATE calendar_data)
   add_test(NAME apptraverse_calendar_data_test COMMAND apptraverse_calendar_data_test)
 
   add_executable(apptraverse_calendar_service_test tests/calendar_service_test.cpp)
-  target_link_libraries(apptraverse_calendar_service_test PRIVATE calendar_service)
+  target_link_libraries(apptraverse_calendar_service_test PRIVATE calendar_service_fixture)
   add_test(NAME apptraverse_calendar_service_test COMMAND apptraverse_calendar_service_test)
 
   add_executable(apptraverse_google_oauth_test tests/google_oauth_test.cpp)

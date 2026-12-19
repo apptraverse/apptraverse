@@ -184,7 +184,7 @@ Acceptance checkpoint (2026-11-10): these three ports are implemented and tested
 - **Priority:** WindowCatalog integration across the explicitly authorized ports, Windows and headless. Preserve the common application template; CI, MinimalApp/other examples, remaining platforms, administration and the long-term P3/P4 roadmap require a separate task.
 - **Boundary:** common/backend libraries не зависят от examples/WindowCatalog; native host/controls принадлежат backend, модель/Events/prefab/composition — приложению. Независимый MinimalApp проверяет переиспользование. Не копировать SurfacesModelSession и mirror-код в новые порты.
 - **Deferred (не возвращать в активную очередь без отдельного задания):** Object Core T16/T17, полная матрица Clone/upgrade, `kSupplyConstantIds` replacement, production hardening, resource download matrices — см. PLAN §P3 DEFERRED.
-- **Canon:** [docs/architecture/AppTraverse_Architecture_RU.md](docs/architecture/AppTraverse_Architecture_RU.md) (2026-11-10 accepted principles; historical observations are explicitly separated).
+- **Canon:** Follow the [Application Canon](docs/architecture/ApplicationCanon.md) for new work. Apply the [Distribution Canon](docs/architecture/DistributionCanon.md) to explicitly opted-in delivery. The [2026-11-10 architecture record](docs/architecture/AppTraverse_Architecture_RU.md) preserves historical decisions and evidence.
 - **SharedNode / replication / Æther network client:** **full removal** (**P1.1**), not OFF or stubs.
 - **U5.1** (`8c863bc`) shutdown-save exit code — keep; do not revert.
 - No production-hardening (corrupt checkpoint, recovery, disk-full) unless explicitly assigned.

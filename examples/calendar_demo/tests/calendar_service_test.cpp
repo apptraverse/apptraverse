@@ -1,4 +1,5 @@
 #include "calendar_service.h"
+#include "calendar_fixture_events.h"
 
 #include <algorithm>
 #include <chrono>
@@ -47,9 +48,9 @@ class Observer {
 
 int main() {
   Observer observer;
-  CalendarService service{[&](CalendarSnapshot snapshot) { observer.Publish(std::move(snapshot)); }, true};
+  CalendarService service{[&](CalendarSnapshot snapshot) { observer.Publish(std::move(snapshot)); }};
   CalendarSnapshot snapshot{CalendarStatus::Unconfigured, {}};
-  if (!observer.WaitFor(CalendarStatus::Ready, 1, snapshot) || snapshot.events.size() != kDemoEventCount ||
+  if (!observer.WaitFor(CalendarStatus::Ready, 1, snapshot) || snapshot.events.size() != kFixtureEventCount ||
       std::count_if(snapshot.events.begin(), snapshot.events.end(),
                     [](auto const& event) { return event.all_day; }) != 1) {
     return 1;
@@ -67,7 +68,7 @@ int main() {
   }
 
   service.Submit(CalendarCommand::Connect);
-  if (!observer.WaitFor(CalendarStatus::Ready, 4, snapshot) || snapshot.events.size() != kDemoEventCount) {
+  if (!observer.WaitFor(CalendarStatus::Ready, 4, snapshot) || snapshot.events.size() != kFixtureEventCount) {
     return 1;
   }
   return 0;

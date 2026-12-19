@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "apptraverse/desktop_profile.h"
 #include "apptraverse/platform/macos/macos_application_bridge.h"
 #include "apptraverse/platform/macos/macos_ui_presenters.h"
 #include "apptraverse/platform/apple/apple_window_layout.h"
@@ -61,7 +62,17 @@ BOOL ATDistillWindowCatalogApplication(NSString* directory) {
 ATMacApplicationBridge* ATCreateWindowCatalogApplicationBridge(
     NSString* userDirectory, id<ATMacApplicationBridgeDelegate> delegate) {
   auto application = std::make_shared<CatalogApplication>();
-  application->session.state_dir = NativeDirectory(userDirectory);
+  if (userDirectory) {
+    application->session.state_dir = NativeDirectory(userDirectory);
+  } else {
+    auto profile = apptraverse::ResolveDesktopProfile("WindowCatalog");
+    if (!profile) {
+      apptraverse::WriteFatalStderr("fatal: cannot resolve WindowCatalog profile\n");
+      std::exit(1);
+    }
+    application->session.state_dir = std::move(profile->user);
+    application->session.local_state_dir = std::move(profile->local);
+  }
   application->session.prepare_local_state =
       [environment = apptraverse::ui::macos::ReadMacDeviceEnvironment()](apptraverse::WindowCatalog& catalog) {
         catalog.EnableLocalWindowLifecycle();
