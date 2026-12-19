@@ -29,6 +29,7 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 else()
   target_sources(linux_calendar_demo PRIVATE "${calendar_supply}")
 endif()
+
 configure_linux_calendar(linux_calendar_demo calendar_service)
 
 add_executable(linux_calendar_demo_load_only calendar_app.cpp "${calendar_supply}")
@@ -60,3 +61,5 @@ if(BUILD_TESTING)
       PROPERTIES TIMEOUT 80 LABELS calendar_native)
   endif()
 endif()
+
+include("${PROJECT_SOURCE_DIR}/cmake/calendar_linux_minimum_size.cmake")
