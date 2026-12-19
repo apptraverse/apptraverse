@@ -168,18 +168,19 @@ void BuildMacCalendarSupply(ae::RamDomainStorage& storage) {
           Control(kMacCalendarDisconnectControl, 105, 30)}),
       Group(ui::UiLayoutFlow::kHorizontal, 8, 0, {
           Control(kCalendarLanguageControl, 90, 28),
-          Control(kCalendarThemeControl, 150, 28),
+          Control(kCalendarThemeControl, 150, 28)}),
+      Group(ui::UiLayoutFlow::kHorizontal, 8, 0, {
+          Control(kCalendarHorizonControl, 150, 28),
           Control(kCalendarPeriodControl, 150, 28)}),
       Control(kMacCalendarMeetingsControl, 270, 100, 1)});
   auto widget_content = Group(ui::UiLayoutFlow::kVertical, 8, 14, {
       Control(kMacCalendarClockControl, 150, 52),
-      Control(kMacCalendarNextMeetingControl, 0, 36),
-      Control(kCalendarHorizonControl, 150, 28)});
+      Control(kMacCalendarNextMeetingControl, 0, 36)});
 
   app->main_window = Window(domain, {"Google Calendar", "Календарь Google"},
                             110, 90, 650, 410, std::move(main_content), locale, device);
   app->widget_window = Window(domain, {"Next meeting", "Ближайшая встреча"},
-                              792, 90, 316, 160, std::move(widget_content), locale, device);
+                              792, 90, 316, 124, std::move(widget_content), locale, device);
   app->controls.status_text = AddText(*app, *app->main_window, kMacCalendarStatusControl,
                                      "Checking Google Calendar connection");
   app->controls.clock_text = AddText(*app, *app->widget_window, kMacCalendarClockControl, "");
@@ -200,7 +201,7 @@ void BuildMacCalendarSupply(ae::RamDomainStorage& storage) {
     app->controls.theme = AddChoice(*app, *app->main_window, kCalendarThemeControl, CalendarSetting::Theme, 0,
                                    {{"System theme", "Системная тема"}, {"Light theme", "Светлая тема"},
                                     {"Dark theme", "Тёмная тема"}, {"Soft dark theme", "Мягкая тёмная тема"}});
-    app->controls.horizon = AddChoice(*app, *app->widget_window, kCalendarHorizonControl, CalendarSetting::Horizon,
+    app->controls.horizon = AddChoice(*app, *app->main_window, kCalendarHorizonControl, CalendarSetting::Horizon,
         app->local.view->horizon_index, {{"Widget: 1 day", "Виджет: 1 день"},
                                          {"Widget: 3 days", "Виджет: 3 дня"},
                                          {"Widget: 7 days", "Виджет: 7 дней"},
