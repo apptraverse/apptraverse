@@ -1,3 +1,17 @@
+## Calendar — live Google restart in Linux Mint, 2026-12-19
+
+The 612,368-byte Linux x64 MinSizeRel executable from `ef8788b1` ran in
+Linux Mint 22 under VirtualBox. The guest used a VirtIO adapter in the
+second slot with NAT. A Google HTTPS request from Mint returned HTTP 200.
+
+Firefox opened the desktop OAuth consent flow inside the guest. Google
+returned to the Calendar and six real events appeared. After a graceful
+application exit and restart, the new process reported a connected
+Google Calendar and displayed six events without opening the consent
+flow again. The guest's GNOME Keyring stored the grant. This check used
+the same Linux executable throughout and covered an application restart
+inside the running guest.
+
 ## Calendar — compact macOS widget, 2026-12-19
 
 The widget shows the clock and next meeting. The main window owns both
