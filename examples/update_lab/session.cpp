@@ -369,6 +369,18 @@ void Session::Import(fs::path const& path) {
 }
 void Session::Submit(Command command) {
   if (command.action == "initial") { Initial(); return; }
+  if (command.action == "frame") {
+    if (local_->x == command.a && local_->y == command.b && local_->width == command.c &&
+        local_->height == command.d) return;
+    local_->Change(command.a, command.b, command.c, command.d, local_->bytes_per_second);
+    if (restart_ && !imported_) {
+      // The native close records the final device frame before the launcher
+      // starts the candidate. Its rollback must restore that frame too.
+      Save(false);
+      if (!RefreshStagedLocalState(options_.install, options_.profile)) Fail("staged LOCAL snapshot update failed");
+    } else if (!restart_) Project();
+    return;
+  }
   if (restart_) return;
   if (command.action == "pause-download") TogglePause();
   else if (command.action == "language") {
@@ -385,7 +397,6 @@ void Session::Submit(Command command) {
   } else if (command.action == "broken") Request({user_->release, user_->language, InstallMode::BrokenFixture});
   else if (command.action == "note") user_->Change(1, command.text);
   else if (command.action == "clone") AddClone();
-  else if (command.action == "frame") local_->Change(command.a, command.b, command.c, command.d, local_->bytes_per_second);
   else if (command.action == "rate") {
     local_->Change(local_->x, local_->y, local_->width, local_->height, static_cast<unsigned>(command.a));
     if (download_->state.phase == "progress" || download_->state.phase == "catalog") Request(download_->state.intent);

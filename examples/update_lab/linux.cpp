@@ -87,7 +87,8 @@ class Window {
   ViewData const& Data() const { return static_cast<LabView&>(ui->root()).data; }
   GtkWidget* Get(Slot slot) const { return controls[static_cast<std::size_t>(slot)]; }
   void Send(Command command) { proxy.Invoke(kViewId, &LabView::Submit, std::move(command)); }
-  void Layout();
+  void QueueLayout();
+  bool Layout();
   void Put(Slot, GtkWidget*);
   void Label(Slot, bool wrap = false);
   void AddList(Slot, List&, GtkSelectionMode);
@@ -97,11 +98,12 @@ class Window {
   void FileDialog(bool save_file);
   void SaveNote() { Send({"note", gtk_entry_get_text(GTK_ENTRY(Get(Slot::Note))), 0, 0, 0, 0}); }
 
-  GtkWidget *scroller{}, *mount{};
+  GtkWidget *scroller{}, *viewport{}, *mount{};
   std::unique_ptr<apptraverse::ApplicationUiSession> ui;
   std::array<GtkWidget*, static_cast<std::size_t>(Slot::Broken) + 1> controls{};
   List languages, releases, clones;
   bool initialized{false}, rendering{false};
+  guint layout_idle{};
   enum class Smoke { Initial, Downloading, Paused, Resuming } smoke{Smoke::Initial};
   GtkListBoxRow* smoke_active_row{};
   std::size_t smoke_clone_count{};
@@ -143,9 +145,22 @@ void Window::Action(Slot slot, char const* operation) {
   Put(slot, button);
 }
 
-void Window::Layout() {
-  GtkAllocation viewport{};
-  gtk_widget_get_allocation(scroller, &viewport);
+void Window::QueueLayout() {
+  if (closing || layout_idle) return;
+  layout_idle = g_idle_add(+[](gpointer pointer) -> gboolean {
+    auto& self = *static_cast<Window*>(pointer);
+    self.layout_idle = 0;
+    if (self.Layout() && self.ui)
+      AcknowledgeHealth(self.options, static_cast<LabView const&>(self.ui->root()));
+    return G_SOURCE_REMOVE;
+  }, this);
+}
+
+bool Window::Layout() {
+  // Read the viewport after GTK completes the current native resize.
+  GtkAllocation allocation{};
+  gtk_widget_get_allocation(viewport, &allocation);
+  if (allocation.width <= 1 || allocation.height <= 1) return false;
   auto layout = NativeLayout(Lifecycle(), !artwork_path.empty(), !localized_artwork_path.empty());
   // GTK allocations and Pango measurements use logical units, even on HiDPI displays.
   std::vector<UiLayoutMeasurement> measurements;
@@ -193,7 +208,7 @@ void Window::Layout() {
     measured.preferred_height = std::max(measured.preferred_height, measured.min_height);
     return measured;
   };
-  auto solved = apptraverse::ui::ComputeUiConstraintLayout(layout, viewport.width, viewport.height,
+  auto solved = apptraverse::ui::ComputeUiConstraintLayout(layout, allocation.width, allocation.height,
                                                             measurements, remeasure);
   if (!solved.valid) Fail(solved.error);
   SetNativeSizeRequestIfChanged(mount, static_cast<int>(std::ceil(solved.content_width)),
@@ -204,6 +219,7 @@ void Window::Layout() {
         std::max(1, static_cast<int>(std::lround(rect.width))),
         std::max(1, static_cast<int>(std::lround(rect.height))));
   }
+  return true;
 }
 
 void Window::UpdateImage(Slot slot, std::string const& path, std::string& previous) {
@@ -302,9 +318,8 @@ void Window::Render() {
     AccessibleName(clones.widget, data.text[Clone]);
     clones.Update(std::move(clone_names));
   }
-  Layout();
+  QueueLayout();
   rendering = false;
-  AcknowledgeHealth(options, view);
 
   if (!options.snapshot_file.empty()) {
     auto json = InspectJson(view);
@@ -392,6 +407,7 @@ void Window::Create() {
   mount = CreateClientMount();
   gtk_container_add(GTK_CONTAINER(window), scroller);
   gtk_container_add(GTK_CONTAINER(scroller), mount);
+  viewport = gtk_bin_get_child(GTK_BIN(scroller));
 
   Label(Slot::Greeting, true);
   gtk_style_context_add_class(gtk_widget_get_style_context(Get(Slot::Greeting)), GTK_STYLE_CLASS_TITLE);
@@ -467,12 +483,17 @@ void Window::Create() {
       static_cast<Window*>(pointer)->FileDialog(false);
     }), this);
   }
-  g_signal_connect(scroller, "size-allocate", G_CALLBACK(+[](GtkWidget*, GtkAllocation*, gpointer pointer) {
-    static_cast<Window*>(pointer)->Layout();
+  g_signal_connect(viewport, "size-allocate", G_CALLBACK(+[](GtkWidget*, GtkAllocation*, gpointer pointer) {
+    static_cast<Window*>(pointer)->QueueLayout();
+  }), this);
+  g_signal_connect(window, "configure-event", G_CALLBACK(+[](GtkWidget*, GdkEventConfigure*, gpointer pointer) -> gboolean {
+    static_cast<Window*>(pointer)->QueueLayout();
+    return FALSE;
   }), this);
   g_signal_connect(window, "delete-event", G_CALLBACK((+[](GtkWidget*, GdkEvent*, gpointer pointer) -> gboolean {
     auto& self = *static_cast<Window*>(pointer);
     self.closing = true;
+    if (self.layout_idle) g_source_remove(self.layout_idle);
     int x{}, y{}, w{}, h{};
     gtk_window_get_position(GTK_WINDOW(self.window), &x, &y);
     gtk_window_get_size(GTK_WINDOW(self.window), &w, &h);
@@ -482,7 +503,7 @@ void Window::Create() {
     return FALSE;
   })), this);
   gtk_widget_show_all(window);
-  Layout();
+  QueueLayout();
 }
 }  // namespace
 
