@@ -604,6 +604,14 @@ GtkWidget* LinuxDesktopWindowPresenter::ClientMount() const {
   return client_mount_;
 }
 
+bool LinuxDesktopWindowPresenter::NormalPlacementSettled() const {
+  if (!mapped_) return false;
+  if (!NativeGlobalPositionAvailable()) return true;
+  auto const* placement = LocalDeviceState()->PlacementFor(window.id());
+  return !placement || placement->resolution == UiMonitorResolution::kUnavailable ||
+         (placement->revision == placement_revision_ && !local_placement_pending_);
+}
+
 void* LinuxDesktopWindowPresenter::NativeChildParentHandle() const {
   return client_mount_;
 }

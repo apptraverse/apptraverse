@@ -19,6 +19,8 @@ APPTRAVERSE_REGISTER(ChatTextControl);
 APPTRAVERSE_REGISTER(ChatUiEvent);
 APPTRAVERSE_REGISTER(ChatTranscriptState);
 APPTRAVERSE_REGISTER(ChatTranscriptScrollEvent);
+APPTRAVERSE_REGISTER(ChatWindowModeState);
+APPTRAVERSE_REGISTER(ChatWindowModeEvent);
 APPTRAVERSE_REGISTER(ChatControlPresenter);
 APPTRAVERSE_REGISTER(ChatWindowPresenter);
 void EnsureUiRegistration() {
@@ -32,6 +34,8 @@ void EnsureUiRegistration() {
     (void)&g_apptraverse_registrar_ChatUiEvent;
     (void)&g_apptraverse_registrar_ChatTranscriptState;
     (void)&g_apptraverse_registrar_ChatTranscriptScrollEvent;
+    (void)&g_apptraverse_registrar_ChatWindowModeState;
+    (void)&g_apptraverse_registrar_ChatWindowModeEvent;
     (void)&g_apptraverse_registrar_ChatControlPresenter;
     (void)&g_apptraverse_registrar_ChatWindowPresenter;
   });
@@ -170,6 +174,24 @@ void ChatUi::BindCompanionSupply() {
   }
   transcript->BindScrollPrefab();
   transcript->SetImmediateEventCompaction(true);
+  if (!native.window_mode.is_valid()) {
+    native.window_mode = ChatWindowModeState::ptr::Declare(
+        ae::CreateWith{*domain}.with_id(WindowModeStateId()));
+  }
+  if (!native.window_mode.Load()) {
+    WriteFatalStderr("cannot load chat window mode LOCAL state\n");
+    std::abort();
+  }
+  native.window_mode->BindPrefab();
+  native.window_mode->SetImmediateEventCompaction(true);
+}
+
+bool ChatUi::WindowMaximized() const {
+  return native.window_mode.is_loaded() && native.window_mode->maximized;
+}
+
+void ChatUi::ObserveWindowMaximized(bool maximized) {
+  native.window_mode->Observe(maximized);
 }
 
 TranscriptAnchor ChatUi::TranscriptScroll() const {
@@ -235,6 +257,35 @@ void ChatTranscriptState::Observe(TranscriptAnchor value) {
 
 void ChatTranscriptState::Apply(ChatTranscriptScrollEvent const& event) {
   anchor = event.anchor;
+  NoteMaterializedChange();
+}
+
+void ChatWindowModeState::BindPrefab() {
+  prefab_ = ChatWindowModeEvent::ptr::Declare(
+      ae::CreateWith{*domain}.with_id(WindowModePrefabId()));
+}
+
+void ChatWindowModeState::Observe(bool value) {
+  if (maximized == value) return;
+  auto source = prefab_;
+  auto prefab = source.Load();
+  if (!prefab) {
+    WriteFatalStderr("cannot load the authored chat window mode event prefab\n");
+    std::abort();
+  }
+  auto result = CloneCanonicalRoot(*domain, *prefab, *domain,
+      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
+  if (!result) {
+    WriteFatalStderr("cannot clone the chat window mode event prefab\n");
+    std::abort();
+  }
+  ChatWindowModeEvent::ptr event{result.root};
+  event->maximized = value;
+  CommitLocal(event);
+}
+
+void ChatWindowModeState::Apply(ChatWindowModeEvent const& event) {
+  maximized = event.maximized;
   NoteMaterializedChange();
 }
 
@@ -539,10 +590,25 @@ void AuthorChatUiCompanionSupply(ae::Domain& domain) {
   auto local = ChatTranscriptState::ptr::Create(
       ae::CreateWith{domain}.with_id(TranscriptStateId()));
   local->anchor = {};
-  ae::Domain::ObjectIdSequence bases{domain, ae::ObjId{9493}, ae::ObjId{9498}};
-  FinalizeDistilledGraph(*local);
-  StabilizeDistilledPersistentSnapshot(*local);
-  SaveDistilledRoot(*local);
+  {
+    ae::Domain::ObjectIdSequence bases{domain, ae::ObjId{9493}, ae::ObjId{9498}};
+    FinalizeDistilledGraph(*local);
+    StabilizeDistilledPersistentSnapshot(*local);
+    SaveDistilledRoot(*local);
+  }
+
+  auto mode_event = ChatWindowModeEvent::ptr::Create(
+      ae::CreateWith{domain}.with_id(WindowModePrefabId()));
+  mode_event->SetObjectScope({{}, {}, true});
+  mode_event->maximized = false;
+  SaveDistilledRoot(*mode_event);
+  auto mode = ChatWindowModeState::ptr::Create(
+      ae::CreateWith{domain}.with_id(WindowModeStateId()));
+  mode->maximized = false;
+  ae::Domain::ObjectIdSequence mode_bases{domain, ae::ObjId{9482}, ae::ObjId{9489}};
+  FinalizeDistilledGraph(*mode);
+  StabilizeDistilledPersistentSnapshot(*mode);
+  SaveDistilledRoot(*mode);
 }
 
 ChatUi::ptr BuildUi(ae::Domain& domain) {

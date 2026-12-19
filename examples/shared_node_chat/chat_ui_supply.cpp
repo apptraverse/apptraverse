@@ -39,7 +39,8 @@ int ExportUiCompanionSupply(std::filesystem::path const& path) {
   auto const id = EventPrefabId();
   return WriteEmbeddedDistilledSupplyHeader(
              path, "shared_chat_ui_events", "APPTRAVERSE_SHARED_CHAT_UI_EVENTS_H_",
-             id, {id, TranscriptScrollPrefabId()}, backing, CollectStoredObjectIds(backing))
+             id, {id, TranscriptScrollPrefabId(), WindowModePrefabId()}, backing,
+             CollectStoredObjectIds(backing))
              ? 0
              : 1;
 }

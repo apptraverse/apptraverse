@@ -4,17 +4,20 @@
 #include <filesystem>
 #include <iostream>
 #include <thread>
+#include "apptraverse/distilled_domain_export.h"
 #include "apptraverse/platform/linux/linux_presentation_host.h"
 #include "apptraverse/platform/linux/linux_ui_list_presenter.h"
 #include "apptraverse/platform/linux/linux_ui_push_button_presenter.h"
 #include "apptraverse/platform/linux/linux_ui_registration.h"
 #include "apptraverse/platform/linux/linux_ui_text_control_presenter.h"
 #include "apptraverse/platform/linux/linux_ui_window_presenter.h"
+#include "apptraverse/single_file_user_storage.h"
 #include "chat_controls.h"
 #include "chat_memory_transport.h"
 #include "chat_ui_session.h"
 #include "linux/chat_linux_accessibility.h"
 #include "linux/chat_linux_transcript_scroll.h"
+#include "linux/chat_linux_window_mode.h"
 #include <gdk/gdkx.h>
 using namespace apptraverse;
 using namespace apptraverse::ui::linux;
@@ -35,6 +38,7 @@ struct Fixture {
   LinuxPresentationHost host;
   gui::Session session;
   gui::LinuxTranscriptScroll transcript;
+  gui::LinuxWindowMode window_mode;
   Fixture(std::filesystem::path path, chat::test::Hub& hub, bool is_host = true)
       : session{std::move(path), is_host ? "LinuxNativeTest" : "LinuxPeer",
                 is_host, "", [] {}, true, {}, {},
@@ -43,8 +47,10 @@ struct Fixture {
     // A continuously rescheduled native frame must not hide test deadlines.
     for (int i = 0; i < 64 && gtk_events_pending(); ++i)
       gtk_main_iteration_do(FALSE);
-    if (transcript.Apply(session, host))
+    if (transcript.Apply(session, host)) {
+      window_mode.Apply(session);
       gui::ApplyLinuxAccessibility(*session.Mirror());
+    }
   }
   template <class F>
   void Until(F ready) {
@@ -58,6 +64,16 @@ struct Fixture {
                   << (session.Mirror() ? session.Mirror()->editing.draft
                                        : std::string{})
                   << '\n';
+        if (auto const* model = session.Mirror()) {
+          auto* window = GTK_WINDOW(Window());
+          int width{}, height{}, x{}, y{};
+          gtk_window_get_size(window, &width, &height);
+          gtk_window_get_position(window, &x, &y);
+          std::cerr << "native maximized=" << gtk_window_is_maximized(window)
+                    << " LOCAL maximized=" << model->WindowMaximized()
+                    << " frame=" << x << "," << y << " " << width
+                    << "x" << height << '\n';
+        }
         CHECK(false);
       }
       Pump();
@@ -136,6 +152,26 @@ bool AtTranscriptAnchor(Fixture& fixture, gui::TranscriptAnchor const& anchor) {
   gtk_text_view_get_visible_rect(view, &visible);
   gtk_text_view_get_iter_location(view, &at, &location);
   return std::abs(visible.y - location.y) <= 2;
+}
+bool NativeMaximized(Fixture& fixture) {
+  return gtk_window_is_maximized(GTK_WINDOW(fixture.Window()));
+}
+
+void WritePreWindowModeProfile(std::filesystem::path const& profiles) {
+  ae::RamDomainStorage local;
+  CHECK(LoadUserStorageFile(local, profiles / "host/local"));
+  auto const ids = CollectStoredObjectIds(local);
+  CHECK(ids.contains(gui::WindowModeStateId()));
+  for (auto id : ids) {
+    auto const scope = local.ReadObjectScope(id);
+    if (scope && scope->root_id == gui::WindowModeStateId()) {
+      // An older profile had no records for this root, including tombstones.
+      local.state.erase(id);
+      local.object_scopes.erase(id);
+    }
+  }
+  CHECK(!CollectStoredObjectIds(local).contains(gui::WindowModeStateId()));
+  CHECK(SaveUserStorageFile(local, profiles / "legacy/local"));
 }
 void VerifyWindow(Fixture& f, bool is_host) {
   auto const* root = f.session.Mirror();
@@ -366,6 +402,7 @@ int main(int argc, char** argv) {
         &allocations);
     f.PumpFor(1000ms);
     g_signal_handler_disconnect(window, handler);
+    if (allocations > 3) std::cerr << "Idle size allocations: " << allocations << '\n';
     CHECK(allocations <= 3);
     gtk_window_get_size(GTK_WINDOW(window), &saved_width, &saved_height);
     if (x11)
@@ -426,21 +463,42 @@ int main(int argc, char** argv) {
       return AtTranscriptAnchor(rejoined, anchor);
     });
     rejoined.session.Stop();
+
+    f.stage = "capture native maximization";
+    CHECK(!NativeMaximized(f));
+    gtk_window_maximize(GTK_WINDOW(f.Window()));
+    f.Until([&] {
+      return NativeMaximized(f) && f.session.Mirror()->WindowMaximized();
+    });
     f.session.Stop();
     CHECK(std::filesystem::exists(profiles / "host/local/user.bin"));
     CHECK(!std::filesystem::exists(profiles / "host/user.bin"));
     CHECK(!std::filesystem::exists(profiles / "host/transport/user.bin"));
+    WritePreWindowModeProfile(profiles);
   }
   {
     Fixture f{profiles / "host", hub};
-    f.stage = "cold";
+    f.stage = "restore maximized native window from LOCAL";
     f.session.Start();
     f.Until([&] { return f.session.Mirror() != nullptr; });
     CHECK(f.session.Mirror()->editing.draft.empty() &&
           f.session.Mirror()->connection.messages.empty());
     CHECK(f.session.Mirror()->device_state->appearance.theme ==
           ui::UiThemeMode::kDark);
+    CHECK(f.session.Mirror()->WindowMaximized());
+    f.Until([&] { return NativeMaximized(f); });
+    f.stage = "unmaximize and persist normal mode";
+    gtk_window_unmaximize(GTK_WINDOW(f.Window()));
+    f.Until([&] {
+      return !NativeMaximized(f) && !f.session.Mirror()->WindowMaximized();
+    });
     if (x11) {
+      auto const expect_frame = "recover X11 normal frame " +
+                                std::to_string(saved_x) + "," +
+                                std::to_string(saved_y) + " " +
+                                std::to_string(saved_width) + "x" +
+                                std::to_string(saved_height);
+      f.stage = expect_frame.c_str();
       f.Until([&] {
         int width{}, height{}, x{}, y{};
         gtk_window_get_size(GTK_WINDOW(f.Window()), &width, &height);
@@ -449,13 +507,27 @@ int main(int argc, char** argv) {
                std::abs(height - saved_height) <= 3 &&
                std::abs(x - saved_x) <= 3 && std::abs(y - saved_y) <= 3;
       });
+      f.stage = "normal X11 frame recovered";
     }
+    f.session.Stop();
+  }
+  for (auto profile : {"host", "legacy"}) {
+    Fixture f{profiles / profile, hub};
+    f.stage = "restore ordinary mode from current or legacy LOCAL";
+    f.session.Start();
+    f.Until([&] {
+      return f.session.Mirror() && gtk_widget_get_mapped(f.Window());
+    });
+    f.PumpFor(400ms);
+    CHECK(!NativeMaximized(f) && !f.session.Mirror()->WindowMaximized());
+    CHECK(f.session.Mirror()->device_state->appearance.theme ==
+          ui::UiThemeMode::kDark);
     f.session.Stop();
   }
   std::cout << "PASS GTK " << (x11 ? "X11 keyboard" : "GTK entry activation")
             << ", host and client composition, accessibility, appearance and DPI, "
                "copy command, join, bidirectional local delivery, focus, resize, "
                "stable idle layout, RAM restart, transcript anchor on reconnect, "
-               "and LOCAL cold restore"
+               "and LOCAL cold restore, maximization and legacy profile upgrade"
             << (x11 ? " including window bounds\n" : "\n");
 }

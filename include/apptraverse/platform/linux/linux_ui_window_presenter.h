@@ -49,6 +49,9 @@ class LinuxDesktopWindowPresenter : public UiDesktopWindowPresenter {
   GtkWidget* ClientMount() const;
   GtkWidget* ClientViewport() const { return scroller_; }
   GtkWidget* TopLevelWindow() const { return window_; }
+  // On desktops with absolute positioning, a later mode change can wait for
+  // the window manager to acknowledge the saved ordinary frame.
+  bool NormalPlacementSettled() const;
   GtkWidget* PresentationMenu() const { return presentation_menu_; }
   virtual GtkWidget* CreatePresentationMenu() { return nullptr; }
 
