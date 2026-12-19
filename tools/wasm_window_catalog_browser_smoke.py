@@ -241,6 +241,17 @@ def keyboard_and_pager_acceptance(page: Page, fresh_url: str) -> None:
     expect(first_child).to_have_attribute('aria-current', 'page')
     expect(first_child).to_be_focused()
     assert first_child.evaluate('(node, initial) => node === initial', initial_dot)
+
+    main_page(page)
+    page.emulate_media(forced_colors='active')
+    expect(page.locator(ACTIVE)).to_have_attribute('data-apptraverse-theme', 'system')
+    selected_row = catalog.get_by_role('option', selected=True)
+    expect(selected_row).to_have_css('forced-color-adjust', 'none')
+    active_dot = page.locator('#page-dots button[aria-current="page"]')
+    inactive_dot = page.locator('#page-dots button:not([aria-current="page"])').first
+    expect(active_dot).not_to_have_css(
+        'background-color', inactive_dot.evaluate('el => getComputedStyle(el).backgroundColor'))
+    page.emulate_media(forced_colors='none')
     shutdown(page)
 
 
@@ -272,7 +283,7 @@ def main() -> int:
             known_warning = 'error: Blocking on the main thread is very dangerous, see https://emscripten.org/docs/porting/pthreads.html#blocking-on-the-main-browser-thread'
             unexpected = [m for m in messages if m.startswith('error:') and m != known_warning]
             assert not unexpected, unexpected
-            print('PASS: Web WindowCatalog input, keyboard list and pager, local layout/appearance, child Close, USER+LOCAL files, cold restarts, LOCAL-only language, fresh Debug')
+            print('PASS: Web WindowCatalog input, keyboard list and pager, forced colors, local layout/appearance, child Close, USER+LOCAL files, cold restarts, LOCAL-only language, fresh Debug')
             return 0
         except Exception as error:
             print('FAIL:', error)

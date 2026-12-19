@@ -118,6 +118,15 @@
       background: ButtonFace;
     }
     #page-dots button.dot-active { background: #2563eb; border-color: #2563eb; }
+    @media (forced-colors: active) {
+      /* These colors already come from the browser's forced palette. */
+      .apptraverse-list-row-selected { forced-color-adjust: none; }
+      #page-dots button.dot-active {
+        forced-color-adjust: none;
+        background: Highlight;
+        border-color: Highlight;
+      }
+    }
     #application-menu { display: flex; flex-wrap: wrap; gap: 12px; padding: 4px 12px; }
     #application-menu label { display: flex; align-items: center; gap: 6px; }
     #application-menu select { font: inherit; min-height: 36px; }
