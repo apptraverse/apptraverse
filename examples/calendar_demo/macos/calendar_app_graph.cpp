@@ -220,6 +220,7 @@ void BuildMacCalendarSupply(ae::RamDomainStorage& storage) {
   app->user_state->last_sync_unix_seconds = 0;
   app->user_state->cache_owner.clear();
   FinalizeDistilledGraph(*app);
+  BuildCalendarPrefabs(*app);
   SaveDistilledRoot(*app);
 }
 

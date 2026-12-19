@@ -14,7 +14,7 @@ target_include_directories(calendar_mac_components PUBLIC "${calendar_root}" "${
 target_link_libraries(calendar_mac_components PUBLIC calendar_demo_model apptraverse_ui_macos_presenters)
 
 if(NOT CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
-  add_library(calendar_mac_graph STATIC calendar_app_graph.cpp)
+  add_library(calendar_mac_graph STATIC calendar_app_graph.cpp ../common/calendar_prefabs.cpp)
   target_link_libraries(calendar_mac_graph PUBLIC calendar_mac_components)
 
   add_executable(calendar_macos_distill calendar_distill.cpp)

@@ -2,8 +2,8 @@
 
 This review covers the [Calendar example](../../examples/calendar_demo/README.md)
 and the Windows host, tray and dropdown paths it uses. The numbers refer to
-the [application canon](../architecture/ApplicationCanon.md). The example
-does not opt into managed distribution. The [original prototype review](../../examples/calendar_demo/CANON.md)
+the [application canon at the time of this review](https://github.com/apptraverse/apptraverse/blob/6db1c2825d665c49f0374e6e79661958ac963891/docs/architecture/ApplicationCanon.md).
+Calendar runs without managed distribution. The [original prototype review](https://github.com/apptraverse/apptraverse/blob/6db1c2825d665c49f0374e6e79661958ac963891/examples/calendar_demo/CANON.md)
 describes an earlier build.
 
 ## Scope of each rule

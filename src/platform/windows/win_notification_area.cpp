@@ -63,11 +63,20 @@ bool WinNotificationArea::Notify(std::wstring_view title, std::wstring_view mess
   return Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
 }
 
+bool WinNotificationArea::SetTooltip(std::wstring_view text) const {
+  if (!installed_) return false;
+  auto data = IconData(owner_, identifier_);
+  data.uFlags = NIF_TIP | NIF_SHOWTIP;
+  CopyText(data.szTip, text);
+  return Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
+}
+
 UINT WinNotificationArea::ShowMenu(std::span<WinTrayMenuItem const> items, POINT origin) const {
   auto const menu = CreatePopupMenu();
   if (!menu) return 0;
   for (auto const& item : items) {
-    auto const flags = item.label ? MF_STRING | (item.checked ? MF_CHECKED : MF_UNCHECKED)
+    auto const flags = item.label ? MF_STRING | (item.checked ? MF_CHECKED : MF_UNCHECKED) |
+                                      (item.enabled ? MF_ENABLED : MF_GRAYED)
                                   : MF_SEPARATOR;
     if (!AppendMenuW(menu, flags, item.action, item.label)) {
       DestroyMenu(menu);

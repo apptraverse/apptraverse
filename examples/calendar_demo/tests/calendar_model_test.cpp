@@ -138,6 +138,7 @@ void RunReminderDeliveryAcknowledgments() {
           "repeated successful acknowledgments are idempotent");
     auto const expected_pending = app->session.pending_reminders;
     app->session.acknowledged_reminder_sequence = 0;
+    app->BindRuntimePrefabs();
     bool const replayed = app->TryReplayFromBase();
     Check(replayed && app->session.acknowledged_reminder_sequence == second_sequence &&
               app->session.pending_reminders == expected_pending &&
@@ -156,6 +157,7 @@ void RunReminderDeliveryAcknowledgments() {
     OverlayDomainStorage cold_overlay{restored, backing, CollectCalendarSupplyConstantIds(backing)};
     ae::Domain cold_domain{cold_overlay};
     auto cold = LoadApplication<CalendarApplication>(cold_domain, kCalendarRootId);
+    cold->BindRuntimePrefabs();
     Check(cold->session.acknowledged_reminder_sequence == second_sequence,
           "native storage serializes acknowledgment without a runtime delivery cache");
     auto third = second;
@@ -211,6 +213,7 @@ void RunNativeSnapshotAndDecisionReplay() {
     auto const rows = ui::ResolvePresentedListRowPrimaryTexts(*app->controls.meetings, 0);
     app->session.meetings.clear();
     app->session.reminded.clear();
+    app->BindRuntimePrefabs();
     bool const replayed = app->TryReplayFromBase();
     Check(replayed && app->session.meetings.size() == snapshot.events.size() &&
               app->session.reminded == expected_decisions && app->journal.size() == journal_size &&
@@ -271,6 +274,7 @@ void RunNativeSnapshotAndDecisionReplay() {
     Check(app->session.meetings.size() == snapshot.events.size() && app->session.reminded == expected_decisions &&
               app->session.reminder_id.empty() && app->journal.size() == saved_journal_size,
           "native RAM roundtrip retains authoritative data and decisions");
+    app->BindRuntimePrefabs();
     bool const replayed = app->TryReplayFromBase();
     Check(replayed && app->session.meetings.front() == snapshot.events.front() &&
               app->session.reminded == expected_decisions && app->session.reminder_id.empty(),
@@ -590,6 +594,46 @@ void RunPersistentOfflineCalendar() {
   Check(app->user_state->meetings.empty(), "a late successful reply cannot repopulate USER during logout");
 }
 
+void RunAuthoredPrefabInstances() {
+  ae::RamDomainStorage backing, user;
+  BuildCalendarSupply(backing);
+  OverlayDomainStorage overlay{user, backing, CollectCalendarSupplyConstantIds(backing)};
+  ae::Domain domain{overlay};
+  auto app = LoadApplication<CalendarApplication>(domain, kCalendarRootId);
+  auto const source = app->prefabs.snapshot.id();
+  Check(source != ae::ObjId{} && backing.IsConstantObject(source),
+        "snapshot prefab has a supplied constant identity");
+  app->Prepare([](CalendarCommand) {});
+  app->SetImmediateEventCompaction(false);
+  app->SetJournalRetentionPolicy({});
+  app->SetJournalCompactionBlocked(true);
+  app->Receive(ConnectedCalendar());
+  bool cloned_snapshot = false;
+  for (auto const& record : app->journal) {
+    if (record.event->origin_id() == source) {
+      Check(record.event.id() != source && !record.event->object_scope().is_constant,
+            "a committed Event is a dynamic instance with its own identity");
+      cloned_snapshot = true;
+    }
+  }
+  Check(cloned_snapshot, "snapshot ingress clones the typed supplied Event");
+  auto const& row = app->controls.meetings->rows.front();
+  Check(row.id() != app->prefabs.meeting_row.id() &&
+            row->origin_id() == app->prefabs.meeting_row.id(),
+        "runtime meeting rows are prefab instances");
+  auto& slots = row->primary_text.Load()->strings;
+  Check(slots.size() == 2 && slots[0].id() == slots[1].id(),
+        "row cloning preserves shared localized text aliases");
+  auto supplied_row = app->prefabs.meeting_row.Load();
+  Check(row->primary_text.id() != supplied_row->primary_text.id() &&
+            slots[0].id() != supplied_row->primary_text.Load()->strings[0].id(),
+        "runtime row and nested text retain independent identities");
+  auto const language = app->local.preferences->value.language;
+  auto const title = app->main_window->presenter->title;
+  Check(title->strings[language].is_loaded() && !title->strings[1 - language].is_loaded(),
+        "only the active static label language stays materialized");
+}
+
 }  // namespace
 
 int main() {
@@ -601,6 +645,7 @@ int main() {
 #endif
   EnsureCalendarPresenterRegistration();
   RegisterCalendarModel();
+  RunAuthoredPrefabInstances();
   RunReminderDeliveryAcknowledgments();
   RunNativeSnapshotAndDecisionReplay();
   RunSessionWithoutNativeWindows();

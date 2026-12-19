@@ -1,5 +1,6 @@
 #include <gtk/gtk.h>
 #include <glib-unix.h>
+#include <glib/gstdio.h>
 
 #include <algorithm>
 #include <chrono>
@@ -7,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -15,6 +17,7 @@
 #include "apptraverse/embedded_application_model_session.h"
 #include "apptraverse/platform/linux/linux_application_host.h"
 #include "apptraverse/platform/linux/linux_ui_registration.h"
+#include "apptraverse/platform/linux/linux_fatal.h"
 #include "apptraverse/platform/linux/linux_ui_window_presenter.h"
 #include "apptraverse/single_file_user_storage.h"
 #include "common/calendar_model.h"
@@ -52,7 +55,14 @@ class CalendarShell {
   ~CalendarShell() {
     if (timer_) g_source_remove(timer_);
     for (auto source : signals_) if (source) g_source_remove(source);
-    if (tray_) g_object_unref(tray_);
+    if (menu_) {
+      g_object_remove_weak_pointer(G_OBJECT(menu_), reinterpret_cast<gpointer*>(&menu_));
+      gtk_widget_destroy(menu_);
+    }
+    if (tray_) {
+      g_signal_handlers_disconnect_by_data(tray_, this);
+      g_object_unref(tray_);
+    }
     if (bus_) {
       if (notification_signal_) g_dbus_connection_signal_unsubscribe(bus_, notification_signal_);
       g_object_unref(bus_);
@@ -62,6 +72,11 @@ class CalendarShell {
   void Attach(CalendarApplication const& app) {
     main_ = NativeWindow(*app.main_window);
     widget_ = NativeWindow(*app.widget_window);
+    main_presenter_ = static_cast<ui::linux::LinuxDesktopWindowPresenter*>(app.main_window->presenter.operator->());
+    clock_ = FindControl(widget_, "apptraverse-control-106");
+    meeting_ = FindControl(widget_, "apptraverse-control-107");
+    if (!clock_ || !GTK_IS_LABEL(clock_) || !meeting_ || !GTK_IS_LABEL(meeting_))
+      FatalLinux("Calendar requires its supplied clock and meeting controls");
     main_id_ = app.main_window.id();
     widget_id_ = app.widget_window.id();
     auto* presenter = static_cast<ui::linux::LinuxDesktopWindowPresenter*>(app.widget_window->presenter.operator->());
@@ -72,12 +87,12 @@ class CalendarShell {
     auto* header = gtk_header_bar_new();
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
     gtk_header_bar_set_title(GTK_HEADER_BAR(header), gtk_window_get_title(GTK_WINDOW(main_)));
-    auto* menu_button = gtk_button_new();
-    gtk_container_add(GTK_CONTAINER(menu_button), gtk_image_new_from_icon_name("open-menu-symbolic", GTK_ICON_SIZE_BUTTON));
-    gtk_widget_set_tooltip_text(menu_button, "Calendar menu");
-    g_signal_connect(menu_button, "clicked", G_CALLBACK(HeaderMenu), this);
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), menu_button);
+    menu_button_ = gtk_button_new();
+    gtk_container_add(GTK_CONTAINER(menu_button_), gtk_image_new_from_icon_name("open-menu-symbolic", GTK_ICON_SIZE_BUTTON));
+    g_signal_connect(menu_button_, "clicked", G_CALLBACK(HeaderMenu), this);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(header), menu_button_);
     gtk_widget_show_all(header);
+    main_presenter_->ApplyNativeAppearance(header);
     // GTK requires titlebar composition before the native window is realized.
     // Presenter mounting already showed it, so remap once during attachment.
     gtk_widget_hide(main_);
@@ -110,10 +125,19 @@ class CalendarShell {
 
   void Apply(CalendarApplication const& app) {
     settings_ = app.local.preferences->value;
+    widget_visible_ = app.visibility.widget;
+    requested_main_visible_ = app.visibility.main;
+    refresh_enabled_ = app.controls.refresh->enabled();
+    gtk_widget_set_tooltip_text(menu_button_, settings_.language == 1 ? "Меню календаря" : "Calendar menu");
+    gtk_status_icon_set_tooltip_text(tray_, settings_.language == 1 ? "Календарь Google" : "Google Calendar");
     gtk_window_set_keep_above(GTK_WINDOW(widget_), settings_.pinned);
-    ApplyWindow(main_, app.visibility.main, settings_.main_maximized, shown_main_);
-    ApplyWindow(widget_, app.visibility.widget, settings_.widget_maximized, shown_widget_);
-    if (!app.visibility.main && !TrayAvailable()) Action(CalendarWindowAction::ShowCalendar);
+    ApplyWindow(main_, requested_main_visible_ || !TrayAvailable(), settings_.main_maximized,
+                shown_main_, main_maximized_);
+    ApplyWindow(widget_, app.visibility.widget, settings_.widget_maximized, shown_widget_, widget_maximized_);
+    if (activate_pending_ && requested_main_visible_) {
+      gtk_window_present(GTK_WINDOW(main_));
+      activate_pending_ = false;
+    }
     FitWidget();
     bool const enabled = app.status != CalendarStatus::Disconnected && app.status != CalendarStatus::Reconnect &&
                          app.status != CalendarStatus::AuthorizationFailed;
@@ -136,7 +160,13 @@ class CalendarShell {
   bool TrayAvailable() const { return tray_ && gtk_status_icon_is_embedded(tray_); }
   void Action(CalendarWindowAction action) { proxy_.Invoke(kCalendarRootId, &CalendarApplication::RequestWindowAction, action); }
   void Command(CalendarCommand command) { proxy_.Invoke(kCalendarRootId, &CalendarApplication::Submit, command); }
-  void ShowMain() { Action(CalendarWindowAction::ShowCalendar); gtk_window_present(GTK_WINDOW(main_)); }
+  void ShowMain() {
+    activate_pending_ = true;
+    if (requested_main_visible_) {
+      gtk_window_present(GTK_WINDOW(main_));
+      activate_pending_ = false;
+    } else Action(CalendarWindowAction::ShowCalendar);
+  }
   static void Activate(GtkStatusIcon*, gpointer data) { static_cast<CalendarShell*>(data)->ShowMain(); }
   static void TitleChanged(GObject* window, GParamSpec*, gpointer header) {
     gtk_header_bar_set_title(GTK_HEADER_BAR(header), gtk_window_get_title(GTK_WINDOW(window)));
@@ -149,11 +179,15 @@ class CalendarShell {
   }
   static void Embedded(GObject*, GParamSpec*, gpointer data) {
     auto& self = *static_cast<CalendarShell*>(data);
-    if (!self.TrayAvailable()) self.Action(CalendarWindowAction::ShowCalendar);
+    self.ApplyWindow(self.main_, self.requested_main_visible_ || !self.TrayAvailable(),
+                     self.settings_.main_maximized, self.shown_main_, self.main_maximized_);
   }
   static gboolean Stop(gpointer data) { static_cast<CalendarShell*>(data)->runtime_.RequestStop(); return G_SOURCE_CONTINUE; }
   static gboolean Tick(gpointer data) {
     auto& self = *static_cast<CalendarShell*>(data);
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+    self.ApplyFixtureAction();
+#endif
     auto const now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     if (now != self.last_tick_) {
       self.proxy_.Invoke(kCalendarRootId, &CalendarApplication::AdvanceClock);
@@ -186,22 +220,49 @@ class CalendarShell {
     gtk_menu_popup(GTK_MENU(self.CreateMenu()), nullptr, nullptr, gtk_status_icon_position_menu, icon, button, time);
   }
   GtkWidget* CreateMenu() {
+    if (menu_) {
+      g_object_remove_weak_pointer(G_OBJECT(menu_), reinterpret_cast<gpointer*>(&menu_));
+      gtk_widget_destroy(menu_);
+    }
     auto* menu = gtk_menu_new();
-    char const* en[] = {"Open calendar", "Show or hide widget", "Keep widget on top", "Refresh events", "Exit"};
-    char const* ru[] = {"Открыть календарь", "Показать или скрыть виджет", "Виджет поверх всех окон", "Обновить события", "Выход"};
+    menu_ = menu;
+    g_object_add_weak_pointer(G_OBJECT(menu), reinterpret_cast<gpointer*>(&menu_));
+    char const* en[] = {"Open calendar", widget_visible_ ? "Hide widget" : "Show widget", "Keep widget on top", "Refresh events", "Exit"};
+    char const* ru[] = {"Открыть календарь", widget_visible_ ? "Скрыть виджет" : "Показать виджет", "Виджет поверх всех окон", "Обновить события", "Выход"};
     for (int index = 0; index < 5; ++index) {
       auto const label = settings_.language == 1 ? ru[index] : en[index];
       auto* item = index == 2 ? gtk_check_menu_item_new_with_label(label) : gtk_menu_item_new_with_label(label);
       if (index == 2) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), settings_.pinned);
+      if (index == 3) gtk_widget_set_sensitive(item, refresh_enabled_);
       g_object_set_data(G_OBJECT(item), "calendar-action", GINT_TO_POINTER(index + 1));
       g_signal_connect(item, "activate", G_CALLBACK(MenuCommand), this);
       gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
     }
     g_signal_connect_swapped(menu, "selection-done", G_CALLBACK(gtk_widget_destroy), menu);
     gtk_widget_show_all(menu);
+    main_presenter_->ApplyNativeAppearance(menu);
     return menu;
   }
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+  void ApplyFixtureAction() {
+    auto const* path = std::getenv("APPTRAVERSE_CALENDAR_FIXTURE_ACTION_FILE");
+    if (!path || !*path) return;
+    gchar* contents{};
+    if (!g_file_get_contents(path, &contents, nullptr, nullptr)) return;
+    std::string const action{contents};
+    g_free(contents);
+    g_remove(path);
+    if (action == "scroll") {
+      auto* scroll = FindControl(main_, "apptraverse-control-105");
+      auto* child = gtk_bin_get_child(GTK_BIN(scroll));
+      if (GTK_IS_VIEWPORT(child)) child = gtk_bin_get_child(GTK_BIN(child));
+      auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(child), 4);
+      GtkAllocation bounds{};
+      gtk_widget_get_allocation(GTK_WIDGET(row), &bounds);
+      gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll)),
+                               bounds.y + 3.0);
+    }
+  }
   static gboolean FixtureRefresh(gpointer data) {
     static_cast<CalendarShell*>(data)->Command(CalendarCommand::Refresh);
     return G_SOURCE_CONTINUE;
@@ -214,15 +275,22 @@ class CalendarShell {
     auto* clock = FindControl(widget_, "apptraverse-control-106");
     auto* list = FindControl(main_, "apptraverse-control-105");
     int rows = 0;
+    int top = -1;
+    double offset = 0;
     if (list && GTK_IS_BIN(list)) {
       auto* child = gtk_bin_get_child(GTK_BIN(list));
       if (GTK_IS_VIEWPORT(child)) child = gtk_bin_get_child(GTK_BIN(child));
       if (GTK_IS_LIST_BOX(child)) {
         auto* children = gtk_container_get_children(GTK_CONTAINER(child));
         rows = g_list_length(children); g_list_free(children);
+        offset = gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(list)));
+        auto* row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(child), static_cast<int>(offset));
+        if (row) top = gtk_list_box_row_get_index(row);
       }
     }
     g_key_file_set_integer(state, "Calendar", "rows", rows);
+    g_key_file_set_integer(state, "Calendar", "top-row", top);
+    g_key_file_set_double(state, "Calendar", "scroll-offset", offset);
     g_key_file_set_string(state, "Calendar", "status", status && GTK_IS_LABEL(status) ? gtk_label_get_text(GTK_LABEL(status)) : "");
     g_key_file_set_string(state, "Calendar", "clock", clock && GTK_IS_LABEL(clock) ? gtk_label_get_text(GTK_LABEL(clock)) : "");
     g_key_file_set_boolean(state, "Calendar", "pinned", settings_.pinned);
@@ -256,11 +324,15 @@ class CalendarShell {
     g_free(bytes); g_key_file_unref(state);
   }
 #endif
-  void ApplyWindow(GtkWidget* window, bool visible, bool maximized, bool& previous) {
+  void ApplyWindow(GtkWidget* window, bool visible, bool maximized, bool& previous,
+                   std::optional<bool>& previous_maximized) {
+    if (!previous_maximized || *previous_maximized != maximized) {
+      if (maximized) gtk_window_maximize(GTK_WINDOW(window));
+      else gtk_window_unmaximize(GTK_WINDOW(window));
+      previous_maximized = maximized;
+    }
     if (visible != previous) {
       if (visible) {
-        if (maximized) gtk_window_maximize(GTK_WINDOW(window));
-        else gtk_window_unmaximize(GTK_WINDOW(window));
         gtk_widget_show(window);
       } else gtk_widget_hide(window);
       previous = visible;
@@ -268,9 +340,8 @@ class CalendarShell {
   }
   void FitWidget() {
     if (settings_.widget_maximized || !gtk_widget_get_visible(widget_)) return;
-    auto* clock = FindControl(widget_, "apptraverse-control-106");
-    auto* meeting = FindControl(widget_, "apptraverse-control-107");
-    if (!clock || !meeting) return;
+    auto* clock = clock_;
+    auto* meeting = meeting_;
     int clock_width{}, clock_natural{}, meeting_width{}, meeting_natural{};
     gtk_widget_get_preferred_width(clock, &clock_width, &clock_natural);
     gtk_widget_get_preferred_width(meeting, &meeting_width, &meeting_natural);
@@ -321,14 +392,21 @@ class CalendarShell {
   ModelObjectProxy proxy_;
   GtkWidget* main_{};
   GtkWidget* widget_{};
+  GtkWidget* clock_{};
+  GtkWidget* meeting_{};
+  GtkWidget* menu_button_{};
+  GtkWidget* menu_{};
+  ui::linux::LinuxDesktopWindowPresenter* main_presenter_{};
   GtkWidget* widget_viewport_{};
   GtkStatusIcon* tray_{};
   GDBusConnection* bus_{};
   guint notification_signal_{}, notification_id_{}, timer_{}, signals_[3]{};
   ae::ObjId main_id_{}, widget_id_{};
-  CalendarPreferences settings_;
+  CalendarPreferences settings_{0, ui::UiThemeMode::kAuto, false, true, true, false, false};
   CalendarReminderDelivery reminder_;
   bool shown_main_{true}, shown_widget_{true};
+  bool widget_visible_{true}, refresh_enabled_{false}, requested_main_visible_{true}, activate_pending_{};
+  std::optional<bool> main_maximized_, widget_maximized_;
   int fit_width_{}, fit_height_{};
   std::int64_t last_tick_{};
 };
@@ -369,7 +447,7 @@ int RunCalendar(DesktopProfileDirectories const& profile) {
         bool const device = save(app.main_window->device_state);
         bool const preferences = save(app.local.preferences);
         bool const view = save(app.local.view);
-        bool const written = SaveUserStorageFile(local, profile.local);
+        bool const written = device && preferences && view && SaveUserStorageFile(local, profile.local);
         success = device && preferences && view && written && success;
       }
       if (!success) std::fputs("Could not save Calendar state\n", stderr);
