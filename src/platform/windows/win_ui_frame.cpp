@@ -1,6 +1,9 @@
 #include "apptraverse/platform/windows/win_ui_frame.h"
 #include "apptraverse/platform/windows/win32_fatal.h"
 
+#include <algorithm>
+#include <string_view>
+
 namespace apptraverse::ui::windows {
 
 bool SetNativeWindowTextIfChanged(HWND hwnd, std::wstring const& text) {
@@ -28,7 +31,25 @@ void SetNativeControlStateIfChanged(HWND hwnd, bool enabled, bool visible) {
 bool SetNativeChildFrameIfChanged(HWND hwnd, int x, int y, int width, int height) {
   int native_x, native_y, native_width, native_height;
   ReadChildClientFrame(hwnd, native_x, native_y, native_width, native_height);
-  if (native_x == x && native_y == y && native_width == width && native_height == height)
+  // Win32 interprets a combo box's positioning height as the height with
+  // its list open. The constraint solver measures only the closed control.
+  wchar_t class_name[16]{};
+  GetClassNameW(hwnd, class_name, 16);
+  bool height_matches = native_height == height;
+  if (std::wstring_view{class_name} == L"ComboBox" &&
+      (GetWindowLongPtrW(hwnd, GWL_STYLE) & 3) != CBS_SIMPLE) {
+    auto const row = SendMessageW(hwnd, CB_GETITEMHEIGHT, 0, 0);
+    if (row > 0) {
+      auto const count = std::clamp<LRESULT>(SendMessageW(hwnd, CB_GETCOUNT, 0, 0), 1, 8);
+      height = std::max(height, native_height) + static_cast<int>(row * count) +
+               2 * GetSystemMetrics(SM_CYEDGE);
+      RECT dropped{};
+      height_matches = SendMessageW(hwnd, CB_GETDROPPEDCONTROLRECT, 0,
+                                    reinterpret_cast<LPARAM>(&dropped)) &&
+                       dropped.bottom - dropped.top >= height;
+    }
+  }
+  if (native_x == x && native_y == y && native_width == width && height_matches)
     return false;
   if (!SetWindowPos(hwnd, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE))
     FatalWin32("SetWindowPos native child projection", GetLastError());
