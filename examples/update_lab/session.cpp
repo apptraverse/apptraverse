@@ -1,6 +1,7 @@
 #include "session.h"
 #include "install.h"
 #include "bitmap_cache.h"
+#include "native_view.h"
 #include "seed.h"
 #include "apptraverse/distill.h"
 #include "apptraverse/runtime_node.h"
@@ -207,6 +208,10 @@ void Session::Project() {
   data.rate = local_->bytes_per_second; data.ready = content_ready_; data.restarting = restart_; data.commands_done = initial_done_ && !discovering_;
   data.distribution.releases = available_; data.distribution.offer = offer_; data.distribution.installed = installed_.resources;
   data.distribution.lifecycle = lifecycle_offer_;
+  if (view_->layout.children.empty() || data.artwork.bitmap.empty() != bitmap_.empty() ||
+      data.artwork.localized_bitmap.empty() != localized_bitmap_.empty()) {
+    view_->layout = BuildWindowLayout(!options_.app.empty(), !bitmap_.empty(), !localized_bitmap_.empty());
+  }
   data.artwork = {bitmap_, localized_bitmap_};
   data.clones.clear();
   data.clone_ids.clear();

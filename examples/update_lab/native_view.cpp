@@ -38,7 +38,7 @@ std::string ByteCount(std::uint64_t bytes) {
 }
 }  // namespace
 
-UiLayoutNode NativeLayout(bool lifecycle, bool artwork, bool localized_artwork) {
+UiLayoutNode BuildWindowLayout(bool lifecycle, bool artwork, bool localized_artwork) {
   std::vector<UiLayoutNode> rows;
   rows.push_back(Control(Slot::Greeting, 0, 32));
   if (lifecycle) rows.push_back(Control(Slot::Installed, 0, 22));
@@ -94,6 +94,7 @@ DownloadDisplay DescribeDownload(ViewData const& view, DownloadSnapshot const& d
   bool paused = phase == "paused";
   bool idle = phase == "idle" || phase == "activated" || phase == "rolled-back";
   auto const& text = view.text;
+  display.accessible_name = text.size() == LifecycleTextCount ? text[Percent] : text[Downloading];
   auto paused_text = view.language == "ru" ? "На паузе" : view.language == "de" ? "Pausiert" : "Paused";
   if (view.language == "ru") display.pause = paused ? "Продолжить" : "Пауза";
   else if (view.language == "de") display.pause = paused ? "Fortsetzen" : "Pause";

@@ -6,6 +6,7 @@
 #include "apptraverse/event_for.h"
 #include "apptraverse/node_for.h"
 #include "apptraverse/object_clone.h"
+#include "apptraverse/ui/ui_constraint_layout.h"
 #ifndef UPDATE_LAB_SCHEMA
 #define UPDATE_LAB_SCHEMA 1
 #endif
@@ -262,10 +263,11 @@ class LabView : public apptraverse::NodeFor<LabView> {
   explicit LabView(ae::ObjProp p) : NodeFor{p} {}
   ViewData data;
   DownloadNode::ptr download;
+  apptraverse::ui::UiLayoutNode layout;
   std::function<void(Command)> submit; // Model thread only; never serialized.
-  AE_OBJECT_REFLECT(AE_MMBR(data), AE_MMBR(download))
-  template<class D> void Load(ae::Version<0>, D& d) { d(base_, data, download); }
-  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, data, download); }
+  AE_OBJECT_REFLECT(AE_MMBR(data), AE_MMBR(download), AE_MMBR(layout))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, data, download, layout); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, data, download, layout); }
   void Submit(Command command) { submit(std::move(command)); }
   void Changed() { NoteMaterializedChange(); }
 };

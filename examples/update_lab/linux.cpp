@@ -104,10 +104,10 @@ class Window {
   List languages, releases, clones;
   bool initialized{false}, rendering{false};
   guint layout_idle{};
-  enum class Smoke { Initial, Downloading, Paused, Resuming } smoke{Smoke::Initial};
+  enum class Smoke { Initial, Downloading, Paused, SavingDraft, Resuming } smoke{Smoke::Initial};
   GtkListBoxRow* smoke_active_row{};
   std::size_t smoke_clone_count{};
-  std::string artwork_path, localized_artwork_path;
+  std::string artwork_path, localized_artwork_path, published_note, smoke_draft;
 };
 
 void Window::Put(Slot slot, GtkWidget* widget) {
@@ -160,8 +160,8 @@ bool Window::Layout() {
   // Read the viewport after GTK completes the current native resize.
   GtkAllocation allocation{};
   gtk_widget_get_allocation(viewport, &allocation);
-  if (allocation.width <= 1 || allocation.height <= 1) return false;
-  auto layout = NativeLayout(Lifecycle(), !artwork_path.empty(), !localized_artwork_path.empty());
+  if (!ui || allocation.width <= 1 || allocation.height <= 1) return false;
+  auto const& layout = static_cast<LabView const&>(ui->root()).layout;
   // GTK allocations and Pango measurements use logical units, even on HiDPI displays.
   std::vector<UiLayoutMeasurement> measurements;
   for (std::uint32_t id = 1; id < controls.size(); ++id) {
@@ -285,7 +285,7 @@ void Window::Render() {
   gtk_widget_set_sensitive(Get(Slot::Releases), display.interactive && data.ready);
   gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(Get(Slot::Progress)),
       display.total ? static_cast<double>(display.done) / display.total : 0);
-  AccessibleName(Get(Slot::Progress), data.text[Downloading]);
+  AccessibleName(Get(Slot::Progress), display.accessible_name);
   SetButton(Get(Slot::Pause), display.pause);
   gtk_widget_set_sensitive(Get(Slot::Pause), display.pause_enabled);
   SetLabel(Get(Slot::Status), display.status);
@@ -304,8 +304,11 @@ void Window::Render() {
     auto note = Get(Slot::Note);
     SetLabel(Get(Slot::NoteLabel), data.text[Note]);
     AccessibleName(note, data.text[Note]);
-    if (!gtk_widget_has_focus(note) && data.note != gtk_entry_get_text(GTK_ENTRY(note)))
-      gtk_entry_set_text(GTK_ENTRY(note), data.note.c_str());
+    if (published_note != data.note) {
+      published_note = data.note;
+      if (published_note != gtk_entry_get_text(GTK_ENTRY(note)))
+        gtk_entry_set_text(GTK_ENTRY(note), published_note.c_str());
+    }
     SetButton(Get(Slot::SaveNote), data.text[ApplyNote]);
     SetButton(Get(Slot::AddClone), data.text[AddClone]);
     SetButton(Get(Slot::Slow), data.text[Slow]);
@@ -354,15 +357,30 @@ void Window::RenderSmoke(LabView const& view, DownloadDisplay const& display) {
       if (!gtk_widget_is_sensitive(Get(Slot::Refresh))) Fail("native catalog action unavailable during download");
       gtk_button_clicked(GTK_BUTTON(Get(Slot::Refresh)));
     } else {
-      gtk_entry_set_text(GTK_ENTRY(Get(Slot::Note)), "GTK smoke note");
-      gtk_button_clicked(GTK_BUTTON(Get(Slot::SaveNote)));
+      smoke_draft = data.note.empty() ? "GTK smoke note" : data.note + " GTK smoke note";
+      auto note = Get(Slot::Note);
+      gtk_widget_grab_focus(note);
+      gtk_entry_set_text(GTK_ENTRY(note), smoke_draft.c_str());
+      gtk_widget_grab_focus(Get(Slot::AddClone));
       gtk_button_clicked(GTK_BUTTON(Get(Slot::AddClone)));
     }
   } else if (smoke == Smoke::Paused && phase == "paused" &&
-             (Lifecycle() || (data.clones.size() == smoke_clone_count + 1 && data.note == "GTK smoke note"))) {
+             (Lifecycle() || data.clones.size() == smoke_clone_count + 1)) {
     if (gtk_list_box_get_selected_row(list) != smoke_active_row || display.pause != "Resume" ||
         display.pause != gtk_button_get_label(GTK_BUTTON(Get(Slot::Pause))))
       Fail("native pause differs from the model publication");
+    if (!Lifecycle()) {
+      auto note = Get(Slot::Note);
+      if (gtk_window_get_focus(GTK_WINDOW(window)) == note || data.note == smoke_draft ||
+          smoke_draft != gtk_entry_get_text(GTK_ENTRY(note)))
+        Fail("native note draft was lost after focus and clone changes");
+      smoke = Smoke::SavingDraft;
+      gtk_button_clicked(GTK_BUTTON(Get(Slot::SaveNote)));
+      return;
+    }
+    smoke = Smoke::Resuming;
+    gtk_button_clicked(GTK_BUTTON(Get(Slot::Pause)));
+  } else if (smoke == Smoke::SavingDraft && phase == "paused" && data.note == smoke_draft) {
     smoke = Smoke::Resuming;
     gtk_button_clicked(GTK_BUTTON(Get(Slot::Pause)));
   } else if (smoke == Smoke::Resuming && phase == "activated" && data.language == "ru") {
@@ -458,12 +476,18 @@ void Window::Create() {
     gtk_list_box_select_row(list, gtk_list_box_get_row_at_index(list, index));
     self.rendering = false;
   }), this);
-  g_signal_connect(releases.widget, "row-selected", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, gpointer pointer) {
+  g_signal_connect(releases.widget, "row-selected", G_CALLBACK(+[](GtkListBox* list, GtkListBoxRow* row, gpointer pointer) {
     auto& self = *static_cast<Window*>(pointer);
     if (self.rendering || !row || !self.ui) return;
     auto const& data = self.Data();
     auto release = data.distribution.releases.at(static_cast<std::size_t>(gtk_list_box_row_get_index(row)));
-    if (release != data.release) self.Send({"release", "", static_cast<int>(release), 0, 0, 0});
+    if (release == data.release) return;
+    self.Send({"release", "", static_cast<int>(release), 0, 0, 0});
+    self.rendering = true;
+    auto active = std::find(data.distribution.releases.begin(), data.distribution.releases.end(), data.release);
+    auto index = static_cast<int>(active - data.distribution.releases.begin());
+    gtk_list_box_select_row(list, gtk_list_box_get_row_at_index(list, index));
+    self.rendering = false;
   }), this);
   if (!Lifecycle()) {
     g_signal_connect(Get(Slot::Note), "activate", G_CALLBACK(+[](GtkEntry*, gpointer pointer) {

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "model.h"
-#include "apptraverse/ui/ui_constraint_layout.h"
 
 namespace update_lab {
 
@@ -11,11 +10,11 @@ enum class ControlSlot : std::uint32_t {
   SaveNote, Clones, AddClone, Slow, Progress, Pause, Status, Export, Import, Broken
 };
 
-apptraverse::ui::UiLayoutNode NativeLayout(bool lifecycle, bool artwork, bool localized_artwork);
+apptraverse::ui::UiLayoutNode BuildWindowLayout(bool lifecycle, bool artwork, bool localized_artwork);
 
 struct DownloadDisplay {
   std::uint64_t done{}, total{};
-  std::string status, pause;
+  std::string status, pause, accessible_name;
   bool pause_enabled{}, interactive{};
 };
 DownloadDisplay DescribeDownload(ViewData const&, DownloadSnapshot const&, bool lifecycle);
