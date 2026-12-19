@@ -70,11 +70,36 @@ transport profile. The tests use new private profiles and in-memory peers.
 The application uses embedded supplies and independent installs. Managed
 delivery, supply updates and migration are outside this audit.
 
-The shared chat domain still constructs its wire-visible Events directly in
-`src/chat_session.cpp`. This audit changes the application UI's Event path.
-Converting the shared domain needs a coordinated wire and native-supply review
-because the same implementation serves other consumers. Windows also has a
-pre-existing, separately defined LOCAL maximization Event.
+### ChatSession events
+
+| Events in `src/chat_session.cpp` | Ownership and creation |
+| --- | --- |
+| `AttachEvent`, `ExpectEvent`, `IdentityEvent` | The local application root clones typed lazy prefab references. These events attach or detach a room, record the expected room and its source, or set the initial client identity. |
+| `JoinEvent`, `TextEvent`, `AppendTextEvent`, `RemoveParticipantEvent` | Shared-room events still use direct construction and replicate through the existing SharedNode path. |
+
+The application-local prefabs live in a separate native BACKING companion.
+The original embedded chat supply header and local application profile layout
+still load. A cloned event keeps a local prefab origin. A replicated snapshot
+must resolve an external origin against a trusted BACKING version. The wire
+events keep their existing construction until peers can agree on that supply.
+
+The RAM test also reopens an opt-in native replica profile and checks that
+the client restores the same room and first message identity. It passed with
+Debug-authored prefabs and with the existing shipping application supply.
+
+```powershell
+cmake --build build/canon-windows --config Debug --parallel 1 --target apptraverse_chat_supply_exporter apptraverse_shared_chat_ram_test
+build/canon-windows/Debug/apptraverse_chat_supply_exporter.exe --local-events examples/shared_node_chat/generated/chat_local_events.h
+ctest --test-dir build/canon-windows -C Debug --output-on-failure -R '^apptraverse_shared_chat_ram_test$'
+```
+
+To exercise the embedded consumer in the same Debug build, configure
+`APPTRAVERSE_CHAT_SUPPLY_HEADER` with the absolute path to
+`examples/shared_node_chat/generated/chat_supply.h`. Rebuild and rerun the RAM
+test, then clear the setting to return to Debug authoring.
+
+Two exports produced local event companion SHA-256
+`c8ff459b1292c3cab7489fec66f9ebc9417a00cbc064b2f675ee3f1f37109512`.
 
 ## Reproducing desktop checks
 
@@ -110,8 +135,12 @@ unshare -Urn python3 tools/run_chat_acceptance.py --desktop-only --build-dir /ho
 
 The second command reports all three checks as `NOT_RUN` and exits 77.
 The Linux native fixture requires GTK, Xvfb, D-Bus, Openbox and xdotool for
-the private X11 session. The Linux LOCAL object currently records the normal
-frame and monitor. The GTK presenter does not save or restore maximization.
+the private X11 session. The standard device state retains the normal frame
+and monitor. GTK saves maximization in a typed chat LOCAL root. On X11 it waits
+for the window manager to apply the normal frame before maximizing. On
+Wayland it maximizes after the window maps and lets the compositor place
+the frame. Older profiles start with the authored default window mode.
+Win32 continues to use its existing maximization state.
 
 Both GTK backends verified follow-latest, no viewport jump upon receipt,
 and restoration after closing a client and rejoining a live host. The
@@ -124,9 +153,14 @@ without injecting compositor-global key events.
 unshare -Urn python3 tools/run_chat_acceptance.py --desktop-only --build-dir /home/nickc/chat-canon-linux-1219/build
 ```
 
-The current Linux runner passed SharedSync, the RAM chat test and the
-X11 native fixture. The separate WSLg Wayland fixture passed using
-`GDK_BACKEND=wayland` on the same Debug build. Linux Release is unverified.
+The integrated Linux build with the updated ChatSession passed SharedSync,
+the RAM chat test with journal replay, and the X11 native fixture. The
+separate GTK run on WSLg Wayland passed using
+`GDK_BACKEND=wayland` on the same Debug build. Both backends verified
+maximizing the actual window, reopening it maximized, unmaximizing, and
+reopening in normal mode. The fixture also reopened a LOCAL profile without
+the new root. X11 verified restoring the saved normal bounds on unmaximize.
+Linux Release is unverified.
 
 Apple adapters can read `ChatUi::TranscriptScroll()`, resolve the row with
 `ChatUi::ResolveTranscriptScroll()`, and submit an observation via
@@ -134,9 +168,9 @@ Apple adapters can read `ChatUi::TranscriptScroll()`, resolve the row with
 The native offset is measured in the displayed row, including the author
 prefix. Adapters can keep a pending anchor across an empty initial publication.
 
-The portable companion supply was independently generated twice with
+The portable UI companion supply was independently generated twice with
 `apptraverse_chat_apple_ui_exporter --companion-supply <output>`. Both files
-had SHA-256 `c306deb7ab86a2cf0bcde797591388cc9bef01cf26c4dcacda9cd99a0abd235e`.
+had SHA-256 `e9db2ee861727879ad1bd08dfecbe40fb402c511c17ca233a88b374a6d8b9231`.
 
 The Win32 x64 Debug fixture passed with real HWND controls and local peers.
 It checked host and client endpoint visibility, control layout and accessible
@@ -169,11 +203,54 @@ python tools/serve_wasm.py C:/cpm-cache/shared-chat-canon-web-local/test-artifac
 python tools/shared_chat_web_local_test.py --url http://127.0.0.1:18897/ --evidence-dir .artifacts/web-canon
 ```
 
-The initial Debug run timed out after sending the entire host UID as
-individual synthetic keystrokes. The passing run exercised four keystrokes,
-paste of the complete UID and Enter on the native input. Sustained typing
-throughput and the production SDK link were outside the passing run.
-The production entry point passed Emscripten 3.1.64 syntax checking.
+An isolated client page repeated the earlier scenario on the `49facccc`
+Debug WASM fixture after the first acceptance run timed out on the complete
+host UID. All 36 native browser input events arrived in order. All runs
+eventually connected and delivered a control message to the local peer.
+
+| Input | Enter to visible room-search status | Visible search to connected status | Start of input to connected status |
+| --- | ---: | ---: | ---: |
+| 36 fast keys, first run | 31.19 s | 0.85 s | 32.22 s |
+| 36 fast keys, second run | 30.98 s | 0.88 s | 32.00 s |
+| 36 keys with 45 ms requested spacing | 35.95 s | 1.43 s | 42.19 s |
+| Full UID via one paste-style input event | 2.65 s | 1.18 s | 3.88 s |
+
+Each fast run recorded 37 browser main-thread long tasks between Enter and
+the visible room-search status. The paste run recorded two. The repeated
+30-second fixture deadline therefore expired while the Debug input and
+publication path was still processing its work. Nothing in the fixture
+requested an external host. A separate Chrome CPU profile of the fast input
+sampled 27.76 seconds under structural publication and presenter updates.
+Browser geometry reads in `getBoundingClientRect` accounted for 7.03 seconds
+of self time and `ApptraverseMeasureDesktopControlIndex` for 3.08 seconds.
+The renderer spent this time applying repeated edits before the room search.
+
+The chat's Web presenter now keeps the latest native edit while the model
+acknowledges an earlier edit. Enter and button activation submit any pending
+text before the ordinary model command. Incoming publications and presenter
+remounts preserve the local draft and selection until the latest edit takes
+effect in the model. The adapter applies the same input policy in the
+shipping entry point and the local fixture. The restored LOCAL profile
+continues to hold appearance preferences, and each cold page keeps its own
+in-memory chat session.
+
+On the updated Debug WASM fixture, all 36 fast native input events arrived
+and two edits reached the model, carrying the first character and the full
+UID. Chrome recorded three long tasks before the visible room search. The
+fixture connected and delivered the control message to its in-memory peer.
+
+| Input after the fix | Enter to visible room-search status | Visible search to connected status | Start of input to connected status |
+| --- | ---: | ---: | ---: |
+| 36 fast keys | 1.91 s | 0.75 s | 2.73 s |
+| 36 keys with 45 ms requested spacing | 1.60 s | 1.12 s | 5.52 s |
+| Full UID via one paste-style input event | 1.44 s | 0.71 s | 2.16 s |
+
+The full Chrome suite passed four-key entry, trusted clipboard paste, all 36
+individual keys, Enter, button submission of the latest draft, a new draft
+typed during the preceding send, presenter remount with pending text and
+selection, and a cold reload followed by exchange.
+The production Web entry point passed Emscripten syntax checking. The
+timed browser runs used the Debug fixture and its loopback memory adapter.
 
 ## Android ARM32 handoff
 
@@ -230,8 +307,8 @@ and pass the prepare run's printed `expectedUid` and `oldPid` to verify.
 | Platform | App path | Evidence from this audit |
 | --- | --- | --- |
 | Windows x64 | Win32 | Debug native local fixture and headless suites passed. Ordinary entry point compiled. |
-| Linux x64 | GTK | Debug native X11 and Wayland, SharedSync and RAM passed. GTK maximization restoration and Release remain unverified. |
-| Web | Emscripten/DOM | Debug local WASM fixture passed in Chrome. Cold page reload verified appearance. Transcript restoration was verified on presenter remount. |
+| Linux x64 | GTK | Debug native X11 and Wayland, SharedSync and RAM passed. Cold maximization, unmaximize and legacy LOCAL passed. Release remains unverified. |
+| Web | Emscripten/DOM | Debug local WASM fixture passed in Chrome, including fast full-ID input, paste, pending draft and transcript remount, and cold LOCAL restore. Performance timings use the in-memory peer. |
 | Android ARM32 | Android native views | Fixture APKs built and signed. Initial artifacts installed on Galaxy A01. Native acceptance pending an unlocked-screen run. |
 | macOS | SwiftUI | Separate Apple owner. No native run in this audit. |
 | iOS | SwiftUI | Separate Apple owner. No native run in this audit. |
