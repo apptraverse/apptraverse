@@ -23,7 +23,8 @@ namespace apptraverse::example::surfaces {
 class WindowCatalogNativeRuntime {
  public:
   WindowCatalogNativeRuntime(
-      std::filesystem::path state_dir, std::filesystem::path local_seed_dir,
+      std::filesystem::path files_dir, std::filesystem::path state_subdir,
+      std::filesystem::path local_seed_subdir,
       android::WindowCatalogUiBridge ui_bridge,
       android::AndroidUiBridge android_ui_bridge);
   ~WindowCatalogNativeRuntime();
@@ -42,7 +43,6 @@ class WindowCatalogNativeRuntime {
   void PublishMobilePages();
   void SyncMobilePagerChrome(apptraverse::WindowCatalog& catalog);
 
-  std::filesystem::path state_dir_;
   android::WindowCatalogUiBridge ui_bridge_;
   android::AndroidUiBridge android_ui_bridge_;
   WindowCatalogAndroidEmbeddedProfile profile_;

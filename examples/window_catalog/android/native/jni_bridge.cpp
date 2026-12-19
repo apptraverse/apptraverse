@@ -39,15 +39,16 @@ jlong NativeCreate(JNIEnv* env, jclass, jstring files_dir, jstring state_subdir,
     return 0;
   }
 
-  auto state_dir = std::filesystem::path{ui::android::JstringToUtf8(env, files_dir)} /
-                   ui::android::JstringToUtf8(env, state_subdir);
-
-  std::filesystem::path local_seed_dir;
+  auto private_files_dir = std::filesystem::path{
+      ui::android::JstringToUtf8(env, files_dir)};
+  auto profile_subdir = std::filesystem::path{
+      ui::android::JstringToUtf8(env, state_subdir)};
+  std::filesystem::path seed_subdir;
   if (local_seed_subdir != nullptr)
-    local_seed_dir = std::filesystem::path{ui::android::JstringToUtf8(env, files_dir)} /
-                     ui::android::JstringToUtf8(env, local_seed_subdir);
+    seed_subdir = ui::android::JstringToUtf8(env, local_seed_subdir);
   auto* runtime = new WindowCatalogNativeRuntime(
-      std::move(state_dir), std::move(local_seed_dir), std::move(wc_bridge), std::move(android_bridge));
+      std::move(private_files_dir), std::move(profile_subdir),
+      std::move(seed_subdir), std::move(wc_bridge), std::move(android_bridge));
   return reinterpret_cast<jlong>(runtime);
 }
 
