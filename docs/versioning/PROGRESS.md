@@ -1,3 +1,17 @@
+## Calendar — Windows application canon, 2026-12-18
+
+The Calendar model now journals service snapshots, grouped reminders and
+native delivery acknowledgments in RAM. Clock and list presenters live in
+the example's component library. The Windows host persists on confirmed
+session end and the shared dropdown presenter keeps previews provisional.
+
+The [30-rule review and Windows evidence](../validation/calendar-windows-canon-2026-12-18.md)
+cover 24/24 targeted Debug tests and 19/19 MinSizeRel tests, including five
+headless tests per configuration. The shipping executable restored the
+existing LOCAL profile and loaded real Google events after tray Exit without
+another sign-in. Both mixed-DPI monitors and the prior build's compatible
+LOCAL format were exercised.
+
 ## Shared Editor — account and invitation fields, 2026-12-18
 
 The live authority rejected the first Windows invitation request and accepted a later one for the same document. The previous error remained visible after the successful retry. Alice's authenticated account and endpoint matched the durable owner record. The initial rejection cause was not distinguishable from the old reply.

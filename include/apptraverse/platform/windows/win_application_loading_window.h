@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <string>
+#include <functional>
 
 namespace apptraverse {
 namespace windows {
@@ -25,6 +26,7 @@ class WinApplicationLoadingWindow {
   void Close();
   // Paint immediately so startup text is visible before presenter mounting.
   void SetText(std::wstring title, std::wstring message);
+  void SetEndSessionCallback(std::function<void()> callback);
 
   [[nodiscard]] bool is_open() const;
   [[nodiscard]] HWND hwnd() const;
@@ -38,6 +40,7 @@ class WinApplicationLoadingWindow {
   HWND hwnd_{nullptr};
   std::wstring class_name_;
   std::wstring paint_text_;
+  std::function<void()> on_end_session_;
 };
 
 }  // namespace windows

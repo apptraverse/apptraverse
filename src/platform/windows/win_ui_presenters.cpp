@@ -116,6 +116,15 @@ LRESULT CALLBACK WinDesktopWindowPresenter::WndProc(HWND hwnd, UINT msg,
   if (presenter == nullptr) {
     return DefWindowProcW(hwnd, msg, wparam, lparam);
   }
+  // Query only grants consent: Windows can subsequently cancel the session.
+  if (msg == WM_QUERYENDSESSION) return TRUE;
+  if (msg == WM_ENDSESSION) {
+    if (wparam) {
+      auto* host = static_cast<WinPresentationHost*>(presenter->presentation_host);
+      if (host && host->on_end_session) host->on_end_session(host->opaque);
+    }
+    return 0;
+  }
   if (msg == kValidateLayoutChildren) {
     presenter->layout_pending_ = false;
     if (!presenter->NativeMeasurementsReady()) FatalWin32("Missing required native layout control", ERROR_INVALID_DATA);
@@ -1419,7 +1428,7 @@ void WinDropDownPresenter::OnLoad() {
 
 void WinDropDownPresenter::OnModelChanged() {
   // The native popup owns its provisional highlight until it closes.
-  if (SendMessageW(hwnd_, CB_GETDROPPEDSTATE, 0, 0)) return;
+  if (dropdown_open_ || SendMessageW(hwnd_, CB_GETDROPPEDSTATE, 0, 0)) return;
 
   auto labels = ResolveListRowPrimaryTexts(window_presenter->locale->language_index());
   if (labels != displayed_labels_) {
@@ -1440,18 +1449,44 @@ void WinDropDownPresenter::OnModelChanged() {
         SendMessageW(hwnd_, CB_SETCURSEL, selection, 0) == CB_ERR && selection != -1)
       FatalWin32("CB_SETCURSEL Ui dropdown", ERROR_INVALID_DATA);
     displayed_model_selection_ = selection;
+    submitted_selection_.reset();
   }
 }
 
 bool WinDropDownPresenter::OnCommand(std::uint32_t, std::uint16_t notification) {
+  if (notification == CBN_DROPDOWN) {
+    dropdown_open_ = true;
+    dropdown_cancelled_ = false;
+    return true;
+  }
+  if (notification == CBN_SELENDCANCEL) {
+    dropdown_cancelled_ = true;
+    return true;
+  }
   if (notification == CBN_CLOSEUP) {
+    dropdown_open_ = false;
+    if (dropdown_cancelled_) {
+      // Restore from the authoritative mirror even when its selection did not
+      // change during the preview. Clock publications must not commit it.
+      auto const selection = container->selection_index;
+      if (SendMessageW(hwnd_, CB_SETCURSEL, selection, 0) == CB_ERR && selection != -1)
+        FatalWin32("CB_SETCURSEL cancelled Ui dropdown", ERROR_INVALID_DATA);
+      dropdown_cancelled_ = false;
+    }
     OnModelChanged();
     return true;
   }
-  if (!notify_list_selection_change || notification != CBN_SELCHANGE) return false;
+  if (!notify_list_selection_change ||
+      (notification != CBN_SELCHANGE && notification != CBN_SELENDOK)) return false;
+  if (notification == CBN_SELCHANGE &&
+      (dropdown_open_ || SendMessageW(hwnd_, CB_GETDROPPEDSTATE, 0, 0))) return true;
   auto const selection = SendMessageW(hwnd_, CB_GETCURSEL, 0, 0);
-  if (selection != CB_ERR)
+  // Windows may report SELCHANGE after SELENDOK/CLOSEUP. Submit once, while
+  // preserving immediate closed-combo arrow/Home/End selection commands.
+  if (selection != CB_ERR && submitted_selection_ != selection) {
+    submitted_selection_ = static_cast<std::int32_t>(selection);
     SubmitListRowSelectionChangedFromUi(static_cast<std::size_t>(selection));
+  }
   return true;
 }
 
@@ -1462,6 +1497,9 @@ void WinDropDownPresenter::OnUnload() {
   hwnd_ = nullptr;
   displayed_labels_.clear();
   displayed_model_selection_ = -1;
+  submitted_selection_.reset();
+  dropdown_open_ = false;
+  dropdown_cancelled_ = false;
 }
 
 }  // namespace apptraverse::ui::windows

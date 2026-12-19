@@ -1,4 +1,5 @@
 #include "calendar_app_graph.h"
+#include "calendar_presenters.h"
 
 #include <initializer_list>
 #include <utility>
@@ -52,6 +53,9 @@ ui::UiDesktopWindow::ptr Window(ae::Domain& domain, char const* title,
   auto presenter = ui::windows::WinDesktopWindowPresenter::ptr::Create(ae::CreateWith{domain});
   auto layout = ui::UiLayoutState::ptr::Create(ae::CreateWith{domain});
   auto definition = ui::UiLayoutDefinition::ptr::Create(ae::CreateWith{domain});
+  auto scope = definition->object_scope();
+  scope.is_constant = true;
+  definition->SetObjectScope(scope);
   definition->root = std::move(content);
   layout->Bootstrap(std::move(definition), false, {});
   ui::ComposePresentedWindow(window, presenter, Label(domain, title), locale,
@@ -63,8 +67,19 @@ ui::UiTextControl::ptr AddText(CalendarApplication& app,
     ui::UiDesktopWindow const& window, std::uint32_t id, char const* text) {
   auto control = ui::UiTextControl::ptr::Create(ae::CreateWith{*app.domain});
   control->text = text;
+  control->accessible_label = {};
+  control->rows = {};
+  control->kind = ui::UiTextControlKind::kLabel;
+  control->enabled = true;
+  control->visible = true;
   control->read_only = true;
-  auto presenter = ui::windows::WinTextControlPresenter::ptr::Create(ae::CreateWith{*app.domain});
+  control->revision = 0;
+  ui::windows::WinTextControlPresenter::ptr presenter;
+  if (id == kClock) {
+    presenter = WinCalendarClockPresenter::ptr::Create(ae::CreateWith{*app.domain});
+  } else {
+    presenter = ui::windows::WinTextControlPresenter::ptr::Create(ae::CreateWith{*app.domain});
+  }
   presenter->control = control;
   presenter->window_presenter = window.presenter;
   presenter->control_id = id;
@@ -125,9 +140,7 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   ae::Domain::ObjectIdSequence supply_ids{domain, ae::ObjId{2000}, ae::ObjId{2999}};
   auto app = CalendarApplication::ptr::Create(ae::CreateWith{domain}.with_id(kCalendarRootId));
   app->status = CalendarStatus::Unconfigured;
-  app->reminder_id = {};
-  app->reminder_title = {};
-  app->reminder_url = {};
+  app->session = {};
   app->visibility = {.main = true, .widget = true};
   auto locale = ui::UiLocaleSettings::ptr::Create(ae::CreateWith{domain});
   locale->BootstrapLanguageIndex(0);
@@ -171,7 +184,7 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
 
   app->controls.meetings = ui::UiListContainer::ptr::Create(ae::CreateWith{domain});
   app->controls.meetings->selection_index = -1;
-  auto list = ui::windows::WinListContainerPresenter::ptr::Create(ae::CreateWith{domain});
+  auto list = WinCalendarMeetingListPresenter::ptr::Create(ae::CreateWith{domain});
   list->container = app->controls.meetings;
   list->window_presenter = app->main_window->presenter;
   list->control_id = kMeetings;
@@ -197,6 +210,8 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   // The historical bases of the existing LOCAL roots are stored in profiles.
   // Allocate them before extending the supplied graph with the settings UI.
   FinalizeDistilledGraph(*app);
+  list->application = app;
+  list->view = app->local.view;
   {
     ae::Domain::ObjectIdSequence settings_ids{domain, ae::ObjId{3000}, ae::ObjId{3999}};
     app->controls.language = AddChoice(*app, kCalendarLanguageControl, CalendarSetting::Language, 0,

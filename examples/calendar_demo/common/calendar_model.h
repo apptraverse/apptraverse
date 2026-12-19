@@ -4,7 +4,7 @@
 #include <array>
 #include <functional>
 #include <string>
-#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "apptraverse/ui/ui_desktop_window.h"
@@ -17,7 +17,9 @@ namespace apptraverse::example::calendar {
 inline const ae::ObjId kCalendarRootId{0x07CA0001};
 
 class CalendarApplication;
+class CalendarSnapshotEvent;
 class CalendarPresentationEvent;
+class CalendarReminderAcknowledgedEvent;
 class CalendarWindowVisibilityEvent;
 
 enum class CalendarWindowAction { ShowCalendar, HideCalendar, ToggleWidget, HideWidget };
@@ -85,6 +87,27 @@ struct CalendarWindowVisibility {
   bool widget{true};
   AE_REFLECT_MEMBERS(main, widget)
   bool operator==(CalendarWindowVisibility const&) const = default;
+};
+
+// Native model data belongs to this session's RAM graph. The service DTO stays
+// independent of AppTraverse, while snapshots and decisions use native history.
+struct CalendarMeeting : CalendarEvent {
+  CalendarMeeting() = default;
+  explicit CalendarMeeting(CalendarEvent value) : CalendarEvent{std::move(value)} {}
+  AE_REFLECT_MEMBERS(id, title, meeting_url, start_unix_seconds, end_unix_seconds, all_day)
+};
+
+struct CalendarSessionData {
+  std::vector<CalendarMeeting> meetings;
+  std::vector<std::string> reminded;
+  std::vector<std::string> pending_reminders;
+  std::uint64_t reminder_sequence{};
+  std::uint64_t acknowledged_reminder_sequence{};
+  std::string reminder_id;
+  std::string reminder_title;
+  std::string reminder_url;
+  AE_REFLECT_MEMBERS(meetings, reminded, pending_reminders, reminder_sequence, acknowledged_reminder_sequence,
+                     reminder_id, reminder_title, reminder_url)
 };
 
 class CalendarButton : public NodeFor<CalendarButton, ui::UiPushButton> {
@@ -157,43 +180,40 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
   CalendarControls controls;
   std::vector<Presenter::ptr> presenters;
   CalendarStatus status{CalendarStatus::Unconfigured};
-  std::string reminder_id;
-  std::string reminder_title;
-  std::string reminder_url;
+  CalendarSessionData session;
   CalendarWindowVisibility visibility;
   AE_OBJECT_REFLECT(AE_MMBR(main_window), AE_MMBR(widget_window),
                     AE_MMBR(controls), AE_MMBR(presenters), AE_MMBR(local),
-                    AE_MMBR(status), AE_MMBR(reminder_id),
-                    AE_MMBR(reminder_title), AE_MMBR(reminder_url), AE_MMBR(visibility))
+                    AE_MMBR(status), AE_MMBR(session), AE_MMBR(visibility))
 
   template <class D> void Load(ae::Version<0>, D& d) {
-    d(base_, main_window, widget_window, controls, presenters, status,
-      reminder_id, reminder_title, reminder_url, visibility, local);
+    d(base_, main_window, widget_window, controls, presenters, status, visibility, local, session);
   }
   template <class D> void Save(ae::Version<0>, D& d) const {
-    d(base_, main_window, widget_window, controls, presenters, status,
-      reminder_id, reminder_title, reminder_url, visibility, local);
+    d(base_, main_window, widget_window, controls, presenters, status, visibility, local, session);
   }
 
   void Prepare(std::function<void(CalendarCommand)> submit);
   void Submit(CalendarCommand command);
   void Receive(CalendarSnapshot snapshot);
   void AdvanceClock();
+  void AdvanceClockAt(std::int64_t now);
+  void AcknowledgeReminder(std::uint64_t sequence);
   void RequestWindowAction(CalendarWindowAction action);
   void SetPreference(CalendarSetting setting, int value);
   void SetListTop(int index);
+  void Apply(CalendarSnapshotEvent const& event);
   void Apply(CalendarPresentationEvent const& event);
+  void Apply(CalendarReminderAcknowledgedEvent const& event);
   void Apply(CalendarWindowVisibilityEvent const& event);
 
  private:
   void SetHorizon(int index);
   void PublishPresentation(CalendarStatus next_status);
+  void PublishPresentation(CalendarStatus next_status, std::int64_t now);
   void UpdateMeetingList();
 
   std::function<void(CalendarCommand)> submit_;
-  std::vector<CalendarEvent> events_;
-  std::vector<std::string> visible_rows_;
-  std::unordered_set<std::string> reminded_;
 };
 
 void RegisterCalendarModel();
