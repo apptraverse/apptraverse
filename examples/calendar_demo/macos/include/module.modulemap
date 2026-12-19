@@ -1,0 +1,4 @@
+module AppTraverseCalendarMacBridge {
+  header "../CalendarMacBridge.h"
+  export *
+}
