@@ -303,6 +303,7 @@ struct EditorSession::Impl {
   bool enrollment_busy{},telemetry_enrolled{};
   std::string invitation, admission_grant, public_invite;
   bool signed_in{}, account_busy{}, creating{}, claiming{}, legacy_local{}, account_validated{};
+  bool offline_audit{};
   std::set<std::string> pending_admissions;
   EditorAccountsFactory accounts_factory;
   GoogleBrowserOptions google_options;
@@ -816,7 +817,7 @@ struct EditorSession::Impl {
     next.can_redo = next.ready && !redo.empty();
     next.edit_sequence = edit_sequence;
     next.account_email = account_email; next.account_status = account_status;
-    next.signed_in = signed_in; next.account_busy = account_busy;
+    next.signed_in = signed_in; next.account_busy = account_busy || offline_audit;
     next.can_invite = signed_in && document.is_valid() && document->host_uid == next.local_uid;
     next.invite = public_invite;
     if (mailbox) {
@@ -1103,9 +1104,9 @@ struct EditorSession::Impl {
     }
     return true;
   }
-  bool InitializeModel() {
-    if (!local_uid.empty() && local_uid != native->EndpointId()) return false;
-    local_uid = native->EndpointId();
+  bool InitializeIdentity(std::string const& endpoint) {
+    if (!local_uid.empty() && local_uid != endpoint) return false;
+    local_uid = endpoint;
     if (!root.is_valid()) {
       root = SessionRoot::ptr::Create(ae::CreateWith{*domain}.with_id(kSessionId));
       root->endpoint = Uid();
@@ -1119,6 +1120,28 @@ struct EditorSession::Impl {
       root->invitation.clear();
       InitializeRuntimeNode(*root);
     }
+    root->SetImmediateEventCompaction(true);
+    return true;
+  }
+
+  bool InitializeOfflineAudit() {
+    constexpr char endpoint[] = "84bf5ce1-d457-432b-b010-b1669aee1958";
+    if (!InitializeIdentity(endpoint) || signed_in || expected.is_valid() ||
+        !joining_host.empty()) return false;
+    if (!sync) InitializeSync();
+    if (!document.is_valid()) {
+      document = CreateDocument(*domain, {Descriptor(Uid())}, Uid(), name);
+      Observe();
+      sync->RegisterNode(document);
+    }
+    legacy_local = true;
+    account_status = "Accounts and collaboration disabled";
+    Status("Offline audit - local document");
+    return Persist();
+  }
+
+  bool InitializeModel() {
+    if (!InitializeIdentity(native->EndpointId())) return false;
     if(!push_uid.empty()) {
       push=std::make_unique<EditorPush>(*native,push_uid,"shared-editor");
       // A new connection loses the short-lived service authorization. Reapply
@@ -1126,7 +1149,6 @@ struct EditorSession::Impl {
       if(!push_local->Provider().empty()&&!push_local->Pending()&&
           !push_local->Set(push_uid,push_local->Provider(),push_local->Address(),false))return false;
     }
-    root->SetImmediateEventCompaction(true);
     if (accounts_factory) accounts = accounts_factory(*native, accounts_uid);
     else if (!accounts_uid.empty()) accounts = MakeEditorAccounts(*native, accounts_uid);
     signed_in = !account_token.empty();
@@ -1236,13 +1258,18 @@ struct EditorSession::Impl {
     if (!LoadLocal()) { Error("Could not load the native editor replica"); Publish(); return; }
     push_local=std::make_unique<EditorPushLocal>(profile/"local"/"push",flush);
     if(!push_local->Open()){Error("Could not load private push LOCAL");Publish();return;}
+    if (offline_audit && !InitializeOfflineAudit()) {
+      Error("Could not initialize the offline audit document");
+      Publish();
+      return;
+    }
     // Publish the owned local graph before constructing or servicing the SDK.
     // Dormant registration cannot hold the local document behind a network wait.
     if (dirty) Publish();
     while (!stopping.load()) {
       auto const time = ReadConnectionTime();
       now = time.monotonic_us;
-      if (!connection && !failed && now >= next_connection) {
+      if (!offline_audit && !connection && !failed && now >= next_connection) {
         auto adapters = factory ? factory(EditorEndpointSdkPath(profile)) : ConnectionAdapters{};
         if (adapters.transport && adapters.presence) {
           connection = std::make_unique<ConnectionRuntime>(std::move(adapters));
@@ -1303,6 +1330,10 @@ EditorSession::EditorSession(std::filesystem::path profile, std::string name,
           std::move(changed), std::move(prepare), std::move(flush),
           std::move(adapters))} {}
 EditorSession::~EditorSession() { Stop(); }
+void EditorSession::EnableOfflineAudit() {
+  if (impl_->thread.joinable()) std::abort();
+  impl_->offline_audit = true;
+}
 void EditorSession::Start() {
   std::lock_guard lock{impl_->lifecycle_mutex};
   if (impl_->thread.joinable()) return;

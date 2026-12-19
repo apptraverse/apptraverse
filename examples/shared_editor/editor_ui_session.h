@@ -11,6 +11,7 @@ class Session {
           EditorSession::FlushProfile flush = {},
           EditorSession::AdaptersFactory adapters = {});
   ~Session();
+  void EnableOfflineAudit();
   void Start();
   void Stop();
   void ConfigureMailbox(std::string service_uid);

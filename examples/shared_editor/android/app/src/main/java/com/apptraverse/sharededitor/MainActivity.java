@@ -22,7 +22,7 @@ public final class MainActivity extends Activity {
   }
   public static void cancelGoogle(){UI.post(()->{MainActivity activity=current.get();if(activity!=null)activity.google.cancel();});}
   public static void clearGoogleState(){UI.post(()->{MainActivity activity=current.get();if(activity!=null)activity.google.signOut();});}
-  private native void startNative(String profile,String name,boolean host,String invite,String mailbox,String accounts,String updateProvider,String updateStore);
+  private native void startNative(String profile,String name,boolean host,String invite,String mailbox,String accounts,String updateProvider,String updateStore,boolean offlineAudit);
   private native void renderNative();
   private native boolean checkpointNative();
   private native void stopNative();
@@ -38,7 +38,7 @@ public final class MainActivity extends Activity {
     UI.post(()->{if(queued)return;queued=true;UI.post(()->{queued=false;MainActivity activity=current.get();if(activity!=null)activity.renderNative();});});
   }
   @Override public void onCreate(Bundle saved){
-    super.onCreate(saved);surface=new FrameLayout(this);setContentView(surface);google=new GoogleSignIn(this);current=new WeakReference<>(this);
+    super.onCreate(saved);surface=new FrameLayout(this);setContentView(surface);if(!BuildConfig.OFFLINE_AUDIT)google=new GoogleSignIn(this);current=new WeakReference<>(this);
     String profile=getIntent().getStringExtra("profile");if(profile==null)profile="default";
     if(!profile.matches("[A-Za-z0-9_-]+"))throw new IllegalArgumentException("Invalid profile name");
     String name=getIntent().getStringExtra("name");if(name==null)name="Android";
@@ -47,13 +47,17 @@ public final class MainActivity extends Activity {
     String accounts=getIntent().getStringExtra("accounts");if(accounts==null)accounts="";
     String provider=getIntent().getStringExtra("updateProvider");if(provider==null)provider="";
     String store=getIntent().getStringExtra("updateStore");if(store==null)store="";
-    startNative(new java.io.File(getFilesDir(),profile).getAbsolutePath(),name,getIntent().getBooleanExtra("host",true),invite,mailbox,accounts,provider,store);
-    PushSetup.start(this);
+    if(BuildConfig.OFFLINE_AUDIT){
+      startNative(new java.io.File(getFilesDir(),profile).getAbsolutePath(),"Offline audit",true,"","","","","",true);
+    }else{
+      startNative(new java.io.File(getFilesDir(),profile).getAbsolutePath(),name,getIntent().getBooleanExtra("host",true),invite,mailbox,accounts,provider,store,false);
+      PushSetup.start(this);
+    }
   }
   public android.view.ViewGroup contentRoot(){return surface;}
   public void copyInvitation(String value){((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("Private editor invitation",value));}
   @Override protected void onStop(){if(!checkpointNative())throw new IllegalStateException("Could not save editor replica");super.onStop();}
-  @Override protected void onResume(){super.onResume();PushSetup.resume(this);}
-  @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==702)PushSetup.resume(this);}
-  @Override protected void onDestroy(){google.cancel();if(current.get()==this){current.clear();stopNative();}super.onDestroy();}
+  @Override protected void onResume(){super.onResume();if(!BuildConfig.OFFLINE_AUDIT)PushSetup.resume(this);}
+  @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(!BuildConfig.OFFLINE_AUDIT&&request==702)PushSetup.resume(this);}
+  @Override protected void onDestroy(){if(google!=null)google.cancel();if(current.get()==this){current.clear();stopNative();}super.onDestroy();}
 }

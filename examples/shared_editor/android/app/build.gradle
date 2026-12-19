@@ -1,16 +1,21 @@
 plugins {id 'com.android.application'}
 def pushEnabled=(project.findProperty('editorPush') ?: 'false').toBoolean()
+def offlineAudit=(project.findProperty('editorOfflineAudit') ?: 'false').toBoolean()
+if(offlineAudit && pushEnabled)throw new GradleException('Offline audit cannot enable push')
 if(pushEnabled)apply plugin:'com.google.gms.google-services'
 android {
   namespace 'com.apptraverse.sharededitor'
   sourceSets.main.java.srcDirs += '../../../../src/platform/android/java'
   sourceSets.main.java.srcDirs += [pushEnabled?'src/push/java':'src/noPush/java']
   if(pushEnabled)sourceSets.main.manifest.srcFile 'src/push/AndroidManifest.xml'
+  if(offlineAudit)sourceSets.main.manifest.srcFile 'src/offlineAudit/AndroidManifest.xml'
+  buildFeatures {buildConfig true}
   compileSdk 34
   buildToolsVersion '36.0.0'
   ndkVersion '29.0.14206865'
   defaultConfig {
-    applicationId 'com.apptraverse.sharededitor'
+    applicationId (offlineAudit ? 'com.apptraverse.sharededitor.audit' : 'com.apptraverse.sharededitor')
+    buildConfigField 'boolean', 'OFFLINE_AUDIT', offlineAudit.toString()
     minSdk 24
     targetSdk 34
     versionCode 1

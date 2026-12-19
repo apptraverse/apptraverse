@@ -988,6 +988,39 @@ void TestPreAccountNativeMigration(std::filesystem::path const& writer) {
   std::filesystem::remove_all(profile);
   std::cout << "PASS actual S0 writer to S1 reader, Unicode/undo cold restore and sharing reauth\n";
 }
+void TestOfflineAuditStartsWithoutTransport() {
+  auto const profile = std::filesystem::temp_directory_path() /
+      ("apptraverse-editor-offline-audit-" + NewEditorDebugId());
+  auto make_session = [&] {
+    auto session = std::make_unique<EditorSession>(profile, "Offline audit",
+        [] {}, EditorSession::PrepareProfile{}, EditorSession::FlushProfile{},
+        [](auto const&) -> ConnectionAdapters {
+          CHECK(false && "Offline audit attempted to construct a transport");
+          return {};
+        });
+    session->EnableOfflineAudit();
+    session->Start();
+    Until([&] { return session->View().ready && session->View().in_room; });
+    CHECK(!session->View().signed_in && !session->View().can_invite);
+    return session;
+  };
+  {
+    auto session = make_session();
+    session->EditText(session->View().revision, "offline document");
+    Until([&] { return session->View().text == "offline document"; });
+    Checkpoint(*session);
+  }
+  {
+    auto session = make_session();
+    CHECK(session->View().text == "offline document");
+    session->Undo();
+    Until([&] { return session->View().text.empty(); });
+    session->Redo();
+    Until([&] { return session->View().text == "offline document"; });
+  }
+  std::filesystem::remove_all(profile);
+  std::cout << "PASS offline audit without a transport, local edit, cold restore and undo/redo\n";
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -995,11 +1028,13 @@ int main(int argc, char** argv) {
   if(argc>=3&&std::string{argv[1]}=="--case") {
     auto const name=std::string{argv[2]};
     if(name=="concurrent") {int const count=argc==4?std::atoi(argv[3]):1;CHECK(count>0&&count<=1000);for(int i=0;i<count;++i)TestStaleNativeObservationAndSelectiveUndo();}
+    else if(name=="offline-audit")TestOfflineAuditStartsWithoutTransport();
     else if(name=="google")TestTypedWebGoogleRuntimeCallback();
     else if(name=="telemetry")TestNativeEnrollmentAndSeparateApplicationTelemetry();
     else CHECK(false);
     return 0;
   }
+  TestOfflineAuditStartsWithoutTransport();
   TestThreeParticipantsRapidEditsAndCarets();
   TestStaleNativeObservationAndSelectiveUndo();
   TestDurableOfflineRestoreAndJoinSnapshot();
