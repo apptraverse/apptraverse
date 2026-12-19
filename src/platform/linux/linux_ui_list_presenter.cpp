@@ -88,6 +88,12 @@ LinuxListContainerPresenter::CreateNativeRow(ae::ObjId row_id,
 void LinuxListContainerPresenter::SyncFromMirror() {
   applying_mirror_sync_ = true;
   int const language_index = window_presenter->locale->language_index();
+  auto const accessible_title =
+      window_presenter->ResolvePresentedWindowTitle(language_index);
+  auto* accessible = gtk_widget_get_accessible(list_box_);
+  auto const* accessible_name = atk_object_get_name(accessible);
+  if (accessible_title != (accessible_name ? accessible_name : ""))
+    atk_object_set_name(accessible, accessible_title.c_str());
   GtkListBox* const box = GTK_LIST_BOX(list_box_);
 
   // Layout may change after load (adaptive catalog chrome).
