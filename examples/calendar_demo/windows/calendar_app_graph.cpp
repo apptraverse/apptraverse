@@ -112,7 +112,12 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   main_content.flow = ui::UiLayoutFlow::kVertical;
   main_content.padding = 16;
   main_content.gap = 12;
-  main_content.children = {Control(kStatus, 280, 22), std::move(buttons),
+  ui::UiLayoutNode settings;
+  settings.flow = ui::UiLayoutFlow::kHorizontal;
+  settings.gap = 8;
+  settings.children = {Control(kCalendarLanguageControl, 162, 28),
+                       Control(kCalendarThemeControl, 162, 28)};
+  main_content.children = {Control(kStatus, 280, 22), std::move(buttons), std::move(settings),
                            Control(kMeetings, 280, 100, 1)};
   ui::UiLayoutNode widget_content;
   widget_content.flow = ui::UiLayoutFlow::kVertical;
@@ -143,6 +148,19 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   list->layout_height = 150;
   list->notify_list_selection_change = false;
   app->presenters.push_back(list);
+
+  app->local = CalendarLocal::ptr::Create(ae::CreateWith{domain});
+  app->local->value = {};
+  auto translate = [&](ui::UiLocalizationString& label, const char* text) {
+    auto value = ui::UiString::ptr::Create(ae::CreateWith{domain});
+    value->utf8 = text;
+    label.strings.push_back(std::move(value));
+  };
+  translate(*app->main_window->presenter->title, "Календарь Google");
+  translate(*app->widget_window->presenter->title, "Ближайшая встреча");
+  translate(*app->controls.connect->label, "Подключить");
+  translate(*app->controls.refresh->label, "Обновить");
+  translate(*app->controls.disconnect->label, "Отключить");
 
   FinalizeDistilledGraph(*app);
   SaveDistilledRoot(*app);

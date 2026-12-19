@@ -21,6 +21,33 @@ class CalendarWindowVisibilityEvent;
 
 enum class CalendarWindowAction { ShowCalendar, HideCalendar, ToggleWidget, HideWidget };
 
+enum class CalendarSetting { Language, Theme, PinWidget, MainMaximized, WidgetMaximized };
+inline constexpr unsigned kCalendarLanguageControl = 108;
+inline constexpr unsigned kCalendarThemeControl = 109;
+
+struct CalendarPreferences {
+  int language{};
+  ui::UiThemeMode theme{ui::UiThemeMode::kAuto};
+  bool pinned{}, main_visible{true}, widget_visible{true}, main_maximized{}, widget_maximized{};
+  AE_REFLECT_MEMBERS(language, theme, pinned, main_visible, widget_visible, main_maximized, widget_maximized)
+  bool operator==(CalendarPreferences const&) const = default;
+};
+
+class CalendarPreferencesEvent;
+class CalendarLocal : public NodeFor<CalendarLocal, ClientLocalState> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarLocal", CalendarLocal, ClientLocalState, 0)
+ protected:
+  CalendarLocal() = default;
+ public:
+  explicit CalendarLocal(ae::ObjProp prop) : NodeFor{prop} {}
+  CalendarPreferences value;
+  AE_OBJECT_REFLECT(AE_MMBR(value))
+  template <class D> void Load(ae::Version<0>, D& d) { d(base_, value); }
+  template <class D> void Save(ae::Version<0>, D& d) const { d(base_, value); }
+  void Set(CalendarPreferences const& next);
+  void Apply(CalendarPreferencesEvent const& event);
+};
+
 struct CalendarWindowVisibility {
   bool main{true};
   bool widget{true};
@@ -70,6 +97,7 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
 
   ui::UiDesktopWindow::ptr main_window;
   ui::UiDesktopWindow::ptr widget_window;
+  CalendarLocal::ptr local;
   CalendarControls controls;
   std::vector<Presenter::ptr> presenters;
   CalendarStatus status{CalendarStatus::Unconfigured};
@@ -78,17 +106,17 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
   std::string reminder_url;
   CalendarWindowVisibility visibility;
   AE_OBJECT_REFLECT(AE_MMBR(main_window), AE_MMBR(widget_window),
-                    AE_MMBR(controls), AE_MMBR(presenters),
+                    AE_MMBR(controls), AE_MMBR(presenters), AE_MMBR(local),
                     AE_MMBR(status), AE_MMBR(reminder_id),
                     AE_MMBR(reminder_title), AE_MMBR(reminder_url), AE_MMBR(visibility))
 
   template <class D> void Load(ae::Version<0>, D& d) {
     d(base_, main_window, widget_window, controls, presenters, status,
-      reminder_id, reminder_title, reminder_url, visibility);
+      reminder_id, reminder_title, reminder_url, visibility, local);
   }
   template <class D> void Save(ae::Version<0>, D& d) const {
     d(base_, main_window, widget_window, controls, presenters, status,
-      reminder_id, reminder_title, reminder_url, visibility);
+      reminder_id, reminder_title, reminder_url, visibility, local);
   }
 
   void Prepare(std::function<void(CalendarCommand)> submit);
@@ -96,6 +124,7 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
   void Receive(CalendarSnapshot snapshot);
   void AdvanceClock();
   void RequestWindowAction(CalendarWindowAction action);
+  void SetPreference(CalendarSetting setting, int value);
   void Apply(CalendarPresentationEvent const& event);
   void Apply(CalendarWindowVisibilityEvent const& event);
 

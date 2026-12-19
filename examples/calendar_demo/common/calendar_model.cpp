@@ -8,8 +8,31 @@
 
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/ui/ui_presented_window_lifecycle.h"
+#include "apptraverse/ui/ui_locale_settings.h"
 
 namespace apptraverse::example::calendar {
+
+class CalendarPreferencesEvent : public EventFor<CalendarLocal, CalendarPreferencesEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarPreferencesEvent", CalendarPreferencesEvent, Event, 0)
+ protected:
+  CalendarPreferencesEvent() = default;
+ public:
+  explicit CalendarPreferencesEvent(ae::ObjProp prop) : EventFor{prop} {}
+  CalendarPreferences value;
+  AE_OBJECT_REFLECT(AE_MMBR(value))
+};
+
+void CalendarLocal::Set(CalendarPreferences const& next) {
+  if (next == value) return;
+  auto event = CalendarPreferencesEvent::ptr::Create(ae::CreateWith{*domain});
+  event->value = next;
+  CommitLocal(std::move(event));
+}
+
+void CalendarLocal::Apply(CalendarPreferencesEvent const& event) {
+  value = event.value;
+  NoteMaterializedChange();
+}
 
 class CalendarPresentationEvent
     : public EventFor<CalendarApplication, CalendarPresentationEvent> {
@@ -23,12 +46,13 @@ class CalendarPresentationEvent
   explicit CalendarPresentationEvent(ae::ObjProp property) : EventFor{property} {}
 
   CalendarStatus status{};
+  std::string status_text;
   std::string clock;
   std::string next_meeting;
   std::string reminder_id;
   std::string reminder_title;
   std::string reminder_url;
-  AE_OBJECT_REFLECT(AE_MMBR(status), AE_MMBR(clock), AE_MMBR(next_meeting),
+  AE_OBJECT_REFLECT(AE_MMBR(status), AE_MMBR(status_text), AE_MMBR(clock), AE_MMBR(next_meeting),
                     AE_MMBR(reminder_id), AE_MMBR(reminder_title),
                     AE_MMBR(reminder_url))
 };
@@ -50,7 +74,18 @@ class CalendarWindowVisibilityEvent
 
 namespace {
 
-std::string const& StatusText(CalendarStatus status) {
+std::string StatusText(CalendarStatus status, bool russian) {
+  if (russian) {
+    switch (status) {
+      case CalendarStatus::Unconfigured: return "Клиент Google OAuth не настроен";
+      case CalendarStatus::Disconnected: return "Подключите календарь Google";
+      case CalendarStatus::Connecting: return "Ожидание ответа Google";
+      case CalendarStatus::Ready: return "Календарь Google подключён";
+      case CalendarStatus::Reconnect: return "Подключите календарь повторно";
+      case CalendarStatus::AuthorizationFailed: return "Ошибка подключения. Попробуйте снова.";
+      case CalendarStatus::Offline: return "Календарь недоступен. Попробуйте обновить.";
+    }
+  }
   static const std::string unconfigured = "Google OAuth client is not configured";
   static const std::string disconnected = "Connect Google Calendar to see your events";
   static const std::string connecting = "Waiting for Google Calendar";
@@ -85,10 +120,11 @@ std::string FormatTime(std::int64_t seconds, char const* pattern, bool utc = fal
   return formatted.data();
 }
 
-std::string EventLabel(CalendarEvent const& meeting) {
+std::string EventLabel(CalendarEvent const& meeting, bool russian) {
   auto when = meeting.all_day
-      ? FormatTime(meeting.start_unix_seconds, "%a, %b %d", true) + " (all day)"
-      : FormatTime(meeting.start_unix_seconds, "%a, %b %d %H:%M");
+      ? FormatTime(meeting.start_unix_seconds, russian ? "%d.%m" : "%a, %b %d", true) +
+            (russian ? " (весь день)" : " (all day)")
+      : FormatTime(meeting.start_unix_seconds, russian ? "%d.%m %H:%M" : "%a, %b %d %H:%M");
   return when + "   " + meeting.title;
 }
 
@@ -98,6 +134,8 @@ APPTRAVERSE_REGISTER(CalendarApplication);
 APPTRAVERSE_REGISTER(CalendarButton);
 APPTRAVERSE_REGISTER(CalendarPresentationEvent);
 APPTRAVERSE_REGISTER(CalendarWindowVisibilityEvent);
+APPTRAVERSE_REGISTER(CalendarLocal);
+APPTRAVERSE_REGISTER(CalendarPreferencesEvent);
 
 }  // namespace
 
@@ -106,6 +144,8 @@ void RegisterCalendarModel() {
   (void)&g_apptraverse_registrar_CalendarButton;
   (void)&g_apptraverse_registrar_CalendarPresentationEvent;
   (void)&g_apptraverse_registrar_CalendarWindowVisibilityEvent;
+  (void)&g_apptraverse_registrar_CalendarLocal;
+  (void)&g_apptraverse_registrar_CalendarPreferencesEvent;
 }
 
 void CalendarButton::HandlePushButtonClicked() {
@@ -133,6 +173,16 @@ void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
   SetJournalRetentionPolicy(no_history);
   controls.meetings->SetJournalRetentionPolicy(no_history);
   main_window->device_state->SetJournalRetentionPolicy(no_history);
+  local.Load();
+  local->SetJournalRetentionPolicy(no_history);
+  main_window->presenter->locale->SetJournalRetentionPolicy(no_history);
+  main_window->presenter->locale->SubmitLanguageIndexFromUi(local->value.language);
+  auto const initial = local->value;
+  if (!initial.main_visible) RequestWindowAction(CalendarWindowAction::HideCalendar);
+  if (!initial.widget_visible) RequestWindowAction(CalendarWindowAction::HideWidget);
+  if (main_window->device_state->appearance.theme != initial.theme) {
+    main_window->device_state->SetAppearance({initial.theme, false});
+  }
   visible_rows_ = ui::ResolvePresentedListRowPrimaryTexts(*controls.meetings, 0);
   AdvanceClock();
 }
@@ -170,12 +220,43 @@ void CalendarApplication::RequestWindowAction(CalendarWindowAction action) {
   auto change = CalendarWindowVisibilityEvent::ptr::Create(ae::CreateWith{*domain});
   change->value = desired;
   Commit(std::move(change));
+  auto preferences = local->value;
+  preferences.main_visible = desired.main;
+  preferences.widget_visible = desired.widget;
+  local->Set(preferences);
+}
+
+void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
+  auto next = local->value;
+  switch (setting) {
+    case CalendarSetting::Language:
+      if (value < 0 || value > 1) return;
+      next.language = value;
+      break;
+    case CalendarSetting::Theme:
+      if (value < 0 || value > 2) return;
+      next.theme = static_cast<ui::UiThemeMode>(value);
+      break;
+    case CalendarSetting::PinWidget: next.pinned = value != 0; break;
+    case CalendarSetting::MainMaximized: next.main_maximized = value != 0; break;
+    case CalendarSetting::WidgetMaximized: next.widget_maximized = value != 0; break;
+    default: return;
+  }
+  if (next == local->value) return;
+  local->Set(next);
+  if (setting == CalendarSetting::Theme) {
+    main_window->device_state->SetAppearance({next.theme, false});
+  } else if (setting == CalendarSetting::Language) {
+    main_window->presenter->locale->SubmitLanguageIndexFromUi(next.language);
+    UpdateMeetingList();
+    PublishPresentation(status);
+  }
 }
 
 void CalendarApplication::UpdateMeetingList() {
   std::vector<std::string> rows;
   rows.reserve(events_.size());
-  for (auto const& meeting : events_) rows.push_back(EventLabel(meeting));
+  for (auto const& meeting : events_) rows.push_back(EventLabel(meeting, local->value.language == 1));
   if (rows == visible_rows_) return;
   visible_rows_ = std::move(rows);
 
@@ -188,6 +269,7 @@ void CalendarApplication::UpdateMeetingList() {
     value->utf8 = text;
     row->primary_text = ui::UiLocalizationString::ptr::Create(ae::CreateWith{*domain});
     row->primary_text->strings.push_back(std::move(value));
+    row->primary_text->strings.push_back(row->primary_text->strings.front());
     InitializeRuntimeNode(*row->primary_text, *row);
     InitializeRuntimeNode(*row, *controls.meetings);
     change->rows.push_back(std::move(row));
@@ -208,9 +290,13 @@ void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
       });
   bool const has_meeting = upcoming != events_.end() && !upcoming->all_day &&
                            upcoming->start_unix_seconds >= now;
+  bool const russian = local->value.language == 1;
+  auto const status_text = StatusText(next_status, russian);
   auto const next_meeting = has_meeting
-      ? EventLabel(*upcoming)
-      : (next_status == CalendarStatus::Ready ? kNoTimedMeeting : StatusText(next_status));
+      ? EventLabel(*upcoming, russian)
+      : (next_status == CalendarStatus::Ready
+             ? (russian ? "Нет ближайших встреч" : kNoTimedMeeting)
+             : status_text);
 
   std::string new_reminder_id, new_reminder_title, new_reminder_url;
   std::size_t due_count = 0;
@@ -228,16 +314,18 @@ void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
     }
   }
   if (due_count > 1) {
-    new_reminder_title += " and " + std::to_string(due_count - 1) + " more";
+    if (russian) new_reminder_title += " и ещё " + std::to_string(due_count - 1);
+    else new_reminder_title += " and " + std::to_string(due_count - 1) + " more";
     new_reminder_url.clear();
   }
-  if (status == next_status && controls.clock_text->text == clock &&
+  if (status == next_status && controls.status_text->text == status_text && controls.clock_text->text == clock &&
       controls.next_meeting_text->text == next_meeting && new_reminder_id.empty()) {
     return;
   }
 
   auto event = CalendarPresentationEvent::ptr::Create(ae::CreateWith{*domain});
   event->status = next_status;
+  event->status_text = status_text;
   event->clock = clock;
   event->next_meeting = next_meeting;
   event->reminder_id = std::move(new_reminder_id);
@@ -248,7 +336,7 @@ void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
 
 void CalendarApplication::Apply(CalendarPresentationEvent const& event) {
   status = event.status;
-  controls.status_text->Materialize(StatusText(status), {}, true, true, true);
+  controls.status_text->Materialize(event.status_text, {}, true, true, true);
   controls.clock_text->Materialize(event.clock, {}, true, true, true);
   controls.next_meeting_text->Materialize(event.next_meeting, {}, true, true, true);
   controls.connect->MaterializeEnabled(status == CalendarStatus::Disconnected ||

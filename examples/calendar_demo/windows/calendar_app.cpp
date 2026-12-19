@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -32,7 +33,7 @@ constexpr UINT kTrayMessage = WM_APP + 62;
 constexpr UINT_PTR kClockTimer = 17;
 constexpr UINT_PTR kShellSubclass = 1;
 
-enum TrayAction : unsigned { kShowCalendar = 1, kToggleWidget, kRefreshCalendar, kExit };
+enum TrayAction : unsigned { kShowCalendar = 1, kToggleWidget, kRefreshCalendar, kExit, kPinWidget };
 
 HWND WindowHandle(ui::UiDesktopWindow const& window) {
   return static_cast<HWND>(window.presenter->NativeChildParentHandle());
@@ -57,15 +58,44 @@ class CalendarShell {
   void Attach(CalendarApplication const& app) {
     main_ = WindowHandle(*app.main_window);
     widget_ = WindowHandle(*app.widget_window);
+    language_ = CreateCombo(kCalendarLanguageControl);
+    theme_ = CreateCombo(kCalendarThemeControl);
     taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
     if (!SetWindowSubclass(main_, Subclass, kShellSubclass,
                            reinterpret_cast<DWORD_PTR>(this))) {
       FatalWin32("SetWindowSubclass Calendar shell", GetLastError());
     }
+    if (!SetWindowSubclass(widget_, Subclass, kShellSubclass, reinterpret_cast<DWORD_PTR>(this))) {
+      FatalWin32("SetWindowSubclass Calendar widget", GetLastError());
+    }
     ShowWindow(main_, SW_SHOW);
     SetForegroundWindow(main_);
     AddTrayIcon();
     ArmClock();
+  }
+
+  void ApplySettings(CalendarApplication const& app) {
+    auto const next = app.local->value;
+    auto const previous = settings_;
+    settings_ = next;
+    if (!settings_initialized_ || previous.language != next.language) {
+      FillCombo(language_, {L"English", L"Русский"});
+      if (next.language == 1) FillCombo(theme_, {L"Системная тема", L"Светлая тема", L"Тёмная тема"});
+      else FillCombo(theme_, {L"System theme", L"Light theme", L"Dark theme"});
+    }
+    SendMessageW(language_, CB_SETCURSEL, next.language, 0);
+    SendMessageW(theme_, CB_SETCURSEL, static_cast<WPARAM>(next.theme), 0);
+    if (!settings_initialized_ || previous.pinned != next.pinned) {
+      if (!SetWindowPos(widget_, next.pinned ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
+        FatalWin32("SetWindowPos Calendar widget", GetLastError());
+      }
+    }
+    if (!settings_initialized_) {
+      if (next.main_visible && next.main_maximized) ShowWindow(main_, SW_MAXIMIZE);
+      if (next.widget_visible && next.widget_maximized) ShowWindow(widget_, SW_MAXIMIZE);
+    }
+    settings_initialized_ = true;
   }
 
   void OnClose(ae::ObjId window_id, CalendarApplication const& app) {
@@ -79,12 +109,16 @@ class CalendarShell {
   }
 
   void ApplyVisibility(CalendarWindowVisibility visibility) {
+    if (!visibility.main && !has_icon_) {
+      RequestWindowAction(CalendarWindowAction::ShowCalendar);
+      visibility.main = true;
+    }
     if (visibility.main != published_visibility_.main) {
-      ShowWindow(main_, visibility.main ? SW_RESTORE : SW_HIDE);
+      ShowWindow(main_, visibility.main ? (settings_.main_maximized ? SW_MAXIMIZE : SW_RESTORE) : SW_HIDE);
       if (visibility.main) SetForegroundWindow(main_);
     }
     if (visibility.widget != published_visibility_.widget) {
-      ShowWindow(widget_, visibility.widget ? SW_SHOWNOACTIVATE : SW_HIDE);
+      ShowWindow(widget_, visibility.widget ? (settings_.widget_maximized ? SW_MAXIMIZE : SW_SHOWNOACTIVATE) : SW_HIDE);
     }
     published_visibility_ = visibility;
   }
@@ -102,12 +136,35 @@ class CalendarShell {
     auto data = NotificationData();
     data.uFlags = NIF_INFO;
     data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
-    CopyText(data.szInfoTitle, L"Upcoming meeting");
+    CopyText(data.szInfoTitle, settings_.language == 1 ? L"Ближайшая встреча" : L"Upcoming meeting");
     CopyText(data.szInfo, ui::windows::Utf8ToWide(app.reminder_title));
     Shell_NotifyIconW(NIM_MODIFY, &data);
   }
 
  private:
+  HWND CreateCombo(unsigned id) const {
+    auto const combo = CreateWindowExW(0, L"COMBOBOX", nullptr,
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+        0, 0, 1, 168, main_, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(id)), nullptr, nullptr);
+    if (!combo) FatalWin32("CreateWindowExW Calendar settings", GetLastError());
+    SendMessageW(combo, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
+    ui::windows::WinDesktopWindowPresenter::FromNativeWindow(main_)->RegisterChildControl(combo, id);
+    return combo;
+  }
+
+  static void FillCombo(HWND combo, std::initializer_list<const wchar_t*> entries) {
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    for (auto entry : entries) {
+      if (SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(entry)) < 0) {
+        FatalWin32("CB_ADDSTRING Calendar settings", ERROR_NOT_ENOUGH_MEMORY);
+      }
+    }
+  }
+
+  void SetPreference(CalendarSetting setting, int value) {
+    proxy_.Invoke(kCalendarRootId, &CalendarApplication::SetPreference, setting, value);
+  }
+
   template <std::size_t size>
   static void CopyText(wchar_t (&destination)[size], std::wstring_view source) {
     std::copy_n(source.begin(), std::min(source.size(), size - 1), destination);
@@ -156,7 +213,7 @@ class CalendarShell {
 
   void ShowCalendar() {
     if (published_visibility_.main) {
-      ShowWindow(main_, SW_RESTORE);
+      ShowWindow(main_, settings_.main_maximized ? SW_MAXIMIZE : SW_RESTORE);
       SetForegroundWindow(main_);
     }
     RequestWindowAction(CalendarWindowAction::ShowCalendar);
@@ -169,12 +226,16 @@ class CalendarShell {
   void OpenTrayMenu() {
     auto menu = CreatePopupMenu();
     if (!menu) return;
-    AppendMenuW(menu, MF_STRING, kShowCalendar, L"Open calendar");
+    bool const ru = settings_.language == 1;
+    AppendMenuW(menu, MF_STRING, kShowCalendar, ru ? L"Открыть календарь" : L"Open calendar");
     AppendMenuW(menu, MF_STRING, kToggleWidget,
-                published_visibility_.widget ? L"Hide widget" : L"Show widget");
-    AppendMenuW(menu, MF_STRING, kRefreshCalendar, L"Refresh events");
+                published_visibility_.widget ? (ru ? L"Скрыть виджет" : L"Hide widget")
+                                             : (ru ? L"Показать виджет" : L"Show widget"));
+    AppendMenuW(menu, MF_STRING | (settings_.pinned ? MF_CHECKED : MF_UNCHECKED),
+                kPinWidget, ru ? L"Виджет поверх всех окон" : L"Keep widget on top");
+    AppendMenuW(menu, MF_STRING, kRefreshCalendar, ru ? L"Обновить события" : L"Refresh events");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kExit, L"Exit");
+    AppendMenuW(menu, MF_STRING, kExit, ru ? L"Выход" : L"Exit");
     POINT cursor{};
     GetCursorPos(&cursor);
     SetForegroundWindow(main_);
@@ -182,15 +243,42 @@ class CalendarShell {
                                        cursor.x, cursor.y, 0, main_, nullptr);
     DestroyMenu(menu);
     PostMessageW(main_, WM_NULL, 0, 0);
+    if (choice) SendMessageW(main_, WM_COMMAND, choice, 0);
+  }
+
+  void RunTrayAction(unsigned choice) {
     switch (choice) {
       case kShowCalendar: ShowCalendar(); break;
       case kToggleWidget: RequestWindowAction(CalendarWindowAction::ToggleWidget); break;
       case kRefreshCalendar: Refresh(); break;
+      case kPinWidget: SetPreference(CalendarSetting::PinWidget, !settings_.pinned); break;
       case kExit: runtime_.RequestStop(); break;
     }
   }
 
   LRESULT OnMessage(HWND window, UINT message, WPARAM word, LPARAM parameter) {
+    if (message == WM_SIZE && settings_initialized_ && word != SIZE_MINIMIZED) {
+      SetPreference(window == main_ ? CalendarSetting::MainMaximized : CalendarSetting::WidgetMaximized,
+                    word == SIZE_MAXIMIZED);
+    }
+    if (window == widget_) {
+      if (message == WM_NCDESTROY) RemoveWindowSubclass(window, Subclass, kShellSubclass);
+      return DefSubclassProc(window, message, word, parameter);
+    }
+    if (message == WM_COMMAND && parameter == 0 && LOWORD(word) >= kShowCalendar && LOWORD(word) <= kPinWidget) {
+      RunTrayAction(LOWORD(word));
+      return 0;
+    }
+    if (message == WM_COMMAND && HIWORD(word) == CBN_SELCHANGE) {
+      if (reinterpret_cast<HWND>(parameter) == language_) {
+        SetPreference(CalendarSetting::Language, static_cast<int>(SendMessageW(language_, CB_GETCURSEL, 0, 0)));
+        return 0;
+      }
+      if (reinterpret_cast<HWND>(parameter) == theme_) {
+        SetPreference(CalendarSetting::Theme, static_cast<int>(SendMessageW(theme_, CB_GETCURSEL, 0, 0)));
+        return 0;
+      }
+    }
     if (taskbar_created_ && message == taskbar_created_) AddTrayIcon();
     if (message == WM_NCDESTROY) {
       KillTimer(window, kClockTimer);
@@ -238,9 +326,12 @@ class CalendarShell {
   ModelObjectProxy proxy_{[this](auto work) { runtime_.Post(std::move(work)); }};
   HWND main_{};
   HWND widget_{};
+  HWND language_{}, theme_{};
   UINT taskbar_created_{};
   bool has_icon_{};
   CalendarWindowVisibility published_visibility_;
+  CalendarPreferences settings_;
+  bool settings_initialized_{};
   std::string displayed_reminder_;
   std::string active_reminder_url_;
 };
@@ -286,12 +377,14 @@ int RunCalendar(bool demo, std::filesystem::path const& profile) {
     };
     hooks.persist = [&](CalendarApplication& root) {
       if (local_profile.empty()) return 0;
-      // Device placement is the only persistent graph saved here. Calendar data
-      // stays in this session, and the credentials have their own OS store.
+      // Save only the LOCAL roots. Calendar data stays in this session and
+      // credentials have their own OS store.
       auto const& device = root.main_window->device_state;
       ae::DomainGraph graph{device.domain()};
       auto const saved = graph.SaveRoot(device.cached(), device.id());
-      if (saved.IsErr() || !SaveUserStorageFile(local, local_profile)) {
+      ae::DomainGraph settings_graph{root.local.domain()};
+      auto const settings_saved = settings_graph.SaveRoot(root.local.cached(), root.local.id());
+      if (saved.IsErr() || settings_saved.IsErr() || !SaveUserStorageFile(local, local_profile)) {
         WriteFatalStderr("Could not save Calendar device state\n");
         return 1;
       }
@@ -314,11 +407,13 @@ int RunCalendar(bool demo, std::filesystem::path const& profile) {
   callbacks.after_initial = [&](ae::Obj& root) {
     auto& app = static_cast<CalendarApplication&>(root);
     shell.Attach(app);
+    shell.ApplySettings(app);
     shell.ApplyVisibility(app.visibility);
     shell.PresentReminder(app);
   };
   callbacks.after_incremental = [&](ae::Obj& root) {
     auto& app = static_cast<CalendarApplication&>(root);
+    shell.ApplySettings(app);
     shell.ApplyVisibility(app.visibility);
     shell.PresentReminder(app);
   };
