@@ -1,3 +1,29 @@
+## Calendar — Linux GTK port and Windows visual styles, 2026-12-18
+
+The Linux Calendar uses the shared model, Linux GTK host, separate USER and
+LOCAL profiles, and an embedded supply built by its own distiller. Project
+presenters provide the clock, dropdowns and meeting-list scroll position.
+The native window menu gives access to tray actions even when the desktop
+does not embed GTK status icons. Google transport uses libcurl, GIO and
+Secret Service. The OAuth test covers its loopback callback and requests
+without external authorization.
+
+Ubuntu WSL and Xvfb verified five headless tests and one GTK fixture in
+both Debug and MinSizeRel. The fixture opened cached events after a cold offline start,
+recovered synchronization and displayed the wrapped widget with no
+scrollbars or clipped text. The separate shipping executable launched
+both windows without arguments and saved the two ownership partitions.
+It measured 3,451,488 bytes with no build RPATH or fixture switches.
+Live Google consent, Secret Service storage and Wayland compositor
+placement were outside the executed scope.
+
+The Windows Calendar now embeds Common Controls v6 and PerMonitorV2.
+The shared Windows frame helper avoids resizing an open dropdown's height
+on unrelated clock updates. The Calendar settings use two rows to keep
+the fields accessible at typical widths with native measurement.
+MinSizeRel passed five headless and three native Calendar tests, including
+all four dropdowns and a 144 → 192 → 144 DPI drag.
+
 ## Calendar — offline USER persistence, 2026-12-18
 
 The Windows Calendar model stores successful snapshots and sync time in a
