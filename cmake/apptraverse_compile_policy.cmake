@@ -53,8 +53,10 @@ else()
      CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     # Propagate the shipping runtime contract to parent-project consumers too.
     # GTK and other native system libraries remain shared dependencies.
+    # A final consumer can explicitly select the system C++ runtime for its
+    # own package without changing the runtime contract of sibling targets.
     target_link_options(apptraverse_compile_policy INTERFACE
-      "$<$<AND:$<CONFIG:Release,RelWithDebInfo,MinSizeRel>,$<LINK_LANGUAGE:CXX>>:-static-libstdc++;-static-libgcc>")
+      "$<$<AND:$<CONFIG:Release,RelWithDebInfo,MinSizeRel>,$<LINK_LANGUAGE:CXX>,$<NOT:$<AND:$<CONFIG:MinSizeRel>,$<BOOL:$<TARGET_PROPERTY:APPTRAVERSE_MINSIZE_SHARED_CXX_RUNTIME>>>>>:-static-libstdc++;-static-libgcc>")
   endif()
   if(EMSCRIPTEN)
     # Emscripten selects libembind's TypeID ABI from link-driver flags. Setting

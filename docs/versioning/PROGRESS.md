@@ -1,3 +1,25 @@
+## Calendar — smaller Linux MinSizeRel, 2026-12-19
+
+The Calendar-only Linux size profile uses size-oriented code generation,
+function and data sections, linker garbage collection, symbol stripping,
+and the shared system C++ runtime. In a dedicated configuration it also
+optimizes the linked AppTraverse archives. Clang with LLD uses full LTO
+and safe identical-code folding when the toolchain supports them. Packed
+relocations are opt-in and require glibc 2.36 or newer.
+
+On Ubuntu 24.04 x64 the previous executable was 3,451,488 bytes. Stripping
+its existing ELF copy produced 2,316,736 bytes. Relinking the existing
+objects with a shared C++ runtime, section GC and stripping produced
+1,148,064 bytes. Clang 18 ThinLTO and GCC 13 IPO trials measured 751,432
+and 756,336 bytes. Clang full LTO measured 651,240 bytes. The dedicated
+profile with packed relocations and internal telemetry disabled produced
+**612,368 bytes** with PIE, RELRO and a non-executable stack.
+
+The optimized build passed five headless tests and the native GTK offline
+recovery test. The stripped shipping executable opened both windows
+without arguments and persisted USER and LOCAL in an isolated Xvfb session.
+The ELF had no temporary build RPATH and no fixture switches.
+
 ## Calendar — Linux GTK port and Windows visual styles, 2026-12-18
 
 The Linux Calendar uses the shared model, Linux GTK host, separate USER and
