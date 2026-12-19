@@ -24,6 +24,25 @@ embedded supply. This variant restores device-local window placement from
 choose another directory with `--state-dir`. The demo defaults to an in-memory
 profile.
 
+## Window and appearance settings
+
+The main window has language and theme dropdowns. English and Russian are
+available, with system, light and dark appearance. Right-click the
+notification-area icon and select **Keep widget on top** to pin or unpin
+the Next meeting window.
+
+Use **Exit** in the tray to save the profile. The embedded application restores
+language, theme, pinning, window visibility and maximization from LOCAL.
+Window sizes and positions use AppTraverse's device state, including preferred
+monitor, DPI and the monitor work area.
+
+To build the embedded MinSizeRel executable, first build
+`win32_calendar_demo_load_only` in Debug to generate its supply. Then configure
+a separate Ninja build with `CMAKE_BUILD_TYPE=MinSizeRel` and
+`APPTRAVERSE_BUILD_CALENDAR_DEMO=ON`. Set
+`APPTRAVERSE_CALENDAR_DEBUG_SUPPLY_HEADER` if the Debug build used a directory
+other than the standard preset. Build the `win32_calendar_demo` target.
+
 ## Connect a Google account
 
 1. Enable the Google Calendar API in your Google Cloud project, configure its

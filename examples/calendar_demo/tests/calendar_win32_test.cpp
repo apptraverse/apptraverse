@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 
@@ -63,16 +64,29 @@ struct AppWindows {
   HWND widget{};
 };
 
+struct AlternateDisplay {
+  HMONITOR current;
+  HMONITOR other{};
+  RECT work{};
+};
+
+BOOL CALLBACK FindAlternateDisplay(HMONITOR monitor, HDC, RECT*, LPARAM parameter) {
+  auto& result = *reinterpret_cast<AlternateDisplay*>(parameter);
+  MONITORINFO info{sizeof(info)};
+  if (monitor == result.current || !GetMonitorInfoW(monitor, &info)) return TRUE;
+  result.other = monitor;
+  result.work = info.rcWork;
+  return FALSE;
+}
+
 BOOL CALLBACK FindWindows(HWND window, LPARAM parameter) {
   auto& app = *reinterpret_cast<AppWindows*>(parameter);
   DWORD owner{};
   GetWindowThreadProcessId(window, &owner);
   if (owner != app.process) return TRUE;
-  std::array<wchar_t, 64> caption{};
-  GetWindowTextW(window, caption.data(), static_cast<int>(caption.size()));
-  if (std::wstring_view{caption.data()} == L"Google Calendar" && GetDlgItem(window, 105)) {
+  if (GetDlgItem(window, 105)) {
     app.main = window;
-  } else if (std::wstring_view{caption.data()} == L"Next meeting" && GetDlgItem(window, 106)) {
+  } else if (GetDlgItem(window, 106)) {
     app.widget = window;
   }
   return !app.main || !app.widget;
@@ -139,22 +153,66 @@ struct DeviceProfile {
 int VerifyDeviceRestore(wchar_t const* executable) {
   DeviceProfile profile;
   if (!profile.Create()) return Fail("Could not create an isolated LOCAL profile");
-  RECT moved{};
+  RECT moved{}, widget_moved{};
+  HMONITOR saved_main_monitor{}, saved_widget_monitor{};
+  auto same_frame = [](RECT const& first, RECT const& second) {
+    // The storage uses integer DIPs, so converting back at non-integral scale
+    // can legitimately round width or height by one physical pixel.
+    return std::abs(first.left - second.left) <= 1 && std::abs(first.top - second.top) <= 1 &&
+           std::abs(first.right - second.right) <= 1 && std::abs(first.bottom - second.bottom) <= 1;
+  };
+  auto choose = [](HWND main, unsigned id, unsigned row) {
+    DWORD_PTR result{};
+    auto combo = GetDlgItem(main, id);
+    return Send(combo, CB_SETCURSEL, row, 0, result) &&
+           Send(main, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), reinterpret_cast<LPARAM>(combo), result);
+  };
+  auto verify = [](AppWindows const& app) {
+    wchar_t title[64]{};
+    GetWindowTextW(app.main, title, 64);
+    DWORD_PTR language{}, theme{};
+    return std::wstring_view{title} == L"Календарь Google" &&
+           Send(GetDlgItem(app.main, 108), CB_GETCURSEL, 0, 0, language) && language == 1 &&
+           Send(GetDlgItem(app.main, 109), CB_GETCURSEL, 0, 0, theme) && theme == 2 &&
+           (GetWindowLongPtrW(app.widget, GWL_EXSTYLE) & WS_EX_TOPMOST);
+  };
+  auto move = [](HWND window, int dx, int dy, RECT& target, bool resize) {
+    RECT before{};
+    DWORD_PTR result{};
+    return GetWindowRect(window, &before) &&
+           Send(window, WM_ENTERSIZEMOVE, 0, 0, result) &&
+           SetWindowPos(window, nullptr, before.left + dx, before.top + dy,
+                        before.right - before.left + 32, before.bottom - before.top + 24,
+                        SWP_NOZORDER | SWP_NOACTIVATE | (resize ? 0 : SWP_NOSIZE)) &&
+           Send(window, WM_EXITSIZEMOVE, 0, 0, result) && GetWindowRect(window, &target) &&
+           (before.left != target.left || before.top != target.top);
+  };
   {
     ChildProcess child;
     if (!child.Start(executable, profile.path)) return Fail("Could not launch LOCAL producer");
     AppWindows app{child.info.dwProcessId};
-    RECT before{};
     DWORD_PTR result{};
-    if (!WaitForDemo(child, app) || !GetWindowRect(app.main, &before) ||
-        !Send(app.main, WM_ENTERSIZEMOVE, 0, 0, result) ||
-        !SetWindowPos(app.main, nullptr, before.left + 64, before.top + 48, 0, 0,
-                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) ||
-        !Send(app.main, WM_EXITSIZEMOVE, 0, 0, result) || !GetWindowRect(app.main, &moved) ||
-        (moved.left == before.left && moved.top == before.top) || !child.Stop(app.main)) {
-      return Fail("Could not move and save the calendar window");
+    if (!WaitForDemo(child, app) || !move(app.main, 64, 48, moved, true)) {
+      return Fail("Could not change the main window placement");
     }
+    AlternateDisplay alternate{MonitorFromWindow(app.main, MONITOR_DEFAULTTONEAREST)};
+    EnumDisplayMonitors(nullptr, nullptr, FindAlternateDisplay, reinterpret_cast<LPARAM>(&alternate));
+    RECT widget_start{};
+    GetWindowRect(app.widget, &widget_start);
+    auto const dx = alternate.other ? alternate.work.left + 64 - widget_start.left : -40;
+    auto const dy = alternate.other ? alternate.work.top + 48 - widget_start.top : 30;
+    if (!move(app.widget, dx, dy, widget_moved, true) ||
+        (alternate.other && MonitorFromWindow(app.widget, MONITOR_DEFAULTTONEAREST) != alternate.other) ||
+        !choose(app.main, 108, 1) || !choose(app.main, 109, 2) ||
+        !Send(app.main, WM_COMMAND, 5, 0, result) ||
+        !child.Wait([&]{ return verify(app); })) {
+      return Fail("Could not update and save calendar settings and both windows");
+    }
+    saved_main_monitor = MonitorFromWindow(app.main, MONITOR_DEFAULTTONEAREST);
+    saved_widget_monitor = MonitorFromWindow(app.widget, MONITOR_DEFAULTTONEAREST);
+    if (!child.Stop(app.main)) return Fail("Could not save the calendar profile");
   }
+  std::printf("Distinct monitors exercised: %s\n", saved_main_monitor != saved_widget_monitor ? "yes" : "no");
   if (GetFileAttributesW((profile.path + L"\\local\\user.bin").c_str()) == INVALID_FILE_ATTRIBUTES ||
       GetFileAttributesW((profile.path + L"\\user.bin").c_str()) != INVALID_FILE_ATTRIBUTES) {
     return Fail("Expected a device-local file and no portable file");
@@ -163,10 +221,39 @@ int VerifyDeviceRestore(wchar_t const* executable) {
   if (!child.Start(executable, profile.path)) return Fail("Could not launch LOCAL consumer");
   AppWindows app{child.info.dwProcessId};
   if (!WaitForDemo(child, app) || !child.Wait([&] {
-        RECT current{};
-        return GetWindowRect(app.main, &current) && current.left == moved.left && current.top == moved.top;
-      }) || !child.Stop(app.main)) {
+        RECT current{}, widget{};
+        return verify(app) && GetWindowRect(app.main, &current) && same_frame(current, moved) &&
+               GetWindowRect(app.widget, &widget) && same_frame(widget, widget_moved) &&
+               MonitorFromWindow(app.main, MONITOR_DEFAULTTONEAREST) == saved_main_monitor &&
+               MonitorFromWindow(app.widget, MONITOR_DEFAULTTONEAREST) == saved_widget_monitor;
+      })) {
+    RECT current{}, widget{};
+    GetWindowRect(app.main, &current);
+    GetWindowRect(app.widget, &widget);
+    std::fprintf(stderr, "settings=%d main=%ld,%ld,%ld,%ld expected=%ld,%ld,%ld,%ld "
+        "widget=%ld,%ld,%ld,%ld expected=%ld,%ld,%ld,%ld\n", verify(app),
+        current.left, current.top, current.right, current.bottom,
+        moved.left, moved.top, moved.right, moved.bottom,
+        widget.left, widget.top, widget.right, widget.bottom,
+        widget_moved.left, widget_moved.top, widget_moved.right, widget_moved.bottom);
     return Fail("Load-only calendar did not restore its saved window placement");
+  }
+  DWORD_PTR result{};
+  if (!Send(app.main, WM_SYSCOMMAND, SC_MAXIMIZE, 0, result) ||
+      !Send(app.main, WM_COMMAND, 2, 0, result) ||
+      !child.Wait([&] { return IsZoomed(app.main) && !IsWindowVisible(app.widget); }) ||
+      !child.Stop(app.main)) {
+    return Fail("Could not save maximized and hidden window states");
+  }
+  ChildProcess reopened;
+  if (!reopened.Start(executable, profile.path)) return Fail("Could not reopen window state");
+  AppWindows restored{reopened.info.dwProcessId};
+  if (!WaitForDemo(reopened, restored) ||
+      !reopened.Wait([&] { return IsZoomed(restored.main) && !IsWindowVisible(restored.widget); }) ||
+      !Send(restored.main, WM_COMMAND, 5, 0, result) ||
+      !reopened.Wait([&] { return !(GetWindowLongPtrW(restored.widget, GWL_EXSTYLE) & WS_EX_TOPMOST); }) ||
+      !reopened.Stop(restored.main)) {
+    return Fail("Could not restore maximized/hidden state or unpin the widget");
   }
   return 0;
 }
