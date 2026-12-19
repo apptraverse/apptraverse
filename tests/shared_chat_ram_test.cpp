@@ -149,6 +149,23 @@ int main() {
     Until([&] { return peer.View().messages.size() == 3; });
     CHECK(peer.View().messages.back() == "Host: after rejoin host reply");
     peer.Stop();
+
+    // The opt-in replica store retains the plain chat application's journal.
+    // Reopen it to replay the expected-room and attachment events from disk.
+    auto const replay_profile = path / "peer-replay";
+    peer.SetReplicaStore(replay_profile);
+    peer.Start();
+    Until([&] { return peer.View().ready && !peer.View().in_room; });
+    peer.JoinRoom(host_id);
+    Until([&] { return peer.View().in_room && peer.View().messages.size() == 3; });
+    peer.Stop();
+    CHECK(std::filesystem::exists(replay_profile / "user.bin"));
+    peer.Start();
+    Until([&] {
+      return peer.View().ready && peer.View().in_room && peer.View().messages.size() == 3;
+    });
+    CHECK(peer.View().message_records.front().id == first);
+    peer.Stop();
     host.Stop();
     CHECK(!std::filesystem::exists(path / "host/user.bin") &&
           !std::filesystem::exists(path / "peer/user.bin"));
