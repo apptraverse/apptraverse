@@ -121,29 +121,85 @@ bool VerifyWidget(HWND widget) {
          std::wstring_view{text.data()}.ends_with(L"End of meeting title.");
 }
 
+int WidgetDpi(HWND widget) {
+  // Test and fixture use the same per-monitor DPI context.
+  using GetDpiForWindow = UINT(WINAPI*)(HWND);
+  static auto const get_dpi = reinterpret_cast<GetDpiForWindow>(GetProcAddress(
+      GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+  if (get_dpi) return static_cast<int>(get_dpi(widget));
+  if (auto const dc = GetDC(widget)) {
+    int const dpi = GetDeviceCaps(dc, LOGPIXELSX);
+    ReleaseDC(widget, dc);
+    return dpi;
+  }
+  return 96;
+}
+
 bool ReadFittedWidget(HWND widget, RECT& bounds, LONG& label_height) {
   RECT label{}, client{};
   MONITORINFO monitor{sizeof(monitor)};
   if (!GetWindowRect(widget, &bounds) || !GetWindowRect(GetDlgItem(widget, 107), &label) ||
       !GetClientRect(widget, &client) ||
       !GetMonitorInfoW(MonitorFromWindow(widget, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
-  // Test and fixture use the same per-monitor DPI context.
-  using GetDpiForWindow = UINT(WINAPI*)(HWND);
-  static auto const get_dpi = reinterpret_cast<GetDpiForWindow>(GetProcAddress(
-      GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
-  int dpi = 96;
-  if (get_dpi) {
-    dpi = static_cast<int>(get_dpi(widget));
-  } else if (auto const dc = GetDC(widget)) {
-    dpi = GetDeviceCaps(dc, LOGPIXELSX);
-    ReleaseDC(widget, dc);
-  }
+  int const dpi = WidgetDpi(widget);
   auto const& work = monitor.rcWork;
   label_height = label.bottom - label.top;
   return label_height > 0 && client.right <= MulDiv(420, dpi, 96) + 1 &&
          bounds.left >= work.left && bounds.top >= work.top && bounds.right <= work.right &&
          bounds.bottom <= work.bottom && label.left >= bounds.left && label.right <= bounds.right &&
          label.top >= bounds.top && label.bottom <= bounds.bottom;
+}
+
+bool VerifyWidgetDrag(ChildProcess const& child, HWND widget) {
+  MONITORINFO origin{sizeof(origin)};
+  AlternateDisplay alternate{MonitorFromWindow(widget, MONITOR_DEFAULTTONEAREST)};
+  EnumDisplayMonitors(nullptr, nullptr, FindAlternateDisplay, reinterpret_cast<LPARAM>(&alternate));
+  if (!alternate.other) {
+    std::puts("Cross-monitor widget drag skipped: one display");
+    return true;
+  }
+  if (!GetMonitorInfoW(alternate.current, &origin)) return false;
+  auto const clock = GetDlgItem(widget, 106);
+  auto const has_bars = [&] {
+    return (GetWindowLongPtrW(widget, GWL_STYLE) & (WS_HSCROLL | WS_VSCROLL)) != 0;
+  };
+  auto drag = [&](HMONITOR target, RECT const& work) {
+    DWORD_PTR result{};
+    if (has_bars() || !Send(widget, WM_ENTERSIZEMOVE, 0, 0, result)) return false;
+    RECT temporary{};
+    bool appeared = false;
+    bool const moved = SetWindowPos(widget, nullptr, work.left + 64, work.top + 48, 0, 0,
+                                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) &&
+        MonitorFromWindow(widget, MONITOR_DEFAULTTONEAREST) == target &&
+        GetWindowRect(widget, &temporary);
+    // Exercise layout with a provisional viewport too short for the long
+    // meeting title, as can occur after Windows scales the frame mid-drag.
+    auto const short_height = MulDiv(105, WidgetDpi(widget), 96);
+    std::array<wchar_t, 16> before{}, now{};
+    bool const stable = moved &&
+        SetWindowPos(widget, nullptr, 0, 0, temporary.right - temporary.left, short_height,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) &&
+        Send(clock, WM_GETTEXT, before.size(), reinterpret_cast<LPARAM>(before.data()), result) &&
+        child.Wait([&] {
+          appeared = appeared || has_bars();
+          return Send(clock, WM_GETTEXT, now.size(), reinterpret_cast<LPARAM>(now.data()), result) &&
+                 now != before;
+        });
+    bool const released = Send(widget, WM_EXITSIZEMOVE, 0, 0, result);
+    return stable && released && !appeared && child.Wait([&] {
+      RECT fitted{};
+      LONG label_height{};
+      return !has_bars() && ReadFittedWidget(widget, fitted, label_height) &&
+             fitted.bottom - fitted.top > short_height &&
+             MonitorFromWindow(widget, MONITOR_DEFAULTTONEAREST) == target;
+    });
+  };
+  int const before = WidgetDpi(widget);
+  if (!drag(alternate.other, alternate.work)) return false;
+  int const across = WidgetDpi(widget);
+  if (!drag(alternate.current, origin.rcWork)) return false;
+  std::printf("Widget drag exercised %d -> %d -> %d DPI\n", before, across, WidgetDpi(widget));
+  return WidgetDpi(widget) == before;
 }
 
 bool PositionWidgetInsideWorkArea(HWND widget, RECT& work) {
@@ -431,6 +487,9 @@ int wmain(int argc, wchar_t** argv) {
     return Fail("Calendar settings dropdown did not preserve the hover and cancel behavior");
   }
   if (!VerifyClock(child, app.widget)) return Fail("Widget clock did not enlarge and blink");
+  if (!VerifyWidgetDrag(child, app.widget)) {
+    return Fail("Widget scrollbars appeared during or after a cross-monitor drag");
+  }
 
   RECT expanded{}, compact{};
   RECT work{};

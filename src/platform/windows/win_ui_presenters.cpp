@@ -598,10 +598,7 @@ COLORREF WinDesktopWindowPresenter::BackgroundColor() const {
 }
 
 COLORREF WinDesktopWindowPresenter::PresentationForeground() const {
-  auto const foreground = environment_ ? environment_->foreground() : GetSysColor(COLOR_WINDOWTEXT);
-  // In the frame extended by DWM, pure black reveals the composited surface.
-  // Use a near-black foreground so dark glyphs remain visible on light acrylic.
-  return backdrop_active_ && foreground == RGB(0, 0, 0) ? RGB(24, 24, 24) : foreground;
+  return environment_ ? environment_->foreground() : GetSysColor(COLOR_WINDOWTEXT);
 }
 
 void WinDesktopWindowPresenter::SetPresentationContentFit(double max_client_width_dip) {
@@ -635,8 +632,11 @@ void WinDesktopWindowPresenter::ApplyPresentationBackdrop() {
   constexpr DWORD kNone = 1;
   constexpr DWORD kDesktopAcrylic = 3;
   bool active = false;
+  // The DWM material follows the system palette. A window can override the
+  // caption theme, but it cannot select an opposing tint for Desktop Acrylic.
+  bool const palette_matches_system = DarkTheme() == environment_->snapshot().dark;
   if (backdrop_ == WinWindowBackdrop::kBlurred && !HighContrast() &&
-      environment_->transparency_effects()) {
+      environment_->transparency_effects() && palette_matches_system) {
     MARGINS const full{-1, -1, -1, -1};
     active = SUCCEEDED(api.set(hwnd_, kSystemBackdropType, &kDesktopAcrylic, sizeof(kDesktopAcrylic))) &&
              SUCCEEDED(api.extend(hwnd_, &full));
@@ -1093,23 +1093,31 @@ void WinDesktopWindowPresenter::RefreshLayout() {
 void WinDesktopWindowPresenter::ApplyPendingLayout() {
   if (applying_layout_ || !environment_) return;
   applying_layout_ = true;
+  bool const fits_content = FitsPresentationContent();
   FitContentToWorkArea();
-  UiConstraintLayoutResult result;
-  for (int pass = 0; pass < 2; ++pass) {
-    result = ComputeLocalLayout();
+  // The native drag owns the temporary frame. A DPI change can update the
+  // fonts before that frame is fitted, so keep the last scrollbar ranges until
+  // WM_EXITSIZEMOVE schedules the fit and scrollbar reconciliation together.
+  bool const defer_scrollbars = fits_content && interactive_move_active_;
+  for (int pass = 0; !defer_scrollbars && pass < 2; ++pass) {
+    auto const result = ComputeLocalLayout();
     RECT client{}; GetClientRect(hwnd_, &client);
     SCROLLINFO horizontal{sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE | SIF_POS};
-    horizontal.nMax = std::max(0, static_cast<int>(std::ceil(result.content_width * LayoutScale())) - 1);
+    int const content_width = fits_content && !result.overflow_x ? client.right :
+        static_cast<int>(std::ceil(result.content_width * LayoutScale()));
+    horizontal.nMax = std::max(0, content_width - 1);
     horizontal.nPage = static_cast<UINT>(client.right); horizontal.nPos = scroll_x_;
     ApplyScrollInfoIfChanged(hwnd_, SB_HORZ, horizontal);
     SCROLLINFO vertical{sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE | SIF_POS};
-    vertical.nMax = std::max(0, static_cast<int>(std::ceil(result.content_height * LayoutScale())) - 1);
+    int const content_height = fits_content && !result.overflow_y ? client.bottom :
+        static_cast<int>(std::ceil(result.content_height * LayoutScale()));
+    vertical.nMax = std::max(0, content_height - 1);
     vertical.nPage = static_cast<UINT>(client.bottom); vertical.nPos = scroll_y_;
     ApplyScrollInfoIfChanged(hwnd_, SB_VERT, vertical);
     scroll_x_ = GetScrollPos(hwnd_, SB_HORZ); scroll_y_ = GetScrollPos(hwnd_, SB_VERT);
   }
   // The final scrollbar update may itself alter the native client viewport.
-  result = ComputeLocalLayout();
+  auto const result = ComputeLocalLayout();
   for (auto const& child : native_children_) {
     if((GetWindowLongPtrW(child.hwnd,GWL_STYLE)&WS_VISIBLE)==0)continue;
     auto const found = std::find_if(result.controls.begin(), result.controls.end(), [&](auto const& rect) {

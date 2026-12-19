@@ -1,10 +1,63 @@
 #include "apptraverse/platform/windows/win_ui_frame.h"
+#include "apptraverse/platform/windows/win_ui_environment.h"
 #include "apptraverse/platform/windows/win32_fatal.h"
 
 #include <algorithm>
 #include <string_view>
+#include <uxtheme.h>
 
 namespace apptraverse::ui::windows {
+namespace {
+
+struct CompositedTextApi {
+  HMODULE module{LoadWinSystemModule(L"uxtheme.dll")};
+  decltype(&OpenThemeData) open{module ? reinterpret_cast<decltype(open)>(GetProcAddress(module, "OpenThemeData")) : nullptr};
+  decltype(&DrawThemeTextEx) draw{module ? reinterpret_cast<decltype(draw)>(GetProcAddress(module, "DrawThemeTextEx")) : nullptr};
+  decltype(&CloseThemeData) close{module ? reinterpret_cast<decltype(close)>(GetProcAddress(module, "CloseThemeData")) : nullptr};
+
+  ~CompositedTextApi() { if (module) FreeLibrary(module); }
+};
+
+}  // namespace
+
+bool TryDrawWinCompositedText(HWND window, HDC dc, RECT bounds,
+                              std::wstring_view text, UINT format, COLORREF color) {
+  static CompositedTextApi const api;
+  if (!api.open || !api.draw || !api.close) return false;
+  int const width = bounds.right - bounds.left;
+  int const height = bounds.bottom - bounds.top;
+  if (width <= 0 || height <= 0) return true;
+  auto const theme = api.open(window, L"Static");
+  if (!theme) return false;
+
+  // DTT_COMPOSITED requires a top-down 32-bit bitmap. Transparent pixels keep
+  // zero alpha while black text pixels carry the glyph's real coverage.
+  HDC const buffer = CreateCompatibleDC(dc);
+  BITMAPINFO bitmap{};
+  bitmap.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+  void* pixels = nullptr;
+  HBITMAP const image = buffer ? CreateDIBSection(buffer, &bitmap, DIB_RGB_COLORS,
+                                                  &pixels, nullptr, 0) : nullptr;
+  bool drawn = false;
+  if (image) {
+    auto const prior_image = SelectObject(buffer, image);
+    auto const prior_font = SelectObject(buffer, GetCurrentObject(dc, OBJ_FONT));
+    std::fill_n(static_cast<DWORD*>(pixels), static_cast<std::size_t>(width) * height, 0);
+    RECT run{0, 0, width, height};
+    DTTOPTS options{sizeof(options)};
+    options.dwFlags = DTT_COMPOSITED | DTT_TEXTCOLOR;
+    options.crText = color;
+    drawn = (text.empty() || SUCCEEDED(api.draw(theme, buffer, 0, 0,
+        text.data(), static_cast<int>(text.size()), format, &run, &options))) &&
+        BitBlt(dc, bounds.left, bounds.top, width, height, buffer, 0, 0, SRCCOPY);
+    if (prior_font) SelectObject(buffer, prior_font);
+    if (prior_image) SelectObject(buffer, prior_image);
+    DeleteObject(image);
+  }
+  if (buffer) DeleteDC(buffer);
+  api.close(theme);
+  return drawn;
+}
 
 bool SetNativeWindowTextIfChanged(HWND hwnd, std::wstring const& text) {
   SetLastError(ERROR_SUCCESS);
