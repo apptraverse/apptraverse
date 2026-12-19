@@ -48,8 +48,10 @@ mode is selected.
 Shipping consumers use the matching embedded supply; the Debug exporter prepares
 that supply without adding application migrations.
 
-Regenerate the portable Events and transcript LOCAL backing with the Debug
+Regenerate the portable UI Events and LOCAL backing with the Debug
 `apptraverse_chat_apple_ui_exporter --companion-supply examples/shared_node_chat/generated/chat_ui_events.h`.
+Regenerate the session's application-local Event prefabs with
+`apptraverse_chat_supply_exporter --local-events examples/shared_node_chat/generated/chat_local_events.h`.
 
 ```powershell
 ./examples/shared_node_chat/run_demo.ps1
