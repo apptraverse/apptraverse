@@ -16,12 +16,15 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.widget.Button;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-/** Explicit real-cloud native widget/lifecycle acceptance; only own profiles. */
+/** Native widget and lifecycle acceptance using the selected APK's transport. */
 public final class GenericChatInstrumentation extends Instrumentation {
+  private static final String LOCAL_PEER_UID = "00000000-0000-4000-8000-000000000002";
+  private static final String PEER_REPLY = "peer-reply \u041f\u0440\u0438\u0432\u0435\u0442 \ud83c\udf0d";
   private Bundle arguments;
   private Activity activity;
   private final LifecycleProbe lifecycle = new LifecycleProbe();
@@ -51,9 +54,31 @@ public final class GenericChatInstrumentation extends Instrumentation {
     application.registerActivityLifecycleCallbacks(lifecycle);
     try {
       String profile = arguments.getString("profile", "native_acceptance");
-      String mode = arguments.getString("mode", "full");
-      activity = launch(profile, mode.startsWith("local_"));
+      String mode = arguments.getString("mode",
+          BuildConfig.LOCAL_CHAT_FIXTURE ? "fixture_host" : "full");
+      boolean fixtureJoin = "fixture_join".equals(mode);
+      boolean fixtureHost = "fixture_host".equals(mode);
+      if (fixtureJoin || fixtureHost)
+        check(BuildConfig.LOCAL_CHAT_FIXTURE, "fixture mode requires the local APK");
+      activity = launch(profile, mode.startsWith("local_"), !fixtureJoin);
+      if (fixtureJoin) joinLocalPeer();
       await(() -> value(108) != null && value(108).isEnabled(), "connected room");
+      if (fixtureJoin || fixtureHost) {
+        verifyNativeComposition(fixtureHost);
+        if (fixtureHost) {
+          copyAndCheck();
+          verifyLongNativeInput();
+          verifyInProcessRemount();
+        } else {
+          setText(marker);
+          click(108);
+        }
+        await(() -> text(106).contains(PEER_REPLY), "local peer received and replied");
+        result.putString("stream", "PASS Android native " + mode
+            + " with a local SharedNode peer\n");
+        finish(Activity.RESULT_OK, result);
+        return;
+      }
       if ("send_latency".equals(mode)) {
         measureSendLatency();
         result.putString("stream", "PASS Android send latency\n");
@@ -108,7 +133,7 @@ public final class GenericChatInstrumentation extends Instrumentation {
       status("WAIT_PEER_UNICODE");
       await(
           ()
-              -> text(106).contains("peer-reply \u041f\u0440\u0438\u0432\u0435\u0442 \ud83c\udf0d"),
+              -> text(106).contains(PEER_REPLY),
           "Unicode peer reply");
       setText("revision-before-remount");
       onUi(() -> {
@@ -165,7 +190,7 @@ public final class GenericChatInstrumentation extends Instrumentation {
         previousOwner.finish();
         return null;
       });
-      activity = launch(profile, true);
+      activity = launch(profile, true, true);
       await(() -> value(102) != null && value(102).isEnabled(), "fresh session Copy enabled");
       check(text(106).isEmpty() && text(107).isEmpty(), "business reset after finish");
       // Exercise a delayed native teardown callback from the obsolete owner.
@@ -189,6 +214,76 @@ public final class GenericChatInstrumentation extends Instrumentation {
     } finally {
       application.unregisterActivityLifecycleCallbacks(lifecycle);
     }
+  }
+  private void joinLocalPeer() throws Exception {
+    await(() -> value(104) != null && value(104).isEnabled(), "native Join enabled");
+    onUi(() -> {
+      EditText invite = currentActivity().getWindow().getDecorView().findViewWithTag(103);
+      check(invite != null && invite.isShown(), "native invite editor");
+      invite.setText(LOCAL_PEER_UID);
+      return null;
+    });
+    click(104);
+  }
+
+  private static boolean shown(View view) {
+    return view != null && view.isShown();
+  }
+
+  private void verifyNativeComposition(boolean host) throws Exception {
+    String tree = onUi(() -> {
+      View root = currentActivity().getWindow().getDecorView();
+      EditText uid = root.findViewWithTag(101);
+      View copy = root.findViewWithTag(102);
+      View invite = root.findViewWithTag(103);
+      View join = root.findViewWithTag(104);
+      View participants = root.findViewWithTag(105);
+      EditText messages = root.findViewWithTag(106);
+      EditText composer = root.findViewWithTag(107);
+      View send = root.findViewWithTag(108);
+      View status = root.findViewWithTag(109);
+      check(shown(uid) == host && shown(copy) == host, "host UID and Copy visibility");
+      check(shown(invite) != host && shown(join) != host, "client invite and Join visibility");
+      if (host) {
+        check(uid.getKeyListener() == null && copy instanceof Button, "native read-only UID and Copy");
+      } else {
+        check(invite instanceof EditText && join instanceof Button, "native invite field and Join");
+      }
+      check(shown(participants) && shown(messages) && shown(composer) && shown(status),
+          "attached participants, messages, composer and status");
+      check(send instanceof Button && send.isEnabled(), "native Send button");
+      check("Messages".contentEquals(messages.getContentDescription())
+          && messages.getKeyListener() == null, "read-only accessible transcript");
+      check("Message".contentEquals(composer.getContentDescription()), "accessible composer");
+      int[] people = new int[2], transcript = new int[2], draft = new int[2],
+          action = new int[2], bottom = new int[2];
+      participants.getLocationInWindow(people);
+      messages.getLocationInWindow(transcript);
+      composer.getLocationInWindow(draft);
+      send.getLocationInWindow(action);
+      status.getLocationInWindow(bottom);
+      check(people[0] < transcript[0] && transcript[1] < draft[1]
+          && draft[0] < action[0] && draft[1] < bottom[1], "common native layout order");
+      return "ANDROID_NATIVE_TREE " + (host ? "uid,copy" : "invite,join")
+          + " / participants | messages,composer,send / status";
+    });
+    status(tree);
+  }
+
+  private void verifyInProcessRemount() throws Exception {
+    setText("fixture-draft-before-remount");
+    Activity previous = currentActivity();
+    onUi(() -> {
+      previous.recreate();
+      return null;
+    });
+    await(() -> currentActivity() != previous && value(107) != null,
+        "replacement native Activity and composer");
+    check(text(107).equals("fixture-draft-before-remount"), "draft survives native remount");
+    click(108);
+    await(() -> text(106).contains("fixture-draft-before-remount") && text(107).isEmpty(),
+        "native Send after remount");
+    check(onUi(() -> input().hasFocus()), "native composer focus after remount Send");
   }
   private boolean nativeDarkChecked() throws Exception {
     return onUi(() -> {
@@ -301,13 +396,13 @@ public final class GenericChatInstrumentation extends Instrumentation {
       }
     }
   }
-  private Activity launch(String profile, boolean load) {
+  private Activity launch(String profile, boolean load, boolean host) {
     Intent intent = new Intent(getTargetContext(), MainActivity.class);
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     intent.putExtra("profile", profile)
         .putExtra("name", "AndroidNative")
-        .putExtra("host", !("send_latency".equals(arguments.getString("mode")) &&
-            arguments.containsKey("hostUid")))
+        .putExtra("host", host && !("send_latency".equals(arguments.getString("mode"))
+            && arguments.containsKey("hostUid")))
         .putExtra("invite", arguments.getString("hostUid", ""))
         .putExtra("loadOnly", load);
     return startActivitySync(intent);

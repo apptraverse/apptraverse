@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
@@ -6,6 +7,7 @@
 #include <utility>
 #include <vector>
 #include "apptraverse/chat_session.h"
+#include "apptraverse/client_local_state.h"
 #include "apptraverse/event_for.h"
 #include "apptraverse/node_for.h"
 #include "apptraverse/presenter.h"
@@ -79,8 +81,55 @@ struct ConnectionState {
 struct ChatTransportUpdate {
   explicit ChatTransportUpdate(ChatView view);
   ConnectionState state{};
+  std::vector<std::string> message_ids;
   ChatStatus status;
   bool operator==(ChatTransportUpdate const&) const = default;
+};
+// The offset is relative to the displayed UTF-8 message row. An empty ID means
+// follow the newest message. An unresolved ID is retained in LOCAL for replay.
+struct TranscriptAnchor {
+  std::string message_id;
+  std::uint32_t text_byte_offset{};
+  AE_REFLECT_MEMBERS(message_id, text_byte_offset)
+  bool operator==(TranscriptAnchor const&) const = default;
+};
+struct TranscriptPosition {
+  std::size_t row;
+  std::uint32_t text_byte_offset;
+};
+class ChatTranscriptScrollEvent;
+class ChatTranscriptState : public NodeFor<ChatTranscriptState, ClientLocalState> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatTranscriptState",
+                           ChatTranscriptState, ClientLocalState, 0)
+ protected:
+  ChatTranscriptState() = default;
+
+ public:
+  explicit ChatTranscriptState(ae::ObjProp p) : NodeFor{p} {}
+  TranscriptAnchor anchor;
+  AE_OBJECT_REFLECT(AE_MMBR(anchor))
+  template <class D>
+  void Load(ae::Version<0>, D& d) { d(base_, anchor); }
+  template <class D>
+  void Save(ae::Version<0>, D& d) const { d(base_, anchor); }
+  void BindScrollPrefab();
+  void Observe(TranscriptAnchor value);
+  void Apply(ChatTranscriptScrollEvent const& event);
+
+ private:
+  ae::ObjPtr<ChatTranscriptScrollEvent> prefab_;
+};
+class ChatTranscriptScrollEvent
+    : public EventFor<ChatTranscriptState, ChatTranscriptScrollEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatTranscriptScrollEvent",
+                           ChatTranscriptScrollEvent, Event, 0)
+ protected:
+  ChatTranscriptScrollEvent() = default;
+
+ public:
+  explicit ChatTranscriptScrollEvent(ae::ObjProp p) : EventFor{p} {}
+  TranscriptAnchor anchor;
+  AE_OBJECT_REFLECT(AE_MMBR(anchor))
 };
 struct EditingState {
   std::string name, draft, invite;
@@ -209,9 +258,10 @@ class ChatControlPresenter : public Presenter {
   bool ReadyForPresentation() const override;
 };
 class ChatUiEvent;
+enum class Action : unsigned;
 class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatUi", ChatUi,
-                           ui::UiDesktopWindow, 0)
+                           ui::UiDesktopWindow, 1)
  protected:
   ChatUi() = default;
   void OnClientSizeChanged() override;
@@ -231,15 +281,19 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   std::vector<Presenter::ptr> native_presenters;
   ui::UiListContainer::ptr participants;
   std::uint64_t copy_request{};
+  std::vector<std::string> message_ids;
+  ChatTranscriptState::ptr transcript;
   AE_OBJECT_REFLECT(AE_MMBR(labels), AE_MMBR(presenters), AE_MMBR(controls),
                     AE_MMBR(connection), AE_MMBR(editing),
                     AE_MMBR(text_controls), AE_MMBR(action_buttons),
                     AE_MMBR(native_presenters), AE_MMBR(participants),
-                    AE_MMBR(copy_request))
+                    AE_MMBR(copy_request), AE_MMBR(message_ids), AE_MMBR(transcript))
   template <class D>
   void Load(ae::Version<0>, D& d) {
     d(base_, labels, presenters, controls, connection, editing, text_controls,
       action_buttons, native_presenters, participants, copy_request);
+    message_ids.clear();
+    transcript = {};
     RequireLocalizedLabels();
   }
   template <class D>
@@ -247,6 +301,10 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
     d(base_, labels, presenters, controls, connection, editing, text_controls,
       action_buttons, native_presenters, participants, copy_request);
   }
+  template <class D>
+  void Load(ae::Version<1>, D& d) { d(base_, message_ids, transcript); }
+  template <class D>
+  void Save(ae::Version<1>, D& d) const { d(base_, message_ids, transcript); }
   std::string Text(Label label) const;
   void RequireLocalizedLabels() const;
   std::string Title() const;
@@ -266,6 +324,10 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   }
   void CompleteSend(std::uint64_t revision, bool committed);
   void RecoverInterruptedSend();
+  void BindCompanionSupply();
+  TranscriptAnchor TranscriptScroll() const;
+  std::optional<TranscriptPosition> ResolveTranscriptScroll() const;
+  void ObserveTranscriptScroll(TranscriptAnchor value);
   void Apply(ChatUiEvent const& event);
   void RefreshControls();
   // Runtime capabilities, bound only on the authoritative model thread.
@@ -278,6 +340,8 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
  private:
   bool initial_action_submitted_{false};
   bool compact_after_send_{false};
+  ae::ObjPtr<ChatUiEvent> event_prefab_;
+  ae::ObjPtr<ChatUiEvent> MakeEvent(Action action);
 };
 enum class Action : unsigned {
   Draft,
@@ -291,7 +355,7 @@ enum class Action : unsigned {
 };
 class ChatUiEvent : public EventFor<ChatUi, ChatUiEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatUiEvent", ChatUiEvent,
-                           Event, 0)
+                           Event, 1)
  protected:
   ChatUiEvent() = default;
 
@@ -303,9 +367,23 @@ class ChatUiEvent : public EventFor<ChatUi, ChatUiEvent> {
   std::uint64_t revision;
   int first_value;
   ConnectionState connection;
+  std::vector<std::string> message_ids;
   AE_OBJECT_REFLECT(AE_MMBR(action), AE_MMBR(text), AE_MMBR(second),
                     AE_MMBR(flag), AE_MMBR(revision), AE_MMBR(first_value),
-                    AE_MMBR(connection))
+                    AE_MMBR(connection), AE_MMBR(message_ids))
+  template <class D>
+  void Load(ae::Version<0>, D& d) {
+    d(base_, action, text, second, flag, revision, first_value, connection);
+    message_ids.clear();
+  }
+  template <class D>
+  void Save(ae::Version<0>, D& d) const {
+    d(base_, action, text, second, flag, revision, first_value, connection);
+  }
+  template <class D>
+  void Load(ae::Version<1>, D& d) { d(base_, message_ids); }
+  template <class D>
+  void Save(ae::Version<1>, D& d) const { d(base_, message_ids); }
 };
 struct Presentation {
   virtual ~Presentation() = default;
@@ -316,7 +394,11 @@ struct Presentation {
   virtual void RemoveWindow() = 0;
 };
 inline ae::ObjId RootId() { return ae::ObjId{9500}; }
+inline ae::ObjId EventPrefabId() { return ae::ObjId{9490}; }
+inline ae::ObjId TranscriptStateId() { return ae::ObjId{9491}; }
+inline ae::ObjId TranscriptScrollPrefabId() { return ae::ObjId{9492}; }
 void EnsureUiRegistration();
 void BuildUiBacking(ae::RamDomainStorage& backing);
 ChatUi::ptr BuildUi(ae::Domain& domain);
+void AuthorChatUiCompanionSupply(ae::Domain& domain);
 }  // namespace apptraverse::chat::gui

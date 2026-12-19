@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Exercise the WebAssembly chat with a real browser and a local SharedNode peer."""
+
+import argparse
+import re
+import time
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+GUI_UID = "00000000-0000-4000-8000-000000000001"
+PEER_UID = "00000000-0000-4000-8000-000000000002"
+PEER = "Local fixture peer"
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def control(page, control_id):
+    return page.locator(f'[data-apptraverse-control-id="{control_id}"]')
+
+
+def wait_for_chat(page):
+    expect(control(page, 107)).to_be_visible(timeout=90_000)
+    assert page.evaluate("typeof Module._SharedFixturePreparePeer === 'function'")
+
+
+def assert_layout(page, host):
+    visible_ids = page.locator("#chat [data-apptraverse-control-id]").evaluate_all(
+        """controls => controls.filter(element => !element.hidden)
+                     .map(element => Number(element.dataset.apptraverseControlId))"""
+    )
+    common = [105, 106, 107, 108, 109, 110, 111, 112]
+    assert sorted(visible_ids) == sorted(common + ([101, 102] if host else [103, 104]))
+    expect(page.locator("#chat [data-apptraverse-desktop-window]")).to_have_count(1)
+    expect(control(page, 110)).to_have_text("My Aether ID" if host else "Host Aether ID")
+    expect(control(page, 102 if host else 104)).to_have_text("Copy" if host else "Join")
+    expect(control(page, 108)).to_have_text("Send")
+    expect(page.get_by_role("listbox", name="Participants")).to_have_count(1)
+    expect(control(page, 106)).to_have_attribute("aria-label", "Messages")
+    expect(control(page, 106)).to_have_js_property("readOnly", True)
+    expect(control(page, 107)).to_have_attribute("aria-label", "Message")
+    expect(control(page, 109)).to_have_attribute("role", "status")
+    ids = [110, 111, 112, 105, 106, 107, 108, 109]
+    boxes = {control_id: control(page, control_id).bounding_box() for control_id in ids}
+    assert all(box and box["width"] > 0 and box["height"] > 0 for box in boxes.values())
+    assert boxes[110]["y"] < boxes[111]["y"] == boxes[112]["y"]
+    assert boxes[105]["x"] < boxes[106]["x"]
+    assert boxes[106]["y"] < boxes[107]["y"] == boxes[108]["y"] < boxes[109]["y"]
+    assert boxes[107]["x"] < boxes[108]["x"]
+
+
+def peer_command(page, export, text):
+    return page.evaluate(
+        """([method, text]) => {
+          const pointer = Module.stringToNewUTF8(text);
+          try { return Module[method](pointer); }
+          finally { Module._free(pointer); }
+        }""",
+        [export, text],
+    )
+
+
+def expect_peer_received(page, text):
+    page.wait_for_function(
+        """text => {
+          const pointer = Module.stringToNewUTF8(text);
+          try { return Module._SharedFixturePeerReceived(pointer); }
+          finally { Module._free(pointer); }
+        }""",
+        arg=text,
+        timeout=30_000,
+    )
+
+
+def assert_keyboard_reaches(page, control_ids):
+    focused = set()
+    for _ in range(12):
+        page.keyboard.press("Tab")
+        current = page.evaluate("document.activeElement.dataset.apptraverseControlId")
+        if current:
+            focused.add(int(current))
+    assert control_ids <= focused, focused
+
+
+def join_peer(page, host):
+    if host:
+        expect(control(page, 108)).to_be_enabled(timeout=30_000)
+    page.wait_for_function("Module._SharedFixturePreparePeer()", timeout=30_000)
+    if not host:
+        expect(control(page, 104)).to_be_enabled(timeout=30_000)
+        control(page, 103).press_sequentially(PEER_UID)
+        control(page, 103).press("Enter")
+    expect(control(page, 108)).to_be_enabled(timeout=30_000)
+    expect(control(page, 105)).to_contain_text(PEER, timeout=30_000)
+
+
+def check_transcript_scroll(page):
+    transcript = control(page, 106)
+    for label in ("first", "second"):
+        message = "\n".join(
+            f"{label} {index:02d} Проверка 🌍 " + "wrapped text " * 6
+            for index in range(22)
+        )
+        peer_command(page, "_SharedFixturePeerSend", message)
+        expect(transcript).to_have_value(re.compile(f"{label} 21"), timeout=30_000)
+
+    transcript.evaluate("el => { el.scrollTop = 250; }")
+    page.wait_for_function("Module._SharedFixtureTranscriptOffset() > 0")
+    expected_offset = page.evaluate("Module._SharedFixtureTranscriptOffset()")
+    expected_top = transcript.evaluate("el => el.scrollTop")
+    assert expected_top > 0
+
+    peer_command(page, "_SharedFixturePeerSend", "late fixture message")
+    expect(transcript).to_have_value(re.compile("late fixture message"))
+    assert page.evaluate("Module._SharedFixtureTranscriptOffset()") == expected_offset
+    assert abs(transcript.evaluate("el => el.scrollTop") - expected_top) <= 1
+
+    # The transport fixture is RAM-only. Remount the real presenter over the
+    # same retained SharedNode transcript and LOCAL-backed model anchor.
+    old_control = transcript.element_handle()
+    page.evaluate("Module._SharedFixtureRemount()")
+    assert old_control.evaluate("el => !el.isConnected")
+    expect(transcript).to_have_value(re.compile("late fixture message"))
+    assert page.evaluate("Module._SharedFixtureTranscriptOffset()") == expected_offset
+    page.wait_for_function(
+        """top => Math.abs(document.querySelector('[data-apptraverse-control-id="106"]').scrollTop - top) <= 1""",
+        arg=expected_top,
+    )
+
+
+def check_host(page, profile, evidence):
+    wait_for_chat(page)
+    assert_layout(page, host=True)
+    expect(control(page, 101)).to_have_value(GUI_UID, timeout=30_000)
+    expect(control(page, 108)).to_be_enabled(timeout=30_000)
+    control(page, 102).focus()
+    control(page, 102).press("Enter")
+    expect(control(page, 109)).to_contain_text("Aether ID copied", timeout=10_000)
+    assert page.evaluate("navigator.clipboard.readText()") == GUI_UID
+    join_peer(page, host=True)
+    assert_keyboard_reaches(page, {102, 105, 107, 108})
+
+    composer = control(page, 107)
+    transcript = control(page, 106)
+    composer.press_sequentially("native-caret")
+    expect(composer).to_have_value("native-caret")
+    composer.press("Home")
+    composer.press("ArrowRight")
+    peer_command(page, "_SharedFixturePeerSend", "fixture reply Привет 🌍")
+    expect(transcript).to_have_value(
+        f"{PEER}: fixture reply Привет 🌍", timeout=30_000
+    )
+    assert composer.evaluate("(el) => document.activeElement === el && el.selectionStart === 1")
+    composer.press("Enter")
+    expect_peer_received(page, "native-caret")
+    expect(composer).to_have_value("")
+    expect(transcript).to_have_value(re.compile("native-caret"))
+    assert transcript.input_value().count("native-caret") == 1
+
+    composer.fill("button message")
+    control(page, 108).click()
+    expect_peer_received(page, "button message")
+    expect(composer).to_be_focused()
+    check_transcript_scroll(page)
+    composer.fill("unsent draft")
+    expect(composer).to_have_value("unsent draft")
+
+    window = page.locator("#chat [data-apptraverse-desktop-window]")
+    page.emulate_media(color_scheme="dark")
+    expect(window).to_have_attribute("data-apptraverse-theme", "dark")
+    assert window.evaluate("(el) => getComputedStyle(el).backgroundColor") != "rgb(255, 255, 255)"
+    page.emulate_media(forced_colors="active")
+    expect(window).to_have_attribute("data-apptraverse-theme", "system")
+    page.emulate_media(forced_colors="none", color_scheme="light")
+    expect(window).to_have_attribute("data-apptraverse-theme", "light")
+    page.evaluate("Module._SharedFixtureSetDark()")
+    expect(window).to_have_attribute("data-apptraverse-theme", "dark")
+    if evidence:
+        page.screenshot(path=evidence / "web-host-dark.png")
+        (evidence / "web-host-aria.txt").write_text(
+            page.locator("#chat").aria_snapshot(), encoding="utf-8"
+        )
+
+    page.reload()
+    wait_for_chat(page)
+    expect(window).to_have_attribute("data-apptraverse-theme", "dark")
+    expect(composer).to_have_value("")
+    expect(transcript).to_have_value("")
+    assert page.evaluate(
+        """profile =>
+          Module.FS.analyzePath('/shared-ui/' + profile + '/local/user.bin').exists &&
+          !Module.FS.analyzePath('/shared-ui/' + profile + '/user.bin').exists &&
+          !Module.FS.analyzePath('/shared-network/' + profile + '/user.bin').exists""",
+        profile,
+    )
+    join_peer(page, host=True)
+    composer.fill("after reload")
+    composer.press("Enter")
+    expect_peer_received(page, "after reload")
+
+
+def check_client(page, evidence):
+    wait_for_chat(page)
+    assert_layout(page, host=False)
+    expect(control(page, 108)).to_be_disabled()
+    join_peer(page, host=False)
+    expect(control(page, 103)).to_have_js_property("readOnly", True)
+    control(page, 107).fill("client reply")
+    control(page, 107).press("Enter")
+    expect_peer_received(page, "client reply")
+    if evidence:
+        page.screenshot(path=evidence / "web-client.png")
+        (evidence / "web-client-aria.txt").write_text(
+            page.locator("#chat").aria_snapshot(), encoding="utf-8"
+        )
+    page.set_viewport_size({"width": 360, "height": 480})
+    page.wait_for_function("document.querySelector('#chat').scrollWidth > innerWidth")
+    control(page, 108).scroll_into_view_if_needed()
+    expect(control(page, 108)).to_be_in_viewport()
+
+
+def check_russian(page):
+    wait_for_chat(page)
+    expect(page.locator("html")).to_have_attribute("lang", "ru")
+    expect(page.get_by_role("listbox", name="Участники")).to_have_count(1)
+    expect(control(page, 106)).to_have_attribute("aria-label", "Сообщения")
+    expect(control(page, 107)).to_have_attribute("aria-label", "Сообщение")
+    expect(control(page, 108)).to_have_text("Отправить")
+    expect(control(page, 101)).to_have_value(GUI_UID, timeout=30_000)
+    expect(control(page, 108)).to_be_enabled(timeout=30_000)
+    page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
+    control(page, 102).click()
+    expect(control(page, 109)).to_contain_text("Не удалось скопировать Aether ID")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--evidence-dir", type=Path)
+    args = parser.parse_args()
+    origin = urlsplit(args.url)
+    if origin.scheme != "http" or origin.hostname not in LOOPBACK_HOSTS:
+        parser.error("Use an HTTP loopback URL for the local WebAssembly fixture")
+    if args.evidence_dir:
+        args.evidence_dir.mkdir(parents=True, exist_ok=True)
+    stamp = str(time.time_ns())
+    errors = []
+    external = []
+
+    def route_request(route):
+        if urlsplit(route.request.url.removeprefix("blob:")).hostname in LOOPBACK_HOSTS:
+            route.continue_()
+        else:
+            external.append(route.request.url)
+            route.abort()
+
+    def route_socket(socket):
+        external.append(socket.url)
+        socket.close()
+
+    def watch_console(message):
+        if message.type == "error" and (
+            "LOCAL checkpoint" in message.text or "IDBFS lifecycle" in message.text
+        ):
+            errors.append(message.text)
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome", headless=True)
+
+        def configure_context(context):
+            context.route("**/*", route_request)
+            context.route_web_socket("**/*", route_socket)
+
+        def open_fixture(context, role):
+            page = context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("console", watch_console)
+            profile = f"{role}{stamp}"
+            query = urlencode({"role": role, "profile": profile, "loadOnly": "1"})
+            page.goto(f"{args.url}?{query}", timeout=120_000)
+            return page, profile
+
+        with browser.new_context(
+            viewport={"width": 1000, "height": 720},
+            locale="en-US",
+            permissions=["clipboard-read", "clipboard-write"],
+        ) as context:
+            configure_context(context)
+            for role, test in (("host", check_host), ("client", check_client)):
+                page, profile = open_fixture(context, role)
+                if role == "host":
+                    test(page, profile, args.evidence_dir)
+                else:
+                    test(page, args.evidence_dir)
+                page.close()
+        with browser.new_context(locale="ru-RU") as context:
+            configure_context(context)
+            page, _ = open_fixture(context, "host")
+            check_russian(page)
+            page.close()
+        browser.close()
+    assert not external, external
+    assert not errors, errors
+    print("PASS Chrome/WASM local join and exchange, native controls, keyboard, "
+          "clipboard, caret, localization, theme changes, transcript remount, "
+          "viewport scrolling and LOCAL reload")
+
+
+if __name__ == "__main__":
+    main()

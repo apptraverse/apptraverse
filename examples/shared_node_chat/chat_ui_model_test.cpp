@@ -10,6 +10,7 @@
 #include "apptraverse/object_serialization.h"
 #include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/single_file_user_storage.h"
+#include "generated/chat_ui_events.h"
 #ifdef _WIN32
 #  include "apptraverse/platform/windows/win_ui_presenters.h"
 #  include "chat_windows_presenter.h"
@@ -39,6 +40,18 @@ int main() {
   ae::Domain domain{storage};
   auto app = BuildUi(domain);
   FinalizeDistilledGraph(*app);
+  app->EditDraft("first occurrence");
+  app->EditDraft("second occurrence");
+  CHECK(app->journal.size() == 2);
+  auto first = app->journal[0].event;
+  auto second = app->journal[1].event;
+  CHECK(first.id() != second.id() && first.id() != EventPrefabId() &&
+        second.id() != EventPrefabId());
+  CHECK(first.Load()->origin_id() == EventPrefabId() &&
+        second.Load()->origin_id() == EventPrefabId());
+  CHECK(app->TryReplayFromBase());
+  CHECK(app->editing.draft == "second occurrence");
+  app->EditDraft("");
   app->SetImmediateEventCompaction(true);
   app->device_state->SetAppearance({ui::UiThemeMode::kDark, true});
   CHECK(app->device_state->appearance.theme == ui::UiThemeMode::kDark &&
@@ -114,6 +127,29 @@ int main() {
   app->AcceptTransport(network);
   CHECK(transport_changes == published_changes);
   app->ClearMaterializedChangeNotifier();
+  network.messages = {"Retained: ☃ multiline"};
+  network.message_records = {{.id = "retained-message"}};
+  app->AcceptTransport(network);
+  app->ObserveTranscriptScroll({"retained-message", 11});
+  CHECK(app->TranscriptScroll() == (TranscriptAnchor{"retained-message", 10}));
+  auto position = app->ResolveTranscriptScroll();
+  CHECK(position && position->row == 0);
+  network.messages.insert(network.messages.begin(), "Older message");
+  network.message_records.insert(network.message_records.begin(),
+                                 chat::ChatMessageView{.id = "older"});
+  app->AcceptTransport(network);
+  position = app->ResolveTranscriptScroll();
+  CHECK(position && position->row == 1);
+  auto history = network;
+  network.messages.clear();
+  network.message_records.clear();
+  app->AcceptTransport(network);
+  CHECK(!app->ResolveTranscriptScroll() && app->TranscriptScroll().message_id == "retained-message");
+  app->AcceptTransport(history);
+  position = app->ResolveTranscriptScroll();
+  CHECK(position && position->row == 1);
+  app->ObserveTranscriptScroll({});
+  CHECK(app->TranscriptScroll().message_id.empty());
   CHECK(creates == 1);
   app->EditDraft("first");
   app->Send();
@@ -195,6 +231,7 @@ int main() {
     CHECK(mirror.native_presenters.size() == 12);
     CHECK(mirror.text_controls.front()->owner.id() == mirror.obj_id);
     CHECK(mirror.device_state.id() == app->device_state.id());
+    CHECK(mirror.transcript.id() == TranscriptStateId());
   }
   // Native serialization is still used for publication/replay in RAM. It does
   // not imply that a chat business graph may be written to a profile file.
@@ -218,11 +255,17 @@ int main() {
     // graph.
     ae::RamDomainStorage embedded_user, embedded_backing;
     auto const& supply = embedded_distilled::shared_chat_ui::kEmbeddedGraph;
+    auto const& event_supply = embedded_distilled::shared_chat_ui_events::kEmbeddedGraph;
     InstallEmbeddedDistilledBacking(embedded_backing, supply);
+    InstallEmbeddedDistilledBacking(embedded_backing, event_supply);
+    auto constant_ids = EmbeddedSupplyConstantIdSet(supply);
+    constant_ids.merge(EmbeddedSupplyConstantIdSet(event_supply));
     OverlayDomainStorage overlay{embedded_user, embedded_backing,
-                                 EmbeddedSupplyConstantIdSet(supply)};
+                                 std::move(constant_ids)};
+    CHECK(overlay.IsConstantObject(EventPrefabId()));
     ae::Domain consumer{overlay};
     auto loaded = LoadApplication<ChatUi>(consumer, RootId());
+    loaded->BindCompanionSupply();
     CHECK(!loaded->editing.configured && loaded->client_width() == 840);
     CHECK(loaded->Text(Label::SelectAll) == "Select All");
     CHECK(&*loaded->presenter->window ==
