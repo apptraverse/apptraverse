@@ -81,6 +81,18 @@ void CalendarLocal::Apply(CalendarPreferencesEvent const& event) {
   NoteMaterializedChange();
 }
 
+class CalendarSnapshotEvent : public EventFor<CalendarApplication, CalendarSnapshotEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarSnapshotEvent",
+                           CalendarSnapshotEvent, Event, 0)
+ protected:
+  CalendarSnapshotEvent() = default;
+ public:
+  explicit CalendarSnapshotEvent(ae::ObjProp property) : EventFor{property} {}
+  CalendarStatus status{};
+  std::vector<CalendarMeeting> meetings;
+  AE_OBJECT_REFLECT(AE_MMBR(status), AE_MMBR(meetings))
+};
+
 class CalendarPresentationEvent
     : public EventFor<CalendarApplication, CalendarPresentationEvent> {
   APPTRAVERSE_NAMED_OBJECT(
@@ -99,9 +111,26 @@ class CalendarPresentationEvent
   std::string reminder_id;
   std::string reminder_title;
   std::string reminder_url;
+  std::vector<std::string> reminded;
+  std::vector<std::string> pending_reminders;
+  std::uint64_t reminder_sequence{};
   AE_OBJECT_REFLECT(AE_MMBR(status), AE_MMBR(status_text), AE_MMBR(clock), AE_MMBR(next_meeting),
                     AE_MMBR(reminder_id), AE_MMBR(reminder_title),
-                    AE_MMBR(reminder_url))
+                    AE_MMBR(reminder_url), AE_MMBR(reminded), AE_MMBR(pending_reminders),
+                    AE_MMBR(reminder_sequence))
+};
+
+class CalendarReminderAcknowledgedEvent
+    : public EventFor<CalendarApplication, CalendarReminderAcknowledgedEvent> {
+  APPTRAVERSE_NAMED_OBJECT(
+      "apptraverse::example::calendar::CalendarReminderAcknowledgedEvent",
+      CalendarReminderAcknowledgedEvent, Event, 0)
+ protected:
+  CalendarReminderAcknowledgedEvent() = default;
+ public:
+  explicit CalendarReminderAcknowledgedEvent(ae::ObjProp property) : EventFor{property} {}
+  std::uint64_t sequence{};
+  AE_OBJECT_REFLECT(AE_MMBR(sequence))
 };
 
 class CalendarWindowVisibilityEvent
@@ -195,7 +224,9 @@ std::string const kNoTimedMeeting = "No upcoming timed meetings";
 APPTRAVERSE_REGISTER(CalendarApplication);
 APPTRAVERSE_REGISTER(CalendarButton);
 APPTRAVERSE_REGISTER(CalendarChoice);
+APPTRAVERSE_REGISTER(CalendarSnapshotEvent);
 APPTRAVERSE_REGISTER(CalendarPresentationEvent);
+APPTRAVERSE_REGISTER(CalendarReminderAcknowledgedEvent);
 APPTRAVERSE_REGISTER(CalendarWindowVisibilityEvent);
 APPTRAVERSE_REGISTER(CalendarLocal);
 APPTRAVERSE_REGISTER(CalendarPreferencesEvent);
@@ -209,7 +240,9 @@ void RegisterCalendarModel() {
   (void)&g_apptraverse_registrar_CalendarApplication;
   (void)&g_apptraverse_registrar_CalendarButton;
   (void)&g_apptraverse_registrar_CalendarChoice;
+  (void)&g_apptraverse_registrar_CalendarSnapshotEvent;
   (void)&g_apptraverse_registrar_CalendarPresentationEvent;
+  (void)&g_apptraverse_registrar_CalendarReminderAcknowledgedEvent;
   (void)&g_apptraverse_registrar_CalendarWindowVisibilityEvent;
   (void)&g_apptraverse_registrar_CalendarLocal;
   (void)&g_apptraverse_registrar_CalendarPreferencesEvent;
@@ -272,7 +305,6 @@ void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
   controls.theme->SetSelectedIndex(appearance.soften_dark ? 3 : static_cast<int>(appearance.theme));
   controls.horizon->SetSelectedIndex(local.view->horizon_index);
   controls.period->SetSelectedIndex(local.view->period_index);
-  visible_rows_ = ui::ResolvePresentedListRowPrimaryTexts(*controls.meetings, 0);
   AdvanceClock();
 }
 
@@ -288,13 +320,47 @@ void CalendarApplication::Submit(CalendarCommand command) {
 }
 
 void CalendarApplication::Receive(CalendarSnapshot snapshot) {
-  events_ = std::move(snapshot.events);
+  auto event = CalendarSnapshotEvent::ptr::Create(ae::CreateWith{*domain});
+  event->status = snapshot.status;
+  event->meetings.reserve(snapshot.events.size());
+  for (auto& meeting : snapshot.events) event->meetings.emplace_back(std::move(meeting));
+  Commit(std::move(event));
   UpdateMeetingList();
   PublishPresentation(snapshot.status);
 }
 
+void CalendarApplication::Apply(CalendarSnapshotEvent const& event) {
+  status = event.status;
+  session.meetings = event.meetings;
+  if (status == CalendarStatus::Disconnected) {
+    session.reminded.clear();
+    session.pending_reminders.clear();
+    session.reminder_id.clear();
+    session.reminder_title.clear();
+    session.reminder_url.clear();
+  }
+  NoteMaterializedChange();
+}
+
 void CalendarApplication::AdvanceClock() {
-  PublishPresentation(status);
+  AdvanceClockAt(UnixNow());
+}
+
+void CalendarApplication::AdvanceClockAt(std::int64_t now) {
+  PublishPresentation(status, now);
+}
+
+void CalendarApplication::AcknowledgeReminder(std::uint64_t sequence) {
+  if (sequence == 0 || sequence != session.reminder_sequence ||
+      sequence == session.acknowledged_reminder_sequence || session.reminder_id.empty()) return;
+  auto event = CalendarReminderAcknowledgedEvent::ptr::Create(ae::CreateWith{*domain});
+  event->sequence = sequence;
+  Commit(std::move(event));
+}
+
+void CalendarApplication::Apply(CalendarReminderAcknowledgedEvent const& event) {
+  session.acknowledged_reminder_sequence = event.sequence;
+  NoteMaterializedChange();
 }
 
 void CalendarApplication::SetHorizon(int index) {
@@ -365,19 +431,18 @@ void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
 
 void CalendarApplication::UpdateMeetingList() {
   std::vector<std::string> rows;
-  rows.reserve(events_.size());
+  rows.reserve(session.meetings.size());
   auto const cutoff = HorizonEnd(local.view->period_index, UnixNow());
-  for (auto const& meeting : events_) {
+  for (auto const& meeting : session.meetings) {
     if (meeting.start_unix_seconds >= cutoff) continue;
     rows.push_back(EventLabel(meeting, local.preferences->value.language == 1));
   }
-  if (rows == visible_rows_) return;
-  visible_rows_ = std::move(rows);
+  if (rows == ui::ResolvePresentedListRowPrimaryTexts(*controls.meetings, 0)) return;
 
   auto change = ui::ReplaceUiListRowsEvent::ptr::Create(ae::CreateWith{*domain});
   change->selection_index = -1;
-  change->rows.reserve(visible_rows_.size());
-  for (auto const& text : visible_rows_) {
+  change->rows.reserve(rows.size());
+  for (auto const& text : rows) {
     auto row = ui::UiListRow::ptr::Create(ae::CreateWith{*domain});
     auto value = ui::UiString::ptr::Create(ae::CreateWith{*domain});
     value->utf8 = text;
@@ -392,17 +457,20 @@ void CalendarApplication::UpdateMeetingList() {
 }
 
 void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
-  auto const now = UnixNow();
+  PublishPresentation(next_status, UnixNow());
+}
+
+void CalendarApplication::PublishPresentation(CalendarStatus next_status, std::int64_t now) {
   auto clock = FormatTime(now, "%H:%M");
   if (clock.size() == 5 && now % 2 != 0) clock.replace(2, 1, "\xe2\x80\x88");
-  auto const upcoming = std::min_element(events_.begin(), events_.end(),
+  auto const upcoming = std::min_element(session.meetings.begin(), session.meetings.end(),
       [now](CalendarEvent const& left, CalendarEvent const& right) {
         auto const left_future = !left.all_day && left.start_unix_seconds >= now;
         auto const right_future = !right.all_day && right.start_unix_seconds >= now;
         if (left_future != right_future) return left_future;
         return left.start_unix_seconds < right.start_unix_seconds;
       });
-  bool const has_meeting = upcoming != events_.end() && !upcoming->all_day &&
+  bool const has_meeting = upcoming != session.meetings.end() && !upcoming->all_day &&
                            upcoming->start_unix_seconds >= now &&
                            upcoming->start_unix_seconds < HorizonEnd(local.view->horizon_index, now);
   bool const russian = local.preferences->value.language == 1;
@@ -413,29 +481,47 @@ void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
              ? (russian ? "Нет ближайших встреч" : kNoTimedMeeting)
              : status_text);
 
-  std::string new_reminder_id, new_reminder_title, new_reminder_url;
-  std::size_t due_count = 0;
+  auto new_pending = session.pending_reminders;
+  std::erase_if(new_pending, [&](std::string const& identity) {
+    return std::none_of(session.meetings.begin(), session.meetings.end(), [&](CalendarMeeting const& meeting) {
+      return !meeting.all_day && meeting.start_unix_seconds > now &&
+             meeting.id + "@" + std::to_string(meeting.start_unix_seconds) == identity;
+    });
+  });
+  if (next_status != CalendarStatus::Ready && next_status != CalendarStatus::PrimaryReady &&
+      next_status != CalendarStatus::Offline) new_pending.clear();
+  std::vector<std::string> new_reminded;
   if (next_status == CalendarStatus::Ready || next_status == CalendarStatus::PrimaryReady ||
       next_status == CalendarStatus::Offline) {
-    for (auto const& meeting : events_) {
-      if (meeting.all_day || meeting.start_unix_seconds < now ||
+    for (auto const& meeting : session.meetings) {
+      if (meeting.all_day || meeting.start_unix_seconds <= now ||
           meeting.start_unix_seconds - now > 300) continue;
       auto identity = meeting.id + "@" + std::to_string(meeting.start_unix_seconds);
-      if (!reminded_.insert(identity).second) continue;
-      if (++due_count == 1) {
-        new_reminder_id = std::move(identity);
-        new_reminder_title = meeting.title;
-        new_reminder_url = meeting.meeting_url;
-      }
+      if (std::find(session.reminded.begin(), session.reminded.end(), identity) != session.reminded.end() ||
+          std::find(new_reminded.begin(), new_reminded.end(), identity) != new_reminded.end()) continue;
+      new_reminded.push_back(identity);
     }
   }
-  if (due_count > 1) {
-    if (russian) new_reminder_title += " и ещё " + std::to_string(due_count - 1);
-    else new_reminder_title += " and " + std::to_string(due_count - 1) + " more";
-    new_reminder_url.clear();
+  if (!new_reminded.empty()) {
+    if (session.acknowledged_reminder_sequence == session.reminder_sequence) new_pending.clear();
+    new_pending.insert(new_pending.end(), new_reminded.begin(), new_reminded.end());
+  }
+  std::string new_reminder_id, new_reminder_title, new_reminder_url;
+  if (!new_pending.empty()) {
+    new_reminder_id = new_pending.front();
+    auto const first = std::find_if(session.meetings.begin(), session.meetings.end(),
+        [&](CalendarMeeting const& meeting) {
+          return meeting.id + "@" + std::to_string(meeting.start_unix_seconds) == new_reminder_id;
+        });
+    new_reminder_title = first->title;
+    if (new_pending.size() == 1) new_reminder_url = first->meeting_url;
+    else if (russian) new_reminder_title += " и ещё " + std::to_string(new_pending.size() - 1);
+    else new_reminder_title += " and " + std::to_string(new_pending.size() - 1) + " more";
   }
   if (status == next_status && controls.status_text->text == status_text && controls.clock_text->text == clock &&
-      controls.next_meeting_text->text == next_meeting && new_reminder_id.empty()) {
+      controls.next_meeting_text->text == next_meeting && new_reminded.empty() &&
+      new_pending == session.pending_reminders && new_reminder_id == session.reminder_id &&
+      new_reminder_title == session.reminder_title && new_reminder_url == session.reminder_url) {
     return;
   }
 
@@ -447,11 +533,19 @@ void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
   event->reminder_id = std::move(new_reminder_id);
   event->reminder_title = std::move(new_reminder_title);
   event->reminder_url = std::move(new_reminder_url);
+  event->reminded = std::move(new_reminded);
+  event->pending_reminders = std::move(new_pending);
+  event->reminder_sequence = session.reminder_sequence + (event->reminded.empty() ? 0 : 1);
   Commit(std::move(event));
 }
 
 void CalendarApplication::Apply(CalendarPresentationEvent const& event) {
   status = event.status;
+  for (auto const& identity : event.reminded) {
+    if (std::find(session.reminded.begin(), session.reminded.end(), identity) == session.reminded.end()) {
+      session.reminded.push_back(identity);
+    }
+  }
   controls.status_text->Materialize(event.status_text, {}, true, true, true);
   controls.clock_text->Materialize(event.clock, {}, true, true, true);
   controls.next_meeting_text->Materialize(event.next_meeting, {}, true, true, true);
@@ -463,16 +557,11 @@ void CalendarApplication::Apply(CalendarPresentationEvent const& event) {
   controls.disconnect->MaterializeEnabled(status == CalendarStatus::Connecting || status == CalendarStatus::Ready ||
                                          status == CalendarStatus::PrimaryReady ||
                                          status == CalendarStatus::Offline || status == CalendarStatus::Reconnect);
-  if (!event.reminder_id.empty()) {
-    reminder_id = event.reminder_id;
-    reminder_title = event.reminder_title;
-    reminder_url = event.reminder_url;
-  } else if (status == CalendarStatus::Disconnected || status == CalendarStatus::Reconnect ||
-             status == CalendarStatus::AuthorizationFailed) {
-    reminder_id.clear();
-    reminder_title.clear();
-    reminder_url.clear();
-  }
+  session.pending_reminders = event.pending_reminders;
+  session.reminder_sequence = event.reminder_sequence;
+  session.reminder_id = event.reminder_id;
+  session.reminder_title = event.reminder_title;
+  session.reminder_url = event.reminder_url;
   NoteMaterializedChange();
 }
 

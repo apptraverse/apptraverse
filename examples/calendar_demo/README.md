@@ -23,7 +23,9 @@ application without command-line arguments.
 ## Window and appearance settings
 
 The main window has AppTraverse dropdown presenters for language, theme, and
-the two event periods. English and Russian are available, with system, light,
+the two event periods. While a list is open, arrow keys preview an option,
+Enter or a click confirms it, and Escape restores the previous choice.
+English and Russian are available, with system, light,
 dark and soft dark appearance. Right-click the
 notification-area icon and select **Keep widget on top** to pin or unpin
 the Next meeting window. Turning pinning on also shows the widget if it was
@@ -38,7 +40,9 @@ within the monitor's work area, wrapping longer titles. Its optional glass
 backdrop uses a solid surface when blur is unavailable, high contrast is on,
 or the app theme differs from the system theme.
 
-Use **Exit** in the tray to save the profile. The embedded application restores
+The embedded application saves the profile on **Exit** in the tray and when
+Windows confirms that the user session is ending. Cancelling sign-out keeps
+the application running. The embedded application restores
 language, theme, pinning, both periods, the first visible list row, window
 visibility and maximization from LOCAL.
 AppTraverse restores the main window's size and each window's location,
@@ -78,9 +82,37 @@ Calendar scope. [Desktop OAuth](https://developers.google.com/identity/protocols
 
 The service replaces its event list only after it has received every page of the
 next 30 days of events. It refreshes every five minutes and keeps the last
-successful list in memory during network interruptions. The model receives
-connection state and event data through its queue. Only the service and the
+successful list in memory during network interruptions. The model accepts
+service snapshots and records reminder decisions through Events. Native
+replay works in RAM without calling Google. Only the device settings and
+window state go into the LOCAL profile. Only the service and the
 operating-system credential store handle OAuth tokens.
 
+## Components and tests
+
+The project's `calendar_demo_components` library extends the AppTraverse
+text and list presenters for the clock font and the first visible meeting.
+The desktop host handles session shutdown. The notification adapter retries
+failed submissions and sends an acknowledgment to the model after Windows
+accepts the reminder. If another meeting becomes due while the tray is
+unavailable, the model groups it with the pending meetings that have yet to start.
+
+Configure with `BUILD_TESTING=ON` for the test executables. Run the headless
+suite independently of the Windows presentation tests. Both suites use
+synthetic meetings and require no Google sign-in.
+
+```powershell
+cmake --preset win64-ninja-msvc-debug -DAPPTRAVERSE_BUILD_CALENDAR_DEMO=ON -DBUILD_TESTING=ON
+cmake --build --preset win64-ninja-msvc-debug --target apptraverse_calendar_data_test apptraverse_calendar_service_test apptraverse_google_oauth_test apptraverse_calendar_model_test apptraverse_calendar_reminder_delivery_test
+ctest --test-dir build/win64-ninja-msvc-debug -L calendar_headless --no-tests=error --output-on-failure
+cmake --build --preset win64-ninja-msvc-debug --target apptraverse_calendar_win32_test
+ctest --test-dir build/win64-ninja-msvc-debug -L calendar_native --no-tests=error --output-on-failure
+```
+
+The native tests send simulated sign-out messages only to their own fixture
+windows. For cross-monitor coverage, use two displays with different scaling
+and check the DPI values printed by verbose CTest.
+
 [AppTraverse Application Canon](../../docs/architecture/ApplicationCanon.md)
+· [Windows canon review and test results](../../docs/validation/calendar-windows-canon-2026-12-18.md)
 · [Earlier Calendar prototype audit](CANON.md)

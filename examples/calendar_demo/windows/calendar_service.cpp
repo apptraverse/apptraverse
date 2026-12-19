@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <iterator>
@@ -252,7 +253,9 @@ class CalendarService::Impl {
     snapshot_.events.clear();
     Publish(CalendarStatus::Disconnected);
     if (!revoke_token.empty()) {
-      RevokeGoogle(revoke_token, stop);
+      if (!RevokeGoogle(revoke_token, stop)) {
+        std::fputs("Calendar: Google token revocation did not complete; local disconnect succeeded.\n", stderr);
+      }
     }
   }
 

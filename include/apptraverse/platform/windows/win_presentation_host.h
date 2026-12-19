@@ -19,6 +19,8 @@ struct WinPresentationHost {
   void (*on_desktop_window_user_close)(void* opaque, ae::Obj* desktop_window){
       nullptr};
   void* opaque{nullptr};
+  // Called synchronously at the accepted native end-session boundary.
+  void (*on_end_session)(void* opaque){nullptr};
 };
 
 }  // namespace apptraverse::ui::windows
