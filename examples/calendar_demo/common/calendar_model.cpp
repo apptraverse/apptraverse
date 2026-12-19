@@ -258,6 +258,15 @@ void CalendarApplication::BindRuntimePrefabs() {
 void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
   submit_ = std::move(submit);
   BindRuntimePrefabs();
+  auto const& saved = local.preferences->value;
+  auto const theme = static_cast<int>(saved.theme);
+  if (saved.language < 0 || saved.language > 1 || theme < static_cast<int>(ui::UiThemeMode::kAuto) ||
+      theme > static_cast<int>(ui::UiThemeMode::kDark) ||
+      !IsHorizonIndex(local.view->horizon_index) ||
+      !IsHorizonIndex(local.view->period_index) || local.view->top_row < 0) {
+    std::fputs("Could not load Calendar device state: unsupported preference value\n", stderr);
+    std::abort();
+  }
   user_state->SetJournalRetentionPolicy({.max_events = 0});
   ui::LoadPresentedWindow(main_window);
   ui::LoadPresentedWindow(widget_window);

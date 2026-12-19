@@ -52,10 +52,11 @@ void BuildCalendarPrefabs(CalendarApplication& app) {
   p.replace_rows = ui::ReplaceUiListRowsEvent::ptr::Create(ae::CreateWith{domain});
   p.replace_rows->selection_index = -1;
   p.replace_rows->rows.clear();
-  auto constant = [](auto const& object) {
+  auto constant = [](auto& object) {
     auto scope = object->object_scope();
     scope.is_constant = true;
     object->SetObjectScope(scope);
+    object.SetFlags(object.flags() | ae::ObjFlags::kUnloadedByDefault);
   };
   constant(p.user_snapshot); constant(p.expired); constant(p.view);
   constant(p.period); constant(p.preferences); constant(p.snapshot);
