@@ -8,9 +8,9 @@ receive an initial snapshot and apply subsequent events to their local replica.
 Build the Debug targets with the Aether link enabled.
 
 ```sh
-cmake -S . -B build -DAPPTRAVERSE_BUILD_AETHER_LINK=ON -DAPPTRAVERSE_SHARED_NODE_TESTS_ONLY=ON
-cmake --build build --config Debug --target shared_text apptraverse_shared_chat_ram_test
-ctest --test-dir build -C Debug -R '^apptraverse_shared_chat_ram_test$' --output-on-failure
+cmake -S . -B build -DAPPTRAVERSE_BUILD_EXAMPLES=OFF -DAPPTRAVERSE_BUILD_AETHER_LINK=ON -DAPPTRAVERSE_SHARED_NODE_TESTS_ONLY=ON
+cmake --build build --config Debug --target shared_text apptraverse_shared_chat_ram_test apptraverse_shared_text_profile_lease_test
+ctest --test-dir build -C Debug -R '^apptraverse_shared_(chat_ram|text_profile_lease)_test$' --output-on-failure
 ```
 
 For a single-configuration generator, also configure with
@@ -21,7 +21,8 @@ uses socket exceptions, `-DAPPTRAVERSE_AETHER_ENABLE_SDK_EXCEPTIONS=ON`.
 
 The headless test uses an in-memory transport and
 exercises named admission, multi-client delivery, snapshots, event timing,
-removal, voluntary leave and restart.
+removal, voluntary leave and restart. The profile lease test exercises exclusive
+ownership and reacquisition after release without starting a transport.
 
 Run the host and each client with a separate profile. Paste the printed UID into
 the join command.
@@ -44,7 +45,15 @@ The host reports admission and client presence changes. Each client reports
 the host’s initial presence and subsequent changes. Temporary offline peers remain
 in the list. Removing a peer stops queued and future event delivery to that peer.
 A client that leaves explicitly waits for the host to accept the leave.
-Ctrl+C closes the process and preserves its replica for restart.
+Ctrl+C closes the process and preserves its replica for restart. A profile can
+have one running replica. Stop any older copy before reusing its profile.
+After an interrupted process exits, the next owner
+reopens its saved replica and resets the transient control directory.
+
+The replica under PROFILE/replica contains the native shared document and
+delivery state. The identity under PROFILE/aether belongs to this installation.
+Reuse a profile with the same role and host. This example has no managed update
+or rollback path.
 
 Clients print historical lines as `SNAPSHOT` and live lines as `APPEND` with the
 elapsed microseconds from event creation to local publication. This includes
