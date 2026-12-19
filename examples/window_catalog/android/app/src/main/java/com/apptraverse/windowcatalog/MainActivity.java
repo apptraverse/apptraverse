@@ -37,10 +37,14 @@ public final class MainActivity extends Activity
     FrameLayout pageContainer = findViewById(R.id.page_container);
     WindowCatalogApplication app = application();
     app.setActivity(this);
-    String stateSubdir = getIntent().getStringExtra(EXTRA_STATE_SUBDIR);
-    if (stateSubdir == null || stateSubdir.isEmpty()) stateSubdir = DEFAULT_STATE_SUBDIR;
-    app.initRuntime(getFilesDir().getAbsolutePath(), stateSubdir,
-        getIntent().getStringExtra("localSeedSubdir"));
+    String stateSubdir = DEFAULT_STATE_SUBDIR;
+    String localSeedSubdir = null;
+    if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+      String requestedSubdir = getIntent().getStringExtra(EXTRA_STATE_SUBDIR);
+      if (requestedSubdir != null) stateSubdir = requestedSubdir;
+      localSeedSubdir = getIntent().getStringExtra("localSeedSubdir");
+    }
+    app.initRuntime(getFilesDir().getAbsolutePath(), stateSubdir, localSeedSubdir);
     NativeRuntime.nativeSetPresentationRoot(app.runtimeHandle(), this, pageContainer);
     app.startModelOnce();
   }

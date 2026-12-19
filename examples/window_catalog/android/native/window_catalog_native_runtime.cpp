@@ -63,13 +63,13 @@ apptraverse::WindowCatalog& CatalogRoot(ae::Obj& root) {
 }  // namespace
 
 WindowCatalogNativeRuntime::WindowCatalogNativeRuntime(
-    std::filesystem::path state_dir, std::filesystem::path local_seed_dir,
+    std::filesystem::path files_dir, std::filesystem::path state_subdir,
+    std::filesystem::path local_seed_subdir,
     android::WindowCatalogUiBridge ui_bridge,
     android::AndroidUiBridge android_ui_bridge)
-    : state_dir_{std::move(state_dir)},
-      ui_bridge_{std::move(ui_bridge)},
+    : ui_bridge_{std::move(ui_bridge)},
       android_ui_bridge_{std::move(android_ui_bridge)},
-      profile_{state_dir_, local_seed_dir} {}
+      profile_{files_dir, state_subdir, local_seed_subdir} {}
 
 WindowCatalogNativeRuntime::~WindowCatalogNativeRuntime() {
   if (host_) {
