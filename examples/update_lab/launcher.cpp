@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
       Fail("application process could not be started");
     }
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{timeout_ms};
-    bool healthy = false, exited = false;
+    bool healthy = false;
     int code = 0;
     auto confirm = [&] {
       Bytes ack;
@@ -198,19 +198,15 @@ int main(int argc, char** argv) {
     };
     while (true) {
       confirm();
-      if (child.Poll(code)) { confirm(); exited = true; break; }
+      if (child.Poll(code)) { confirm(); break; }
       if (trial && !healthy && std::chrono::steady_clock::now() >= deadline) { child.Kill(); code = 87; break; }
       std::this_thread::sleep_for(std::chrono::milliseconds{20});
     }
-    (void)exited;
     std::error_code ec; fs::remove(health, ec);
     if (trial && !healthy) { rollback(); continue; }
+    // Health confirmation commits the transition. A later process failure
+    // cannot restore the older profile over edits made in the active release.
     if (!LoadInstallation(install, state)) Fail("installation reread failed");
-    if (trial && code != 0 && code != 42) {
-      state.active = state.previous;
-      state.active_version = static_cast<unsigned>(std::stoul(state.active.substr(1)));
-      rollback(); continue;
-    }
     if (code == 42) { no_action = true; continue; }
     return rolled_back ? 3 : code;
   }

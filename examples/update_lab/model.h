@@ -13,6 +13,8 @@ namespace update_lab {
 inline constexpr ae::ObjId kUserId{0x7b100001}, kLocalId{0x7b100002},
     kViewId{0x7b100003}, kDownloadId{0x7b100004}, kPrefabId{0x7b100010},
     kSupplyId{0x7b100011}, kBootstrapId{0x7b100012},
+    kPrefabCatalogId{0x7b100013}, kUserChangedPrefabId{0x7b100014},
+    kLocalChangedPrefabId{0x7b100015}, kDownloadChangedPrefabId{0x7b100016},
     kImageControlId{0x7b400001}, kLocalizedImageControlId{0x7b400002};
 class Image : public ae::Obj {
   APPTRAVERSE_NAMED_OBJECT("update_lab::Image", Image, ae::Obj, 0)
@@ -86,10 +88,11 @@ class TextObject : public ae::Obj {
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, name); }
 #if UPDATE_LAB_SCHEMA
   std::string badge;
-  bool owns_badge{false}; // Runtime ownership, derived from persisted layer presence.
-  template<class D> void Load(ae::Version<1>, D& d) { d(base_, badge); }
+  bool badge_available{false}, owns_badge{false};
+  template<class D> void Load(ae::Version<1>, D& d) { d(base_, badge); badge_available = true; }
   template<class D> void Save(ae::Version<1>, D& d) const { d(base_, badge); }
-  bool ShouldSaveVersion(ae::Version<1>) const { return !origin_id().is_valid() || owns_badge; }
+  bool ShouldSaveVersion(ae::Version<1>) const { return origin_id().is_valid() ? owns_badge : badge_available; }
+  void RefreshInheritedBadge();
 #endif
 };
 class SupplyDefinition : public ae::Obj {
@@ -119,6 +122,7 @@ class UserState : public apptraverse::NodeFor<UserState> {
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, language, note, release, clones); }
   void Apply(UserChanged const&);
   void Change(unsigned action, std::string text, unsigned value = 0, TextObject::ptr clone = {});
+  ae::ObjPtr<UserChanged> event_prefab;
 };
 class UserChanged : public apptraverse::EventFor<UserState, UserChanged> {
   APPTRAVERSE_NAMED_OBJECT("update_lab::UserChanged", UserChanged, apptraverse::Event, 0)
@@ -148,6 +152,7 @@ class DeviceState : public apptraverse::NodeFor<DeviceState, apptraverse::Client
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, device, x, y, width, height, bytes_per_second); }
   void Apply(LocalChanged const&);
   void Change(int px, int py, int w, int h, unsigned rate);
+  ae::ObjPtr<LocalChanged> event_prefab;
 };
 class LocalChanged : public apptraverse::EventFor<DeviceState, LocalChanged> {
   APPTRAVERSE_NAMED_OBJECT("update_lab::LocalChanged", LocalChanged, apptraverse::Event, 0)
@@ -187,6 +192,7 @@ class DownloadNode : public apptraverse::NodeFor<DownloadNode, apptraverse::Clie
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, state); }
   void Apply(DownloadChanged const&);
   void Change(DownloadSnapshot snapshot);
+  ae::ObjPtr<DownloadChanged> event_prefab;
 };
 class DownloadChanged : public apptraverse::EventFor<DownloadNode, DownloadChanged> {
   APPTRAVERSE_NAMED_OBJECT("update_lab::DownloadChanged", DownloadChanged, apptraverse::Event, 0)
@@ -198,6 +204,20 @@ class DownloadChanged : public apptraverse::EventFor<DownloadNode, DownloadChang
   AE_OBJECT_REFLECT(AE_MMBR(next))
   template<class D> void Load(ae::Version<0>, D& d) { d(base_, next); }
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, next); }
+};
+class PrefabCatalog : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT("update_lab::PrefabCatalog", PrefabCatalog, ae::Obj, 0)
+ protected:
+  PrefabCatalog() = default;
+ public:
+  explicit PrefabCatalog(ae::ObjProp p) : Obj{p} {}
+  TextObject::ptr text;
+  UserChanged::ptr user_changed;
+  LocalChanged::ptr local_changed;
+  DownloadChanged::ptr download_changed;
+  AE_OBJECT_REFLECT(AE_MMBR(text), AE_MMBR(user_changed), AE_MMBR(local_changed), AE_MMBR(download_changed))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, text, user_changed, local_changed, download_changed); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, text, user_changed, local_changed, download_changed); }
 };
 struct LifecycleOffer {
   unsigned release{kLatest}, executable{};
@@ -250,6 +270,7 @@ class LabView : public apptraverse::NodeFor<LabView> {
   void Changed() { NoteMaterializedChange(); }
 };
 void RegisterModel();
+ae::RamDomainStorage BuildRuntimePrefabs(); // Executable-owned graph authored by the publisher.
 ae::RamDomainStorage BuildSupply(unsigned, bool lifecycle = false); // Publisher only; not linked into consumers.
 ae::RamDomainStorage BuildCompleteSupply(unsigned, std::string_view app = {}, bool install_files = false);
 LanguagePack BuildLanguage(unsigned, std::string const&, std::string_view app = {});
@@ -265,5 +286,5 @@ ae::RamDomainStorage BuildInstalledBootstrap();
 bool ReadLanguage(ae::RamDomainStorage&, Resource const&, LanguagePack&);
 bool ReadImage(ae::RamDomainStorage&, ae::ObjId control, ImageData&);
 bool ReadImageIdentity(ae::RamDomainStorage&, ae::ObjId control, ImageIdentity&);
-TextObject::ptr ClonePrefab(ae::Domain&);
+TextObject::ptr ClonePrefab(ae::Domain&, TextObject::ptr const&);
 }
