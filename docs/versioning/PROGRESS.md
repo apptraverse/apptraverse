@@ -1,3 +1,16 @@
+## Calendar — compact macOS widget, 2026-12-19
+
+The widget shows the clock and next meeting. The main window owns both
+period pickers. The status icon name follows the active Calendar language.
+The native fixture verified the control placement, both languages, and
+cold offline recovery from a profile written by the previous build. Two
+headless tests and the native fixture passed on the rerun after a settings
+timeout during the initial run.
+
+MinSizeRel now uses the standard Apple local-symbol strip step. The Intel
+executable decreased from 2,245,016 to 1,081,264 bytes. The stripped bundle
+opened both windows without arguments and wrote both isolated stores on quit.
+
 ## Calendar — macOS SwiftUI port, 2026-12-19
 
 The macOS example uses the shared Calendar model and native Events with
