@@ -23,7 +23,7 @@ constexpr std::uint32_t kClock = 106;
 constexpr std::uint32_t kNextMeeting = 107;
 
 void AppendTranslation(ui::UiLocalizationString& label, char const* text) {
-  auto value = ui::UiString::ptr::Create(ae::CreateWith{*label.domain});
+  auto value = ui::UiString::ptr::Create(ae::CreateWith{*label.domain}.with_flags(ae::ObjFlags::kUnloadedByDefault));
   value->utf8 = text;
   label.strings.push_back(std::move(value));
 }

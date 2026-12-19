@@ -601,6 +601,7 @@ void RunAuthoredPrefabInstances() {
   ae::Domain domain{overlay};
   auto app = LoadApplication<CalendarApplication>(domain, kCalendarRootId);
   auto const source = app->prefabs.snapshot.id();
+  Check(!app->prefabs.snapshot.is_loaded(), "authored Event prefab remains lazy after graph load");
   Check(source != ae::ObjId{} && backing.IsConstantObject(source),
         "snapshot prefab has a supplied constant identity");
   app->Prepare([](CalendarCommand) {});
@@ -617,6 +618,7 @@ void RunAuthoredPrefabInstances() {
     }
   }
   Check(cloned_snapshot, "snapshot ingress clones the typed supplied Event");
+  Check(!app->prefabs.snapshot.is_loaded(), "temporary prefab materialization is released after Clone");
   auto const& row = app->controls.meetings->rows.front();
   Check(row.id() != app->prefabs.meeting_row.id() &&
             row->origin_id() == app->prefabs.meeting_row.id(),
@@ -632,6 +634,19 @@ void RunAuthoredPrefabInstances() {
   auto const title = app->main_window->presenter->title;
   Check(title->strings[language].is_loaded() && !title->strings[1 - language].is_loaded(),
         "only the active static label language stays materialized");
+  for (int const selected_language : {1, 0}) {
+    app->SetPreference(CalendarSetting::Language, selected_language);
+    auto const& title_slots = app->main_window->presenter->title->strings;
+    auto const& button_slots = app->controls.connect->label->strings;
+    auto const& choice_slots = app->controls.theme->rows.front()->primary_text->strings;
+    Check(title_slots[selected_language].is_loaded() &&
+              !title_slots[1 - selected_language].is_loaded() &&
+              button_slots[selected_language].is_loaded() &&
+              !button_slots[1 - selected_language].is_loaded() &&
+              choice_slots[selected_language].is_loaded() &&
+              !choice_slots[1 - selected_language].is_loaded(),
+          "RU and EN switches retain only the selected static language resources");
+  }
 }
 
 }  // namespace
