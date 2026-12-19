@@ -80,11 +80,12 @@ class CalendarShell {
     settings_ = next;
     if (!settings_initialized_ || previous.language != next.language) {
       FillCombo(language_, {L"English", L"Русский"});
-      if (next.language == 1) FillCombo(theme_, {L"Системная тема", L"Светлая тема", L"Тёмная тема"});
-      else FillCombo(theme_, {L"System theme", L"Light theme", L"Dark theme"});
+      if (next.language == 1) FillCombo(theme_, {L"Системная тема", L"Светлая тема", L"Тёмная тема", L"Мягкая тёмная тема"});
+      else FillCombo(theme_, {L"System theme", L"Light theme", L"Dark theme", L"Soft dark theme"});
     }
     SendMessageW(language_, CB_SETCURSEL, next.language, 0);
-    SendMessageW(theme_, CB_SETCURSEL, static_cast<WPARAM>(next.theme), 0);
+    auto const appearance = app.main_window->device_state->appearance;
+    SendMessageW(theme_, CB_SETCURSEL, appearance.soften_dark ? 3 : static_cast<WPARAM>(appearance.theme), 0);
     if (!settings_initialized_ || previous.pinned != next.pinned) {
       if (!SetWindowPos(widget_, next.pinned ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
