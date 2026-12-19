@@ -118,6 +118,20 @@ bool VerifyWidget(HWND widget) {
          std::wstring_view{text.data()}.find(L"Team sync") != std::wstring_view::npos;
 }
 
+bool VerifyDropdown(HWND parent, unsigned id) {
+  auto const combo = GetDlgItem(parent, id);
+  DWORD_PTR result{}, item_height{}, count{};
+  if (!Send(combo, CB_GETITEMHEIGHT, 0, 0, item_height) ||
+      !Send(combo, CB_GETCOUNT, 0, 0, count) || count < 2 ||
+      !Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result)) return false;
+  COMBOBOXINFO info{sizeof(info)};
+  RECT popup{};
+  bool const expanded = GetComboBoxInfo(combo, &info) && IsWindowVisible(info.hwndList) &&
+                        GetClientRect(info.hwndList, &popup) &&
+                        popup.bottom - popup.top >= static_cast<LONG>(item_height * count);
+  return Send(combo, CB_SHOWDROPDOWN, FALSE, 0, result) && expanded;
+}
+
 int Fail(char const* reason) {
   std::fprintf(stderr, "%s\n", reason);
   return 1;
@@ -271,6 +285,9 @@ int wmain(int argc, wchar_t** argv) {
   AppWindows app{child.info.dwProcessId};
   if (!WaitForDemo(child, app)) {
     return Fail("Calendar and widget did not show the demo events");
+  }
+  if (!VerifyDropdown(app.main, 108) || !VerifyDropdown(app.main, 109)) {
+    return Fail("Calendar settings dropdown did not show all options");
   }
 
   if (!Click(app.main, 104) || !child.Wait([&] { return RowCount(app.main, 0); }) ||
