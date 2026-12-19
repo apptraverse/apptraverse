@@ -8,7 +8,7 @@ final class CalendarLifecycle: NSObject, NSApplicationDelegate {
     private var waitingForSave = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let desktop, desktop.state != nil else { return .terminateNow }
+        guard let desktop else { return .terminateNow }
         waitingForSave = true
         desktop.host.requestStop()
         return .terminateLater

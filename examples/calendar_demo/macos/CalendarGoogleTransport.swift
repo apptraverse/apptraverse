@@ -13,6 +13,7 @@ private final class CalendarRedirectPolicy: NSObject, URLSessionTaskDelegate {
 
 @objc(ATCalendarGoogleTransport)
 public final class CalendarGoogleTransport: NSObject {
+    // The process owns the session. Calendar's worker owns and cancels each active task.
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 12
@@ -27,8 +28,21 @@ public final class CalendarGoogleTransport: NSObject {
     public static func task(for request: URLRequest,
                      completion: @escaping (Data?, Int) -> Void) -> URLSessionDataTask {
         session.dataTask(with: request) { data, response, error in
-            guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode,
-                  let data, data.count <= 4 * 1024 * 1024 else {
+            if let error {
+                let nativeError = error as NSError
+                if nativeError.domain != NSURLErrorDomain || nativeError.code != NSURLErrorCancelled {
+                    NSLog("Calendar: HTTPS request failed (Foundation error %ld).", nativeError.code)
+                }
+                completion(nil, 0)
+                return
+            }
+            guard let status = (response as? HTTPURLResponse)?.statusCode, let data else {
+                NSLog("Calendar: HTTPS request did not return an HTTP response with a body.")
+                completion(nil, 0)
+                return
+            }
+            guard data.count <= 4 * 1024 * 1024 else {
+                NSLog("Calendar: HTTPS response exceeded the Calendar payload limit.")
                 completion(nil, 0)
                 return
             }
@@ -42,7 +56,10 @@ public final class CalendarGoogleTransport: NSObject {
         let status = bytes.withUnsafeMutableBytes {
             SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!)
         }
-        guard status == errSecSuccess else { return nil }
+        guard status == errSecSuccess else {
+            NSLog("Calendar: system random source failed (OSStatus %d).", status)
+            return nil
+        }
         return base64URL(Data(bytes))
     }
 

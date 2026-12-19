@@ -26,6 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL mainMaximized;
 @property(nonatomic, readonly) BOOL widgetMaximized;
 @property(nonatomic, readonly) BOOL pinned;
+@property(nonatomic, readonly) BOOL refreshEnabled;
 @property(nonatomic, readonly) NSInteger language;
 @property(nonatomic, readonly) NSInteger theme;
 @property(nonatomic, readonly) NSInteger horizon;
@@ -59,6 +60,7 @@ void ATRegisterMacCalendarApplication(void);
 - (void)setTopRow:(uint64_t)identity;
 - (void)choose:(uint64_t)identity item:(NSInteger)item;
 - (void)refresh;
+- (void)observeSystemAppearance;
 - (void)tick;
 - (void)acknowledge:(uint64_t)sequence;
 @end

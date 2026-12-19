@@ -9,6 +9,7 @@ private struct SavedProjection: Codable {
     let widgetTopLeft: CGPoint
     let rows: [String]
     let lastSync: Int64
+    let topRow: Int?
 }
 
 @MainActor
@@ -75,6 +76,13 @@ private final class CalendarAcceptance {
         let widget = desktop.host.nativeWindow(for: state.widgetToken)!
         let host = desktop.host
         let clock = state.clockText
+        await wait("the native Refresh button reflects the connected model projection") { [self] in
+            guard let state = desktop.state,
+                  let refresh = host.windows[state.mainToken]?.buttons.first(where: { $0.title == "Refresh" }) else {
+                return false
+            }
+            return state.refreshEnabled && refresh.enabled == state.refreshEnabled
+        }
         await wait("widget clock updates on the model timer") { [self] in
             guard let text = desktop.state?.clockText else { return false }
             return !clock.isEmpty && text != clock
@@ -98,7 +106,7 @@ private final class CalendarAcceptance {
 
         let workArea = main.screen!.visibleFrame
         let mainSize = CGSize(width: floor(workArea.width * 0.51),
-                              height: floor(workArea.height * 0.62))
+                              height: min(500, floor(workArea.height * 0.62)))
         let mainFrame = CGRect(origin: CGPoint(x: workArea.minX + 48, y: workArea.minY + 46),
                                size: mainSize)
         move(main, token: state.mainToken, to: mainFrame)
@@ -110,6 +118,7 @@ private final class CalendarAcceptance {
         await wait("both native windows accept their respective test placement") {
             Self.same(main.frame, mainFrame) && Self.same(Self.topLeft(widget.frame), Self.topLeft(widgetFrame))
         }
+        await verifyScrollThroughRowReplacement(in: main)
 
         desktop.windowAction(3)  // HideWidget
         await wait("model hiding orders the widget out and retains its native window") { [self] in
@@ -118,7 +127,8 @@ private final class CalendarAcceptance {
         }
         let published = desktop.state!
         let projection = SavedProjection(mainFrame: main.frame, widgetTopLeft: Self.topLeft(widget.frame),
-                                         rows: published.rows.map(\.title), lastSync: published.lastSync)
+                                         rows: published.rows.map(\.title), lastSync: published.lastSync,
+                                         topRow: published.topRow)
         try! JSONEncoder().encode(projection).write(to: saved, options: .atomic)
     }
 
@@ -140,6 +150,12 @@ private final class CalendarAcceptance {
                 !state.widgetVisible && host.nativeWindow(for: state.widgetToken)?.isVisible != true &&
                 Self.same(main.frame, savedProjection.mainFrame)
         }
+        if let topRow = savedProjection.topRow {
+            precondition(topRow > 0, "Calendar seed must save a scrolled meeting list")
+            await wait("cold restore restores the saved top row and scrolls the native meeting list") { [self] in
+                desktop.state?.topRow == topRow && Self.meetingScrollView(in: main).map(Self.scrolledFromTop) == true
+            }
+        }
         desktop.windowAction(2)  // ToggleWidget
         await wait("showing the restored widget retains its pin and LOCAL position while offline") { [self] in
             guard let widget = host.nativeWindow(for: state.widgetToken) else { return false }
@@ -151,10 +167,14 @@ private final class CalendarAcceptance {
             desktop.state?.clockText != clock
         }
         try! FileManager.default.removeItem(at: offlineMarker)
-        guard let mainAdapter = host.windows[state.mainToken],
-              let refresh = mainAdapter.buttons.first(where: { $0.title == "Обновить" && $0.enabled }) else {
-            preconditionFailure("The native Calendar Refresh button must be enabled offline")
+        await wait("the native Refresh button reflects the offline model projection") { [self] in
+            guard let state = desktop.state,
+                  let refresh = host.windows[state.mainToken]?.buttons.first(where: { $0.title == "Обновить" }) else {
+                return false
+            }
+            return state.status == 5 && state.refreshEnabled && refresh.enabled == state.refreshEnabled
         }
+        let refresh = host.windows[state.mainToken]!.buttons.first { $0.title == "Обновить" }!
         refresh.click()
         await wait("Refresh replaces offline USER with the resumed provider snapshot") { [self] in
             guard let state = desktop.state else { return false }
@@ -174,6 +194,62 @@ private final class CalendarAcceptance {
             return desktop.state?.widgetVisible == true && desktop.state?.widgetToken == token &&
                 window.isVisible && window.level == .floating
         }
+    }
+
+    private func verifyScrollThroughRowReplacement(in main: NSWindow) async {
+        await wait("the native meeting list has scrollable content at the current window size") { [self] in
+            guard let state = desktop.state, let viewport = desktop.host.windows[state.mainToken]?.clientSize else {
+                return false
+            }
+            return abs(viewport.width - main.contentLayoutRect.width) <= 2 && Self.meetingScrollView(in: main) != nil
+        }
+        let scroll = Self.meetingScrollView(in: main)!
+        let offset = min(scroll.contentView.bounds.height * 0.45, Self.excessHeight(scroll) * 0.5)
+        let scrollEvent = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: -Int32(offset.rounded()), wheel2: 0, wheel3: 0)!
+        scroll.scrollWheel(with: NSEvent(cgEvent: scrollEvent)!)
+        await wait("the native meeting viewport moves after a scroll-wheel event") {
+            Self.meetingScrollView(in: main).map(Self.scrolledFromTop) == true
+        }
+        await wait("native scrolling publishes a nonzero top row") { [self] in
+            (desktop.state?.topRow ?? 0) > 0 && Self.scrolledFromTop(scroll)
+        }
+        let topRow = desktop.state!.topRow
+        var identities = desktop.state!.rows.map(\.identity)
+        for language in [0, 1] {
+            desktop.selectSetting(0, value: language)
+            await wait("replacing meeting rows for language \(language) retains the native scroll position") { [self] in
+                guard let state = desktop.state, let scroll = Self.meetingScrollView(in: main) else { return false }
+                return state.language == language && state.rows.map(\.identity) != identities &&
+                    state.topRow == topRow && Self.scrolledFromTop(scroll)
+            }
+            identities = desktop.state!.rows.map(\.identity)
+        }
+    }
+
+    private static func meetingScrollView(in window: NSWindow) -> NSScrollView? {
+        func collect(_ view: NSView, insideScrollView: Bool) -> [NSScrollView] {
+            let scroll = view as? NSScrollView
+            let children = view.subviews.flatMap { collect($0, insideScrollView: insideScrollView || scroll != nil) }
+            guard insideScrollView, let scroll, scroll.documentView != nil, excessHeight(scroll) > 24 else {
+                return children
+            }
+            return children + [scroll]
+        }
+        return window.contentView.flatMap {
+            collect($0, insideScrollView: false).max { excessHeight($0) < excessHeight($1) }
+        }
+    }
+
+    private static func excessHeight(_ scroll: NSScrollView) -> CGFloat {
+        scroll.contentView.documentRect.height - scroll.contentView.bounds.height
+    }
+
+    private static func scrolledFromTop(_ scroll: NSScrollView) -> Bool {
+        let clip = scroll.contentView
+        let offset = clip.isFlipped ? clip.bounds.minY - clip.documentRect.minY :
+            clip.documentRect.maxY - clip.bounds.maxY
+        return offset > 1
     }
 
     private func move(_ window: NSWindow, token: UInt64, to frame: CGRect) {
@@ -205,9 +281,13 @@ private final class CalendarAcceptance {
                 let windows = desktop.host.windows.values.map { ($0.title, String(describing:
                     desktop.host.nativeWindow(for: $0.id)?.frame)) }
                 let settings = state.map { [$0.language, $0.theme, $0.horizon, $0.period, $0.pinned ? 1 : 0] }
+                let scroll = state.flatMap { desktop.host.nativeWindow(for: $0.mainToken) }
+                    .flatMap(Self.meetingScrollView)
+                let scrollBounds = scroll.map { $0.contentView.bounds }
                 preconditionFailure("Calendar timeout on \(step). Provider status \(String(describing: state?.status)) " +
                                     "with \(String(describing: state?.meetingCount)) meetings. " +
                                     "Language, theme, horizon, period and pin: \(String(describing: settings)). " +
+                                    "Top row: \(String(describing: state?.topRow)), clip: \(String(describing: scrollBounds)). " +
                                     "Windows \(windows)")
             }
             try! await Task.sleep(for: .milliseconds(30))
