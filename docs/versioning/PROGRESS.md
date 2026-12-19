@@ -19,6 +19,14 @@ its scroll offset across clock updates, and resumed synchronization. The
 634,728-byte shipping ELF opened both windows without arguments and saved
 USER and LOCAL. Its native acceptance ran on X11.
 
+macOS 13.7.8 Intel passed two headless tests and the native SwiftUI acceptance
+with 27 checks. The fixture verified scroll through row replacement, cold
+restore from the preceding build, profile corruption handling, and invalid
+OAuth configuration diagnostics. The MinSizeRel bundle opened both windows
+without arguments using output from the separate distiller. The executable
+was 1,117,288 bytes and the bundle's regular files totaled 1,118,289 bytes.
+These runs used a fixture provider or isolated profiles.
+
 ## Calendar — live Google restart in Linux Mint, 2026-12-19
 
 The 612,368-byte Linux x64 MinSizeRel executable from `ef8788b1` ran in
