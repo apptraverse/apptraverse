@@ -85,6 +85,20 @@ unrelated desktop example fixtures. Build the Calendar test targets and
 The native test uses Xvfb when available. Wayland compositors can limit
 absolute placement and keeping the widget above other windows.
 
+Linux Calendar enables its size profile for `MinSizeRel` by default. The
+shipping targets use the system C++ runtime. Set
+`APPTRAVERSE_CALENDAR_MINIMUM_SIZE=OFF` to return to the standard AppTraverse
+profile with the statically linked C++ runtime.
+
+For the smallest build, use Clang and matching LLD and LLVM archive tools.
+With other example targets and Æther disabled as shown above, configure
+with `APPTRAVERSE_CALENDAR_DEDICATED_SIZE=ON` to apply the optimization
+across the linked application libraries. For a standalone Calendar
+configuration, `APPTRAVERSE_ENABLE_TELEMETRY=OFF` removes internal
+telemetry. On glibc 2.36 or newer, set
+`APPTRAVERSE_CALENDAR_PACK_RELOCATIONS=ON` to reduce ELF relocation size.
+Leave relocation packing at its default OFF for older glibc installations.
+
 ## Connect a Google account
 
 1. Enable the Google Calendar API in your Google Cloud project, configure its
