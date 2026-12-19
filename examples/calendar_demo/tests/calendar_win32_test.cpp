@@ -120,18 +120,43 @@ bool VerifyWidget(HWND widget) {
          std::wstring_view{text.data()}.find(L"Team sync") != std::wstring_view::npos;
 }
 
-bool VerifyDropdown(HWND parent, unsigned id) {
-  auto const combo = GetDlgItem(parent, id);
-  DWORD_PTR result{}, item_height{}, count{};
+bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned id) {
+  auto const combo = GetDlgItem(app.main, id);
+  DWORD_PTR result{}, item_height{}, count{}, selected{};
   if (!Send(combo, CB_GETITEMHEIGHT, 0, 0, item_height) ||
       !Send(combo, CB_GETCOUNT, 0, 0, count) || count < 2 ||
+      !Send(combo, CB_GETCURSEL, 0, 0, selected) || selected >= count ||
       !Send(combo, CB_SHOWDROPDOWN, TRUE, 0, result)) return false;
   COMBOBOXINFO info{sizeof(info)};
   RECT popup{};
-  bool const expanded = GetComboBoxInfo(combo, &info) && IsWindowVisible(info.hwndList) &&
-                        GetClientRect(info.hwndList, &popup) &&
-                        popup.bottom - popup.top >= static_cast<LONG>(item_height * count);
-  return Send(combo, CB_SHOWDROPDOWN, FALSE, 0, result) && expanded;
+  if (!GetComboBoxInfo(combo, &info) || !IsWindowVisible(info.hwndList) ||
+      !GetClientRect(info.hwndList, &popup) ||
+      popup.bottom - popup.top < static_cast<LONG>(item_height * count)) return false;
+
+  auto const hovered = (selected + 1) % count;
+  auto const point = MAKELPARAM(popup.right / 2, item_height * hovered + item_height / 2);
+  DWORD_PTR highlighted{};
+  if (!Send(info.hwndList, WM_MOUSEMOVE, 0, point, result) ||
+      !Send(info.hwndList, LB_GETCURSEL, 0, 0, highlighted) || highlighted != hovered) {
+    std::fprintf(stderr, "Dropdown %u did not highlight row %zu on hover (got %zu)\n",
+                 id, hovered, highlighted);
+    return false;
+  }
+
+  auto const clock = GetDlgItem(app.widget, 106);
+  std::array<wchar_t, 16> before{}, after{};
+  if (!Send(clock, WM_GETTEXT, before.size(), reinterpret_cast<LPARAM>(before.data()), result) ||
+      !child.Wait([&] {
+        return Send(clock, WM_GETTEXT, after.size(), reinterpret_cast<LPARAM>(after.data()), result) &&
+               before != after;
+      })) return false;
+  if (!Send(info.hwndList, LB_GETCURSEL, 0, 0, highlighted) || highlighted != hovered) {
+    std::fprintf(stderr, "Dropdown %u reset its highlight after the clock tick\n", id);
+    return false;
+  }
+  return Send(combo, WM_KEYDOWN, VK_ESCAPE, 0, result) &&
+         !IsWindowVisible(info.hwndList) &&
+         Send(combo, CB_GETCURSEL, 0, 0, result) && result == selected;
 }
 
 bool VerifyClock(ChildProcess const& child, HWND widget) {
@@ -313,8 +338,9 @@ int wmain(int argc, wchar_t** argv) {
   if (!WaitForDemo(child, app)) {
     return Fail("Calendar and widget did not show the demo events");
   }
-  if (!VerifyDropdown(app.main, 108) || !VerifyDropdown(app.main, 109) || !VerifyDropdown(app.main, 110)) {
-    return Fail("Calendar settings dropdown did not show all options");
+  if (!VerifyDropdown(child, app, 108) || !VerifyDropdown(child, app, 109) ||
+      !VerifyDropdown(child, app, 110)) {
+    return Fail("Calendar settings dropdown did not preserve the hover and cancel behavior");
   }
   if (!VerifyClock(child, app.widget)) return Fail("Widget clock did not enlarge and blink");
 
