@@ -3,7 +3,9 @@
 #include <string_view>
 
 #include "common/calendar_reminder_delivery.h"
+#ifdef _WIN32
 #include "apptraverse/platform/windows/win_notification_area.h"
+#endif
 
 namespace {
 void Check(bool condition, std::string_view message) {
@@ -15,8 +17,10 @@ void Check(bool condition, std::string_view message) {
 
 int main() {
   using apptraverse::example::calendar::CalendarReminderDelivery;
+#ifdef _WIN32
   apptraverse::ui::windows::WinNotificationArea absent_tray;
   Check(!absent_tray.Notify(L"Upcoming meeting", L"Planning"), "uninstalled native tray reports notification failure");
+#endif
   CalendarReminderDelivery delivery;
   int attempts = 0;
   bool tray_available = false;

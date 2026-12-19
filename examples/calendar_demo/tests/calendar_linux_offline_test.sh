@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fixture=$1
+profile=$(mktemp -d "${TMPDIR:-/tmp}/calendar-offline-test.XXXXXXXX")
+pid=
+cleanup() {
+  if [[ -n "$pid" ]]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  rm -rf -- "$profile"
+}
+trap cleanup EXIT
+
+export XDG_DATA_HOME="$profile/data"
+export XDG_STATE_HOME="$profile/state"
+export APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE="$profile/offline"
+export APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE="$profile/observation"
+unset APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE
+export GDK_BACKEND=x11
+
+start_calendar() {
+  : >"$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE"
+  "$fixture" >"$profile/calendar.log" 2>&1 &
+  pid=$!
+}
+
+stop_calendar() {
+  kill -TERM "$pid"
+  wait "$pid"
+  pid=
+}
+
+await_calendar() {
+  local status=$1 attempt
+  for ((attempt=0; attempt<160; ++attempt)); do
+    if grep -q "^$status" "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE" &&
+       grep -qx 'rows=24' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE" &&
+       grep -q '^clock=..' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE" &&
+       grep -qx 'widget-scrollbars-disabled=true' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE" &&
+       grep -qx 'widget-scrollbars=false' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE" &&
+       grep -qx 'widget-text-fits=true' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE"; then
+      return 0
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  printf 'Did not observe %s and 24 mounted rows\n' "$status" >&2
+  cat "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE" "$profile/calendar.log" >&2
+  return 1
+}
+
+start_calendar
+await_calendar 'status=Google Calendar connected'
+stop_calendar
+test -s "$XDG_DATA_HOME/AppTraverse/CalendarPrototype/user.bin"
+test -s "$XDG_STATE_HOME/AppTraverse/CalendarPrototype/local/user.bin"
+
+touch "$APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE"
+start_calendar
+await_calendar 'status=Offline. Last synced'
+rm -- "$APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE"
+kill -USR1 "$pid"
+await_calendar 'status=Google Calendar connected'
+stop_calendar
+
+printf 'GTK calendar restored 24 USER rows offline and synchronized after the outage\n'

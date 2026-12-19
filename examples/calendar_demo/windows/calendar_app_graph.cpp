@@ -160,11 +160,14 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   settings.flow = ui::UiLayoutFlow::kHorizontal;
   settings.gap = 8;
   settings.children = {Control(kCalendarLanguageControl, 110, 28),
-                       Control(kCalendarThemeControl, 154, 28),
-                       Control(kCalendarHorizonControl, 143, 28),
+                       Control(kCalendarThemeControl, 154, 28)};
+  ui::UiLayoutNode periods;
+  periods.flow = ui::UiLayoutFlow::kHorizontal;
+  periods.gap = 8;
+  periods.children = {Control(kCalendarHorizonControl, 143, 28),
                        Control(kCalendarPeriodControl, 144, 28)};
   main_content.children = {Control(kStatus, 280, 22), std::move(buttons), std::move(settings),
-                           Control(kMeetings, 280, 100, 1)};
+                           std::move(periods), Control(kMeetings, 280, 100, 1)};
   ui::UiLayoutNode widget_content;
   widget_content.flow = ui::UiLayoutFlow::kVertical;
   widget_content.padding = 14;
