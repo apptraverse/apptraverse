@@ -9,6 +9,7 @@
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/single_file_user_storage.h"
 #include "chat_ui_session.h"
+#include "../../tests/chat_memory_transport.h"
 using namespace apptraverse;
 using namespace apptraverse::chat::gui;
 using namespace std::chrono_literals;
@@ -36,9 +37,13 @@ int main(int argc, char** argv) {
   auto profile = std::filesystem::absolute(argv[1]);
   CHECK(!std::filesystem::exists(profile));
   auto secret = std::string{"ram-only-draft-unique-marker-2026"};
+  chat::test::Hub hub;
+  auto adapters =
+      chat::test::Adapters(hub, "a1111111-1111-4111-8111-111111111111");
   ae::ObjId device_id;
   {
-    Session session{profile, "Ephemeral Name", false, "", [] {}, true};
+    Session session{profile, "Ephemeral Name", false, "", [] {}, true, {}, {},
+                    adapters};
     bool rejected = false;
     session.Checkpoint([&](bool saved) {
       CHECK(!saved);
@@ -84,7 +89,8 @@ int main(int argc, char** argv) {
     session.Stop();
   }
   {
-    Session session{profile, "Fresh Name", false, "", [] {}, true};
+    Session session{profile, "Fresh Name", false, "", [] {}, true, {}, {},
+                    adapters};
     session.Start();
     Until(session, [&] { return session.Mirror() != nullptr; });
     auto const* root = session.Mirror();

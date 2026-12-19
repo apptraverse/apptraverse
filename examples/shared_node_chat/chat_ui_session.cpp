@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <set>
 #include <thread>
+#include <utility>
 #include "apptraverse/aether_connection.h"
 #include "apptraverse/application_model_runtime.h"
 #include "apptraverse/application_ui_session.h"
@@ -14,6 +15,7 @@
 #include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/single_file_user_storage.h"
 #ifndef APPTRAVERSE_CHAT_UI_PRODUCER
+#  include "generated/chat_ui_events.h"
 #  ifdef _WIN32
 #    include "generated/windows/chat_ui_supply.h"
 #  elif defined(__APPLE__)
@@ -24,6 +26,10 @@
 #endif
 namespace apptraverse::chat::gui {
 namespace {
+ConnectionAdapters DefaultChatAdapters(std::filesystem::path const& path) {
+  return MakeAetherConnectionAdapters(path, "shared-node-chat");
+}
+
 [[noreturn]] void Fail(char const* text) {
   WriteFatalStderr(text);
   std::abort();
@@ -48,7 +54,8 @@ struct Session::Impl {
   Impl(std::filesystem::path path, std::string who, bool role,
        std::string invited, std::function<void()> callback, bool load,
        ChatSession::FlushProfile flush_transport,
-       std::filesystem::path transport_profile)
+       std::filesystem::path transport_profile,
+       ChatSession::AdaptersFactory adapters)
       : profile{std::move(path)},
         name{std::move(who)},
         initial_host{std::move(invited)},
@@ -71,9 +78,7 @@ struct Session::Impl {
                   },
                   {},
                   std::move(flush_transport),
-                  [](auto const& path) {
-                    return MakeAetherConnectionAdapters(path, "shared-node-chat");
-                  }} {}
+                  adapters ? std::move(adapters) : DefaultChatAdapters} {}
   std::filesystem::path profile;
   std::string name, initial_host;
   bool host{}, load_only{}, started{};
@@ -111,6 +116,8 @@ struct Session::Impl {
 #else
     InstallEmbeddedDistilledBacking(
         backing, embedded_distilled::shared_chat_ui::kEmbeddedGraph);
+    InstallEmbeddedDistilledBacking(
+        backing, embedded_distilled::shared_chat_ui_events::kEmbeddedGraph);
     active_profile = profile;
     bool restore = true;
 #endif
@@ -121,6 +128,7 @@ struct Session::Impl {
     ApplicationModelSessionHooks<ChatUi> hooks;
     hooks.prepare = [this](ChatUi& model) {
       auto root = ChatUi::ptr::MakeFromThis(&model);
+      root->BindCompanionSupply();
       root->device_state.Load();
       auto const& factories = PresentationFactories();
       factories.prepare_device(*root->device_state);
@@ -161,11 +169,13 @@ struct Session::Impl {
 Session::Session(std::filesystem::path profile, std::string name, bool host,
                  std::string initial_host, std::function<void()> changed,
                  bool load_only, ChatSession::FlushProfile flush_transport,
-                 std::filesystem::path transport_profile)
+                 std::filesystem::path transport_profile,
+                 ChatSession::AdaptersFactory adapters)
     : impl_{std::make_unique<Impl>(std::move(profile), std::move(name), host,
                                    std::move(initial_host), std::move(changed),
                                    load_only, std::move(flush_transport),
-                                   std::move(transport_profile))} {}
+                                   std::move(transport_profile),
+                                   std::move(adapters))} {}
 Session::~Session() { Stop(); }
 void Session::ConfigurePush(std::string uid) {
   impl_->transport.ConfigurePush(std::move(uid));

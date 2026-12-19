@@ -16,7 +16,7 @@ if(NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
 endif()
 if(BUILD_TESTING AND (WIN32 OR (APPLE AND NOT IOS)) AND
    (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug"))
-  # LOCAL isolation acceptance starts the optional SDK; run it explicitly.
+  # LOCAL isolation acceptance exercises the session with a private profile.
   add_executable(apptraverse_shared_chat_ui_checkpoint_test EXCLUDE_FROM_ALL chat_ui_checkpoint_test.cpp)
   target_link_libraries(apptraverse_shared_chat_ui_checkpoint_test PRIVATE apptraverse_shared_chat_ui)
   # The model test owns its Debug producer. Do not build/link a complete SDK
@@ -69,6 +69,10 @@ add_custom_target(apptraverse_generate_chat_ui_supply
 
 # Cloud validation is explicit; normal CTest must not create SDK identities.
 if(BUILD_TESTING)
+  add_executable(apptraverse_shared_chat_win32_local_test EXCLUDE_FROM_ALL
+    ../../tests/shared_chat_win32_local_test.cpp chat_windows_presenter.cpp)
+  target_link_libraries(apptraverse_shared_chat_win32_local_test PRIVATE
+    apptraverse_shared_chat_ui apptraverse_ui_windows user32 gdi32 oleacc oleaut32 ole32 uuid)
   add_executable(apptraverse_shared_chat_latency_worker EXCLUDE_FROM_ALL
     ../../tests/shared_chat_latency_worker.cpp)
   target_link_libraries(apptraverse_shared_chat_latency_worker PRIVATE

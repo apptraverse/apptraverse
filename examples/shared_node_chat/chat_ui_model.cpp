@@ -4,6 +4,10 @@
 #include <mutex>
 #include <optional>
 #include "apptraverse/noninteractive_crt.h"
+#include "apptraverse/object_clone.h"
+#ifdef APPTRAVERSE_CHAT_UI_PRODUCER
+#  include "apptraverse/distill.h"
+#endif
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/ui/ui_presented_window_composition.h"
 #include "chat_controls.h"
@@ -13,6 +17,8 @@ APPTRAVERSE_REGISTER(ChatUi);
 APPTRAVERSE_REGISTER(ChatActionButton);
 APPTRAVERSE_REGISTER(ChatTextControl);
 APPTRAVERSE_REGISTER(ChatUiEvent);
+APPTRAVERSE_REGISTER(ChatTranscriptState);
+APPTRAVERSE_REGISTER(ChatTranscriptScrollEvent);
 APPTRAVERSE_REGISTER(ChatControlPresenter);
 APPTRAVERSE_REGISTER(ChatWindowPresenter);
 void EnsureUiRegistration() {
@@ -24,6 +30,8 @@ void EnsureUiRegistration() {
     (void)&g_apptraverse_registrar_ChatTextControl;
     (void)&g_apptraverse_registrar_ChatUi;
     (void)&g_apptraverse_registrar_ChatUiEvent;
+    (void)&g_apptraverse_registrar_ChatTranscriptState;
+    (void)&g_apptraverse_registrar_ChatTranscriptScrollEvent;
     (void)&g_apptraverse_registrar_ChatControlPresenter;
     (void)&g_apptraverse_registrar_ChatWindowPresenter;
   });
@@ -150,26 +158,110 @@ void ChatUi::PrepareLanguage(ui::UiLanguage language) {
 ControlState const& ChatUi::Get(Control c) const {
   return controls.at(static_cast<unsigned>(c));
 }
+void ChatUi::BindCompanionSupply() {
+  event_prefab_ = ChatUiEvent::ptr::Declare(ae::CreateWith{*domain}.with_id(EventPrefabId()));
+  if (!transcript.is_valid()) {
+    transcript = ChatTranscriptState::ptr::Declare(
+        ae::CreateWith{*domain}.with_id(TranscriptStateId()));
+  }
+  if (!transcript.Load()) {
+    WriteFatalStderr("cannot load chat transcript LOCAL state\n");
+    std::abort();
+  }
+  transcript->BindScrollPrefab();
+  transcript->SetImmediateEventCompaction(true);
+}
+
+TranscriptAnchor ChatUi::TranscriptScroll() const {
+  return transcript.is_loaded() ? transcript->anchor : TranscriptAnchor{};
+}
+
 namespace {
-ChatUiEvent::ptr Make(ChatUi& model, Action action) {
-  auto event = ChatUiEvent::ptr::Create(ae::CreateWith{*model.domain});
-  event->action = action;
-  event->text.clear();
-  event->second.clear();
-  event->flag = false;
-  event->revision = 0;
-  event->first_value = 0;
-  event->connection = {};
-  return event;
+std::uint32_t ClampTranscriptOffset(std::string const& row, std::uint32_t byte_offset) {
+  auto offset = std::min<std::size_t>(byte_offset, row.size());
+  while (offset < row.size() && offset > 0 &&
+         (static_cast<unsigned char>(row[offset]) & 0xc0) == 0x80)
+    --offset;
+  return static_cast<std::uint32_t>(offset);
 }
 }  // namespace
+
+std::optional<TranscriptPosition> ChatUi::ResolveTranscriptScroll() const {
+  auto const anchor = TranscriptScroll();
+  if (anchor.message_id.empty()) return {};
+  auto const found = std::find(message_ids.begin(), message_ids.end(), anchor.message_id);
+  if (found == message_ids.end()) return {};
+  auto const row = static_cast<std::size_t>(found - message_ids.begin());
+  return TranscriptPosition{row, ClampTranscriptOffset(
+                                     connection.messages.at(row), anchor.text_byte_offset)};
+}
+
+void ChatUi::ObserveTranscriptScroll(TranscriptAnchor value) {
+  if (!value.message_id.empty()) {
+    auto const found = std::find(message_ids.begin(), message_ids.end(), value.message_id);
+    if (found == message_ids.end()) return;
+    auto const row = static_cast<std::size_t>(found - message_ids.begin());
+    value.text_byte_offset = ClampTranscriptOffset(connection.messages.at(row),
+                                                   value.text_byte_offset);
+  } else {
+    value.text_byte_offset = 0;
+  }
+  transcript->Observe(std::move(value));
+}
+
+void ChatTranscriptState::BindScrollPrefab() {
+  prefab_ = ChatTranscriptScrollEvent::ptr::Declare(
+      ae::CreateWith{*domain}.with_id(TranscriptScrollPrefabId()));
+}
+
+void ChatTranscriptState::Observe(TranscriptAnchor value) {
+  if (value == anchor) return;
+  auto source = prefab_;
+  auto prefab = source.Load();
+  if (!prefab) {
+    WriteFatalStderr("cannot load the authored chat scroll event prefab\n");
+    std::abort();
+  }
+  auto result = CloneCanonicalRoot(*domain, *prefab, *domain,
+      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
+  if (!result) {
+    WriteFatalStderr("cannot clone the chat scroll event prefab\n");
+    std::abort();
+  }
+  ChatTranscriptScrollEvent::ptr event{result.root};
+  event->anchor = std::move(value);
+  CommitLocal(event);
+}
+
+void ChatTranscriptState::Apply(ChatTranscriptScrollEvent const& event) {
+  anchor = event.anchor;
+  NoteMaterializedChange();
+}
+
+ChatUiEvent::ptr ChatUi::MakeEvent(Action action) {
+  auto source = event_prefab_;
+  auto prefab = source.Load();
+  if (!prefab) {
+    WriteFatalStderr("cannot load the authored chat UI event prefab\n");
+    std::abort();
+  }
+  auto result = CloneCanonicalRoot(*domain, *prefab, *domain,
+      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
+  if (!result) {
+    WriteFatalStderr("cannot clone the chat UI event prefab\n");
+    std::abort();
+  }
+  ChatUiEvent::ptr event{result.root};
+  event->action = action;
+  return event;
+}
 void ChatUi::EditDraft(std::string text) {
-  auto e = Make(*this, Action::Draft);
+  auto e = MakeEvent(Action::Draft);
   e->text = std::move(text);
   Commit(e);
 }
 void ChatUi::EditInvite(std::string text) {
-  auto e = Make(*this, Action::Invite);
+  auto e = MakeEvent(Action::Invite);
   e->text = std::move(text);
   Commit(e);
 }
@@ -182,13 +274,13 @@ void ChatUi::Resize(int width, int height) {
 }
 void ChatUi::OnClientSizeChanged() {}
 void ChatUi::ClipboardResult(bool ok) {
-  auto e = Make(*this, Action::Feedback);
+  auto e = MakeEvent(Action::Feedback);
   e->first_value = static_cast<int>(ok ? Label::Copied : Label::CopyFailed);
   Commit(e);
 }
 void ChatUi::Configure(bool host, std::string name, std::string initial_host) {
   if (editing.configured) return;
-  auto e = Make(*this, Action::Configure);
+  auto e = MakeEvent(Action::Configure);
   e->flag = host;
   e->text = std::move(name);
   e->second = std::move(initial_host);
@@ -207,7 +299,7 @@ void ChatUi::Configure(bool host, std::string name, std::string initial_host) {
   layout_state->SetOverride(std::move(root));
 }
 void ChatUi::Copy() {
-  auto e = Make(*this, Action::Copy);
+  auto e = MakeEvent(Action::Copy);
   Commit(e);
 }
 void ChatUi::Join() {
@@ -219,7 +311,7 @@ void ChatUi::Send() {
       editing.draft.find_first_not_of(" \t\r\n") == std::string::npos)
     return;
   if (editing.draft.size() > 8192) {
-    auto e = Make(*this, Action::Feedback);
+    auto e = MakeEvent(Action::Feedback);
     e->first_value = static_cast<int>(Label::TooLong);
     Commit(e);
     return;
@@ -233,11 +325,11 @@ void ChatUi::Send() {
     SetImmediateEventCompaction(false);
   }
   pending_sends.emplace(revision, text);
-  Commit(Make(*this, Action::SendStarted));
+  Commit(MakeEvent(Action::SendStarted));
   send(std::move(text), revision);
 }
 void ChatUi::CompleteSend(std::uint64_t revision, bool committed) {
-  auto e = Make(*this, Action::SendCompleted);
+  auto e = MakeEvent(Action::SendCompleted);
   e->revision = revision;
   e->flag = committed;
   auto pending = pending_sends.find(revision);
@@ -257,7 +349,7 @@ void ChatUi::RecoverInterruptedSend() {
   // Legacy recovery for an in-memory graph; Session always starts fresh.
   // Never automatically resend an uncertain submission.
   CompleteSend(editing.revision, false);
-  auto event = Make(*this, Action::Feedback);
+  auto event = MakeEvent(Action::Feedback);
   event->first_value = static_cast<int>(Label::Unknown);
   Commit(event);
 }
@@ -265,6 +357,10 @@ ChatTransportUpdate::ChatTransportUpdate(ChatView view) : status{view.status_cod
   state.uid = std::move(view.local_uid);
   state.invite = std::move(view.invite);
   state.messages = std::move(view.messages);
+  message_ids.resize(state.messages.size());
+  if (view.message_records.size() == message_ids.size())
+    for (std::size_t i = 0; i < message_ids.size(); ++i)
+      message_ids[i] = std::move(view.message_records[i].id);
   state.ready = view.ready;
   state.in_room = view.in_room;
   state.online = view.locally_online;
@@ -279,7 +375,7 @@ void ChatUi::AcceptTransport(ChatTransportUpdate update) {
         labels.at(label_count + static_cast<unsigned>(update.status) - 1)
             ->Resolve(presenter->locale->language_index());
   }
-  if (next != connection) {
+  if (next != connection || update.message_ids != message_ids) {
     if (next.people != connection.people) {
       auto replacement =
           ui::ReplaceUiListRowsEvent::ptr::Create(ae::CreateWith{*domain});
@@ -298,8 +394,9 @@ void ChatUi::AcceptTransport(ChatTransportUpdate update) {
       }
       participants->Commit(replacement);
     }
-    auto e = Make(*this, Action::Transport);
+    auto e = MakeEvent(Action::Transport);
     e->connection = std::move(next);
+    e->message_ids = std::move(update.message_ids);
     Commit(e);
   }
   if (connection.ready && !initial_action_submitted_) {
@@ -341,6 +438,7 @@ void ChatUi::Apply(ChatUiEvent const& e) {
       break;
     case Action::Transport:
       connection = e.connection;
+      message_ids = e.message_ids;
       if (!connection.invite.empty()) editing.invite = connection.invite;
       break;
     case Action::Configure:
@@ -421,9 +519,37 @@ void ChatUi::RefreshControls() {
 }
 
 #ifdef APPTRAVERSE_CHAT_UI_PRODUCER
+void AuthorChatUiCompanionSupply(ae::Domain& domain) {
+  auto event = ChatUiEvent::ptr::Create(ae::CreateWith{domain}.with_id(EventPrefabId()));
+  event->SetObjectScope({{}, {}, true});
+  event->action = Action::Draft;
+  event->text.clear();
+  event->second.clear();
+  event->flag = false;
+  event->revision = 0;
+  event->first_value = 0;
+  event->connection = {};
+  event->message_ids.clear();
+  SaveDistilledRoot(*event);
+  auto scroll = ChatTranscriptScrollEvent::ptr::Create(
+      ae::CreateWith{domain}.with_id(TranscriptScrollPrefabId()));
+  scroll->SetObjectScope({{}, {}, true});
+  scroll->anchor = {};
+  SaveDistilledRoot(*scroll);
+  auto local = ChatTranscriptState::ptr::Create(
+      ae::CreateWith{domain}.with_id(TranscriptStateId()));
+  local->anchor = {};
+  ae::Domain::ObjectIdSequence bases{domain, ae::ObjId{9493}, ae::ObjId{9498}};
+  FinalizeDistilledGraph(*local);
+  StabilizeDistilledPersistentSnapshot(*local);
+  SaveDistilledRoot(*local);
+}
+
 ChatUi::ptr BuildUi(ae::Domain& domain) {
+  AuthorChatUiCompanionSupply(domain);
   ae::Domain::ObjectIdSequence ids{domain, ae::ObjId{9501}, ae::ObjId{9999}};
   auto app = ChatUi::ptr::Create(ae::CreateWith{domain}.with_id(RootId()));
+  app->BindCompanionSupply();
   app->connection = {};
   app->editing = {};
   app->editing.error_label = -1;

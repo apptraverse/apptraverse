@@ -14,7 +14,8 @@ class Session {
           std::string initial_host, std::function<void()> changed,
           bool load_only = false,
           ChatSession::FlushProfile flush_transport = {},
-          std::filesystem::path transport_profile = {});
+          std::filesystem::path transport_profile = {},
+          ChatSession::AdaptersFactory adapters = {});
   ~Session();
   Session(Session const&) = delete;
   void ConfigurePush(std::string service_uid);
@@ -51,5 +52,6 @@ class Session {
 };
 #ifdef APPTRAVERSE_CHAT_UI_PRODUCER
 int ExportUiSupply(std::filesystem::path const& path);
+int ExportUiCompanionSupply(std::filesystem::path const& path);
 #endif
 }  // namespace apptraverse::chat::gui

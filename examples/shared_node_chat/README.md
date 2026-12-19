@@ -278,7 +278,14 @@ For interactive Debug timing, configure the chat build with
 optimizing the object graph traversal shared by the model and transport.
 On WSLg, `GDK_BACKEND=x11 GTK_CSD=0 ./shared_node_chat --client HOST-AETHER-ID`
 uses the window manager's title bar for dragging. Native Wayland also supports
-the chat and observes changes to the window and client viewport.
+the chat and observes changes to the window and client viewport. The Wayland
+compositor owns absolute window positioning.
+
+The Linux launcher uses the system language and supports `--profile PATH`.
+The default is `$XDG_DATA_HOME/AppTraverse/SharedNodeChat/host` or `client`,
+with `~/.local/share` as the default XDG data directory. An existing
+`./shared-chat-state` remains the default when launching from its working
+directory. The launcher locks the selected profile while the process owns it.
 
 ## Android
 
@@ -339,8 +346,24 @@ push signals to its peers through the Aether service.
 ## Explicit generic native acceptance
 
 The Linux opt-in target `apptraverse_shared_chat_linux_native_test` exercises
-actual GTK controls under a display server. Give it a new UI profile path and,
-optionally, a separately owned SDK profile to reuse its identity. The Web helper
+actual GTK controls with two in-memory peers. Give it a new profile directory.
+On X11, use a window manager and `xdotool` for keyboard input. For example, run
+the following after building that target, with `BUILD` set to the build path.
+
+```sh
+profile=$(mktemp -d)
+GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a sh -c '
+  openbox >/dev/null 2>&1 &
+  wm=$!
+  trap "kill $wm 2>/dev/null || true" EXIT
+  "$1" "$2"
+' sh "$BUILD/examples/shared_node_chat/linux/apptraverse_shared_chat_linux_native_test" "$profile/two-peers"
+```
+
+The same fixture accepts a Wayland display and drives GTK entry activation
+through the native widget APIs.
+
+The Web helper
 `tools/shared_chat_web_generic_test.py --url CHAT_URL --profile-dir NEW_BROWSER_PROFILE`
 uses headless Chrome and two private cloud participants. These cloud checks are
 explicit commands, not default CTest cases.
