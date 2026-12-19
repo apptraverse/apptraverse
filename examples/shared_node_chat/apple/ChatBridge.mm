@@ -1,7 +1,9 @@
 #import "ChatBridge.h"
 #include "../chat_ui_session.h"
+#include "apptraverse/platform/apple/apple_window_layout.h"
 #include "apptraverse/noninteractive_crt.h"
 #include <cstdlib>
+#include <cerrno>
 #include <filesystem>
 #include <sys/file.h>
 #include <fcntl.h>
@@ -23,11 +25,98 @@ static std::string Utf8(NSString* value) {
   if (bytes.length == 0) return {};
   return {static_cast<char const*>(bytes.bytes), bytes.length};
 }
-static NSDictionary* ControlSnapshot(ControlState const& state) {
-  NSMutableArray* rows = [NSMutableArray arrayWithCapacity:state.rows.size()];
-  for (auto const& row : state.rows) [rows addObject:Text(row)];
-  return @{@"text":Text(state.text), @"rows":rows, @"enabled":@(state.enabled),
-           @"visible":@(state.visible), @"readOnly":@(state.read_only)};
+static BOOL StartFailure(char const* operation, std::error_code error) {
+  auto message = std::string("chat profile ") + operation + ": " + error.message() + "\n";
+  apptraverse::WriteFatalStderr(message.c_str());
+  return NO;
+}
+// These typed links and their order are authored by BuildUi, not reconstructed
+// from native view state. The adapter shares the library presenters' input path.
+template<class T>
+static T& PresenterAs(apptraverse::Presenter::ptr const& value) {
+  return static_cast<T&>(*value);
+}
+template<class T>
+static T& RequirePresenter(apptraverse::Presenter::ptr const& value) {
+  if (!value || value->GetClassId() != T::kClassId) {
+    apptraverse::WriteFatalStderr("invalid required Apple chat presenter\n");
+    std::abort();
+  }
+  return static_cast<T&>(*value);
+}
+static void ValidatePresentationGraph(ChatUi const& model) {
+  using namespace apptraverse::ui;
+  constexpr unsigned ids[] = {110, 101, 102, 103, 104, 111, 105, 112, 106, 107, 108, 109};
+  bool seen[static_cast<unsigned>(Control::Count)]{};
+  auto requireSlot = [&](unsigned role, unsigned id) {
+    if (role >= static_cast<unsigned>(Control::Count) || seen[role] || ids[role] != id) {
+      apptraverse::WriteFatalStderr("invalid required Apple chat slot\n"); std::abort();
+    }
+    seen[role] = true;
+  };
+  if (model.native_presenters.size() != model.text_controls.size() + model.action_buttons.size() + 1) {
+    apptraverse::WriteFatalStderr("invalid required Apple chat composition\n"); std::abort();
+  }
+  for (unsigned i = 0; i < model.text_controls.size(); ++i) {
+    auto const& p = RequirePresenter<UiTextControlPresenter>(model.native_presenters.at(i));
+    if (!p.control || p.control.id() != model.text_controls[i].id()) {
+      apptraverse::WriteFatalStderr("invalid required Apple text binding\n"); std::abort();
+    }
+    requireSlot(model.text_controls[i]->role, p.control_id);
+  }
+  for (unsigned i = 0; i < model.action_buttons.size(); ++i) {
+    auto const& p = RequirePresenter<UiPushButtonPresenter>(model.native_presenters.at(model.text_controls.size() + i));
+    if (!p.button || p.button.id() != model.action_buttons[i].id()) {
+      apptraverse::WriteFatalStderr("invalid required Apple button binding\n"); std::abort();
+    }
+    requireSlot(model.action_buttons[i]->action, p.control_id);
+  }
+  auto const& p = RequirePresenter<UiListContainerPresenter>(model.native_presenters.back());
+  if (!p.container || p.container.id() != model.participants.id()) {
+    apptraverse::WriteFatalStderr("invalid required Apple list binding\n"); std::abort();
+  }
+  requireSlot(static_cast<unsigned>(Control::People), p.control_id);
+  for (bool present : seen) if (!present) {
+    apptraverse::WriteFatalStderr("missing required Apple chat slot\n"); std::abort();
+  }
+}
+static apptraverse::ui::UiTextControlPresenter& TextPresenter(ChatUi const& model, unsigned id) {
+  for (unsigned i = 0; i < model.text_controls.size(); ++i) {
+    auto& presenter = PresenterAs<apptraverse::ui::UiTextControlPresenter>(model.native_presenters.at(i));
+    if (presenter.control_id == id) return presenter;
+  }
+  apptraverse::WriteFatalStderr("unknown Apple text control\n"); std::abort();
+}
+static apptraverse::ui::UiPushButtonPresenter& ButtonPresenter(ChatUi const& model, unsigned id) {
+  for (unsigned i = 0; i < model.action_buttons.size(); ++i) {
+    auto& presenter = PresenterAs<apptraverse::ui::UiPushButtonPresenter>(
+        model.native_presenters.at(model.text_controls.size() + i));
+    if (presenter.control_id == id) return presenter;
+  }
+  apptraverse::WriteFatalStderr("unknown Apple button control\n"); std::abort();
+}
+static NSDictionary* TextSnapshot(apptraverse::ui::UiTextControlPresenter const& presenter) {
+  auto const& control = *presenter.control;
+  NSMutableArray* rows = [NSMutableArray arrayWithCapacity:control.rows.size()];
+  for (auto const& row : control.rows) [rows addObject:Text(row)];
+  return @{ @"id":@(presenter.control_id), @"text":Text(control.text), @"rows":rows,
+    @"enabled":@(control.enabled), @"visible":@(control.visible), @"readOnly":@(control.read_only),
+    @"revision":@(control.revision), @"accessibleLabel":Text(control.accessible_label) };
+}
+static apptraverse::ui::UiLayoutNode CompactLayout(apptraverse::ui::UiLayoutNode root) {
+  // Local responsive projection of the published composition. Persistent
+  // constraints and model geometry remain unchanged; the same solver measures it.
+  using apptraverse::ui::UiLayoutFlow;
+  auto& top = root.children.at(0);
+  auto address = top;
+  address.children.erase(address.children.begin());
+  top.flow = UiLayoutFlow::kVertical;
+  top.children = {top.children.front(), std::move(address)};
+  auto& body = root.children.at(1);
+  body.flow = UiLayoutFlow::kVertical;
+  body.children.at(0).grow = 0;
+  body.children.at(1).grow = 1;
+  return root;
 }
 
 #if TARGET_OS_IOS
@@ -41,7 +130,7 @@ static NSDictionary* ControlSnapshot(ControlState const& state) {
   NSString* profile;
   void (^changed)(void);
   int lock;
-  BOOL stopped,started;
+  BOOL stopped,started,validatedPresentation;
 #if TARGET_OS_OSX
   std::uint64_t placementRevision;
   bool ownInitialPlacement;
@@ -78,6 +167,10 @@ static NSDictionary* ControlSnapshot(ControlState const& state) {
       Utf8(initialHost),[weakSelf]{dispatch_async(dispatch_get_main_queue(),^{
         ATChatBridge* bridge=weakSelf;
         if(bridge&&!bridge->stopped&&bridge->session->ApplyPublication(static_cast<void*>(nullptr))) {
+          if (!bridge->validatedPresentation) {
+            ValidatePresentationGraph(*bridge->session->Mirror());
+            bridge->validatedPresentation = YES;
+          }
 #if TARGET_OS_IOS
           [bridge publishMobileEnvironment];
 #endif
@@ -90,12 +183,15 @@ static NSDictionary* ControlSnapshot(ControlState const& state) {
 - (BOOL)start {
   if(stopped)return NO;if(started)return YES;
   std::error_code error;std::filesystem::create_directories(profile.fileSystemRepresentation,error);
-  if(error)return NO;
+  if(error)return StartFailure("create directory", error);
   std::filesystem::permissions(profile.fileSystemRepresentation,std::filesystem::perms::owner_all,error);
-  if(error)return NO;
+  if(error)return StartFailure("set permissions", error);
   lock=open([[profile stringByAppendingPathComponent:@".host.lock"] fileSystemRepresentation],O_CREAT|O_RDWR,0600);
-  if(lock<0)return NO;
-  if(flock(lock,LOCK_EX|LOCK_NB)!=0){close(lock);lock=-1;return NO;}
+  if(lock<0)return StartFailure("open lock", {errno, std::generic_category()});
+  if(flock(lock,LOCK_EX|LOCK_NB)!=0){
+    std::error_code const reason{errno, std::generic_category()};
+    close(lock);lock=-1;return StartFailure("acquire lock", reason);
+  }
 #if TARGET_OS_OSX
   session->PrepareDeviceEnvironment(apptraverse::ui::macos::ReadMacDeviceEnvironment());
 #endif
@@ -107,11 +203,28 @@ static NSDictionary* ControlSnapshot(ControlState const& state) {
   if(stopped){completion(NO);return;}
   session->Checkpoint([completion](bool ok){dispatch_async(dispatch_get_main_queue(),^{completion(ok);});});
 }
-- (void)editDraft:(NSString*)text {if(!stopped)session->Proxy().Invoke(RootId(),&ChatUi::EditDraft,Utf8(text));}
-- (void)editInvite:(NSString*)text {if(!stopped)session->Proxy().Invoke(RootId(),&ChatUi::EditInvite,Utf8(text));}
-- (void)join {if(!stopped)session->Proxy().Invoke(RootId(),&ChatUi::Join);}
-- (void)send {if(!stopped)session->Proxy().Invoke(RootId(),&ChatUi::Send);}
-- (void)copyID {if(!stopped)session->Proxy().Invoke(RootId(),&ChatUi::Copy);}
+- (uint64_t)editControl:(uint32_t)controlID text:(NSString*)text {
+  if (stopped || !session->Mirror()) return 0;
+  auto& presenter = TextPresenter(*session->Mirror(), controlID);
+  if (!presenter.control->enabled || presenter.control->read_only) return presenter.pending_edit;
+  presenter.QueueEditedFromUi(Utf8(text));
+  return presenter.pending_edit;
+}
+- (void)acceptControl:(uint32_t)controlID {
+  if (!stopped && session->Mirror()) TextPresenter(*session->Mirror(), controlID).QueueAcceptFromUi();
+}
+- (uint32_t)clickControl:(uint32_t)controlID {
+  if (stopped || !session->Mirror()) return 0;
+  auto& presenter = ButtonPresenter(*session->Mirror(), controlID);
+  if (!presenter.button->enabled() || !presenter.button->visible()) return 0;
+  presenter.NotifyClickedFromUi();
+  return presenter.button->FocusControlAfterClick();
+}
+- (void)editDraft:(NSString*)text { [self editControl:107 text:text]; }
+- (void)editInvite:(NSString*)text { [self editControl:103 text:text]; }
+- (void)join { [self clickControl:104]; }
+- (void)send { [self clickControl:108]; }
+- (void)copyID { [self clickControl:102]; }
 - (void)clipboardResult:(BOOL)ok {if(!stopped)session->Proxy().Invoke(RootId(),&ChatUi::ClipboardResult,static_cast<bool>(ok));}
 #if TARGET_OS_OSX
 - (void)observeEnvironment {
@@ -197,10 +310,33 @@ static NSDictionary* ControlSnapshot(ControlState const& state) {
   auto const& data=model->connection;
   // These acceptance metrics come from the live transport, not the UI graph.
   auto const diagnostics=session->TransportView();
-  NSMutableArray* controls = [NSMutableArray arrayWithCapacity:model->controls.size()];
-  for (auto const& state : model->controls)
-    [controls addObject:ControlSnapshot(state)];
-  return @{@"loaded":@YES, @"controls":controls, @"labels":labels, @"title":Text(model->Title()),
+  NSMutableArray* controls = [NSMutableArray arrayWithCapacity:static_cast<unsigned>(Control::Count)];
+  for (unsigned i = 0; i < static_cast<unsigned>(Control::Count); ++i) [controls addObject:NSNull.null];
+  for (unsigned i = 0; i < model->text_controls.size(); ++i) {
+    auto const& presenter = PresenterAs<apptraverse::ui::UiTextControlPresenter>(model->native_presenters.at(i));
+    controls[model->text_controls[i]->role] = TextSnapshot(presenter);
+  }
+  for (unsigned i = 0; i < model->action_buttons.size(); ++i) {
+    auto const& presenter = PresenterAs<apptraverse::ui::UiPushButtonPresenter>(
+        model->native_presenters.at(model->text_controls.size() + i));
+    controls[model->action_buttons[i]->action] = @{ @"id":@(presenter.control_id),
+      @"text":Text(presenter.button->label->Resolve(model->presenter->locale->language_index())),
+      @"rows":@[], @"enabled":@(presenter.button->enabled()), @"visible":@(presenter.button->visible()),
+      @"readOnly":@YES, @"revision":@0, @"accessibleLabel":@"" };
+  }
+  auto const& list = PresenterAs<apptraverse::ui::UiListContainerPresenter>(model->native_presenters.back());
+  NSMutableArray* people = [NSMutableArray array];
+  for (auto const& row : list.container->rows)
+    [people addObject:Text(row->primary_text->Resolve(model->presenter->locale->language_index()))];
+  controls[static_cast<unsigned>(Control::People)] = @{ @"id":@(list.control_id),
+    @"text":@"", @"rows":people, @"enabled":@YES, @"visible":@YES,
+    @"readOnly":@YES, @"revision":@0, @"accessibleLabel":Text(model->Text(Label::People)) };
+  auto const& root = model->layout_state->EffectiveRoot();
+  auto const appearance = model->device_state->appearance;
+  return @{@"loaded":@YES, @"controls":controls,
+    @"layout":[[ATAppleWindowLayout alloc] initWithRoot:root],
+    @"compactLayout":[[ATAppleWindowLayout alloc] initWithRoot:CompactLayout(root)],
+    @"theme":@(static_cast<unsigned>(appearance.theme)), @"softenDark":@(appearance.soften_dark), @"labels":labels, @"title":Text(model->Title()),
     @"width":@(model->client_width()), @"height":@(model->client_height()), @"x":@(model->x()), @"y":@(model->y()),
     @"restoreWidth":@(model->restore_client_width()), @"restoreHeight":@(model->restore_client_height()),
     @"hasExplicitPlacement":@(model->HasExplicitPosition()),

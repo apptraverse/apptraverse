@@ -17,6 +17,7 @@
 - (instancetype)initWithResult:(apptraverse::ui::UiConstraintLayoutResult)result {
   if ((self = [super init])) {
     _contentSize = CGSizeMake(result.content_width, result.content_height);
+    _preferredWidth = result.preferred_width;
     _controls = std::move(result.controls);
   }
   return self;

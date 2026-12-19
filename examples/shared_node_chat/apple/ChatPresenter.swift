@@ -1,5 +1,12 @@
 import SwiftUI
 #if os(macOS)
+import AppTraverseMacUI
+import AppTraverseMacBridge
+#else
+import AppTraverseIosUI
+import AppTraverseIosBridge
+#endif
+#if os(macOS)
 import AppKit
 #else
 import UIKit
@@ -7,9 +14,13 @@ import UIKit
 
 enum ChatRole { case host, client }
 struct ChatControlView {
-    let text: String, rows: [String]
+    let id: UInt32, revision: UInt64
+    let text: String, accessibleLabel: String, rows: [String]
     let enabled: Bool, visible: Bool, readOnly: Bool
     init(_ v: [String: Any]) {
+        id = (v["id"] as! NSNumber).uint32Value
+        revision = (v["revision"] as! NSNumber).uint64Value
+        accessibleLabel = v["accessibleLabel"] as! String
         text = v["text"] as! String; rows = v["rows"] as! [String]
         enabled = v["enabled"] as! Bool; visible = v["visible"] as! Bool; readOnly = v["readOnly"] as! Bool
     }
@@ -17,13 +28,17 @@ struct ChatControlView {
 final class ChatPresenter: ObservableObject {
     private(set) var role: ChatRole
     @Published var controls: [ChatControlView] = []
+    @Published var layout: ATAppleWindowLayout?
+    @Published var compactLayout: ATAppleWindowLayout?
+    @Published var theme = 0
+    @Published var softenDark = false
+    @Published var focusSequence: UInt64 = 0
+    private(set) var focusControl: UInt32 = 0
     @Published var input = "" { didSet {
-        if !applying { submittedEdit = max(submittedEdit, acknowledgedEdit) + 1
-            pendingInput = submittedEdit; bridge.editDraft(input) }
+        if !applying { pendingInput = bridge.editControl(107, text: input) }
     } }
     @Published var invite = "" { didSet {
-        if !applying { submittedEdit = max(submittedEdit, acknowledgedEdit) + 1
-            pendingInvite = submittedEdit; bridge.editInvite(invite) }
+        if !applying { pendingInvite = bridge.editControl(103, text: invite) }
     } }
     @Published var title = ""
     @Published var uid = ""
@@ -37,8 +52,6 @@ final class ChatPresenter: ObservableObject {
     var hasExplicitPlacement = false
     var chromeChanged: (() -> Void)?
     private var applying = false
-    private var submittedEdit: UInt64 = 0
-    private var acknowledgedEdit: UInt64 = 0
     private var pendingInput: UInt64 = 0
     private var pendingInvite: UInt64 = 0
     private var consumedCopy: UInt64 = 0
@@ -56,7 +69,12 @@ final class ChatPresenter: ObservableObject {
     func start() -> Bool { bridge.start() }
     func checkpoint(_ completion: @escaping (Bool) -> Void) { bridge.checkpoint(completion) }
     func stop() { guard !stopped else { return }; stopped = true; bridge.stop() }
-    func join() { bridge.join() }
+    func click(_ id: UInt32) {
+        let target = bridge.clickControl(id)
+        if target != 0 { focusControl = target; focusSequence &+= 1 }
+    }
+    func accept(_ id: UInt32) { bridge.acceptControl(id) }
+    func join() { click(104) }
     #if os(macOS)
     func observeEnvironment() { bridge.observeEnvironment() }
     func observeWindow(_ window: NSWindow, commit: Bool) { bridge.observeWindow(window, commit: commit) }
@@ -71,10 +89,10 @@ final class ChatPresenter: ObservableObject {
         bridge.reportMobileViewport(width: Int32(size.width.rounded()), height: Int32(size.height.rounded()))
     }
     #endif
-    func send() { bridge.send() }
+    func send() { click(108) }
     func copyID() {
         guard !controls.isEmpty, controls[2].enabled, !stopped else { return }
-        bridge.copyID()
+        click(102)
     }
     private func applyCopyRequest(_ request: UInt64) {
         guard request != consumedCopy else { return }
@@ -91,13 +109,15 @@ final class ChatPresenter: ObservableObject {
         let value = bridge.snapshot() as! [String: Any]
         guard value["loaded"] as! Bool else { return }
         applying = true
+        layout = (value["layout"] as! ATAppleWindowLayout)
+        compactLayout = (value["compactLayout"] as! ATAppleWindowLayout)
+        theme = (value["theme"] as! NSNumber).intValue
+        softenDark = value["softenDark"] as! Bool
         controls = (value["controls"] as! [[String: Any]]).map(ChatControlView.init)
-        acknowledgedEdit = (value["editRevision"] as! NSNumber).uint64Value
-        submittedEdit = max(submittedEdit, acknowledgedEdit)
         // Keep the native text field and caret until the model has consumed
         // its latest edit. Avoid assigning unchanged text to the binding.
-        if acknowledgedEdit >= pendingInput && input != controls[9].text { input = controls[9].text }
-        if acknowledgedEdit >= pendingInvite && invite != controls[3].text { invite = controls[3].text }
+        if controls[9].revision >= pendingInput && input != controls[9].text { input = controls[9].text }
+        if controls[3].revision >= pendingInvite && invite != controls[3].text { invite = controls[3].text }
         labels = value["labels"] as! [String]; title = value["title"] as! String
         uid = value["uid"] as! String; status = value["status"] as! String
         participants = value["participants"] as! [String]; messages = value["messages"] as! [String]
@@ -119,126 +139,152 @@ private enum ChatSlot: Int {
     case messagesLabel, messages, input, send, status
 }
 
-// The model owns each control's content and state. SwiftUI measures the
-// current font and arranges the controls within the available viewport.
+// The same published slots and constraints drive desktop and compact views.
+// SwiftUI contributes native measurements; the library solver owns rectangles.
 struct ChatPanel: View {
     @ObservedObject var presenter: ChatPresenter
+    @FocusState private var focusedControl: UInt32?
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var systemScheme
 
-    private func state(_ slot: ChatSlot) -> ChatControlView {
-        presenter.controls[slot.rawValue]
+    private func state(_ slot: ChatSlot) -> ChatControlView { presenter.controls[slot.rawValue] }
+    private var preferredScheme: ColorScheme? {
+        guard contrast != .increased else { return nil }
+        switch presenter.theme {
+        case 1: return .light
+        case 2: return .dark
+        default: return nil
+        }
     }
 
-    private var roomAddress: some View {
-        VStack(alignment: .leading) {
-            if state(.idLabel).visible {
-                Text(state(.idLabel).text).font(.subheadline)
+    @ViewBuilder
+    private func edit(_ slot: ChatSlot, value: Binding<String>, identifier: String) -> some View {
+        let control = state(slot)
+        if control.readOnly {
+            // SwiftUI's disabled TextField also disables selection. A read-only
+            // projection stays selectable and retains the control slot identity.
+            Text(control.text).lineLimit(1).truncationMode(.middle)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel(control.accessibleLabel)
+                .accessibilityValue(control.text)
+                .disabled(!control.enabled)
+                .accessibilityIdentifier(identifier)
+        } else {
+            TextField(control.accessibleLabel, text: value)
+                .textFieldStyle(.roundedBorder)
+                .focused($focusedControl, equals: control.id)
+                .onSubmit { presenter.accept(control.id) }
+                .disabled(!control.enabled)
+                .accessibilityIdentifier(identifier)
+        }
+    }
+
+    private func button(_ slot: ChatSlot, identifier: String) -> some View {
+        let control = state(slot)
+        return Button { presenter.click(control.id) } label: {
+            Text(control.text)
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
+        }
+        .disabled(!control.enabled)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func history(_ slot: ChatSlot, label: ChatSlot, identifier: String,
+                         followsNewMessages: Bool) -> some View {
+        let control = state(slot)
+        return ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(control.rows.enumerated()), id: \.offset) { index, text in
+                        Text(text).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(index)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack {
-                if state(.ownID).visible {
-                    Text(state(.ownID).text).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if state(.invite).visible {
-                    TextField(state(.idLabel).text, text: $presenter.invite)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(presenter.join)
-                        .disabled(state(.invite).readOnly || !state(.invite).enabled)
-                        .accessibilityIdentifier("chat.invite")
-                }
-                if state(.copy).visible {
-                    Button(state(.copy).text, action: presenter.copyID)
-                        .disabled(!state(.copy).enabled)
-                        .accessibilityIdentifier("chat.copy")
-                }
-                if state(.join).visible {
-                    Button(state(.join).text, action: presenter.join)
-                        .disabled(!state(.join).enabled)
-                        .accessibilityIdentifier("chat.join")
-                }
+            .accessibilityLabel(state(label).text)
+            .accessibilityIdentifier(identifier)
+            .disabled(!control.enabled)
+            .onChange(of: control.rows.count) { count in
+                if followsNewMessages && count > 0 { reader.scrollTo(count - 1, anchor: .bottom) }
             }
         }
     }
 
     @ViewBuilder
-    private func history(_ slot: ChatSlot, label: ChatSlot, id: String) -> some View {
-        let rows = state(slot).rows
-        let title = state(label).text
-        VStack(alignment: .leading) {
-            if state(label).visible {
-                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-            }
-            ScrollViewReader { reader in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { index, text in
-                            Text(text).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(index)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .accessibilityLabel(title)
-                .accessibilityIdentifier(id)
-                .disabled(!state(slot).enabled)
-                .onAppear { if let last = rows.indices.last { reader.scrollTo(last, anchor: .bottom) } }
-                .onChange(of: rows.count) { count in
-                    if count > 0 { reader.scrollTo(count - 1, anchor: .bottom) }
-                }
-            }
+    private func control(_ slot: ChatSlot) -> some View {
+        switch slot {
+        case .idLabel, .peopleLabel, .messagesLabel, .status:
+            Text(state(slot).text)
+                .font(slot == .status ? .caption : .body)
+                .accessibilityIdentifier(slot == .status ? "chat.status" : "chat.label.\(state(slot).id)")
+        case .ownID:
+            edit(slot, value: .constant(state(slot).text), identifier: "chat.uid")
+        case .invite:
+            edit(slot, value: $presenter.invite, identifier: "chat.invite")
+        case .input:
+            edit(slot, value: $presenter.input, identifier: "chat.input")
+        case .copy: button(slot, identifier: "chat.copy")
+        case .join: button(slot, identifier: "chat.join")
+        case .send: button(slot, identifier: "chat.send")
+        case .people:
+            history(slot, label: .peopleLabel, identifier: "chat.participants", followsNewMessages: false)
+        case .messages:
+            history(slot, label: .messagesLabel, identifier: "chat.messages", followsNewMessages: true)
         }
     }
 
-    private var composer: some View {
-        HStack {
-            if state(.input).visible {
-                TextField(presenter.labels[8], text: $presenter.input)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(presenter.send)
-                    .disabled(state(.input).readOnly || !state(.input).enabled)
-                    .accessibilityIdentifier("chat.input")
-            }
-            if state(.send).visible {
-                Button(state(.send).text, action: presenter.send)
-                    .disabled(!state(.send).enabled)
-                    .accessibilityIdentifier("chat.send")
+    @ViewBuilder
+    private var panelContent: some View {
+        if presenter.controls.isEmpty {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            GeometryReader { geometry in
+                ScrollView([.horizontal, .vertical]) {
+                    AppleConstraintLayout(definition: presenter.layout!, viewport: geometry.size,
+                        compactDefinition: compactDefinition) {
+                        ForEach(presenter.controls.indices, id: \.self) { index in
+                            if presenter.controls[index].visible {
+                                control(ChatSlot(rawValue: index)!)
+                                    .layoutValue(key: AppleControlID.self, value: presenter.controls[index].id)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     var body: some View {
-        if presenter.controls.isEmpty {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                roomAddress
-                #if os(macOS)
-                HStack(alignment: .top, spacing: 16) {
-                    if state(.people).visible {
-                        history(.people, label: .peopleLabel, id: "chat.participants")
-                            .frame(minWidth: 100, idealWidth: 160, maxWidth: 220)
-                    }
-                    if state(.messages).visible {
-                        history(.messages, label: .messagesLabel, id: "chat.messages")
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                #else
-                if state(.people).visible {
-                    history(.people, label: .peopleLabel, id: "chat.participants")
-                        .frame(height: 84)
-                }
-                if state(.messages).visible {
-                    history(.messages, label: .messagesLabel, id: "chat.messages")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                #endif
-                composer
-                if state(.status).visible {
-                    Text(state(.status).text).font(.caption)
-                        .accessibilityIdentifier("chat.status")
-                }
-            }
-            .padding()
-        }
+        panelContent
+        .onChange(of: presenter.focusSequence) { _ in focusedControl = presenter.focusControl }
+        .background(panelBackground)
+        #if os(iOS)
+        // Scope the app preference below PhoneChatView's OS-settings observer.
+        .environment(\.colorScheme, preferredScheme ?? systemScheme)
+        #else
+        .preferredColorScheme(preferredScheme)
+        #endif
+    }
+
+    private var panelBackground: Color {
+        if presenter.softenDark && contrast != .increased &&
+            (preferredScheme ?? systemScheme) == .dark { return Color(white: 0.18) }
+        #if os(iOS)
+        return Color(uiColor: .systemBackground)
+        #else
+        return .clear
+        #endif
+    }
+
+    private var compactDefinition: ATAppleWindowLayout? {
+        #if os(iOS)
+        return presenter.compactLayout
+        #else
+        return nil
+        #endif
     }
 }

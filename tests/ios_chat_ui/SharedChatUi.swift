@@ -68,3 +68,123 @@ final class SharedChatUi: XCTestCase {
         app.terminate()
     }
 }
+
+final class LocalSharedChatUi: XCTestCase {
+    private let app = XCUIApplication(bundleIdentifier: "org.apptraverse.SharedNodeChat.ios.acceptance")
+    private let hostID = "00000000-0000-4000-8000-000000000001"
+    private let probe = "fixture keyboard message"
+    private let reply = "fixture peer: Здравствуйте 🌎 世界"
+
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+        executionTimeAllowance = 180
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() {
+        if app.state != .notRunning { app.terminate() }
+        XCUIDevice.shared.orientation = .portrait
+        super.tearDown()
+    }
+
+    private func control(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "chat." + name).firstMatch
+    }
+
+    private func waitUntilEnabled(_ control: XCUIElement) {
+        let expected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == true"), object: control)
+        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 20), .completed, app.debugDescription)
+    }
+
+    private func message(_ text: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func capture(_ name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = name + "-accessibility"
+        tree.lifetime = .keepAlways
+        add(tree)
+    }
+
+    func testKeyboardDeliveryBackgroundAndColdRestart() {
+        app.launchArguments = ["--client", "--name", "Fixture iPhone", "--load-only",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let invite = control("invite"), join = control("join")
+        let input = control("input"), send = control("send")
+        waitUntilEnabled(join)
+        XCTAssertFalse(control("copy").exists)
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertTrue(control("participants").exists)
+        XCTAssertTrue(control("messages").exists)
+        XCTAssertTrue(control("status").exists)
+        capture("client-before-join")
+
+        invite.tap()
+        invite.typeText(hostID)
+        XCTAssertEqual(invite.value as? String, hostID)
+        join.tap()
+        waitUntilEnabled(input)
+        XCTAssertFalse(join.isEnabled)
+        input.tap()
+        input.typeText(probe)
+        XCTAssertEqual(input.value as? String, probe)
+        input.typeText("\n")
+        XCTAssertTrue(message(reply).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(message(probe).exists)
+        XCTAssertTrue(message("Fixture Host").exists)
+        capture("client-unicode-conversation")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        capture("client-landscape")
+        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15))
+        app.activate()
+        XCTAssertTrue(message(reply).waitForExistence(timeout: 10))
+        XCTAssertFalse(join.isEnabled)
+        waitUntilEnabled(input)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "chat.send").count == 1)
+        capture("client-after-background")
+
+        app.terminate()
+        app.launch()
+        waitUntilEnabled(join)
+        XCTAssertFalse(message(probe).exists)
+        XCTAssertFalse(message(reply).exists)
+        XCTAssertFalse(send.isEnabled)
+        invite.tap()
+        invite.typeText(hostID + "\n")
+        waitUntilEnabled(input)
+        input.tap()
+        input.typeText("fixture button message")
+        waitUntilEnabled(send)
+        send.tap()
+        XCTAssertTrue(message("fixture button message").waitForExistence(timeout: 10))
+        capture("client-cold-reopen")
+    }
+
+    func testHostCompositionAndCopy() {
+        app.launchArguments = ["--host", "--name", "Fixture iPhone Host", "--load-only",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let copy = control("copy")
+        waitUntilEnabled(copy)
+        waitUntilEnabled(control("send"))
+        XCTAssertFalse(control("join").exists)
+        XCTAssertFalse(control("invite").exists)
+        XCTAssertTrue(control("participants").exists)
+        XCTAssertTrue(control("messages").exists)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "chat.copy").count, 1)
+        copy.tap()
+        XCTAssertTrue(message("Aether ID copied").waitForExistence(timeout: 10), app.debugDescription)
+        capture("host-copy")
+    }
+}

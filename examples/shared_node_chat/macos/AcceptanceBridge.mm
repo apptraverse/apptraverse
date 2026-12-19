@@ -1,5 +1,5 @@
 #import <AppKit/AppKit.h>
-#import "ChatBridge.h"
+#import "AcceptanceBridge.h"
 static void Walk(id element, NSMutableSet* visited, void (^visit)(id)) {
   if (!element) return;
   auto key = [NSValue valueWithPointer:(__bridge void*)element];
@@ -59,6 +59,29 @@ BOOL ATChatEnabled(id root, NSString* identifier) {
     }
   });
   return enabled;
+}
+
+NSArray<NSDictionary*>* ATChatAccessibilityTree(id root) {
+  NSMutableArray<NSDictionary*>* nodes = [NSMutableArray array];
+  Walk(root, [NSMutableSet set], ^(id element) {
+    id<NSAccessibility> native = element;
+    if (![native respondsToSelector:@selector(accessibilityIdentifier)]) return;
+    NSString* identifier = native.accessibilityIdentifier;
+    if (![identifier hasPrefix:@"chat."]) return;
+    NSRect frame = [native respondsToSelector:@selector(accessibilityFrame)]
+        ? native.accessibilityFrame : NSZeroRect;
+    NSString* role = [native respondsToSelector:@selector(accessibilityRole)]
+        ? native.accessibilityRole : nil;
+    NSString* label = [native respondsToSelector:@selector(accessibilityLabel)]
+        ? native.accessibilityLabel : nil;
+    NSMutableDictionary* node = [@{@"id":identifier, @"role":role ?: @"",
+      @"label":label ?: @"", @"frame":@[@(frame.origin.x), @(frame.origin.y),
+        @(frame.size.width), @(frame.size.height)]} mutableCopy];
+    if ([native respondsToSelector:@selector(isAccessibilityEnabled)])
+      node[@"enabled"] = @(native.accessibilityEnabled);
+    if (![nodes containsObject:node]) [nodes addObject:node];
+  });
+  return nodes;
 }
 
 // SwiftUI materializes its accessibility nodes only when accessibility is
