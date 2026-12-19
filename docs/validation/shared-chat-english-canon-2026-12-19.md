@@ -145,6 +145,35 @@ and maximization after reopening. Rejoining the original host restored the
 initial visible transcript line after the snapshot arrived.
 The headless GUI model test passed and loaded the older embedded S0 supply.
 The same grouped control model passed the Linux native and desktop suites.
+On Windows the SharedNode headless target passed 8 tests, including the
+three-peer and native serialization checks. Desktop acceptance passed
+SharedSync, RAM chat and the Win32 test. The GUI LOCAL checkpoint test passed
+separately. The ordinary Windows entry point compiled with MSVC. This run
+linked and executed the local fixture.
+
+## Browser checks
+
+Chrome 159.0.8154.112 ran the Debug WASM fixture over loopback. Both roles
+joined and exchanged Unicode messages. The run checked the native DOM
+layout, keyboard and caret, English and Russian accessible labels,
+system themes and forced colors, Copy feedback and small-viewport scrolling.
+Explicit Dark covered the full viewport under a light OS and remained active
+after reload. Forced colors kept the browser's system palette.
+The anchor survived a remote append and a remount of the real transcript
+presenter. Reload verified IDBFS appearance restoration and a fresh working
+host session. The fixture's in-memory peer is scoped to one page instance.
+
+```powershell
+cmake --build C:/cpm-cache/shared-chat-canon-web-local --parallel 1 --target apptraverse_shared_chat_web_fixture
+python tools/serve_wasm.py C:/cpm-cache/shared-chat-canon-web-local/test-artifacts/shared-chat-web --port 18897
+python tools/shared_chat_web_local_test.py --url http://127.0.0.1:18897/ --evidence-dir .artifacts/web-canon
+```
+
+The initial Debug run timed out after sending the entire host UID as
+individual synthetic keystrokes. The passing run exercised four keystrokes,
+paste of the complete UID and Enter on the native input. Sustained typing
+throughput and the production SDK link were outside the passing run.
+The production entry point passed Emscripten 3.1.64 syntax checking.
 
 ## Android ARM32 handoff
 
@@ -155,13 +184,21 @@ Android build tools verified the fixture package
 The test package targets only the fixture. The available Android 34 emulator
 exposed x86-64 and ARM64, so the Galaxy A01 runtime check was left to its owner.
 Both APK signatures passed Android `apksigner verify --min-sdk-version 24`.
-Both APKs installed on the Galaxy A01. The first `fixture_join` run reached
+The first build installed on the Galaxy A01. Its `fixture_join` run reached
 the enabled Join button and failed the invite visibility assertion while the
-device was locked. The retry with the screen unlocked is pending.
+device was locked. The tag and model role of field 103 match in the source.
+The fixture reads the button's enabled flag and the invite field's visibility
+separately. The retry with the screen unlocked is pending.
+
+The following artifacts are the rebuild from the grouped-reflection source
+at `1a831332`. Their local directory is
+`.artifacts/android-canon/apks-reflection-group`. The already-installed
+initial application APK was retained with SHA-256
+`569a8c9748f116bd2e09a3a20fc5751b8cbf941561e66b628253e3d64c0b1076`.
 
 | APK | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `sharednode-chat-local-fixture-armeabi-v7a.apk` | 4,846,042 | `569a8c9748f116bd2e09a3a20fc5751b8cbf941561e66b628253e3d64c0b1076` |
+| `sharednode-chat-local-fixture-armeabi-v7a.apk` | 4,846,274 | `560e7c464adc087eb3524243a061d2dd11eeae3f736322068756753171bb2623` |
 | `sharednode-chat-local-fixture-arm-androidTest.apk` | 26,358 | `2da1913c80848cd98c03da8fd4a72a1e2178eff0e6a4967f67150253f4629ee3` |
 
 Build from `examples/shared_node_chat/android` with the pinned dependency
@@ -172,6 +209,9 @@ cache, JDK 20 and the Android NDK. The native compile reused the configured
 cmake --build app/.cxx/Debug/1f394h1l/armeabi-v7a --target shared_chat_android --parallel 2
 .\gradlew.bat --offline --max-workers=1 --no-daemon -PchatAbis=armeabi-v7a -PchatLocalFixture=true "-Papptraverse.cmakeInitialCache=<worktree>/.artifacts/android-canon/local-cache.cmake" :app:assembleDebug :app:assembleDebugAndroidTest
 ```
+
+The final app used a fresh `:app:packageDebug --rerun` with the same Gradle
+options. This repacked the already-built native library.
 
 Install both APKs with `adb -s SERIAL install -r <apk>`. Then run:
 
@@ -184,3 +224,14 @@ adb -s SERIAL shell am instrument -w -r -e mode fixture_join -e profile canon_jo
 Use unused profile names for each run. The `local_prepare` and `local_verify`
 modes cover the cold LOCAL case. Force-stop the fixture between those modes
 and pass the prepare run's printed `expectedUid` and `oldPid` to verify.
+
+## Platform matrix
+
+| Platform | App path | Evidence from this audit |
+| --- | --- | --- |
+| Windows x64 | Win32 | Debug native local fixture and headless suites passed. Ordinary entry point compiled. |
+| Linux x64 | GTK | Debug native X11 and Wayland, SharedSync and RAM passed. GTK maximization restoration and Release remain unverified. |
+| Web | Emscripten/DOM | Debug local WASM fixture passed in Chrome. Cold page reload verified appearance. Transcript restoration was verified on presenter remount. |
+| Android ARM32 | Android native views | Fixture APKs built and signed. Initial artifacts installed on Galaxy A01. Native acceptance pending an unlocked-screen run. |
+| macOS | SwiftUI | Separate Apple owner. No native run in this audit. |
+| iOS | SwiftUI | Separate Apple owner. No native run in this audit. |

@@ -116,7 +116,7 @@ EM_JS(int, BindTranscriptScroll, (), {
     position: 'fixed', top: '0', left: '-10000px', visibility: 'hidden',
     boxSizing: 'border-box', pointerEvents: 'none'
   });
-  const text = document.createTextNode('');
+  const text = document.createTextNode("");
   mirror.append(text);
   document.body.append(mirror);
   const range = document.createRange();

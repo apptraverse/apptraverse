@@ -3,7 +3,9 @@
 :root{color-scheme:light dark}
 html,body{margin:0;width:100%;height:100%;font-family:system-ui;background:Canvas;color:CanvasText}
 body{font-size:.875rem}
-#chat{position:relative;width:100%;height:100%;overflow:auto}
+#chat{position:relative;width:100%;height:100%;overflow:auto;background:Canvas;color:CanvasText}
+#chat:has(>.apptraverse-desktop-window:is([data-apptraverse-theme="dark"],[data-apptraverse-theme="soft-dark"])){color-scheme:dark}
+#chat:has(>.apptraverse-desktop-window[data-apptraverse-theme="light"]){color-scheme:light}
 #chat>*{position:absolute;box-sizing:border-box;margin:0}
 .apptraverse-desktop-window{background:var(--at-background,Canvas);color:var(--at-text,CanvasText)}
 .apptraverse-desktop-client>*{box-sizing:border-box}
