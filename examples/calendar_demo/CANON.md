@@ -1,57 +1,50 @@
-# Применение канона AppTraverse в Calendar Demo
+# Calendar conformance
 
-Проверка исходников относится к нативному Windows-прототипу. Номера соответствуют [§25 архитектурного свода](../../docs/architecture/AppTraverse_Architecture_RU.md#25-правила-реализации-и-технические-ограничения). Результаты исполнения приведены отдельно.
+Calendar uses the [application canon](../../docs/architecture/ApplicationCanon.md),
+the [UI architecture canon](../../docs/architecture/UIArchitectureCanon.md),
+the [UI component canon](../../docs/architecture/UIComponentCanon.md), and the
+[UI behavior contracts](../../docs/architecture/UIBehaviorContracts.md).
 
-| № | Область проверки | Наблюдение |
-|---|---|---|
-| 1 | Целостный граф | `BuildCalendarSupply` создаёт граф двух окон, контролов, layout, локали и окружения. Общая сессия загружает корень до создания представления. |
-| 2 | Ошибка на границе | `CalendarShell` завершает сеанс при невозможности установить subclass окна или таймер. Если область уведомлений недоступна, открытое главное окно остаётся путём управления. |
-| 3 | Начальные значения | `BuildCalendarSupply` задаёт геометрию, кнопки, локаль, видимость, исходный статус и поля напоминания. Создатели событий заполняют все собственные сериализуемые поля до Commit. |
-| 4 | Состояния жизненного цикла | `CalendarStatus` различает отсутствие конфигурации, соединение, подключение, ошибку авторизации, запрос повторного согласия и недоступность календаря. |
-| 5 | Автор изменения | Кнопки, обновление, тики и видимость окон идут через модель и её очередь. Сервис передаёт снимок в очередь модели. |
-| 6 | Презентеры | Win32-презентеры отвечают за отображение. Формирование списка, ближайшая встреча и выбор момента напоминания находятся в `CalendarApplication`. |
-| 7 | Общий шаблон | `calendar_app.cpp` использует `WinApplicationHost` и общие сессии модели и представления. Пример подключается опцией `APPTRAVERSE_BUILD_CALENDAR_DEMO`. |
-| 8 | Регистрация | `main` регистрирует ядро, используемые Win32-контролы и типы приложения перед запуском или дистилляцией. |
-| 9 | Обычный Debug | Собирает свежий граф. Тот же executable производит supply в `--distill-only`. CMake выделяет отдельный load-only target. |
-| 10 | Release и поставка | `CMakeLists.txt` отделяет источник построителя от сборки, потребляющей embedded supply. Проверка карты линковки Release остаётся за пределами прохода Debug. |
-| 11 | RAM-хранилища | `calendar_app.cpp` создаёт независимые обычные RAM-хранилища для USER, LOCAL и Debug BACKING. |
-| 12 | Граница записи | При использовании профиля `--state-dir` на выходе сохраняется LOCAL-слой размещения окон. Load-only восстанавливает его. Снимок событий живёт в памяти процесса, OAuth хранится в Windows Credential Manager. |
-| 13 | Сериализация | S0 графа и `CalendarPresentationEvent` используют нативную объектную сериализацию. JSON ограничен ответами внешних API. |
-| 14 | Владение | Общая сессия владеет графом. `CalendarService` владеет рабочим потоком и ждёт его завершения. Нативные handles остаются на границе Windows. |
-| 15 | Домены и Clone | Потребитель использует штатные домены. Собственных операций клонирования в этом примере нет. |
-| 16 | Константы supply | Layout и исходные строки задаются построителем. Динамические строки списка материализуются через Events. |
-| 17 | Ленивая загрузка | Обязательные ссылки загружаются в `Prepare`. Два окна прототипа создаются заранее. Сценарий отложенного открытия дочернего подграфа в объём прототипа не входит. |
-| 18 | История | `Prepare` устанавливает нулевую величину удержания для модели календаря, списка и среды, сохраняя штатные механизмы модели. |
-| 19 | Закрытие и удаление | Действие закрытия переводит модель окна в скрытое состояние. Exit завершает сессию. Пример сохраняет идентичность окон при показе из трея, удаление окон и ленивую выгрузку здесь не вводит. |
-| 20 | Активный язык | В поставке задана английская локаль и строки стандартных контролов. Динамические тексты состояния и оболочки тоже английские и требуют отдельной проверки маршрута локализации, прежде чем расширять набор языков. |
-| 21 | Геометрия | Общая композиция использует `UiLayoutState` и `UiDeviceState`. Нативные наблюдения окон идут через общие события среды и размещения. |
-| 22 | Та же модель без GUI | `calendar_model_test` загружает реальный supply и исполняет `CalendarApplication` со штатным `ModelObjectProxy` и зеркалом без монтирования HWND. Тесты JSON и сервиса проверяют отдельную границу провайдера. |
-| 23 | Схема S0 | Типы модели и события используют S0. Миграции прототипа не добавлены. |
-| 24 | Ошибки и `assert` | I/O OAuth и внешние ответы обрабатываются на сервисной границе. Исполнение действий не зависит от `assert`. |
-| 25 | Компоненты | Граф использует общий native window, текст, кнопки и список для видимого сценария. |
-| 26 | Техническая политика | CMake использует C++20 и общую политику компиляции без RTTI и исключений. Windows OAuth реализован на C++ с системными API. |
-| 27 | Сборка | Основная проверка относится к Windows Debug и перечисленным целям примера. |
-| 28 | Граница расширения | Задание включает только собственный OAuth-клиент и Calendar HTTPS. Æther, репликация и доставка обновлений в состав примера не входят. |
-| 29 | Область свидетельства | Проверка исходников, локальный прогон и обращение к реальному Google учитываются отдельно. |
-| 30 | Публикация | Рабочий срез создан на отдельной feature-ветке. Состояние публикации фиксируется после проверки. |
+## Application and UI architecture
 
-## Выполненные проверки
+- The platform supply builders link the windows, layouts, controls, locale, and
+  services needed by the initial graph. They author typed references to event
+  and row prefabs. Calendar resolves those references on demand and initializes
+  each clone before commit or attachment. Registration covers the types needed
+  to restore the graph and journal. See the [prefab contract](../../docs/architecture/PrefabAndClone.md).
+- Calendar applies business and UI state changes through Events on the model
+  thread. The provider submits snapshots to the model. The model selects the
+  next event, expires elapsed meetings, and publishes command availability and
+  presentation state. Native shells and presenters apply that state and
+  translate native input into commands.
+- The ordinary and headless sessions use the same model. Provider failures map
+  to explicit status while the model can still use a persisted calendar
+  snapshot. Losing a required graph or platform resource fails the dependent
+  session at its boundary.
+- USER contains the calendar snapshot. LOCAL contains settings and window
+  placement. The desktop profile API resolves native directories. OAuth
+  credentials use the operating system's credential store. The shipping
+  applications load embedded backing produced by separate distillation tools.
 
-- Windows x64 Debug, MSVC v143. Прошли девять целевых тестов CTest.
-- Отдельная конфигурация с отключённым поиском Python3 собрала `win32_calendar_demo`. Нативный тест запуска прошёл на полученном executable.
-- `calendar_data_test` проверил JSON, даты, смещения, события на весь день, отмены, ссылки на встречи и страницы ответа. `calendar_service_test` проверил публикации при запуске, обновлении и переподключении в режиме демо.
-- `google_oauth_test` проверил контрольный пример PKCE, реальный локальный TCP callback, обработку `state`, отмену, разбор результата обновления и запись синтетического токена в Windows Credential Manager с последующим удалением.
-- `calendar_model_test` проверил ту же модель через proxy и зеркало без создания окон. Обычный и load-only Win32-прогоны открыли реальные окна, проверили список, переподключение, скрытие обоих окон и чистое завершение. `calendar_local_restore_test` подтвердил точное восстановление позиции в новом процессе из отдельного LOCAL-профиля и отсутствие переносимого `user.bin`.
-- Прошли регрессии штатного runtime модели и Win32-хоста. Google consent и чтение частного календаря с реальным аккаунтом остаются непроверенными.
+## Desktop behavior
 
-## Настройки и размещение
+- The model projects the active language into the UI. Static labels and choice
+  labels materialize the selected translation on demand.
+- Windows and GTK use AppTraverse window, text, list, and selection presenters
+  with application-owned desktop integration. macOS uses SwiftUI with native
+  window and menu integration. The Google transport on macOS uses URLSession.
+- The calendar list saves its first visible row index. Window restoration uses
+  device-local geometry and monitor state on platforms that expose them.
+  On Wayland, the compositor controls absolute position and stacking.
+- Native verification covers the implementation's appearance, placement, and
+  restore paths. A live Google session and a physical multi-monitor setup are
+  separate from fixture coverage.
 
-Настройки календаря образуют отдельный LOCAL-корень. Команды Win32 и трея
-поступают через proxy к модели, а Win32 применяет опубликованное состояние.
-Геометрия и монитор остаются в штатном `UiDeviceState`. Оба корня
-сохраняются в один LOCAL-файл на выходе.
+## Verification
 
-Нативный тест на Windows с двумя мониторами проверяет холодное восстановление
-темы, языка, закрепления, двух окон на разных мониторах, а также развёрнутого
-главного окна и скрытого виджета. Допуск размера и позиции составляет один
-физический пиксель из-за перевода в DIPs.
+Run the calendar tests with CTest using the `calendar_headless` and
+`calendar_native` labels. The headless tests exercise the production model and
+provider boundaries. Native fixtures use isolated profiles and synthetic
+events to test UI and cold restoration. Build and verify the shipping
+`MinSizeRel` executable or app bundle separately. See the
+[build instructions](README.md).

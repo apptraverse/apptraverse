@@ -20,6 +20,7 @@ int main() {
 #ifdef _WIN32
   apptraverse::ui::windows::WinNotificationArea absent_tray;
   Check(!absent_tray.Notify(L"Upcoming meeting", L"Planning"), "uninstalled native tray reports notification failure");
+  Check(!absent_tray.SetTooltip(L"Google Calendar"), "uninstalled native tray reports tooltip failure");
 #endif
   CalendarReminderDelivery delivery;
   int attempts = 0;

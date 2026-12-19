@@ -17,6 +17,7 @@ export XDG_DATA_HOME="$profile/data"
 export XDG_STATE_HOME="$profile/state"
 export APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE="$profile/offline"
 export APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE="$profile/observation"
+export APPTRAVERSE_CALENDAR_FIXTURE_ACTION_FILE="$profile/action"
 unset APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE
 export GDK_BACKEND=x11
 
@@ -53,6 +54,15 @@ await_calendar() {
 
 start_calendar
 await_calendar 'status=Google Calendar connected'
+printf scroll >"$APPTRAVERSE_CALENDAR_FIXTURE_ACTION_FILE"
+for ((attempt=0; attempt<80; ++attempt)); do
+  if grep -qx 'top-row=4' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE"; then break; fi
+  sleep 0.1
+done
+grep -qx 'top-row=4' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE"
+saved_offset=$(sed -n 's/^scroll-offset=//p' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE")
+sleep 3
+grep -qx "scroll-offset=$saved_offset" "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE"
 stop_calendar
 test -s "$XDG_DATA_HOME/AppTraverse/CalendarPrototype/user.bin"
 test -s "$XDG_STATE_HOME/AppTraverse/CalendarPrototype/local/user.bin"
@@ -60,9 +70,10 @@ test -s "$XDG_STATE_HOME/AppTraverse/CalendarPrototype/local/user.bin"
 touch "$APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE"
 start_calendar
 await_calendar 'status=Offline. Last synced'
+grep -qx 'top-row=4' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE"
 rm -- "$APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE"
 kill -USR1 "$pid"
 await_calendar 'status=Google Calendar connected'
 stop_calendar
 
-printf 'GTK calendar restored 24 USER rows offline and synchronized after the outage\n'
+printf 'GTK calendar restored 24 USER rows offline, retained native scrolling, and synchronized after the outage\n'

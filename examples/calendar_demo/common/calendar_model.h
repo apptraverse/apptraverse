@@ -24,6 +24,9 @@ class CalendarReminderAcknowledgedEvent;
 class CalendarWindowVisibilityEvent;
 class CalendarUserSnapshotEvent;
 class CalendarEventsExpiredEvent;
+class CalendarViewEvent;
+class CalendarPeriodEvent;
+class CalendarPreferencesEvent;
 
 enum class CalendarWindowAction { ShowCalendar, HideCalendar, ToggleWidget, HideWidget };
 
@@ -36,9 +39,9 @@ inline constexpr std::array kCalendarHorizons{1, 3, 7, 14, 30};
 inline constexpr int kDefaultCalendarPeriodIndex = kCalendarHorizons.size() - 1;
 
 struct CalendarPreferences {
-  int language{};
-  ui::UiThemeMode theme{ui::UiThemeMode::kAuto};
-  bool pinned{}, main_visible{true}, widget_visible{true}, main_maximized{}, widget_maximized{};
+  int language;
+  ui::UiThemeMode theme;
+  bool pinned, main_visible, widget_visible, main_maximized, widget_maximized;
   AE_REFLECT_MEMBERS(language, theme, pinned, main_visible, widget_visible, main_maximized, widget_maximized)
   bool operator==(CalendarPreferences const&) const = default;
 };
@@ -56,6 +59,7 @@ class CalendarLocal : public NodeFor<CalendarLocal, ClientLocalState> {
   template <class D> void Save(ae::Version<0>, D& d) const { d(base_, value); }
   void Set(CalendarPreferences const& next);
   void Apply(CalendarPreferencesEvent const& event);
+  ae::ObjPtr<CalendarPreferencesEvent> event_prefab;
 };
 
 class CalendarViewEvent;
@@ -66,10 +70,13 @@ class CalendarViewState : public NodeFor<CalendarViewState, ClientLocalState> {
   CalendarViewState() = default;
  public:
   explicit CalendarViewState(ae::ObjProp prop) : NodeFor{prop} {}
-  int horizon_index{}, top_row{};
-  int period_index{kDefaultCalendarPeriodIndex};
+  int horizon_index, top_row;
+  int period_index;
   AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row), AE_MMBR(period_index))
-  template <class D> void Load(ae::Version<0>, D& d) { d(base_, horizon_index, top_row); }
+  template <class D> void Load(ae::Version<0>, D& d) {
+    d(base_, horizon_index, top_row);
+    period_index = kDefaultCalendarPeriodIndex;
+  }
   template <class D> void Save(ae::Version<0>, D& d) const { d(base_, horizon_index, top_row); }
   template <class D> void Load(ae::Version<1>, D& d) { d(base_, period_index); }
   template <class D> void Save(ae::Version<1>, D& d) const { d(base_, period_index); }
@@ -77,6 +84,8 @@ class CalendarViewState : public NodeFor<CalendarViewState, ClientLocalState> {
   void SetPeriod(int period);
   void Apply(CalendarViewEvent const& e);
   void Apply(CalendarPeriodEvent const& event);
+  ae::ObjPtr<CalendarViewEvent> view_event_prefab;
+  ae::ObjPtr<CalendarPeriodEvent> period_event_prefab;
 };
 
 struct CalendarLocalRoots {
@@ -86,8 +95,8 @@ struct CalendarLocalRoots {
 };
 
 struct CalendarWindowVisibility {
-  bool main{true};
-  bool widget{true};
+  bool main;
+  bool widget;
   AE_REFLECT_MEMBERS(main, widget)
   bool operator==(CalendarWindowVisibility const&) const = default;
 };
@@ -104,8 +113,8 @@ struct CalendarSessionData {
   std::vector<CalendarMeeting> meetings;
   std::vector<std::string> reminded;
   std::vector<std::string> pending_reminders;
-  std::uint64_t reminder_sequence{};
-  std::uint64_t acknowledged_reminder_sequence{};
+  std::uint64_t reminder_sequence;
+  std::uint64_t acknowledged_reminder_sequence;
   std::string reminder_id;
   std::string reminder_title;
   std::string reminder_url;
@@ -120,7 +129,7 @@ class CalendarUserState : public NodeFor<CalendarUserState> {
  public:
   explicit CalendarUserState(ae::ObjProp prop) : NodeFor{prop} {}
   std::vector<CalendarMeeting> meetings;
-  std::int64_t last_sync_unix_seconds{};
+  std::int64_t last_sync_unix_seconds;
   std::string cache_owner;
   AE_OBJECT_REFLECT(AE_MMBR(meetings), AE_MMBR(last_sync_unix_seconds), AE_MMBR(cache_owner))
   template <class D> void Load(ae::Version<0>, D& d) { d(base_, meetings, last_sync_unix_seconds, cache_owner); }
@@ -129,6 +138,8 @@ class CalendarUserState : public NodeFor<CalendarUserState> {
   void Expire(std::int64_t now);
   void Apply(CalendarUserSnapshotEvent const& event);
   void Apply(CalendarEventsExpiredEvent const& event);
+  ae::ObjPtr<CalendarUserSnapshotEvent> snapshot_prefab;
+  ae::ObjPtr<CalendarEventsExpiredEvent> expired_prefab;
 };
 
 class CalendarButton : public NodeFor<CalendarButton, ui::UiPushButton> {
@@ -141,7 +152,7 @@ class CalendarButton : public NodeFor<CalendarButton, ui::UiPushButton> {
   explicit CalendarButton(ae::ObjProp property) : NodeFor{property} {}
 
   ae::ObjPtr<CalendarApplication> application;
-  CalendarCommand command{};
+  CalendarCommand command;
   AE_OBJECT_REFLECT(AE_MMBR(application), AE_MMBR(command))
 
   template <class D> void Load(ae::Version<0>, D& d) { d(base_, application, command); }
@@ -186,6 +197,22 @@ struct CalendarControls {
                      connect, refresh, disconnect, language, theme, horizon, period)
 };
 
+struct CalendarPrefabs {
+  ae::ObjPtr<CalendarUserSnapshotEvent> user_snapshot;
+  ae::ObjPtr<CalendarEventsExpiredEvent> expired;
+  ae::ObjPtr<CalendarViewEvent> view;
+  ae::ObjPtr<CalendarPeriodEvent> period;
+  ae::ObjPtr<CalendarPreferencesEvent> preferences;
+  ae::ObjPtr<CalendarSnapshotEvent> snapshot;
+  ae::ObjPtr<CalendarPresentationEvent> presentation;
+  ae::ObjPtr<CalendarReminderAcknowledgedEvent> acknowledged;
+  ae::ObjPtr<CalendarWindowVisibilityEvent> visibility;
+  ui::UiListRow::ptr meeting_row;
+  ae::ObjPtr<ui::ReplaceUiListRowsEvent> replace_rows;
+  AE_REFLECT_MEMBERS(user_snapshot, expired, view, period, preferences, snapshot,
+                    presentation, acknowledged, visibility, meeting_row, replace_rows)
+};
+
 class CalendarApplication : public NodeFor<CalendarApplication> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarApplication",
                            CalendarApplication, Node, 0)
@@ -200,22 +227,24 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
   CalendarLocalRoots local;
   CalendarControls controls;
   std::vector<Presenter::ptr> presenters;
-  CalendarStatus status{CalendarStatus::Unconfigured};
+  CalendarStatus status;
   CalendarSessionData session;
   CalendarWindowVisibility visibility;
   CalendarUserState::ptr user_state;
+  CalendarPrefabs prefabs;
   AE_OBJECT_REFLECT(AE_MMBR(main_window), AE_MMBR(widget_window),
                     AE_MMBR(controls), AE_MMBR(presenters), AE_MMBR(local),
-                    AE_MMBR(status), AE_MMBR(session), AE_MMBR(visibility), AE_MMBR(user_state))
+                    AE_MMBR(status), AE_MMBR(session), AE_MMBR(visibility), AE_MMBR(user_state), AE_MMBR(prefabs))
 
   template <class D> void Load(ae::Version<0>, D& d) {
-    d(base_, main_window, widget_window, controls, presenters, status, visibility, local, session, user_state);
+    d(base_, main_window, widget_window, controls, presenters, status, visibility, local, session, user_state, prefabs);
   }
   template <class D> void Save(ae::Version<0>, D& d) const {
-    d(base_, main_window, widget_window, controls, presenters, status, visibility, local, session, user_state);
+    d(base_, main_window, widget_window, controls, presenters, status, visibility, local, session, user_state, prefabs);
   }
 
   void Prepare(std::function<void(CalendarCommand)> submit);
+  void BindRuntimePrefabs();
   void Submit(CalendarCommand command);
   void Receive(CalendarSnapshot snapshot);
   void ReceiveAt(CalendarSnapshot snapshot, std::int64_t now);
@@ -236,6 +265,7 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
   void PublishPresentation(CalendarStatus next_status, std::int64_t now);
   void UpdateMeetingList();
   void UpdateMeetingList(std::int64_t now);
+  void MaterializeActiveLabels();
 
   std::function<void(CalendarCommand)> submit_;
   bool disconnect_pending_{};
@@ -244,5 +274,6 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
 };
 
 void RegisterCalendarModel();
+void BuildCalendarPrefabs(CalendarApplication& app);
 
 }  // namespace apptraverse::example::calendar

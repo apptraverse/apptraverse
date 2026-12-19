@@ -11,6 +11,7 @@ struct WinTrayMenuItem {
   UINT action;
   wchar_t const* label;
   bool checked{false};
+  bool enabled{true};
 };
 
 // Owns an icon attached to a caller's HWND. Remove the icon before the HWND is
@@ -22,6 +23,7 @@ class WinNotificationArea {
   bool available() const { return installed_; }
 
   bool Notify(std::wstring_view title, std::wstring_view message) const;
+  bool SetTooltip(std::wstring_view text) const;
   UINT ShowMenu(std::span<WinTrayMenuItem const> items, POINT origin) const;
 
  private:

@@ -135,16 +135,21 @@ void LinuxCalendarMeetingListPresenter::OnModelChanged() {
   }
   Place(*this, scroll_);
   if (replaced || published_top_ != view->top_row) {
+    bool const own_scroll = !replaced && submitted_top_ == view->top_row;
     published_top_ = view->top_row;
     submitted_top_.reset();
-    ApplyTop();
-    if (!restore_idle_) restore_idle_ = g_idle_add(RestoreTop, this);
+    if (!own_scroll) {
+      ApplyTop();
+      if (!restore_idle_) restore_idle_ = g_idle_add(RestoreTop, this);
+    }
   }
   applying_ = false;
 }
 
 void LinuxCalendarMeetingListPresenter::ApplyTop() {
-  auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(list_), std::max(0, view->top_row));
+  if (labels_.empty()) return;
+  auto const top = std::clamp(view->top_row, 0, static_cast<int>(labels_.size() - 1));
+  auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(list_), top);
   if (!row) return;
   GtkAllocation bounds{};
   gtk_widget_get_allocation(GTK_WIDGET(row), &bounds);
