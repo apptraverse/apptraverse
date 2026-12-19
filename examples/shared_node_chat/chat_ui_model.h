@@ -259,6 +259,12 @@ class ChatControlPresenter : public Presenter {
 };
 class ChatUiEvent;
 enum class Action : unsigned;
+struct ChatNativeControls {
+  std::vector<ChatTextControl::ptr> text;
+  std::vector<ChatActionButton::ptr> actions;
+  std::vector<Presenter::ptr> presenters;
+  AE_REFLECT_MEMBERS(text, actions, presenters)
+};
 class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatUi", ChatUi,
                            ui::UiDesktopWindow, 1)
@@ -276,30 +282,27 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   // Legacy Apple adapter descriptions remain source compatible. Native
   // non-Apple presentations use the standard control graph below.
   Layout layout;
-  std::vector<ChatTextControl::ptr> text_controls;
-  std::vector<ChatActionButton::ptr> action_buttons;
-  std::vector<Presenter::ptr> native_presenters;
+  ChatNativeControls native;
   ui::UiListContainer::ptr participants;
   std::uint64_t copy_request{};
   std::vector<std::string> message_ids;
   ChatTranscriptState::ptr transcript;
   AE_OBJECT_REFLECT(AE_MMBR(labels), AE_MMBR(presenters), AE_MMBR(controls),
                     AE_MMBR(connection), AE_MMBR(editing),
-                    AE_MMBR(text_controls), AE_MMBR(action_buttons),
-                    AE_MMBR(native_presenters), AE_MMBR(participants),
+                    AE_MMBR(native), AE_MMBR(participants),
                     AE_MMBR(copy_request), AE_MMBR(message_ids), AE_MMBR(transcript))
   template <class D>
   void Load(ae::Version<0>, D& d) {
-    d(base_, labels, presenters, controls, connection, editing, text_controls,
-      action_buttons, native_presenters, participants, copy_request);
+    d(base_, labels, presenters, controls, connection, editing, native.text,
+      native.actions, native.presenters, participants, copy_request);
     message_ids.clear();
     transcript = {};
     RequireLocalizedLabels();
   }
   template <class D>
   void Save(ae::Version<0>, D& d) const {
-    d(base_, labels, presenters, controls, connection, editing, text_controls,
-      action_buttons, native_presenters, participants, copy_request);
+    d(base_, labels, presenters, controls, connection, editing, native.text,
+      native.actions, native.presenters, participants, copy_request);
   }
   template <class D>
   void Load(ae::Version<1>, D& d) { d(base_, message_ids, transcript); }

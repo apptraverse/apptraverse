@@ -73,7 +73,7 @@ struct Fixture {
     } while (std::chrono::steady_clock::now() < end);
   }
   LinuxTextControlPresenter* Text(unsigned id) {
-    for (auto const& p : session.Mirror()->native_presenters)
+    for (auto const& p : session.Mirror()->native.presenters)
       if (p->GetClassId() == LinuxTextControlPresenter::kClassId) {
         auto* text = static_cast<LinuxTextControlPresenter*>(p.operator->());
         if (text->control_id == id) return text;
@@ -81,7 +81,7 @@ struct Fixture {
     std::abort();
   }
   LinuxPushButtonPresenter* Button(unsigned id) {
-    for (auto const& p : session.Mirror()->native_presenters)
+    for (auto const& p : session.Mirror()->native.presenters)
       if (p->GetClassId() == LinuxPushButtonPresenter::kClassId) {
         auto* button = static_cast<LinuxPushButtonPresenter*>(p.operator->());
         if (button->control_id == id) return button;
@@ -93,7 +93,7 @@ struct Fixture {
                session.Mirror()->presenter.operator->())->TopLevelWindow();
   }
   GtkWidget* People() {
-    for (auto const& p : session.Mirror()->native_presenters)
+    for (auto const& p : session.Mirror()->native.presenters)
       if (p->GetClassId() == LinuxListContainerPresenter::kClassId)
         return static_cast<LinuxListContainerPresenter&>(*p).ListWidget();
     std::abort();
@@ -141,7 +141,7 @@ void VerifyWindow(Fixture& f, bool is_host) {
   auto const* root = f.session.Mirror();
   auto* window = f.Window();
   CHECK(GTK_IS_WINDOW(window));
-  CHECK(root->native_presenters.size() == 12);
+  CHECK(root->native.presenters.size() == 12);
   auto* uid = f.Text(chat::kUidControl)->NativeWidget();
   auto* invite = f.Text(chat::kInviteControl)->NativeWidget();
   auto* copy = f.Button(chat::kHostControl)->ButtonWidget();

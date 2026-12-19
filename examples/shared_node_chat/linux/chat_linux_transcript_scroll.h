@@ -65,7 +65,7 @@ class LinuxTranscriptScroll {
  private:
   static GtkWidget* FindTranscript(ChatUi const& chat) {
     using ui::linux::LinuxTextControlPresenter;
-    for (auto const& presenter : chat.native_presenters) {
+    for (auto const& presenter : chat.native.presenters) {
       if (presenter->GetClassId() != LinuxTextControlPresenter::kClassId)
         continue;
       auto const& text = static_cast<LinuxTextControlPresenter const&>(*presenter);

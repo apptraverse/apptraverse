@@ -72,9 +72,9 @@ int main(int argc, char** argv) {
     auto local_ids = CollectStoredObjectIds(local);
     CHECK(!local_ids.empty() && !local_ids.contains(RootId()));
     CHECK(!local_ids.contains(session.Mirror()->participants.id()));
-    for (auto const& text : session.Mirror()->text_controls)
+    for (auto const& text : session.Mirror()->native.text)
       CHECK(!local_ids.contains(text.id()));
-    for (auto const& button : session.Mirror()->action_buttons)
+    for (auto const& button : session.Mirror()->native.actions)
       CHECK(!local_ids.contains(button.id()));
     CHECK(std::search(local_bytes.begin(), local_bytes.end(), secret.begin(),
                       secret.end()) == local_bytes.end());

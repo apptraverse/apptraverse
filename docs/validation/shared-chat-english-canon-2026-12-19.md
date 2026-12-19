@@ -138,6 +138,14 @@ The portable companion supply was independently generated twice with
 `apptraverse_chat_apple_ui_exporter --companion-supply <output>`. Both files
 had SHA-256 `c306deb7ab86a2cf0bcde797591388cc9bef01cf26c4dcacda9cd99a0abd235e`.
 
+The Win32 x64 Debug fixture passed with real HWND controls and local peers.
+It checked host and client endpoint visibility, control layout and accessible
+labels, bidirectional send, Enter from the composer, and LOCAL appearance
+and maximization after reopening. Rejoining the original host restored the
+initial visible transcript line after the snapshot arrived.
+The headless GUI model test passed and loaded the older embedded S0 supply.
+The same grouped control model passed the Linux native and desktop suites.
+
 ## Android ARM32 handoff
 
 The Debug native library and both APKs built successfully for `armeabi-v7a`.
@@ -146,6 +154,10 @@ Android build tools verified the fixture package
 `com.apptraverse.sharedchat.MainActivity`, minimum API 24 and target API 34.
 The test package targets only the fixture. The available Android 34 emulator
 exposed x86-64 and ARM64, so the Galaxy A01 runtime check was left to its owner.
+Both APK signatures passed Android `apksigner verify --min-sdk-version 24`.
+Both APKs installed on the Galaxy A01. The first `fixture_join` run reached
+the enabled Join button and failed the invite visibility assertion while the
+device was locked. The retry with the screen unlocked is pending.
 
 | APK | Bytes | SHA-256 |
 | --- | ---: | --- |
