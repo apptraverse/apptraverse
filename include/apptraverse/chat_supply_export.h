@@ -4,5 +4,6 @@
 namespace apptraverse::chat {
 // Implemented by the Debug producer only; shipping consumers load its header.
 bool ExportChatInitialSupply(std::filesystem::path const& output);
+bool ExportChatLocalEventSupply(std::filesystem::path const& output);
 }  // namespace apptraverse::chat
 #endif
