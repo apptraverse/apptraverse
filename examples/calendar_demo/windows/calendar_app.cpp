@@ -63,10 +63,6 @@ class CalendarShell {
     horizon_ = CreateCombo(kCalendarHorizonControl);
     list_ = GetDlgItem(main_, 105);
     clock_ = GetDlgItem(widget_, 106);
-    for (auto id : {106, 107}) {
-      auto child = GetDlgItem(widget_, id);
-      SetWindowLongPtrW(child, GWL_STYLE, GetWindowLongPtrW(child, GWL_STYLE) | SS_NOTIFY);
-    }
     if (!SetWindowSubclass(list_, ListSubclass, kShellSubclass, reinterpret_cast<DWORD_PTR>(this)) ||
         !SetWindowSubclass(clock_, ClockSubclass, kShellSubclass, reinterpret_cast<DWORD_PTR>(this))) {
       FatalWin32("SetWindowSubclass Calendar controls", GetLastError());
@@ -287,13 +283,6 @@ class CalendarShell {
                     word == SIZE_MAXIMIZED);
     }
     if (window == widget_) {
-      if (message == WM_LBUTTONDBLCLK ||
-          (message == WM_NCLBUTTONDBLCLK && word == HTCAPTION) ||
-          (message == WM_COMMAND && HIWORD(word) == STN_DBLCLK &&
-           (LOWORD(word) == 106 || LOWORD(word) == 107))) {
-        ShowCalendar();
-        return 0;
-      }
       if (message == WM_NCDESTROY) RemoveWindowSubclass(window, Subclass, kShellSubclass);
       return DefSubclassProc(window, message, word, parameter);
     }
