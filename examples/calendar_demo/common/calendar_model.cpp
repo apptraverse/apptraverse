@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <ctime>
+#include <limits>
 #include <utility>
 
 #include "apptraverse/runtime_node.h"
@@ -11,6 +12,72 @@
 #include "apptraverse/ui/ui_locale_settings.h"
 
 namespace apptraverse::example::calendar {
+
+class CalendarUserSnapshotEvent : public EventFor<CalendarUserState, CalendarUserSnapshotEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarUserSnapshotEvent", CalendarUserSnapshotEvent, Event, 0)
+ protected:
+  CalendarUserSnapshotEvent() = default;
+ public:
+  explicit CalendarUserSnapshotEvent(ae::ObjProp prop) : EventFor{prop} {}
+  std::vector<CalendarMeeting> meetings;
+  std::int64_t synchronized_at{};
+  std::string cache_owner;
+  AE_OBJECT_REFLECT(AE_MMBR(meetings), AE_MMBR(synchronized_at), AE_MMBR(cache_owner))
+};
+
+class CalendarEventsExpiredEvent : public EventFor<CalendarUserState, CalendarEventsExpiredEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarEventsExpiredEvent", CalendarEventsExpiredEvent, Event, 0)
+ protected:
+  CalendarEventsExpiredEvent() = default;
+ public:
+  explicit CalendarEventsExpiredEvent(ae::ObjProp prop) : EventFor{prop} {}
+  std::int64_t timed_cutoff{}, date_cutoff{};
+  AE_OBJECT_REFLECT(AE_MMBR(timed_cutoff), AE_MMBR(date_cutoff))
+};
+
+void CalendarUserState::Replace(std::vector<CalendarMeeting> next, std::int64_t synchronized_at, std::string owner) {
+  auto event = CalendarUserSnapshotEvent::ptr::Create(ae::CreateWith{*domain});
+  event->meetings = std::move(next);
+  event->synchronized_at = synchronized_at;
+  event->cache_owner = std::move(owner);
+  Commit(std::move(event));
+}
+
+void CalendarUserState::Apply(CalendarUserSnapshotEvent const& event) {
+  meetings = event.meetings;
+  last_sync_unix_seconds = event.synchronized_at;
+  cache_owner = event.cache_owner;
+  NoteMaterializedChange();
+}
+
+void CalendarUserState::Expire(std::int64_t now) {
+  auto native = static_cast<std::time_t>(now);
+  std::tm local{};
+#ifdef _WIN32
+  auto const success = localtime_s(&local, &native) == 0;
+#else
+  auto const success = localtime_r(&native, &local) != nullptr;
+#endif
+  if (!success) return;
+  using namespace std::chrono;
+  auto const date = sys_days{year{local.tm_year + 1900} / month{static_cast<unsigned>(local.tm_mon + 1)} /
+                             day{static_cast<unsigned>(local.tm_mday)}};
+  auto const date_cutoff = duration_cast<seconds>(date.time_since_epoch()).count();
+  if (std::none_of(meetings.begin(), meetings.end(), [&](CalendarMeeting const& meeting) {
+        return meeting.end_unix_seconds <= (meeting.all_day ? date_cutoff : now);
+      })) return;
+  auto event = CalendarEventsExpiredEvent::ptr::Create(ae::CreateWith{*domain});
+  event->timed_cutoff = now;
+  event->date_cutoff = date_cutoff;
+  Commit(std::move(event));
+}
+
+void CalendarUserState::Apply(CalendarEventsExpiredEvent const& event) {
+  std::erase_if(meetings, [&](CalendarMeeting const& meeting) {
+    return meeting.end_unix_seconds <= (meeting.all_day ? event.date_cutoff : event.timed_cutoff);
+  });
+  NoteMaterializedChange();
+}
 
 class CalendarViewEvent : public EventFor<CalendarViewState, CalendarViewEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarViewEvent", CalendarViewEvent, Event, 0)
@@ -222,6 +289,9 @@ std::int64_t HorizonEnd(int index, std::int64_t now) {
 std::string const kNoTimedMeeting = "No upcoming timed meetings";
 
 APPTRAVERSE_REGISTER(CalendarApplication);
+APPTRAVERSE_REGISTER(CalendarUserState);
+APPTRAVERSE_REGISTER(CalendarUserSnapshotEvent);
+APPTRAVERSE_REGISTER(CalendarEventsExpiredEvent);
 APPTRAVERSE_REGISTER(CalendarButton);
 APPTRAVERSE_REGISTER(CalendarChoice);
 APPTRAVERSE_REGISTER(CalendarSnapshotEvent);
@@ -237,6 +307,9 @@ APPTRAVERSE_REGISTER(CalendarPeriodEvent);
 }  // namespace
 
 void RegisterCalendarModel() {
+  (void)&g_apptraverse_registrar_CalendarUserState;
+  (void)&g_apptraverse_registrar_CalendarUserSnapshotEvent;
+  (void)&g_apptraverse_registrar_CalendarEventsExpiredEvent;
   (void)&g_apptraverse_registrar_CalendarApplication;
   (void)&g_apptraverse_registrar_CalendarButton;
   (void)&g_apptraverse_registrar_CalendarChoice;
@@ -265,6 +338,8 @@ void CalendarChoice::HandleListRowSelectionChanged(std::size_t row_index) {
 
 void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
   submit_ = std::move(submit);
+  user_state.Load();
+  user_state->SetJournalRetentionPolicy({.max_events = 0});
   ui::LoadPresentedWindow(main_window);
   ui::LoadPresentedWindow(widget_window);
   main_window->presenter->title.Load();
@@ -305,6 +380,10 @@ void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
   controls.theme->SetSelectedIndex(appearance.soften_dark ? 3 : static_cast<int>(appearance.theme));
   controls.horizon->SetSelectedIndex(local.view->horizon_index);
   controls.period->SetSelectedIndex(local.view->period_index);
+  auto initial_snapshot = CalendarSnapshotEvent::ptr::Create(ae::CreateWith{*domain});
+  initial_snapshot->status = status;
+  initial_snapshot->meetings.clear();
+  Commit(std::move(initial_snapshot));
   AdvanceClock();
 }
 
@@ -316,17 +395,41 @@ void CalendarApplication::Submit(CalendarCommand command) {
     return;
   }
   if (command == CalendarCommand::Connect) PublishPresentation(CalendarStatus::Connecting);
+  if (command == CalendarCommand::Connect) disconnect_pending_ = false;
+  if (command == CalendarCommand::Disconnect) {
+    ReceiveAt(CalendarSnapshot{CalendarStatus::Disconnected, {}, true}, UnixNow());
+    disconnect_pending_ = true;
+  }
   submit_(command);
 }
 
 void CalendarApplication::Receive(CalendarSnapshot snapshot) {
+  ReceiveAt(std::move(snapshot), UnixNow());
+}
+
+void CalendarApplication::ReceiveAt(CalendarSnapshot snapshot, std::int64_t now) {
+  if (disconnect_pending_ && (snapshot.status == CalendarStatus::Ready ||
+                              snapshot.status == CalendarStatus::PrimaryReady)) return;
+  if (snapshot.status == CalendarStatus::Disconnected || snapshot.status == CalendarStatus::Offline)
+    disconnect_pending_ = false;
+  user_state.Load();
+  if (snapshot.clear_user_state) user_state->Replace({}, 0);
+  else if (snapshot.status == CalendarStatus::Ready || snapshot.status == CalendarStatus::PrimaryReady) {
+    std::vector<CalendarMeeting> meetings;
+    meetings.reserve(snapshot.events.size());
+    for (auto& meeting : snapshot.events) meetings.emplace_back(std::move(meeting));
+    user_state->Replace(std::move(meetings), now, snapshot.cache_owner);
+  }
+  user_state->Expire(now);
   auto event = CalendarSnapshotEvent::ptr::Create(ae::CreateWith{*domain});
   event->status = snapshot.status;
-  event->meetings.reserve(snapshot.events.size());
-  for (auto& meeting : snapshot.events) event->meetings.emplace_back(std::move(meeting));
+  bool const can_display = snapshot.status == CalendarStatus::Ready || snapshot.status == CalendarStatus::PrimaryReady ||
+      snapshot.status == CalendarStatus::Connecting || snapshot.status == CalendarStatus::Offline;
+  cache_allowed_ = can_display && snapshot.cache_owner == user_state->cache_owner;
+  if (cache_allowed_) event->meetings = user_state->meetings;
   Commit(std::move(event));
-  UpdateMeetingList();
-  PublishPresentation(snapshot.status);
+  UpdateMeetingList(now);
+  PublishPresentation(snapshot.status, now);
 }
 
 void CalendarApplication::Apply(CalendarSnapshotEvent const& event) {
@@ -347,6 +450,16 @@ void CalendarApplication::AdvanceClock() {
 }
 
 void CalendarApplication::AdvanceClockAt(std::int64_t now) {
+  auto const before = user_state->meetings.size();
+  user_state->Expire(now);
+  bool const expired = user_state->meetings.size() != before;
+  if (expired && cache_allowed_) {
+    auto event = CalendarSnapshotEvent::ptr::Create(ae::CreateWith{*domain});
+    event->status = status;
+    event->meetings = user_state->meetings;
+    Commit(std::move(event));
+  }
+  if (expired || now >= next_list_update_ || now < last_list_clock_) UpdateMeetingList(now);
   PublishPresentation(status, now);
 }
 
@@ -430,11 +543,20 @@ void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
 }
 
 void CalendarApplication::UpdateMeetingList() {
+  UpdateMeetingList(UnixNow());
+}
+
+void CalendarApplication::UpdateMeetingList(std::int64_t now) {
   std::vector<std::string> rows;
   rows.reserve(session.meetings.size());
-  auto const cutoff = HorizonEnd(local.view->period_index, UnixNow());
+  auto const cutoff = HorizonEnd(local.view->period_index, now);
+  last_list_clock_ = now;
+  next_list_update_ = std::numeric_limits<std::int64_t>::max();
   for (auto const& meeting : session.meetings) {
-    if (meeting.start_unix_seconds >= cutoff) continue;
+    if (meeting.start_unix_seconds >= cutoff) {
+      next_list_update_ = std::min(next_list_update_, now + (meeting.start_unix_seconds - cutoff) + 1);
+      continue;
+    }
     rows.push_back(EventLabel(meeting, local.preferences->value.language == 1));
   }
   if (rows == ui::ResolvePresentedListRowPrimaryTexts(*controls.meetings, 0)) return;
@@ -474,7 +596,14 @@ void CalendarApplication::PublishPresentation(CalendarStatus next_status, std::i
                            upcoming->start_unix_seconds >= now &&
                            upcoming->start_unix_seconds < HorizonEnd(local.view->horizon_index, now);
   bool const russian = local.preferences->value.language == 1;
-  auto const status_text = StatusText(next_status, russian);
+  auto status_text = StatusText(next_status, russian);
+  if (cache_allowed_ && user_state->last_sync_unix_seconds &&
+      (next_status == CalendarStatus::Offline || next_status == CalendarStatus::Connecting)) {
+    if (next_status == CalendarStatus::Offline)
+      status_text = russian ? "Нет связи. Синхр. " : "Offline. Last synced ";
+    else status_text = russian ? "Проверка. Синхр. " : "Checking. Last synced ";
+    status_text += FormatTime(user_state->last_sync_unix_seconds, russian ? "%d.%m %H:%M" : "%Y-%m-%d %H:%M");
+  }
   auto const next_meeting = has_meeting
       ? EventLabel(*upcoming, russian)
       : (next_status == CalendarStatus::Ready

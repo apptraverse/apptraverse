@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "common/calendar_data.h"
@@ -16,6 +17,8 @@ enum class CalendarStatus {
 struct CalendarSnapshot {
   CalendarStatus status;
   std::vector<CalendarEvent> events;
+  bool clear_user_state{};
+  std::string cache_owner;
 };
 
 class CalendarService {
