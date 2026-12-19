@@ -27,7 +27,6 @@ inline constexpr unsigned kCalendarLanguageControl = 108;
 inline constexpr unsigned kCalendarThemeControl = 109;
 inline constexpr unsigned kCalendarHorizonControl = 110;
 inline constexpr std::array kCalendarHorizons{1, 3, 7, 14, 30};
-inline constexpr int kCalendarListDays = 7;
 
 struct CalendarPreferences {
   int language{};

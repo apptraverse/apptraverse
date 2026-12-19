@@ -364,7 +364,6 @@ void WinDesktopWindowPresenter::OnLoad() {
   auto const desktop = desktop_window();
   HINSTANCE const instance = GetModuleHandleW(nullptr);
   WNDCLASSW wc{};
-  wc.style = CS_DBLCLKS;
   wc.lpfnWndProc = &WinDesktopWindowPresenter::WndProc;
   wc.hInstance = instance;
   wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));

@@ -83,6 +83,28 @@ void CheckPath() {
         "reject dates outside four-digit RFC 3339 years");
   Check(GoogleCalendarEventsPath(-1, 0).find("1969-12-31T23%3A59%3A59Z") != path.npos,
         "floor timestamps before the Unix epoch to the correct calendar day");
+  Check(GoogleCalendarEventsPath(0, 86400, {}, "en.usa#holiday@group.v.calendar.google.com")
+            .starts_with("/calendar/v3/calendars/en.usa%23holiday%40group.v.calendar.google.com/events?"),
+        "encode a secondary calendar as a single path segment");
+}
+
+void CheckSelectedCalendars() {
+  GoogleCalendarListPage page;
+  Check(ParseGoogleCalendarListPage(R"json({
+    "kind":"calendar#calendarList", "nextPageToken":"next+/&",
+    "items":[
+      {"id":"a@example.com","accessRole":"owner","selected":true},
+      {"id":"b@example.com","accessRole":"reader","selected":true},
+      {"id":"c@example.com","accessRole":"reader","selected":false},
+      {"id":"d@example.com","accessRole":"freeBusyReader","selected":true},
+      {"id":"e@example.com","accessRole":"owner"}
+    ]})json", page), "parse selected-calendar list");
+  Check(page.selected_ids == std::vector<std::string>{"a@example.com", "b@example.com"},
+        "fetch selected readable calendars, including shared calendars");
+  Check(GoogleCalendarListPath(page.next_page_token).ends_with("&pageToken=next%2B%2F%26"),
+        "paginate the calendar list");
+  Check(!ParseGoogleCalendarListPage(R"({"error":{"code":403}})", page),
+        "an authorization error is not an empty calendar list");
 }
 
 void CheckJson() {
@@ -118,6 +140,7 @@ void CheckJson() {
 int main() {
   CheckPage();
   CheckPath();
+  CheckSelectedCalendars();
   CheckJson();
   return EXIT_SUCCESS;
 }

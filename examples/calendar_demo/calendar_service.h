@@ -12,7 +12,7 @@ inline constexpr std::size_t kDemoEventCount = 24;
 
 enum class CalendarCommand { Connect, Refresh, Disconnect };
 enum class CalendarStatus {
-  Unconfigured, Disconnected, Connecting, Ready, Reconnect, Offline, AuthorizationFailed,
+  Unconfigured, Disconnected, Connecting, Ready, Reconnect, Offline, AuthorizationFailed, PrimaryReady,
 };
 
 struct CalendarSnapshot {
