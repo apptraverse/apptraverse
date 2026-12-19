@@ -12,6 +12,30 @@
 
 namespace apptraverse::example::calendar {
 
+class CalendarViewEvent : public EventFor<CalendarViewState, CalendarViewEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarViewEvent", CalendarViewEvent, Event, 0)
+ protected:
+  CalendarViewEvent() = default;
+ public:
+  explicit CalendarViewEvent(ae::ObjProp prop) : EventFor{prop} {}
+  int horizon_index{}, top_row{};
+  AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row))
+};
+
+void CalendarViewState::Set(int horizon, int top) {
+  if (horizon_index == horizon && top_row == top) return;
+  auto event = CalendarViewEvent::ptr::Create(ae::CreateWith{*domain});
+  event->horizon_index = horizon;
+  event->top_row = top;
+  CommitLocal(std::move(event));
+}
+
+void CalendarViewState::Apply(CalendarViewEvent const& e) {
+  horizon_index = e.horizon_index;
+  top_row = e.top_row;
+  NoteMaterializedChange();
+}
+
 class CalendarPreferencesEvent : public EventFor<CalendarLocal, CalendarPreferencesEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarPreferencesEvent", CalendarPreferencesEvent, Event, 0)
  protected:
@@ -136,6 +160,8 @@ APPTRAVERSE_REGISTER(CalendarPresentationEvent);
 APPTRAVERSE_REGISTER(CalendarWindowVisibilityEvent);
 APPTRAVERSE_REGISTER(CalendarLocal);
 APPTRAVERSE_REGISTER(CalendarPreferencesEvent);
+APPTRAVERSE_REGISTER(CalendarViewState);
+APPTRAVERSE_REGISTER(CalendarViewEvent);
 
 }  // namespace
 
@@ -146,6 +172,8 @@ void RegisterCalendarModel() {
   (void)&g_apptraverse_registrar_CalendarWindowVisibilityEvent;
   (void)&g_apptraverse_registrar_CalendarLocal;
   (void)&g_apptraverse_registrar_CalendarPreferencesEvent;
+  (void)&g_apptraverse_registrar_CalendarViewState;
+  (void)&g_apptraverse_registrar_CalendarViewEvent;
 }
 
 void CalendarButton::HandlePushButtonClicked() {
@@ -173,11 +201,13 @@ void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
   SetJournalRetentionPolicy(no_history);
   controls.meetings->SetJournalRetentionPolicy(no_history);
   main_window->device_state->SetJournalRetentionPolicy(no_history);
-  local.Load();
-  local->SetJournalRetentionPolicy(no_history);
+  local.preferences.Load();
+  local.preferences->SetJournalRetentionPolicy(no_history);
+  local.view.Load();
+  local.view->SetJournalRetentionPolicy(no_history);
   main_window->presenter->locale->SetJournalRetentionPolicy(no_history);
-  main_window->presenter->locale->SubmitLanguageIndexFromUi(local->value.language);
-  auto const initial = local->value;
+  main_window->presenter->locale->SubmitLanguageIndexFromUi(local.preferences->value.language);
+  auto const initial = local.preferences->value;
   if (!initial.main_visible) RequestWindowAction(CalendarWindowAction::HideCalendar);
   if (!initial.widget_visible) RequestWindowAction(CalendarWindowAction::HideWidget);
   if (main_window->device_state->appearance.theme != initial.theme) {
@@ -208,6 +238,16 @@ void CalendarApplication::AdvanceClock() {
   PublishPresentation(status);
 }
 
+void CalendarApplication::SetHorizon(int index) {
+  if (index < 0 || static_cast<std::size_t>(index) >= kCalendarHorizons.size()) return;
+  local.view->Set(index, local.view->top_row);
+  PublishPresentation(status);
+}
+
+void CalendarApplication::SetListTop(int index) {
+  local.view->Set(local.view->horizon_index, std::max(0, index));
+}
+
 void CalendarApplication::RequestWindowAction(CalendarWindowAction action) {
   auto desired = visibility;
   switch (action) {
@@ -220,14 +260,14 @@ void CalendarApplication::RequestWindowAction(CalendarWindowAction action) {
   auto change = CalendarWindowVisibilityEvent::ptr::Create(ae::CreateWith{*domain});
   change->value = desired;
   Commit(std::move(change));
-  auto preferences = local->value;
+  auto preferences = local.preferences->value;
   preferences.main_visible = desired.main;
   preferences.widget_visible = desired.widget;
-  local->Set(preferences);
+  local.preferences->Set(preferences);
 }
 
 void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
-  auto next = local->value;
+  auto next = local.preferences->value;
   switch (setting) {
     case CalendarSetting::Language:
       if (value < 0 || value > 1) return;
@@ -243,8 +283,8 @@ void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
     case CalendarSetting::WidgetMaximized: next.widget_maximized = value != 0; break;
     default: return;
   }
-  if (next == local->value) return;
-  local->Set(next);
+  if (next == local.preferences->value) return;
+  local.preferences->Set(next);
   if (setting == CalendarSetting::PinWidget && next.pinned && !visibility.widget) {
     RequestWindowAction(CalendarWindowAction::ToggleWidget);
   } else if (setting == CalendarSetting::Language) {
@@ -257,7 +297,11 @@ void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
 void CalendarApplication::UpdateMeetingList() {
   std::vector<std::string> rows;
   rows.reserve(events_.size());
-  for (auto const& meeting : events_) rows.push_back(EventLabel(meeting, local->value.language == 1));
+  auto const limit = std::chrono::duration_cast<std::chrono::seconds>(
+      (std::chrono::system_clock::now() + std::chrono::days{kCalendarListDays}).time_since_epoch()).count();
+  for (auto const& meeting : events_) {
+    if (meeting.start_unix_seconds < limit) rows.push_back(EventLabel(meeting, local.preferences->value.language == 1));
+  }
   if (rows == visible_rows_) return;
   visible_rows_ = std::move(rows);
 
@@ -281,7 +325,8 @@ void CalendarApplication::UpdateMeetingList() {
 void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
   auto const now = std::chrono::duration_cast<std::chrono::seconds>(
       std::chrono::system_clock::now().time_since_epoch()).count();
-  auto const clock = FormatTime(now, "%H:%M");
+  auto clock = FormatTime(now, "%H:%M");
+  if (clock.size() == 5 && now % 2 != 0) clock.replace(2, 1, "\xe2\x80\x88");
   auto const upcoming = std::min_element(events_.begin(), events_.end(),
       [now](CalendarEvent const& left, CalendarEvent const& right) {
         auto const left_future = !left.all_day && left.start_unix_seconds >= now;
@@ -290,8 +335,10 @@ void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
         return left.start_unix_seconds < right.start_unix_seconds;
       });
   bool const has_meeting = upcoming != events_.end() && !upcoming->all_day &&
-                           upcoming->start_unix_seconds >= now;
-  bool const russian = local->value.language == 1;
+                           upcoming->start_unix_seconds >= now &&
+                           upcoming->start_unix_seconds < now + std::chrono::seconds{
+                               std::chrono::days{kCalendarHorizons[local.view->horizon_index]}}.count();
+  bool const russian = local.preferences->value.language == 1;
   auto const status_text = StatusText(next_status, russian);
   auto const next_meeting = has_meeting
       ? EventLabel(*upcoming, russian)

@@ -49,7 +49,7 @@ int main() {
   Observer observer;
   CalendarService service{[&](CalendarSnapshot snapshot) { observer.Publish(std::move(snapshot)); }, true};
   CalendarSnapshot snapshot{CalendarStatus::Unconfigured, {}};
-  if (!observer.WaitFor(CalendarStatus::Ready, 1, snapshot) || snapshot.events.size() != 3 ||
+  if (!observer.WaitFor(CalendarStatus::Ready, 1, snapshot) || snapshot.events.size() != kDemoEventCount ||
       std::count_if(snapshot.events.begin(), snapshot.events.end(),
                     [](auto const& event) { return event.all_day; }) != 1) {
     return 1;
@@ -67,7 +67,7 @@ int main() {
   }
 
   service.Submit(CalendarCommand::Connect);
-  if (!observer.WaitFor(CalendarStatus::Ready, 4, snapshot) || snapshot.events.size() != 3) {
+  if (!observer.WaitFor(CalendarStatus::Ready, 4, snapshot) || snapshot.events.size() != kDemoEventCount) {
     return 1;
   }
   return 0;

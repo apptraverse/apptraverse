@@ -20,7 +20,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 constexpr auto kRefreshInterval = 5min;
-constexpr auto kEventWindow = std::chrono::days{7};
+constexpr auto kEventWindow = std::chrono::days{30};
 
 std::int64_t UnixNow() {
   return std::chrono::duration_cast<std::chrono::seconds>(
@@ -71,9 +71,15 @@ std::vector<CalendarEvent> DemoEvents() {
   auto const now = UnixNow();
   auto const day_seconds = std::chrono::seconds{std::chrono::days{1}}.count();
   auto const midnight = now - now % day_seconds;
-  return {{"focus-day", "Focus day", {}, midnight, midnight + day_seconds, true},
+  std::vector<CalendarEvent> events{{"focus-day", "Focus day", {}, midnight, midnight + day_seconds, true},
           {"team-sync", "Team sync", {}, now + 75, now + 1875, false},
           {"design-review", "Design review", {}, now + 7200, now + 9000, false}};
+  for (std::size_t i = events.size(); i < kDemoEventCount; ++i) {
+    auto const start = now + static_cast<std::int64_t>(i) * 7200;
+    auto const serial = std::to_string(i - 2);
+    events.push_back({"session-" + serial, "Session " + serial, {}, start, start + 1800, false});
+  }
+  return events;
 }
 
 }  // namespace

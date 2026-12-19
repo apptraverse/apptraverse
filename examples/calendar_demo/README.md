@@ -32,8 +32,14 @@ notification-area icon and select **Keep widget on top** to pin or unpin
 the Next meeting window. Turning pinning on also shows the widget if it was
 hidden. **Show widget** shows it without changing the pin.
 
+Double-click the widget to open the main window. The widget uses a larger
+version of the Windows message font and blinks the clock separator once a
+second. Use the widget dropdown to choose a window of 1, 3, 7, 14 or 30 days
+for the next timed meeting. The main event list still shows seven days.
+
 Use **Exit** in the tray to save the profile. The embedded application restores
-language, theme, pinning, window visibility and maximization from LOCAL.
+language, theme, pinning, widget horizon, the first visible list row, window
+visibility and maximization from LOCAL.
 Window sizes and positions use AppTraverse's device state, including preferred
 monitor, DPI and the monitor work area.
 
@@ -66,7 +72,7 @@ Calendar scope. [Desktop OAuth](https://developers.google.com/identity/protocols
 · [Google OAuth audiences](https://support.google.com/cloud/answer/15549945).
 
 The service replaces its event list only after it has received every page of the
-next seven days of events. It refreshes every five minutes and keeps the last
+next 30 days of events. It refreshes every five minutes and keeps the last
 successful list in memory during network interruptions. The model receives
 connection state and event data through its queue. Only the service and the
 operating-system credential store handle OAuth tokens.
