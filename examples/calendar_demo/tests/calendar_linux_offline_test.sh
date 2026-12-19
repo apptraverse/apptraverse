@@ -70,6 +70,10 @@ test -s "$XDG_STATE_HOME/AppTraverse/CalendarPrototype/local/user.bin"
 touch "$APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE"
 start_calendar
 await_calendar 'status=Offline. Last synced'
+for ((attempt=0; attempt<80; ++attempt)); do
+  if grep -qx 'top-row=4' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE"; then break; fi
+  sleep 0.1
+done
 grep -qx 'top-row=4' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE"
 rm -- "$APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE"
 kill -USR1 "$pid"

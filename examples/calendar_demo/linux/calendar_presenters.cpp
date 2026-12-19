@@ -135,9 +135,9 @@ void LinuxCalendarMeetingListPresenter::OnModelChanged() {
   }
   Place(*this, scroll_);
   if (replaced || published_top_ != view->top_row) {
-    bool const own_scroll = !replaced && submitted_top_ == view->top_row;
+    bool const own_scroll = !replaced && submitted_top_.has_value();
     published_top_ = view->top_row;
-    submitted_top_.reset();
+    if (submitted_top_ == view->top_row || replaced) submitted_top_.reset();
     if (!own_scroll) {
       ApplyTop();
       if (!restore_idle_) restore_idle_ = g_idle_add(RestoreTop, this);
