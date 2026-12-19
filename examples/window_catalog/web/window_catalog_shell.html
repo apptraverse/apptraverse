@@ -276,22 +276,26 @@
         bridge('ApptraverseWindowCatalogFullscreen')(activeId, fullscreen ? 1 : 0);
       }
 
+      function persistPageLifecycle() {
+        // Each boundary drains the model, including commands accepted after
+        // a previous lifecycle checkpoint.
+        var fn = bridge('ApptraverseWindowCatalogPageHidden');
+        if (fn) fn();
+      }
+
+      function persistHiddenPage() {
+        if (document.visibilityState === 'hidden') persistPageLifecycle();
+      }
+
       function installInput() {
         media = ['(prefers-color-scheme: dark)', '(forced-colors: active)'].map(function(q) {
           var m = matchMedia(q); m.addEventListener('change', applyAppearance); return m;
         });
         applyAppearance();
-        function persistHiddenPage() {
-          // Each accepted lifecycle event must drain the current model. A
-          // previous hidden capture cannot cover commands accepted afterward.
-          var fn = bridge('ApptraverseWindowCatalogPageHidden');
-          if (fn) fn();
-        }
-        document.addEventListener('visibilitychange', function() {
-          if (document.visibilityState === 'hidden') persistHiddenPage();
-        });
-        // Navigation/close can follow an earlier hidden capture.
-        window.addEventListener('pagehide', persistHiddenPage);
+        document.addEventListener('visibilitychange', persistHiddenPage);
+        window.addEventListener('pagehide', persistPageLifecycle);
+        // Cross-origin navigation can retire the page before either later event.
+        window.addEventListener('beforeunload', persistPageLifecycle);
         el('prev-page').addEventListener('click', function() { swipe(-1); });
         el('next-page').addEventListener('click', function() { swipe(1); });
         el('shutdown-button').addEventListener('click', shutdown);
@@ -443,6 +447,9 @@
           el('layout-actions').querySelectorAll('button').forEach(function(button) { button.disabled = blocked; });
         },
         shutdownDone: function(ok) {
+          document.removeEventListener('visibilitychange', persistHiddenPage);
+          window.removeEventListener('pagehide', persistPageLifecycle);
+          window.removeEventListener('beforeunload', persistPageLifecycle);
           el('app').classList.remove('page-fullscreen');
           publishedFullscreen = false;
           media.forEach(function(m) { m.removeEventListener('change', applyAppearance); });
