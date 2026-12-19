@@ -1,4 +1,5 @@
 #include "window_catalog_model.h"
+#include "window_catalog_menu.h"
 
 namespace apptraverse {
 
@@ -9,6 +10,11 @@ APPTRAVERSE_REGISTER(SetWindowCatalogOpenEvent);
 APPTRAVERSE_REGISTER(SetWindowCatalogOrderEvent);
 APPTRAVERSE_REGISTER(SetWindowCatalogMainClientViewportEvent);
 APPTRAVERSE_REGISTER(SetCatalogChildViewportEvent);
+APPTRAVERSE_REGISTER(SetCatalogWindowFullscreenEvent);
+
+void TouchCatalogFullscreenEventRegistration() {
+  (void)&g_apptraverse_registrar_SetCatalogWindowFullscreenEvent;
+}
 
 void TouchWindowCatalogEventsRegistration() {
   (void)&g_apptraverse_registrar_AddWindowCatalogEntryEvent;
@@ -18,6 +24,7 @@ void TouchWindowCatalogEventsRegistration() {
   (void)&g_apptraverse_registrar_SetWindowCatalogOrderEvent;
   (void)&g_apptraverse_registrar_SetWindowCatalogMainClientViewportEvent;
   (void)&g_apptraverse_registrar_SetCatalogChildViewportEvent;
+  TouchCatalogFullscreenEventRegistration();
 }
 
 }  // namespace apptraverse

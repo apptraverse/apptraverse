@@ -8,6 +8,7 @@
 #include "window_catalog_ids.h"
 #include "window_catalog_localization.h"
 #include "window_catalog_model.h"
+#include "window_catalog_event_prefabs.h"
 #include "window_catalog_prefab_sizes.h"
 
 #include "apptraverse/runtime_node.h"
@@ -19,6 +20,60 @@
 
 namespace apptraverse {
 namespace {
+
+template<class T>
+void SaveEventPrefab(ae::ObjPtr<T>& prefab) {
+  auto scope = prefab->object_scope();
+  scope.is_constant = true;
+  prefab->SetObjectScope(scope);
+  SaveDistilledRoot(*prefab);
+  prefab.SetFlags(prefab.flags() | ae::ObjFlags::kUnloadedByDefault);
+  prefab.Reset();
+}
+
+void BuildEventPrefabs(WindowCatalog& catalog) {
+  using window_catalog_demo::ObjId;
+  using window_catalog_demo::ToObjId;
+  auto& domain = *catalog.domain;
+  auto create = [&](ObjId id) { return ae::CreateWith{domain}.with_id(ToObjId(id)); };
+  auto prefabs = CatalogEventPrefabs::ptr::Create(create(ObjId::EventPrefabs));
+  auto& p = *prefabs;
+  p.add = AddWindowCatalogEntryEvent::ptr::Create(create(ObjId::AddEventPrefab));
+  p.add->holder = {};
+  p.remove = RemoveWindowCatalogEntryEvent::ptr::Create(create(ObjId::RemoveEventPrefab));
+  p.remove->holder = {};
+  p.selection = SetWindowCatalogSelectionEvent::ptr::Create(create(ObjId::SelectionEventPrefab));
+  p.selection->holder = {};
+  p.open = SetWindowCatalogOpenEvent::ptr::Create(create(ObjId::OpenEventPrefab));
+  p.open->holder = {};
+  p.open->open = false;
+  p.order = SetWindowCatalogOrderEvent::ptr::Create(create(ObjId::OrderEventPrefab));
+  p.order->ordered.clear();
+  p.main_viewport = SetWindowCatalogMainClientViewportEvent::ptr::Create(create(ObjId::MainViewportEventPrefab));
+  p.main_viewport->width = 0;
+  p.main_viewport->height = 0;
+  p.main_viewport->density_dpi = 160;
+  p.child_viewport = SetCatalogChildViewportEvent::ptr::Create(create(ObjId::ChildViewportEventPrefab));
+  p.child_viewport->width = 0;
+  p.child_viewport->height = 0;
+  p.child_viewport->density_dpi = 160;
+  p.fullscreen = SetCatalogWindowFullscreenEvent::ptr::Create(create(ObjId::FullscreenEventPrefab));
+  p.fullscreen->window_id = {};
+  p.fullscreen->fullscreen = false;
+  SaveEventPrefab(p.add);
+  SaveEventPrefab(p.remove);
+  SaveEventPrefab(p.selection);
+  SaveEventPrefab(p.open);
+  SaveEventPrefab(p.order);
+  SaveEventPrefab(p.main_viewport);
+  SaveEventPrefab(p.child_viewport);
+  SaveEventPrefab(p.fullscreen);
+  auto scope = p.object_scope();
+  scope.is_constant = true;
+  p.SetObjectScope(scope);
+  SaveDistilledRoot(p);
+  BindWindowCatalogEventPrefabs(catalog);
+}
 
 constexpr std::int32_t kMainClientWidth = 640;
 constexpr std::int32_t kMainClientHeight = 480;
@@ -140,6 +195,7 @@ WindowCatalog::ptr BuildWindowCatalogGraph(
 
   auto catalog = WindowCatalog::ptr::Create(
       ae::CreateWith{domain}.with_id(ToObjId(ObjId::Catalog)));
+  BuildEventPrefabs(*catalog);
 
   catalog->persisted.device_state = options.create_device
       ? options.create_device(domain, ae::ObjId{ToObjId(ObjId::DeviceState)})
@@ -291,6 +347,17 @@ WindowCatalog::ptr BuildWindowCatalogGraph(
     AppendMobileCloseButtonToWindowPrefab(prefab_domain, *catalog, window_prefab,
                                           window_prefab_presenter, factory,
                                           kPrefabClientHeight);
+  }
+
+  // Each copied object carries its own stable origin in the authored supply.
+  // Runtime callers need only the typed root, independent of prefab topology.
+  window_prefab->SetOriginId(window_prefab.id());
+  window_prefab_presenter->SetOriginId(window_prefab_presenter.id());
+  window_prefab->layout_state->SetOriginId(window_prefab->layout_state.id());
+  if (options.mobile_close_in_prefab) {
+    window_prefab->close_button->SetOriginId(window_prefab->close_button.id());
+    window_prefab->close_button_presenter->SetOriginId(
+        window_prefab->close_button_presenter.id());
   }
 
   ae::DomainGraph distill_save{&prefab_domain};

@@ -34,6 +34,15 @@ void AppendLocalizationRef(ui::UiLocalizationString::ptr const& localized,
 std::vector<ae::ObjId> CollectWindowCatalogSupplyConstantIds(
     WindowCatalog const& catalog) {
   std::vector<ae::ObjId> ids;
+  using window_catalog_demo::ObjId;
+  using window_catalog_demo::ToObjId;
+  for (auto id : {ObjId::EventPrefabs, ObjId::AddEventPrefab,
+                 ObjId::RemoveEventPrefab, ObjId::SelectionEventPrefab,
+                 ObjId::OpenEventPrefab, ObjId::OrderEventPrefab,
+                 ObjId::MainViewportEventPrefab, ObjId::ChildViewportEventPrefab,
+                 ObjId::FullscreenEventPrefab}) {
+    ids.push_back(ae::ObjId{ToObjId(id)});
+  }
   catalog.persisted.main_window.Load();
   ids.push_back(catalog.persisted.main_window->layout_state->definition.id());
   ids.push_back(catalog.persisted.child_layout_definition.id());
