@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
 from playwright.sync_api import Page, expect, sync_playwright
 
@@ -90,6 +90,19 @@ def close_tab(page: Page) -> None:
         page.close(run_before_unload=True)
 
 
+def navigate_away(page: Page, destination: str) -> None:
+    page.evaluate("""url => {
+      const link = document.createElement('a');
+      link.id = 'lifecycle-test-navigation';
+      link.href = url;
+      link.textContent = 'Leave WindowCatalog';
+      link.style.cssText = 'position:fixed;z-index:99;top:2px;left:2px';
+      document.body.prepend(link);
+    }""", destination)
+    with page.expect_navigation(wait_until='domcontentloaded'):
+        page.locator('#lifecycle-test-navigation').click()
+
+
 def close_native_browser_window(process_id: int) -> None:
     """Use the native window Close boundary, scoped to our launched process."""
     assert sys.platform == 'win32', 'Native browser-window acceptance currently requires Windows'
@@ -132,9 +145,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('--url', default='http://127.0.0.1:8785/web_window_catalog_demo_load_only.html')
     parser.add_argument('--artifacts', default='.artifacts/wasm-browser-lifecycle')
+    parser.add_argument('--away-url', help='Use this URL as the native link destination')
     parser.add_argument('--headless', action='store_true', help='Skip the real tab-hide case; Chrome headless keeps all tabs visible.')
     parser.add_argument('--chrome-executable', default='C:/Program Files/Google/Chrome/Application/chrome.exe')
     args = parser.parse_args()
+    away_url = args.away_url or urljoin(args.url, './?apptraverse-lifecycle-away=1')
     artifacts = Path(args.artifacts).resolve()
     artifacts.mkdir(parents=True, exist_ok=True)
     profile = Path(tempfile.mkdtemp(prefix='chrome-', dir=artifacts))
@@ -254,9 +269,12 @@ def main() -> int:
             expect(page.locator('#page-title')).to_have_text('Каталог окон')
             assert active_id(page) == main_id
             assert durable_snapshot(page) == saved, 'child Close wrote IndexedDB'
-            page.goto('about:blank')
+            navigate_away(page, away_url)
             load(page, url)
             expect(page.locator('#page-title')).to_have_text('Каталог окон')
+            after_navigation = durable_snapshot(page)
+            expect_one_file(after_navigation)
+            assert [entry['sha'] for entry in after_navigation] != [entry['sha'] for entry in saved]
             assert active_id(page) == main_id
             expect(page.locator(ROWS)).to_have_text(['Окно 1', 'Окно 2 (закрыто)'])
             main_page(page)
