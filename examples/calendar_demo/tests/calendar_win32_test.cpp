@@ -9,7 +9,7 @@
 #include <cstdlib>
 #include <string>
 #include <string_view>
-#include "../calendar_service.h"
+#include "calendar_fixture_events.h"
 
 namespace {
 
@@ -29,7 +29,7 @@ struct ChildProcess {
   bool Start(wchar_t const* executable, std::wstring_view profile = {}) {
     std::wstring arguments = L"\"";
     arguments += executable;
-    arguments += L"\" --demo";
+    arguments += L"\"";
     if (!profile.empty()) {
       arguments += L" --state-dir \"";
       arguments += profile;
@@ -113,11 +113,48 @@ bool RowCount(HWND parent, unsigned expected) {
 }
 
 bool VerifyWidget(HWND widget) {
-  std::array<wchar_t, 128> text{};
+  std::array<wchar_t, 512> text{};
   DWORD_PTR length{};
   return Send(GetDlgItem(widget, 107), WM_GETTEXT, text.size(),
               reinterpret_cast<LPARAM>(text.data()), length) &&
-         std::wstring_view{text.data()}.find(L"Team sync") != std::wstring_view::npos;
+         std::wstring_view{text.data()}.find(L"Team sync") != std::wstring_view::npos &&
+         std::wstring_view{text.data()}.ends_with(L"End of meeting title.");
+}
+
+bool ReadFittedWidget(HWND widget, RECT& bounds, LONG& label_height) {
+  RECT label{}, client{};
+  MONITORINFO monitor{sizeof(monitor)};
+  if (!GetWindowRect(widget, &bounds) || !GetWindowRect(GetDlgItem(widget, 107), &label) ||
+      !GetClientRect(widget, &client) ||
+      !GetMonitorInfoW(MonitorFromWindow(widget, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
+  // Test and fixture use the same per-monitor DPI context.
+  using GetDpiForWindow = UINT(WINAPI*)(HWND);
+  static auto const get_dpi = reinterpret_cast<GetDpiForWindow>(GetProcAddress(
+      GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+  int dpi = 96;
+  if (get_dpi) {
+    dpi = static_cast<int>(get_dpi(widget));
+  } else if (auto const dc = GetDC(widget)) {
+    dpi = GetDeviceCaps(dc, LOGPIXELSX);
+    ReleaseDC(widget, dc);
+  }
+  auto const& work = monitor.rcWork;
+  label_height = label.bottom - label.top;
+  return label_height > 0 && client.right <= MulDiv(420, dpi, 96) + 1 &&
+         bounds.left >= work.left && bounds.top >= work.top && bounds.right <= work.right &&
+         bounds.bottom <= work.bottom && label.left >= bounds.left && label.right <= bounds.right &&
+         label.top >= bounds.top && label.bottom <= bounds.bottom;
+}
+
+bool PositionWidgetInsideWorkArea(HWND widget, RECT& work) {
+  MONITORINFO monitor{sizeof(monitor)};
+  DWORD_PTR result{};
+  if (!GetMonitorInfoW(MonitorFromWindow(widget, MONITOR_DEFAULTTONEAREST), &monitor)) return false;
+  work = monitor.rcWork;
+  return Send(widget, WM_ENTERSIZEMOVE, 0, 0, result) &&
+         SetWindowPos(widget, nullptr, work.left + 24, work.top + 24, 0, 0,
+                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) &&
+         Send(widget, WM_EXITSIZEMOVE, 0, 0, result);
 }
 
 bool VerifyDropdown(ChildProcess const& child, AppWindows const& app, unsigned id) {
@@ -186,7 +223,7 @@ bool WaitForDemo(ChildProcess const& child, AppWindows& app) {
   return child.Wait([&] {
     EnumWindows(FindWindows, reinterpret_cast<LPARAM>(&app));
     return app.main && app.widget &&
-           RowCount(app.main, apptraverse::example::calendar::kDemoEventCount) && VerifyWidget(app.widget);
+           RowCount(app.main, apptraverse::example::calendar::kFixtureEventCount) && VerifyWidget(app.widget);
   });
 }
 
@@ -221,22 +258,36 @@ int VerifyDeviceRestore(wchar_t const* executable) {
     return std::abs(first.left - second.left) <= 1 && std::abs(first.top - second.top) <= 1 &&
            std::abs(first.right - second.right) <= 1 && std::abs(first.bottom - second.bottom) <= 1;
   };
-  auto choose = [](HWND main, unsigned id, unsigned row) {
-    DWORD_PTR result{};
-    auto combo = GetDlgItem(main, id);
-    return Send(combo, CB_SETCURSEL, row, 0, result) &&
-           Send(main, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), reinterpret_cast<LPARAM>(combo), result);
+  auto same_position = [](RECT const& first, RECT const& second) {
+    return std::abs(first.left - second.left) <= 1 && std::abs(first.top - second.top) <= 1;
   };
-  auto verify = [](AppWindows const& app) {
+  auto choose = [](HWND main, unsigned id, unsigned row) {
+    DWORD_PTR result{}, count{};
+    auto const combo = GetDlgItem(main, id);
+    if (!Send(combo, CB_GETCOUNT, 0, 0, count) || count < 2 || row >= count) return false;
+    // Move next to the target without notifying, then use a native keyboard
+    // selection so Windows emits the notification independent of popup geometry.
+    auto const adjacent = row ? row - 1 : 1;
+    return Send(combo, CB_SETCURSEL, adjacent, 0, result) && result == adjacent &&
+           Send(combo, WM_KEYDOWN, row ? VK_DOWN : VK_UP, 0, result) &&
+           Send(combo, CB_GETCURSEL, 0, 0, result) && result == row;
+  };
+  auto verify = [](AppWindows const& app, bool report = false) {
     wchar_t title[64]{};
     GetWindowTextW(app.main, title, 64);
-    DWORD_PTR language{}, theme{}, horizon{}, scroll{};
-    return std::wstring_view{title} == L"Календарь Google" &&
-           Send(GetDlgItem(app.main, 108), CB_GETCURSEL, 0, 0, language) && language == 1 &&
-           Send(GetDlgItem(app.main, 109), CB_GETCURSEL, 0, 0, theme) && theme == 3 &&
-           Send(GetDlgItem(app.main, 110), CB_GETCURSEL, 0, 0, horizon) && horizon == 3 &&
-           Send(GetDlgItem(app.main, 105), LB_GETTOPINDEX, 0, 0, scroll) && scroll == 4 &&
-           (GetWindowLongPtrW(app.widget, GWL_EXSTYLE) & WS_EX_TOPMOST);
+    DWORD_PTR language{}, theme{}, horizon{}, period{}, scroll{};
+    bool const read = Send(GetDlgItem(app.main, 108), CB_GETCURSEL, 0, 0, language) &&
+                      Send(GetDlgItem(app.main, 109), CB_GETCURSEL, 0, 0, theme) &&
+                      Send(GetDlgItem(app.main, 110), CB_GETCURSEL, 0, 0, horizon) &&
+                      Send(GetDlgItem(app.main, 111), CB_GETCURSEL, 0, 0, period) &&
+                      Send(GetDlgItem(app.main, 105), LB_GETTOPINDEX, 0, 0, scroll);
+    bool const pinned = (GetWindowLongPtrW(app.widget, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    if (report) {
+      std::fprintf(stderr, "read=%d language=%zu theme=%zu horizon=%zu period=%zu scroll=%zu pinned=%d\n",
+                   read, language, theme, horizon, period, scroll, pinned);
+    }
+    return read && std::wstring_view{title} == L"Календарь Google" &&
+           language == 1 && theme == 3 && horizon == 3 && period == 1 && scroll == 4 && pinned;
   };
   auto move = [](HWND window, int dx, int dy, RECT& target, bool resize) {
     RECT before{};
@@ -263,12 +314,45 @@ int VerifyDeviceRestore(wchar_t const* executable) {
     GetWindowRect(app.widget, &widget_start);
     auto const dx = alternate.other ? alternate.work.left + 64 - widget_start.left : -40;
     auto const dy = alternate.other ? alternate.work.top + 48 - widget_start.top : 30;
-    if (!move(app.widget, dx, dy, widget_moved, true) ||
-        (alternate.other && MonitorFromWindow(app.widget, MONITOR_DEFAULTTONEAREST) != alternate.other) ||
-        !choose(app.main, 108, 1) || !choose(app.main, 109, 3) || !choose(app.main, 110, 3) ||
-        !Send(GetDlgItem(app.main, 105), LB_SETTOPINDEX, 4, 0, result) ||
+    if (!move(app.widget, dx, dy, widget_moved, false) ||
+        (alternate.other && MonitorFromWindow(app.widget, MONITOR_DEFAULTTONEAREST) != alternate.other)) {
+      return Fail("Could not change the widget placement");
+    }
+    if (!choose(app.main, 108, 1) || !child.Wait([&] {
+          wchar_t title[64]{};
+          GetWindowTextW(app.main, title, 64);
+          return std::wstring_view{title} == L"Календарь Google";
+        })) {
+      return Fail("Could not select the language from its native dropdown");
+    }
+    // Wait for the theme publication to reach the native controls.
+    auto const horizon_combo = GetDlgItem(app.main, 110);
+    DWORD_PTR old_font{};
+    if (!Send(horizon_combo, WM_GETFONT, 0, 0, old_font) || !choose(app.main, 109, 3) ||
+        !child.Wait([&] {
+          return Send(horizon_combo, WM_GETFONT, 0, 0, result) && result != old_font;
+        })) {
+      return Fail("Could not apply the theme selected in its native dropdown");
+    }
+    if (!choose(app.main, 110, 3)) {
+      return Fail("Could not select the horizon from its native dropdown");
+    }
+    if (!choose(app.main, 111, 0) || !child.Wait([&] {
+          return Send(GetDlgItem(app.main, 105), LB_GETCOUNT, 0, 0, result) &&
+                 result > 0 && result < apptraverse::example::calendar::kFixtureEventCount &&
+                 VerifyWidget(app.widget);
+        })) {
+      return Fail("The main period did not filter events independently of the widget");
+    }
+    if (!choose(app.main, 111, 1) || !child.Wait([&] {
+          return RowCount(app.main, apptraverse::example::calendar::kFixtureEventCount);
+        })) {
+      return Fail("Could not extend the main calendar period before setting scroll");
+    }
+    if (!Send(GetDlgItem(app.main, 105), LB_SETTOPINDEX, 4, 0, result) ||
         !Send(app.main, WM_COMMAND, 5, 0, result) ||
         !child.Wait([&]{ return verify(app); })) {
+      verify(app, true);
       return Fail("Could not update and save calendar settings and both windows");
     }
     saved_main_monitor = MonitorFromWindow(app.main, MONITOR_DEFAULTTONEAREST);
@@ -285,8 +369,9 @@ int VerifyDeviceRestore(wchar_t const* executable) {
   AppWindows app{child.info.dwProcessId};
   if (!WaitForDemo(child, app) || !child.Wait([&] {
         RECT current{}, widget{};
+        LONG label_height{};
         return verify(app) && GetWindowRect(app.main, &current) && same_frame(current, moved) &&
-               GetWindowRect(app.widget, &widget) && same_frame(widget, widget_moved) &&
+               ReadFittedWidget(app.widget, widget, label_height) && same_position(widget, widget_moved) &&
                MonitorFromWindow(app.main, MONITOR_DEFAULTTONEAREST) == saved_main_monitor &&
                MonitorFromWindow(app.widget, MONITOR_DEFAULTTONEAREST) == saved_widget_monitor;
       })) {
@@ -327,7 +412,10 @@ int VerifyDeviceRestore(wchar_t const* executable) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
-  SetProcessDPIAware();
+  using SetDpiContext = BOOL(WINAPI*)(HANDLE);
+  auto const set_dpi = reinterpret_cast<SetDpiContext>(GetProcAddress(
+      GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
+  if (!set_dpi || !set_dpi(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)))) SetProcessDPIAware();
   if (argc == 3 && std::wstring_view{argv[2]} == L"--local-restore") {
     return VerifyDeviceRestore(argv[1]);
   }
@@ -339,16 +427,31 @@ int wmain(int argc, wchar_t** argv) {
     return Fail("Calendar and widget did not show the demo events");
   }
   if (!VerifyDropdown(child, app, 108) || !VerifyDropdown(child, app, 109) ||
-      !VerifyDropdown(child, app, 110)) {
+      !VerifyDropdown(child, app, 110) || !VerifyDropdown(child, app, 111)) {
     return Fail("Calendar settings dropdown did not preserve the hover and cancel behavior");
   }
   if (!VerifyClock(child, app.widget)) return Fail("Widget clock did not enlarge and blink");
 
-  if (!Click(app.main, 104) || !child.Wait([&] { return RowCount(app.main, 0); }) ||
+  RECT expanded{}, compact{};
+  RECT work{};
+  LONG wrapped_height{}, compact_height{};
+  if (!PositionWidgetInsideWorkArea(app.widget, work) || !child.Wait([&] {
+        return ReadFittedWidget(app.widget, expanded, wrapped_height) &&
+               expanded.left == work.left + 24 && expanded.top == work.top + 24;
+      }) ||
+      !Click(app.main, 104) || !child.Wait([&] {
+        return RowCount(app.main, 0) && ReadFittedWidget(app.widget, compact, compact_height) &&
+               compact_height * 2 < wrapped_height;
+      }) || compact.left != expanded.left || compact.top != expanded.top ||
+      compact.bottom >= expanded.bottom ||
       !Click(app.main, 102) || !child.Wait([&] {
-        return RowCount(app.main, apptraverse::example::calendar::kDemoEventCount);
+        RECT restored{};
+        LONG label_height{};
+        return RowCount(app.main, apptraverse::example::calendar::kFixtureEventCount) &&
+               VerifyWidget(app.widget) && ReadFittedWidget(app.widget, restored, label_height) &&
+               EqualRect(&restored, &expanded) && label_height == wrapped_height;
       })) {
-    return Fail("Native disconnect/connect did not replace the event list");
+    return Fail("Widget did not wrap its full meeting title, shrink, and refit at its original position");
   }
 
   if (!PostMessageW(app.main, WM_CLOSE, 0, 0) ||

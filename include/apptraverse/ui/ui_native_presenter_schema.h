@@ -9,6 +9,7 @@ namespace apptraverse::ui::native_schema {
 inline constexpr char kText[] = "apptraverse::ui::NativeTextControlPresenter";
 inline constexpr char kWindow[] = "apptraverse::ui::NativeWindowPresenter";
 inline constexpr char kList[] = "apptraverse::ui::NativeListContainerPresenter";
+inline constexpr char kDropDown[] = "apptraverse::ui::NativeDropDownPresenter";
 inline constexpr char kPushButton[] = "apptraverse::ui::NativePushButtonPresenter";
 
 }  // namespace apptraverse::ui::native_schema

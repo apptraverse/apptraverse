@@ -16,6 +16,8 @@ class WindowCatalog;
 
 struct WindowCatalogModelSession {
   std::filesystem::path state_dir;
+  // Explicit fixture roots retain the paired state_dir/local layout.
+  std::filesystem::path local_state_dir;
   std::filesystem::path local_seed_dir;
   ApplicationModelRuntime runtime;
   std::function<void(WindowCatalog&)> prepare_local_state;

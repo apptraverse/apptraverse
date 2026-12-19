@@ -10,10 +10,10 @@ Use this canon for new AppTraverse applications. Enable the [distribution canon]
 6. Keep presenters thin. They translate platform input, measure content, and apply the published projection. Business decisions belong in the model.
 7. Use the common application host, sessions, layout, and controls. Library code stays independent of individual examples.
 8. Register the required types at the application entry point.
-9. Use a fresh graph for ordinary Debug runs. Use an explicit load-only variant to test persisted state.
-10. Build distributable executables as consumers of their distilled supply. Verify the build composition and artifact size.
+9. Use a fresh graph for ordinary Debug runs. Produce the distilled supply with a separate build tool target invoked by the build system. Use a dedicated test executable for fixture controls and persistence tests.
+10. Build the shipping MinSizeRel executable as a consumer of its embedded distilled supply. Its entry point takes no application arguments and contains no argument parser, distillation mode, or fixture switches. Verify the build composition and artifact size.
 11. Use separate ordinary RAM stores for USER, LOCAL, and BACKING according to their ownership.
-12. Persist portable business state in **USER**. Persist device-owned UI state in **LOCAL**, including local appearance preferences, window placement, monitor choice, and scroll position, when those values are intended to survive restarts. Keep transient UI state and native handles in runtime. Apply the platform's standard lifecycle persistence boundary.
+12. Persist portable business state in **USER**. Persist device-owned UI state in **LOCAL**, including local appearance preferences, window placement, monitor choice, and scroll position, when those values are intended to survive restarts. Resolve their directories automatically through the platform's standard per-user storage locations. Keep transient UI state and native handles in runtime. Apply the platform's standard lifecycle persistence boundary.
 13. Use native AppTraverse serialization for the graph, snapshots, and Events. Platform credential stores own credentials such as OAuth refresh tokens.
 14. Keep graph and native resource lifetimes explicit.
 15. Preserve Domain ownership and reference identities. Use the library's Clone contract for new instance identities.
@@ -23,7 +23,7 @@ Use this canon for new AppTraverse applications. Enable the [distribution canon]
 19. Distinguish hiding, unloading, and deleting. Reopening a retained window continues the same instance.
 20. Resolve required localized labels for the active language. Keep inactive resources lazy where supported.
 21. Use standard window placement, system settings, and layout paths. Native geometry and display observations become model Events where applicable.
-22. Verify business behavior headlessly and native input and presentation with targeted UI checks.
+22. Build and run a separate headless test target for the application. Exercise business rules, model Events, and applicable state save and restore through the real model and session without starting a native UI. Verify native input and presentation separately with targeted UI tests.
 23. Start prototypes with an explicit S0 schema. Define compatibility and migration when the application requires they be supported.
 24. Handle real platform, storage, and service failures at their boundaries. Execute side effects in every build configuration.
 25. Reuse AppTraverse components and presenters when they meet the application's requirements. Generate missing components and presenters in the project's own component library, following the same model and presentation contracts. Contributors can propose reusable implementations for inclusion in AppTraverse. Add platform or service capabilities when the task calls for them.

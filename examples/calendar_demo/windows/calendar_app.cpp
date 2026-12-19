@@ -3,17 +3,19 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
-#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include "apptraverse/application_model_runtime.h"
+#include "apptraverse/desktop_profile.h"
 #include "apptraverse/embedded_application_model_session.h"
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/windows/win32_fatal.h"
 #include "apptraverse/platform/windows/win_application_host.h"
+#include "apptraverse/platform/windows/win_notification_area.h"
 #include "apptraverse/platform/windows/win_ui_environment.h"
 #include "apptraverse/platform/windows/win_ui_presenters.h"
 #include "apptraverse/platform/windows/win_ui_utf8.h"
@@ -58,9 +60,9 @@ class CalendarShell {
   void Attach(CalendarApplication const& app) {
     main_ = WindowHandle(*app.main_window);
     widget_ = WindowHandle(*app.widget_window);
-    language_ = CreateCombo(kCalendarLanguageControl);
-    theme_ = CreateCombo(kCalendarThemeControl);
-    horizon_ = CreateCombo(kCalendarHorizonControl);
+    auto* widget_presenter = ui::windows::WinDesktopWindowPresenter::FromNativeWindow(widget_);
+    widget_presenter->SetPresentationContentFit(420);
+    widget_presenter->SetPresentationBackdrop(ui::windows::WinWindowBackdrop::kBlurred);
     list_ = GetDlgItem(main_, 105);
     clock_ = GetDlgItem(widget_, 106);
     if (!SetWindowSubclass(list_, ListSubclass, kShellSubclass, reinterpret_cast<DWORD_PTR>(this)) ||
@@ -86,19 +88,6 @@ class CalendarShell {
     auto const next = app.local.preferences->value;
     auto const previous = settings_;
     settings_ = next;
-    if (!settings_initialized_ || previous.language != next.language) {
-      FillCombo(language_, {L"English", L"Русский"});
-      if (next.language == 1) FillCombo(theme_, {L"Системная тема", L"Светлая тема", L"Тёмная тема", L"Мягкая тёмная тема"});
-      else FillCombo(theme_, {L"System theme", L"Light theme", L"Dark theme", L"Soft dark theme"});
-      if (next.language == 1) FillCombo(horizon_, {L"Виджет: 1 день", L"Виджет: 3 дня", L"Виджет: 7 дней",
-                                                  L"Виджет: 14 дней", L"Виджет: 30 дней"});
-      else FillCombo(horizon_, {L"Widget: 1 day", L"Widget: 3 days", L"Widget: 7 days",
-                                L"Widget: 14 days", L"Widget: 30 days"});
-    }
-    SyncComboSelection(language_, next.language);
-    auto const appearance = app.main_window->device_state->appearance;
-    SyncComboSelection(theme_, appearance.soften_dark ? 3 : static_cast<int>(appearance.theme));
-    SyncComboSelection(horizon_, app.local.view->horizon_index);
     auto const count = SendMessageW(list_, LB_GETCOUNT, 0, 0);
     if (list_replaced_ && count > 0) {
       list_replaced_ = false;
@@ -107,10 +96,8 @@ class CalendarShell {
       restoring_scroll_ = false;
     }
     if (!settings_initialized_ || previous.pinned != next.pinned) {
-      if (!SetWindowPos(widget_, next.pinned ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
-        FatalWin32("SetWindowPos Calendar widget", GetLastError());
-      }
+      ui::windows::WinDesktopWindowPresenter::FromNativeWindow(widget_)
+          ->SetPresentationTopmost(next.pinned);
     }
     if (!settings_initialized_) {
       if (next.main_visible && next.main_maximized) ShowWindow(main_, SW_MAXIMIZE);
@@ -122,7 +109,7 @@ class CalendarShell {
   void OnClose(ae::ObjId window_id, CalendarApplication const& app) {
     if (window_id == app.widget_window.id()) {
       RequestWindowAction(CalendarWindowAction::HideWidget);
-    } else if (has_icon_) {
+    } else if (tray_.available()) {
       RequestWindowAction(CalendarWindowAction::HideCalendar);
     } else {
       runtime_.RequestStop();
@@ -130,7 +117,7 @@ class CalendarShell {
   }
 
   void ApplyVisibility(CalendarWindowVisibility visibility) {
-    if (!visibility.main && !has_icon_) {
+    if (!visibility.main && !tray_.available()) {
       RequestWindowAction(CalendarWindowAction::ShowCalendar);
       visibility.main = true;
     }
@@ -153,71 +140,18 @@ class CalendarShell {
     if (app.reminder_id.empty() || app.reminder_id == displayed_reminder_) return;
     displayed_reminder_ = app.reminder_id;
     active_reminder_url_ = app.reminder_url;
-    if (!has_icon_) return;
-    auto data = NotificationData();
-    data.uFlags = NIF_INFO;
-    data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
-    CopyText(data.szInfoTitle, settings_.language == 1 ? L"Ближайшая встреча" : L"Upcoming meeting");
-    CopyText(data.szInfo, ui::windows::Utf8ToWide(app.reminder_title));
-    Shell_NotifyIconW(NIM_MODIFY, &data);
+    tray_.Notify(settings_.language == 1 ? L"Ближайшая встреча" : L"Upcoming meeting",
+                 ui::windows::Utf8ToWide(app.reminder_title));
   }
 
  private:
-  HWND CreateCombo(unsigned id) const {
-    auto const combo = CreateWindowExW(0, L"COMBOBOX", nullptr,
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
-        0, 0, 1, 168, main_, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(id)), nullptr, nullptr);
-    if (!combo) FatalWin32("CreateWindowExW Calendar settings", GetLastError());
-    SendMessageW(combo, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-    ui::windows::WinDesktopWindowPresenter::FromNativeWindow(main_)->RegisterChildControl(combo, id);
-    return combo;
-  }
-
-  static void FillCombo(HWND combo, std::initializer_list<const wchar_t*> entries) {
-    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-    for (auto entry : entries) {
-      if (SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(entry)) < 0) {
-        FatalWin32("CB_ADDSTRING Calendar settings", ERROR_NOT_ENOUGH_MEMORY);
-      }
-    }
-  }
-
-  static void SyncComboSelection(HWND combo, int selection) {
-    // A dropped combo tracks a tentative selection while the pointer moves.
-    if (!SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) &&
-        SendMessageW(combo, CB_GETCURSEL, 0, 0) != selection) {
-      SendMessageW(combo, CB_SETCURSEL, selection, 0);
-    }
-  }
-
   void SetPreference(CalendarSetting setting, int value) {
     proxy_.Invoke(kCalendarRootId, &CalendarApplication::SetPreference, setting, value);
   }
 
-  template <std::size_t size>
-  static void CopyText(wchar_t (&destination)[size], std::wstring_view source) {
-    std::copy_n(source.begin(), std::min(source.size(), size - 1), destination);
-  }
-
-  NOTIFYICONDATAW NotificationData() const {
-    NOTIFYICONDATAW data{};
-    data.cbSize = sizeof(data);
-    data.hWnd = main_;
-    data.uID = 1;
-    return data;
-  }
-
   void AddTrayIcon() {
-    auto data = NotificationData();
-    data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
-    data.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
-    data.uCallbackMessage = kTrayMessage;
-    CopyText(data.szTip, L"Google Calendar");
-    has_icon_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
-    if (has_icon_) {
-      data.uVersion = NOTIFYICON_VERSION_4;
-      Shell_NotifyIconW(NIM_SETVERSION, &data);
-    } else if (!published_visibility_.main) {
+    if (!tray_.Install(main_, 1, kTrayMessage, LoadIconW(nullptr, MAKEINTRESOURCEW(32512)),
+                       L"Google Calendar") && !published_visibility_.main) {
       RequestWindowAction(CalendarWindowAction::ShowCalendar);
     }
   }
@@ -253,26 +187,22 @@ class CalendarShell {
   }
 
   void OpenTrayMenu() {
-    auto menu = CreatePopupMenu();
-    if (!menu) return;
     bool const ru = settings_.language == 1;
-    AppendMenuW(menu, MF_STRING, kShowCalendar, ru ? L"Открыть календарь" : L"Open calendar");
-    AppendMenuW(menu, MF_STRING, kToggleWidget,
-                published_visibility_.widget ? (ru ? L"Скрыть виджет" : L"Hide widget")
-                                             : (ru ? L"Показать виджет" : L"Show widget"));
-    AppendMenuW(menu, MF_STRING | (settings_.pinned ? MF_CHECKED : MF_UNCHECKED),
-                kPinWidget, ru ? L"Виджет поверх всех окон" : L"Keep widget on top");
-    AppendMenuW(menu, MF_STRING, kRefreshCalendar, ru ? L"Обновить события" : L"Refresh events");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kExit, ru ? L"Выход" : L"Exit");
+    std::array const items{
+        ui::windows::WinTrayMenuItem{kShowCalendar, ru ? L"Открыть календарь" : L"Open calendar"},
+        ui::windows::WinTrayMenuItem{kToggleWidget,
+            published_visibility_.widget ? (ru ? L"Скрыть виджет" : L"Hide widget")
+                                         : (ru ? L"Показать виджет" : L"Show widget")},
+        ui::windows::WinTrayMenuItem{kPinWidget, ru ? L"Виджет поверх всех окон" : L"Keep widget on top",
+                                    settings_.pinned},
+        ui::windows::WinTrayMenuItem{kRefreshCalendar, ru ? L"Обновить события" : L"Refresh events"},
+        ui::windows::WinTrayMenuItem{0, nullptr},
+        ui::windows::WinTrayMenuItem{kExit, ru ? L"Выход" : L"Exit"}};
     POINT cursor{};
-    GetCursorPos(&cursor);
-    SetForegroundWindow(main_);
-    auto const choice = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD,
-                                       cursor.x, cursor.y, 0, main_, nullptr);
-    DestroyMenu(menu);
-    PostMessageW(main_, WM_NULL, 0, 0);
-    if (choice) SendMessageW(main_, WM_COMMAND, choice, 0);
+    if (GetCursorPos(&cursor)) {
+      auto const choice = tray_.ShowMenu(items, cursor);
+      if (choice) RunTrayAction(choice);
+    }
   }
 
   void RunTrayAction(unsigned choice) {
@@ -298,30 +228,11 @@ class CalendarShell {
       RunTrayAction(LOWORD(word));
       return 0;
     }
-    if (message == WM_COMMAND && HIWORD(word) == CBN_SELCHANGE) {
-      if (reinterpret_cast<HWND>(parameter) == language_) {
-        SetPreference(CalendarSetting::Language, static_cast<int>(SendMessageW(language_, CB_GETCURSEL, 0, 0)));
-        return 0;
-      }
-      if (reinterpret_cast<HWND>(parameter) == theme_) {
-        SetPreference(CalendarSetting::Theme, static_cast<int>(SendMessageW(theme_, CB_GETCURSEL, 0, 0)));
-        return 0;
-      }
-      if (reinterpret_cast<HWND>(parameter) == horizon_) {
-        proxy_.Invoke(kCalendarRootId, &CalendarApplication::SetHorizon,
-                      static_cast<int>(SendMessageW(horizon_, CB_GETCURSEL, 0, 0)));
-        return 0;
-      }
-    }
     if (taskbar_created_ && message == taskbar_created_) AddTrayIcon();
     if (message == WM_NCDESTROY) {
       KillTimer(window, kClockTimer);
-      if (has_icon_) {
-        auto data = NotificationData();
-        Shell_NotifyIconW(NIM_DELETE, &data);
-      }
+      tray_.Remove();
       RemoveWindowSubclass(window, Subclass, kShellSubclass);
-      has_icon_ = false;
       main_ = nullptr;
     } else if (message == WM_TIMER && word == kClockTimer) {
       Tick();
@@ -400,11 +311,11 @@ class CalendarShell {
   ModelObjectProxy proxy_{[this](auto work) { runtime_.Post(std::move(work)); }};
   HWND main_{};
   HWND widget_{};
-  HWND language_{}, theme_{}, horizon_{}, list_{}, clock_{};
+  HWND list_{}, clock_{};
   HFONT clock_font_{};
   bool list_replaced_{true}, restoring_scroll_{};
   UINT taskbar_created_{};
-  bool has_icon_{};
+  ui::windows::WinNotificationArea tray_;
   CalendarWindowVisibility published_visibility_;
   CalendarPreferences settings_;
   bool settings_initialized_{};
@@ -412,19 +323,7 @@ class CalendarShell {
   std::string active_reminder_url_;
 };
 
-#ifndef APPTRAVERSE_CALENDAR_DEBUG_SUPPLY
-std::filesystem::path DefaultProfile() {
-  DWORD const required = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
-  if (required == 0) return {};
-  std::wstring directory(required, L'\0');
-  DWORD const size = GetEnvironmentVariableW(L"LOCALAPPDATA", directory.data(), required);
-  if (size == 0 || size >= required) return {};
-  directory.resize(size);
-  return std::filesystem::path{directory} / "AppTraverse" / "CalendarPrototype";
-}
-#endif
-
-int RunCalendar(bool demo, std::filesystem::path const& profile) {
+int RunCalendar(std::filesystem::path const& local_profile) {
   ui::windows::EnsureWinProcessDpiAwareness();
   auto const startup_environment = ui::windows::WinUiEnvironment{nullptr}.snapshot();
   ApplicationModelRuntime runtime;
@@ -432,13 +331,12 @@ int RunCalendar(bool demo, std::filesystem::path const& profile) {
     runtime.Post([snapshot = std::move(snapshot)](ae::Domain& domain) mutable {
       domain.Find(kCalendarRootId).as<CalendarApplication>()->Receive(std::move(snapshot));
     });
-  }, demo);
+  });
   CalendarShell shell{runtime};
   int result = 1;
   windows::WinApplicationHostCallbacks callbacks;
   callbacks.run_model = [&](ApplicationPublishedCallback publish) {
     ae::RamDomainStorage user, local;
-    auto const local_profile = profile.empty() ? std::filesystem::path{} : profile / "local";
 #ifndef APPTRAVERSE_CALENDAR_DEBUG_SUPPLY
     if (!local_profile.empty() && !LoadUserStorageFile(local, local_profile)) {
       WriteFatalStderr("Could not load Calendar device state\n");
@@ -506,35 +404,37 @@ int RunCalendar(bool demo, std::filesystem::path const& profile) {
 }  // namespace
 }  // namespace apptraverse::example::calendar
 
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
 int wmain(int argc, wchar_t** argv) {
+#else
+int wmain() {
+#endif
   using namespace apptraverse;
   using namespace apptraverse::example::calendar;
   EnsureCoreObjectRegistration();
   ui::windows::EnsureWinControlPresenterRegistration();
   RegisterCalendarModel();
 
-  bool demo = false;
-  std::filesystem::path profile;
-  for (int i = 1; i < argc; ++i) {
-    std::wstring_view const option{argv[i]};
-    if (option == L"--demo") {
-      demo = true;
+  std::filesystem::path local_profile;
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+  if (argc == 3 && std::wstring_view{argv[1]} == L"--state-dir") {
+    auto profile = std::filesystem::path{argv[2]};
 #ifdef APPTRAVERSE_CALENDAR_DEBUG_SUPPLY
-    } else if (option == L"--distill-only" && i + 1 == argc - 1) {
-      return WriteCalendarSupply(std::filesystem::path{argv[i + 1]}) ? 0 : 1;
+    profile /= "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
 #endif
-    } else if (option == L"--state-dir" && i + 1 < argc) {
-      profile = argv[++i];
-    } else {
-      WriteFatalStderr("Unknown Calendar argument\n");
-      return 1;
-    }
+    local_profile = profile / "local";
+  } else if (argc != 1) {
+    WriteFatalStderr("Invalid Calendar fixture arguments\n");
+    return 1;
   }
-#ifdef APPTRAVERSE_CALENDAR_DEBUG_SUPPLY
-  if (!profile.empty()) profile /= "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
-#else
-  if (profile.empty() && !demo) profile = DefaultProfile();
+#elif !defined(APPTRAVERSE_CALENDAR_DEBUG_SUPPLY)
+  auto standard_profile = DesktopProfileDirectory("CalendarPrototype", DesktopProfileKind::Local);
+  if (!standard_profile) {
+    WriteFatalStderr("Could not resolve Calendar's Windows application data folder\n");
+    return 1;
+  }
+  local_profile = std::move(*standard_profile);
 #endif
   FreeConsole();
-  return RunCalendar(demo, profile);
+  return RunCalendar(local_profile);
 }

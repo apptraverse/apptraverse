@@ -106,7 +106,7 @@ foreach(_composition window_catalog_macos_composition window_catalog_macos_compo
     ../common/window_catalog_lifecycle.cpp)
   target_include_directories(${_composition} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(${_composition} PUBLIC window_catalog_window_catalog_macos
-    apptraverse_ui_macos_bridge)
+    apptraverse_ui_macos_bridge PRIVATE apptraverse_desktop_profiles)
   target_compile_options(${_composition} PRIVATE
     $<$<COMPILE_LANGUAGE:OBJCXX>:-fno-rtti>
     $<$<COMPILE_LANGUAGE:OBJCXX>:-fno-objc-exceptions>)

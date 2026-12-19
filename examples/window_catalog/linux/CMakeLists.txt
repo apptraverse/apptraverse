@@ -101,7 +101,8 @@ foreach(_catalog_demo linux_window_catalog_demo linux_window_catalog_demo_load_o
     target_include_directories(${_catalog_demo} PRIVATE "${_window_catalog_embed_dir}")
     add_dependencies(${_catalog_demo} apptraverse_window_catalog_embedded_supply)
   endif()
-  target_link_libraries(${_catalog_demo} PRIVATE window_catalog_window_catalog_linux)
+  target_link_libraries(${_catalog_demo} PRIVATE window_catalog_window_catalog_linux
+    apptraverse_desktop_profiles)
   target_include_directories(${_catalog_demo} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../common)

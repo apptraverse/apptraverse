@@ -13,17 +13,15 @@ private struct WindowCatalogMain: App {
            arguments.indices.contains(index + 1) {
             exit(ATDistillWindowCatalogApplication(arguments[index + 1]) ? 0 : 2)
         }
-        let directory: URL
+        let directory: String?
         if let index = arguments.firstIndex(of: "--state-dir"),
            arguments.indices.contains(index + 1) {
-            directory = URL(fileURLWithPath: arguments[index + 1])
+            directory = URL(fileURLWithPath: arguments[index + 1]).path
         } else {
-            directory = FileManager.default.urls(
-                for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("AppTraverse/WindowCatalog", isDirectory: true)
+            directory = nil
         }
         _host = StateObject(wrappedValue: MacApplicationHost {
-            ATCreateWindowCatalogApplicationBridge(directory.path, $0)
+            ATCreateWindowCatalogApplicationBridge(directory, $0)
         })
     }
 

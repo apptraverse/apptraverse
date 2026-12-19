@@ -1,9 +1,9 @@
 #include "calendar_app_graph.h"
 
+#include <initializer_list>
 #include <utility>
 
 #include "apptraverse/distill.h"
-#include "apptraverse/distilled_domain_export.h"
 #include "apptraverse/platform/windows/win_ui_presenters.h"
 #include "apptraverse/platform/windows/win_ui_text_control_presenter.h"
 #include "apptraverse/ui/ui_locale_settings.h"
@@ -21,11 +21,15 @@ constexpr std::uint32_t kMeetings = 105;
 constexpr std::uint32_t kClock = 106;
 constexpr std::uint32_t kNextMeeting = 107;
 
-ui::UiLocalizationString::ptr Label(ae::Domain& domain, char const* text) {
-  auto value = ui::UiString::ptr::Create(ae::CreateWith{domain});
+void AppendTranslation(ui::UiLocalizationString& label, char const* text) {
+  auto value = ui::UiString::ptr::Create(ae::CreateWith{*label.domain});
   value->utf8 = text;
+  label.strings.push_back(std::move(value));
+}
+
+ui::UiLocalizationString::ptr Label(ae::Domain& domain, char const* text) {
   auto label = ui::UiLocalizationString::ptr::Create(ae::CreateWith{domain});
-  label->strings.push_back(std::move(value));
+  AppendTranslation(*label, text);
   return label;
 }
 
@@ -87,6 +91,33 @@ CalendarButton::ptr AddButton(CalendarApplication& app, std::uint32_t id,
   return button;
 }
 
+CalendarChoice::ptr AddChoice(
+    CalendarApplication& app, std::uint32_t id, CalendarSetting setting, int selection,
+    std::initializer_list<std::pair<char const*, char const*>> options) {
+  auto choice = CalendarChoice::ptr::Create(ae::CreateWith{*app.domain});
+  choice->application = CalendarApplication::ptr::MakeFromThis(&app);
+  choice->setting = setting;
+  choice->selection_index = selection;
+  for (auto const& [english, russian] : options) {
+    auto row = ui::UiListRow::ptr::Create(ae::CreateWith{*app.domain});
+    row->primary_text = Label(*app.domain, english);
+    AppendTranslation(*row->primary_text, russian);
+    choice->rows.push_back(std::move(row));
+  }
+
+  auto presenter = ui::windows::WinDropDownPresenter::ptr::Create(ae::CreateWith{*app.domain});
+  presenter->container = choice;
+  presenter->window_presenter = app.main_window->presenter;
+  presenter->control_id = id;
+  presenter->layout_x = 0;
+  presenter->layout_y = 0;
+  presenter->layout_width = 162;
+  presenter->layout_height = 28;
+  presenter->notify_list_selection_change = true;
+  app.presenters.push_back(std::move(presenter));
+  return choice;
+}
+
 }  // namespace
 
 void BuildCalendarSupply(ae::RamDomainStorage& storage) {
@@ -115,16 +146,17 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   ui::UiLayoutNode settings;
   settings.flow = ui::UiLayoutFlow::kHorizontal;
   settings.gap = 8;
-  settings.children = {Control(kCalendarLanguageControl, 162, 28),
-                       Control(kCalendarThemeControl, 162, 28),
-                       Control(kCalendarHorizonControl, 162, 28)};
+  settings.children = {Control(kCalendarLanguageControl, 110, 28),
+                       Control(kCalendarThemeControl, 154, 28),
+                       Control(kCalendarHorizonControl, 143, 28),
+                       Control(kCalendarPeriodControl, 144, 28)};
   main_content.children = {Control(kStatus, 280, 22), std::move(buttons), std::move(settings),
                            Control(kMeetings, 280, 100, 1)};
   ui::UiLayoutNode widget_content;
   widget_content.flow = ui::UiLayoutFlow::kVertical;
   widget_content.padding = 14;
   widget_content.gap = 8;
-  widget_content.children = {Control(kClock, 180, 42), Control(kNextMeeting, 180, 38, 1)};
+  widget_content.children = {Control(kClock, 180, 42), Control(kNextMeeting, 0, 24)};
 
   app->main_window = Window(domain, "Google Calendar", 130, 120, 650, 410,
                             std::move(main_content), locale, device);
@@ -152,31 +184,43 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
 
   app->local.preferences = CalendarLocal::ptr::Create(ae::CreateWith{domain});
   app->local.preferences->value = {};
-  auto translate = [&](ui::UiLocalizationString& label, const char* text) {
-    auto value = ui::UiString::ptr::Create(ae::CreateWith{domain});
-    value->utf8 = text;
-    label.strings.push_back(std::move(value));
-  };
-  translate(*app->main_window->presenter->title, "Календарь Google");
-  translate(*app->widget_window->presenter->title, "Ближайшая встреча");
-  translate(*app->controls.connect->label, "Подключить");
-  translate(*app->controls.refresh->label, "Обновить");
-  translate(*app->controls.disconnect->label, "Отключить");
+  AppendTranslation(*app->main_window->presenter->title, "Календарь Google");
+  AppendTranslation(*app->widget_window->presenter->title, "Ближайшая встреча");
+  AppendTranslation(*app->controls.connect->label, "Подключить");
+  AppendTranslation(*app->controls.refresh->label, "Обновить");
+  AppendTranslation(*app->controls.disconnect->label, "Отключить");
   app->local.view = CalendarViewState::ptr::Create(ae::CreateWith{domain});
   app->local.view->horizon_index = 2;
   app->local.view->top_row = 0;
+  app->local.view->period_index = kDefaultCalendarPeriodIndex;
 
+  // The historical bases of the existing LOCAL roots are stored in profiles.
+  // Allocate them before extending the supplied graph with the settings UI.
   FinalizeDistilledGraph(*app);
-  SaveDistilledRoot(*app);
-}
+  {
+    ae::Domain::ObjectIdSequence settings_ids{domain, ae::ObjId{3000}, ae::ObjId{3999}};
+    app->controls.language = AddChoice(*app, kCalendarLanguageControl, CalendarSetting::Language, 0,
+                                       {{"English", "English"}, {"Русский", "Русский"}});
+    app->controls.theme = AddChoice(*app, kCalendarThemeControl, CalendarSetting::Theme, 0,
+                                   {{"System theme", "Системная тема"}, {"Light theme", "Светлая тема"},
+                                    {"Dark theme", "Тёмная тема"}, {"Soft dark theme", "Мягкая тёмная тема"}});
+    app->controls.horizon = AddChoice(*app, kCalendarHorizonControl, CalendarSetting::Horizon,
+        app->local.view->horizon_index, {{"Widget: 1 day", "Виджет: 1 день"},
+                                         {"Widget: 3 days", "Виджет: 3 дня"},
+                                         {"Widget: 7 days", "Виджет: 7 дней"},
+                                         {"Widget: 14 days", "Виджет: 14 дней"},
+                                         {"Widget: 30 days", "Виджет: 30 дней"}});
+    app->controls.period = AddChoice(*app, kCalendarPeriodControl, CalendarSetting::Period,
+        app->local.view->period_index, {{"Events: 1 day", "События: 1 день"},
+                                        {"Events: 3 days", "События: 3 дня"},
+                                        {"Events: 7 days", "События: 7 дней"},
+                                        {"Events: 14 days", "События: 14 дней"},
+                                        {"Events: 30 days", "События: 30 дней"}});
+    FinalizeDistilledGraph(*app);
+    app->CaptureBaseState();
+  }
 
-bool WriteCalendarSupply(std::filesystem::path const& output_directory) {
-  ae::RamDomainStorage backing;
-  BuildCalendarSupply(backing);
-  return WriteEmbeddedDistilledSupplyHeader(
-      output_directory / "embedded_calendar_supply.h", "calendar",
-      "APPTRAVERSE_EMBEDDED_CALENDAR_SUPPLY_H_", kCalendarRootId, {}, backing,
-      CollectStoredObjectIds(backing));
+  SaveDistilledRoot(*app);
 }
 
 }  // namespace apptraverse::example::calendar
