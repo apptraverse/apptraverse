@@ -121,6 +121,15 @@ struct Credentials {
   std::string client_secret;
 };
 
+// Only pass fixed operation names and numeric error codes. Request details can contain credentials.
+void ReportFailure(char const* message) {
+  std::fprintf(stderr, "Calendar: %s.\n", message);
+}
+
+void ReportFailure(char const* operation, char const* code_kind, long code) {
+  std::fprintf(stderr, "Calendar: %s failed (%s %ld).\n", operation, code_kind, code);
+}
+
 NSDictionary* KeychainQuery(std::string_view client_id) {
   return @{
     (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
@@ -135,22 +144,35 @@ struct StoredToken {
 };
 
 StoredToken LoadRefreshToken(std::string_view client_id) {
-  if (!ValidClientId(client_id)) return {{}, true};
   NSMutableDictionary* query = [KeychainQuery(client_id) mutableCopy];
   query[(__bridge id)kSecReturnData] = @YES;
   query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
   CFTypeRef result = nullptr;
   auto const status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-  NSData* data = CFBridgingRelease(result);
+  id item = CFBridgingRelease(result);
   if (status == errSecItemNotFound) return {};
-  if (status != errSecSuccess || data.length == 0) return {{}, true};
+  if (status != errSecSuccess) {
+    ReportFailure("reading the Google credential from Keychain", "OSStatus", status);
+    return {{}, true};
+  }
+  NSData* data = [item isKindOfClass:[NSData class]] ? item : nil;
+  if (data.length == 0 || data.length > 8192) {
+    ReportFailure("Keychain returned an invalid Google credential payload");
+    return {{}, true};
+  }
   std::string value(static_cast<char const*>(data.bytes), data.length);
-  if (!VisibleAscii(value)) return {{}, true};
+  if (!VisibleAscii(value)) {
+    ReportFailure("Keychain returned an invalid Google credential payload");
+    return {{}, true};
+  }
   return {std::move(value), false};
 }
 
 bool SaveRefreshToken(std::string_view client_id, std::string_view token) {
-  if (!ValidClientId(client_id) || !VisibleAscii(token) || token.size() > 8192) return false;
+  if (!VisibleAscii(token) || token.size() > 8192) {
+    ReportFailure("Google returned an invalid refresh credential payload");
+    return false;
+  }
   NSDictionary* query = KeychainQuery(client_id);
   NSData* data = [NSData dataWithBytes:token.data() length:token.size()];
   NSDictionary* values = @{(__bridge id)kSecValueData: data};
@@ -163,13 +185,17 @@ bool SaveRefreshToken(std::string_view client_id, std::string_view token) {
       status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)values);
     }
   }
-  return status == errSecSuccess;
+  if (status == errSecSuccess) return true;
+  ReportFailure("saving the Google credential in Keychain", "OSStatus", status);
+  return false;
 }
 
 bool DeleteRefreshToken(std::string_view client_id) {
   if (!ValidClientId(client_id)) return false;
   auto const status = SecItemDelete((__bridge CFDictionaryRef)KeychainQuery(client_id));
-  return status == errSecSuccess || status == errSecItemNotFound;
+  if (status == errSecSuccess || status == errSecItemNotFound) return true;
+  ReportFailure("deleting the Google credential from Keychain", "OSStatus", status);
+  return false;
 }
 
 struct HttpResult {
@@ -178,7 +204,11 @@ struct HttpResult {
 };
 
 HttpResult Request(NSMutableURLRequest* request, Cancellation const& cancelled) {
-  if (!request || *cancelled) return {};
+  if (*cancelled) return {};
+  if (!request) {
+    ReportFailure("could not create the HTTPS request");
+    return {};
+  }
   auto const done = dispatch_semaphore_create(0);
   __block NSData* response = nil;
   __block NSInteger response_status = 0;
@@ -231,9 +261,15 @@ bool ReadOnlyPath(std::string_view path) {
 
 HttpResult GetCalendar(std::string const& path, std::string_view access_token,
                        Cancellation const& cancelled) {
-  if (!ReadOnlyPath(path) || !VisibleAscii(access_token)) return {};
+  if (!ReadOnlyPath(path) || !VisibleAscii(access_token)) {
+    ReportFailure("could not construct a valid read-only Google Calendar request");
+    return {};
+  }
   auto* url = [NSURL URLWithString:NativeString("https://www.googleapis.com" + path)];
-  if (!url) return {};
+  if (!url) {
+    ReportFailure("could not construct the Google Calendar URL");
+    return {};
+  }
   auto* request = [NSMutableURLRequest requestWithURL:url];
   [request setValue:[@"Bearer " stringByAppendingString:NativeString(access_token)]
    forHTTPHeaderField:@"Authorization"];
@@ -269,7 +305,10 @@ unsigned ListenOnLoopback(int fd) {
   auto* generic_address = reinterpret_cast<sockaddr*>(&address);
   socklen_t length = sizeof(address);
   if (fd < 0 || !Nonblocking(fd) || bind(fd, generic_address, length) != 0 ||
-      listen(fd, 4) != 0 || getsockname(fd, generic_address, &length) != 0) return 0;
+      listen(fd, 4) != 0 || getsockname(fd, generic_address, &length) != 0) {
+    ReportFailure("starting the OAuth loopback listener", "errno", errno);
+    return 0;
+  }
   return ntohs(address.sin_port);
 }
 
@@ -278,7 +317,10 @@ bool WaitForSocket(int fd, short events, Clock::time_point deadline, Cancellatio
     pollfd descriptor{fd, events, 0};
     auto const ready = poll(&descriptor, 1, 100);
     if (ready > 0) return (descriptor.revents & events) != 0;
-    if (ready < 0 && errno != EINTR) return false;
+    if (ready < 0 && errno != EINTR) {
+      ReportFailure("waiting on an OAuth loopback socket", "errno", errno);
+      return false;
+    }
   }
   return false;
 }
@@ -359,10 +401,15 @@ Callback WaitForCallback(int listener, std::string_view state, unsigned port,
   auto const deadline = Clock::now() + 2min;
   while (WaitForSocket(listener, POLLIN, deadline, cancelled)) {
     Socket connection{accept(listener, nullptr, nullptr)};
-    if (connection.get() < 0) continue;
+    if (connection.get() < 0) {
+      if (errno == EINTR || errno == EWOULDBLOCK || errno == ECONNABORTED) continue;
+      ReportFailure("accepting the OAuth loopback callback", "errno", errno);
+      return {};
+    }
     int const no_sigpipe = 1;
     if (!Nonblocking(connection.get()) ||
         setsockopt(connection.get(), SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) != 0) {
+      ReportFailure("configuring the OAuth loopback callback socket", "errno", errno);
       continue;
     }
     auto const request = ReadRequest(connection.get(), std::min(deadline, Clock::now() + 2s), cancelled);
@@ -379,12 +426,14 @@ bool OpenBrowser(NSURL* url, Cancellation const& cancelled) {
   if (!url || *cancelled) return false;
   auto const cancellation = cancelled;
   auto const done = dispatch_semaphore_create(0);
+  auto const deadline = Clock::now() + 30s;
   __block bool opened = false;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (!*cancellation) opened = [[NSWorkspace sharedWorkspace] openURL:url];
+    if (!*cancellation && Clock::now() < deadline)
+      opened = [[NSWorkspace sharedWorkspace] openURL:url];
     dispatch_semaphore_signal(done);
   });
-  while (!*cancelled) {
+  while (!*cancelled && Clock::now() < deadline) {
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC)) == 0) {
       return opened;
     }
@@ -411,19 +460,28 @@ bool HasEventsScope(std::string_view scopes) {
 }
 
 TokenResult ReadToken(HttpResult const& result, bool initial) {
+  if (result.status == 0) return {};
   GoogleTokenResponse token{};
-  if (!ParseGoogleTokenResponse(result.body, token)) return {};
-  if (result.status != 200 || !token.error.empty()) {
+  bool const parsed = ParseGoogleTokenResponse(result.body, token);
+  if (result.status != 200) {
+    ReportFailure("exchanging the Google OAuth token", "HTTP status", result.status);
     TokenResult error;
-    error.reconnect = !initial && token.error == "invalid_grant";
+    error.reconnect = !initial && parsed && token.error == "invalid_grant";
     return error;
+  }
+  if (!parsed || !token.error.empty()) {
+    ReportFailure("Google OAuth returned an invalid token response");
+    return {};
   }
   if ((!token.scope.empty() && !HasEventsScope(token.scope)) ||
       !VisibleAscii(token.access_token) ||
       (initial && token.refresh_token.empty()) ||
       (!token.refresh_token.empty() && !VisibleAscii(token.refresh_token)) ||
       (token.token_type != "Bearer" && token.token_type != "bearer") ||
-      token.expires_in <= 0 || token.expires_in > std::numeric_limits<unsigned>::max()) return {};
+      token.expires_in <= 0 || token.expires_in > std::numeric_limits<unsigned>::max()) {
+    ReportFailure("Google OAuth returned an unusable token or scope");
+    return {};
+  }
   return {std::move(token.access_token), std::move(token.refresh_token),
           static_cast<unsigned>(token.expires_in), false};
 }
@@ -441,19 +499,31 @@ TokenResult Authorize(Credentials const& credentials, Cancellation const& cancel
   if (!native_verifier || state.empty()) return {};
   auto const verifier = String(native_verifier);
   auto const challenge = String([ATCalendarGoogleTransport challengeForVerifier:native_verifier]);
+  if (challenge.empty()) {
+    ReportFailure("could not prepare the Google OAuth challenge");
+    return {};
+  }
   Socket listener{socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)};
   auto const port = ListenOnLoopback(listener.get());
-  if (port == 0 || challenge.empty()) return {};
+  if (port == 0) return {};
   auto const redirect = "http://127.0.0.1:" + std::to_string(port) + std::string{kCallbackPath};
   auto const browser_url = "https://accounts.google.com/o/oauth2/v2/auth?" +
       Form({{"client_id", credentials.client_id}, {"redirect_uri", redirect},
             {"response_type", "code"}, {"scope", kCalendarScopes}, {"access_type", "offline"},
             {"prompt", "consent"}, {"code_challenge", challenge},
             {"code_challenge_method", "S256"}, {"state", state}});
-  if (!OpenBrowser([NSURL URLWithString:NativeString(browser_url)], cancelled)) return {};
+  if (!OpenBrowser([NSURL URLWithString:NativeString(browser_url)], cancelled)) {
+    if (!*cancelled) ReportFailure("the system browser could not open the Google OAuth request");
+    return {};
+  }
   auto const callback = WaitForCallback(listener.get(), state, port, cancelled);
   listener.Close();
-  if (callback.code.empty() || *cancelled) return {};
+  if (*cancelled) return {};
+  if (callback.code.empty()) {
+    ReportFailure(callback.denied ? "Google OAuth was declined" :
+                                    "no valid Google OAuth loopback callback was received");
+    return {};
+  }
   return ExchangeToken(credentials, Form({
       {"client_id", credentials.client_id}, {"code", callback.code},
       {"code_verifier", verifier}, {"grant_type", "authorization_code"},
@@ -486,10 +556,16 @@ NSInteger ReadPages(std::string_view access_token, Cancellation const& cancelled
     auto const response = GetCalendar(path_for(page_token), access_token, cancelled);
     if (response.status != 200) return response.status;
     Page page;
-    if (!parse(response.body, page)) return 0;
+    if (!parse(response.body, page)) {
+      ReportFailure("Google Calendar returned an invalid list or events page");
+      return 0;
+    }
     collect(page);
     page_token = std::move(page.next_page_token);
-    if (!page_token.empty() && !page_tokens.insert(page_token).second) return 0;
+    if (!page_token.empty() && !page_tokens.insert(page_token).second) {
+      ReportFailure("Google Calendar repeated a pagination cursor");
+      return 0;
+    }
   } while (!page_token.empty());
   return 200;
 }
@@ -615,6 +691,9 @@ class CalendarService::Impl {
 #else
       if (credentials_.client_id.empty()) {
         Publish(CalendarStatus::Unconfigured);
+      } else if (!ValidClientId(credentials_.client_id)) {
+        ReportFailure("the Google OAuth client ID in the environment is invalid");
+        Publish(CalendarStatus::AuthorizationFailed);
       } else {
         auto stored = LoadRefreshToken(credentials_.client_id);
         refresh_token_ = std::move(stored.value);
@@ -665,7 +744,12 @@ class CalendarService::Impl {
     Publish(CalendarStatus::Connecting, true);
     ReadCalendar(cancelled);
 #else
-    if (!ValidClientId(credentials_.client_id)) return;
+    if (!ValidClientId(credentials_.client_id)) {
+      ReportFailure("the Google OAuth client ID in the environment is missing or invalid");
+      Publish(credentials_.client_id.empty() ? CalendarStatus::Unconfigured :
+                                               CalendarStatus::AuthorizationFailed);
+      return;
+    }
     bool const upgrading = snapshot_.status == CalendarStatus::PrimaryReady;
     if (Connected() && !upgrading) {
       ReadCalendar(cancelled);
@@ -739,8 +823,10 @@ class CalendarService::Impl {
       snapshot_.events = std::move(result.events);
       Publish(result.primary_only ? CalendarStatus::PrimaryReady : CalendarStatus::Ready);
     } else if (result.status == 401) {
+      ReportFailure("reading Google Calendar after refreshing authorization", "HTTP status", result.status);
       RequireReconnect();
     } else {
+      if (result.status != 0) ReportFailure("reading Google Calendar", "HTTP status", result.status);
       Publish(CalendarStatus::Offline);
     }
 #endif

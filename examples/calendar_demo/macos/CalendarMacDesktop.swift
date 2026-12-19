@@ -18,7 +18,9 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
     public var host: MacApplicationHost { nativeHost }
     private var application: ATMacCalendarApplication!
     private var clock: Timer?
-    private var resizeObservers: [UInt64: NSObjectProtocol] = [:]
+    private var appearanceObserver: NSKeyValueObservation?
+    private var windowObservers: [UInt64: [NSObjectProtocol]] = [:]
+    private var stopping = false
     private var activateMain = false
     private var reminderInFlight = false
     private var deliveredReminder: UInt64 = 0
@@ -38,13 +40,15 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         host.nativeWindowDidBind = { [weak self] token, window in
             self?.observeWindow(window, token: token)
         }
-        host.willStopSession = { [weak self] in self?.stopClock() }
+        host.willStopSession = { [weak self] in self?.stop() }
         notifications?.delegate = self
     }
 
     deinit {
         clock?.invalidate()
-        for token in resizeObservers.values { NotificationCenter.default.removeObserver(token) }
+        for observers in windowObservers.values {
+            observers.forEach(NotificationCenter.default.removeObserver)
+        }
     }
 
     public func selectSetting(_ setting: Int, value: Int) { application.selectSetting(setting, value: value) }
@@ -53,7 +57,8 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
     fileprivate func reportTopRow(_ row: UInt64) { application.setTopRow(row) }
 
     public func showCalendar() {
-        if let state, state.mainVisible {
+        guard let state, !stopping else { return }
+        if state.mainVisible {
             host.setWindowVisible(true, token: state.mainToken, activate: true)
         } else {
             activateMain = true
@@ -65,11 +70,19 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
     func localized(_ english: String, _ russian: String) -> String { self.russian ? russian : english }
 
     private func apply(_ value: ATMacCalendarState) {
+        guard !stopping else { return }
         let previous = state
         objectWillChange.send()
         content.state = value
         if previous == nil {
             installContent(value)
+            appearanceObserver = NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) {
+                [weak self] _, _ in
+                DispatchQueue.main.async {
+                    guard let self, !self.stopping else { return }
+                    self.application.observeSystemAppearance()
+                }
+            }
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.application.tick() }
             RunLoop.main.add(timer, forMode: .common)
             clock = timer
@@ -88,21 +101,32 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
     }
 
     private func observeWindow(_ window: NSWindow, token: UInt64) {
-        guard let state else { return }
+        guard !stopping, let state else { return }
         let isWidget = token == state.widgetToken
         if isWidget { window.level = state.pinned ? .floating : .normal }
         if (isWidget ? state.widgetMaximized : state.mainMaximized) && !window.isZoomed { window.zoom(nil) }
-        if let old = resizeObservers[token] { NotificationCenter.default.removeObserver(old) }
-        resizeObservers[token] = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification,
+        removeWindowObservers(token)
+        let center = NotificationCenter.default
+        let resize = center.addObserver(forName: NSWindow.didResizeNotification,
             object: window, queue: .main) { [weak self, weak window] _ in
-            guard let self, let window, let state = self.state,
+            guard let self, !self.stopping, let window, let state = self.state,
                   !window.isMiniaturized, !window.styleMask.contains(.fullScreen) else { return }
             let zoomed = isWidget ? state.widgetMaximized : state.mainMaximized
             if window.isZoomed != zoomed { self.selectSetting(isWidget ? 4 : 3, value: window.isZoomed ? 1 : 0) }
         }
+        let close = center.addObserver(forName: NSWindow.willCloseNotification,
+            object: window, queue: .main) { [weak self] _ in self?.removeWindowObservers(token) }
+        windowObservers[token] = [resize, close]
+    }
+
+    private func removeWindowObservers(_ token: UInt64) {
+        windowObservers.removeValue(forKey: token)?.forEach(NotificationCenter.default.removeObserver)
     }
 
     private func installContent(_ state: ATMacCalendarState) {
+        precondition(state.statusControl != 0 && state.listControl != 0 && state.clockControl != 0 &&
+                     state.meetingControl != 0 && state.choices.count == 4,
+                     "Calendar graph is missing a required presentation control")
         host.setCustomContent(token: UInt64(state.statusControl), parent: state.mainToken, order: state.statusControl,
             view: AnyView(CalendarTextView(content: content, kind: .status)))
         host.setCustomContent(token: UInt64(state.listControl), parent: state.mainToken, order: state.listControl,
@@ -118,9 +142,14 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         }
     }
 
-    private func stopClock() {
+    private func stop() {
+        stopping = true
         clock?.invalidate()
         clock = nil
+        appearanceObserver?.invalidate()
+        appearanceObserver = nil
+        for token in Array(windowObservers.keys) { removeWindowObservers(token) }
+        notifications?.delegate = nil
     }
 
     private func presentReminder(_ value: ATMacCalendarState) {
@@ -133,25 +162,32 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         content.body = value.reminderTitle
         content.sound = .default
         content.userInfo = ["meetingURL": value.reminderURL]
-        notifications.requestAuthorization(options: [.alert, .sound]) { [weak self] allowed, _ in
+        notifications.requestAuthorization(options: [.alert, .sound]) { [weak self] allowed, error in
+            if let error = error as NSError? {
+                NSLog("Calendar notification authorization failed (%@ %ld)", error.domain, error.code)
+            }
             guard allowed else {
                 DispatchQueue.main.async { self?.finishReminder(sequence, accepted: false) }
                 return
             }
             DispatchQueue.main.async {
-                guard let self, self.state?.reminderSequence == sequence else {
+                guard let self, !self.stopping, self.state?.reminderSequence == sequence else {
                     self?.reminderInFlight = false
                     return
                 }
                 notifications.add(UNNotificationRequest(identifier: "calendar-\(sequence)", content: content, trigger: nil)) {
-                    error in
-                    DispatchQueue.main.async { self.finishReminder(sequence, accepted: error == nil) }
+                    [weak self] error in
+                    if let error = error as NSError? {
+                        NSLog("Calendar notification request failed (%@ %ld)", error.domain, error.code)
+                    }
+                    DispatchQueue.main.async { self?.finishReminder(sequence, accepted: error == nil) }
                 }
             }
         }
     }
 
     private func finishReminder(_ sequence: UInt64, accepted: Bool) {
+        guard !stopping else { return }
         reminderInFlight = false
         if accepted {
             deliveredReminder = sequence
@@ -184,12 +220,15 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
     public var statusMenu: some View {
         Group {
             Button(localized("Open calendar", "Открыть календарь"), action: showCalendar)
+                .disabled(state == nil || stopping)
             Button(state?.widgetVisible == true ? localized("Hide widget", "Скрыть виджет")
                         : localized("Show widget", "Показать виджет")) { self.windowAction(2) }
+                .disabled(state == nil || stopping)
             Toggle(localized("Keep widget on top", "Виджет поверх всех окон"),
                    isOn: Binding(get: { self.state?.pinned == true }, set: { self.selectSetting(2, value: $0 ? 1 : 0) }))
+                .disabled(state == nil || stopping)
             Button(localized("Refresh events", "Обновить события")) { self.application.refresh() }
-                .disabled(state == nil)
+                .disabled(state?.refreshEnabled != true || stopping)
             Divider()
             Button(localized("Quit Calendar", "Выйти из календаря"), action: host.requestStop)
         }
@@ -199,6 +238,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
 private struct CalendarTextView: View {
     enum Kind { case status, clock, meeting }
     @ObservedObject var content: CalendarContent
+    @ScaledMetric(relativeTo: .largeTitle) private var clockSize = 48.0
     let kind: Kind
 
     var body: some View {
@@ -207,11 +247,12 @@ private struct CalendarTextView: View {
             case .status:
                 Text(verbatim: state.statusText).frame(maxWidth: .infinity, alignment: .leading)
             case .clock:
-                Text(verbatim: state.clockText).font(.system(size: 48, weight: .semibold).monospacedDigit())
+                Text(verbatim: state.clockText).font(.system(size: clockSize, weight: .semibold).monospacedDigit())
                     .lineLimit(1).minimumScaleFactor(0.45).frame(maxWidth: .infinity, alignment: .leading)
             case .meeting:
                 Text(verbatim: state.nextMeetingText).font(.title3)
-                    .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -223,12 +264,11 @@ private struct CalendarChoiceView: View {
     let choose: (ATMacCalendarChoice, Int) -> Void
 
     var body: some View {
-        if let choice = content.state?.choices.first(where: { $0.identity == identity }) {
-            Picker(selection: Binding(get: { choice.selected }, set: { choose(choice, $0) })) {
-                ForEach(choice.items.indices, id: \.self) { index in Text(verbatim: choice.items[index]).tag(index) }
-            } label: { Text(verbatim: choice.title) }
-            .pickerStyle(.menu)
-        }
+        let choice = content.state!.choices.first { $0.identity == identity }!
+        Picker(selection: Binding(get: { choice.selected }, set: { choose(choice, $0) })) {
+            ForEach(choice.items.indices, id: \.self) { index in Text(verbatim: choice.items[index]).tag(index) }
+        } label: { Text(verbatim: choice.title) }
+        .pickerStyle(.menu)
     }
 }
 
@@ -242,11 +282,13 @@ private struct CalendarRowFrames: PreferenceKey {
 private struct CalendarMeetingList: View {
     @ObservedObject var content: CalendarContent
     let reportTopRow: (UInt64) -> Void
-    @State private var firstRestore = false
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var restoredRows: UInt64?
     @State private var lastTop: UInt64?
 
     var body: some View {
         if let state = content.state {
+            let generation = state.rows.first?.identity
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -263,38 +305,47 @@ private struct CalendarMeetingList: View {
                         }
                     }
                 }
+                // The graph supplies the list's minimum height and allocates the viewport.
+                // Measuring the unbounded scroll content would expand the outer window viewport.
+                .frame(minHeight: 0, idealHeight: 0, maxHeight: .infinity)
                 .coordinateSpace(name: "calendar-meetings")
-                .overlay(Rectangle().strokeBorder(.secondary.opacity(0.45)).allowsHitTesting(false))
-                .onAppear { restore(reader, state) }
-                .onChange(of: state.rows.first?.identity) { _ in if !firstRestore { restore(reader, state) } }
+                .overlay(Rectangle().strokeBorder(
+                    contrast == .increased ? Color.primary : Color.secondary.opacity(0.45))
+                    .allowsHitTesting(false))
+                .onAppear { restore(reader, generation: generation) }
+                .onChange(of: generation) { restore(reader, generation: $0) }
                 .overlayPreferenceValue(CalendarRowFrames.self) { frames in
                     let row = frames.filter({ $0.value.maxY > 1 })
                         .min(by: { $0.value.minY < $1.value.minY })?.key
                     Color.clear.allowsHitTesting(false)
-                        .onAppear { record(row) }
-                        .onChange(of: row) { record($0) }
+                        .onAppear { record(row, generation: generation) }
+                        .onChange(of: row) { record($0, generation: generation) }
                 }
             }
         }
     }
 
-    private func record(_ row: UInt64?) {
-        guard let row else { return }
+    private func record(_ row: UInt64?, generation: UInt64?) {
+        guard let row, let generation, restoredRows == generation else { return }
         DispatchQueue.main.async {
-            guard firstRestore, lastTop != row else { return }
+            guard restoredRows == generation, content.state?.rows.first?.identity == generation,
+                  lastTop != row else { return }
             lastTop = row
             reportTopRow(row)
         }
     }
 
-    private func restore(_ reader: ScrollViewProxy, _ state: ATMacCalendarState) {
-        guard !state.rows.isEmpty else { return }
-        let index = min(max(0, state.topRow), state.rows.count - 1)
-        let identity = state.rows[index].identity
-        lastTop = identity
+    private func restore(_ reader: ScrollViewProxy, generation: UInt64?) {
+        restoredRows = nil
+        lastTop = nil
+        guard let generation else { return }
         DispatchQueue.main.async {
+            guard let state = content.state, state.rows.first?.identity == generation else { return }
+            let index = min(max(0, state.topRow), state.rows.count - 1)
+            let identity = state.rows[index].identity
+            lastTop = identity
             reader.scrollTo(identity, anchor: .top)
-            firstRestore = true
+            restoredRows = generation
         }
     }
 }

@@ -60,4 +60,7 @@ ctest --test-dir build/macos-debug -L 'calendar_headless|calendar_native' --outp
 ```
 
 The native fixture uses an isolated profile and a synthetic calendar
-provider. Run it in a logged-in macOS desktop session.
+provider. It exercises the native meeting-list viewport, keeps the first
+visible row when a language change replaces the rows, and restores the
+saved position during a cold offline start. It also checks Refresh while
+connected and offline. Run it in a logged-in macOS desktop session.

@@ -40,6 +40,7 @@ using namespace apptraverse::example::calendar;
 @property(nonatomic, readwrite) uint64_t mainToken, widgetToken, reminderSequence;
 @property(nonatomic, readwrite) uint32_t statusControl, clockControl, meetingControl, listControl;
 @property(nonatomic, readwrite) BOOL mainVisible, widgetVisible, mainMaximized, widgetMaximized, pinned;
+@property(nonatomic, readwrite) BOOL refreshEnabled;
 @property(nonatomic, readwrite) NSInteger language, theme, horizon, period, status, meetingCount, topRow;
 @property(nonatomic, readwrite) int64_t lastSync;
 @property(nonatomic, readwrite) NSString *statusText, *clockText, *nextMeetingText, *reminderTitle, *reminderURL;
@@ -82,6 +83,7 @@ ATMacCalendarState* ProjectCalendar(CalendarApplication& calendar) {
   result.mainMaximized = options.main_maximized;
   result.widgetMaximized = options.widget_maximized;
   result.pinned = options.pinned;
+  result.refreshEnabled = calendar.controls.refresh->enabled();
   result.language = options.language;
   result.theme = calendar.main_window->device_state->appearance.soften_dark
       ? 3 : static_cast<int>(options.theme);
@@ -153,9 +155,11 @@ ATMacCalendarState* ProjectCalendar(CalendarApplication& calendar) {
   return result;
 }
 
-bool SaveRoot(auto const& root) {
+bool SaveRoot(auto const& root, char const* failure) {
   ae::DomainGraph graph{root.domain()};
-  return !graph.SaveRoot(root.cached(), root.id()).IsErr();
+  if (!graph.SaveRoot(root.cached(), root.id()).IsErr()) return true;
+  WriteFatalStderr(failure);
+  return false;
 }
 
 struct CalendarMacSession {
@@ -166,8 +170,12 @@ struct CalendarMacSession {
   int Run(ApplicationPublishedCallback publish, ui::UiDeviceEnvironment const& startup) {
     ae::RamDomainStorage user, local;
 #if !defined(APPTRAVERSE_CALENDAR_MAC_DEBUG)
-    if (!LoadUserStorageFile(user, profile.user) || !LoadUserStorageFile(local, profile.local)) {
-      WriteFatalStderr("Could not read the Calendar profile\n");
+    if (!LoadUserStorageFile(user, profile.user)) {
+      WriteFatalStderr("Could not read or decode Calendar USER user.bin\n");
+      return 1;
+    }
+    if (!LoadUserStorageFile(local, profile.local)) {
+      WriteFatalStderr("Could not read or decode Calendar LOCAL local/user.bin\n");
       return 1;
     }
 #endif
@@ -190,13 +198,19 @@ struct CalendarMacSession {
         std::move(publish), hooks);
 #else
     hooks.persist = [&](CalendarApplication& calendar) {
-      bool const user_saved = SaveRoot(calendar.user_state) && SaveUserStorageFile(user, profile.user);
-      bool const device_saved = SaveRoot(calendar.main_window->device_state);
-      bool const preferences_saved = SaveRoot(calendar.local.preferences);
-      bool const view_saved = SaveRoot(calendar.local.view);
-      bool const local_saved = device_saved && preferences_saved && view_saved &&
-          SaveUserStorageFile(local, profile.local);
-      if (!user_saved || !local_saved) WriteFatalStderr("Could not save the Calendar profile\n");
+      bool user_saved = SaveRoot(calendar.user_state, "Could not serialize Calendar USER state\n");
+      if (user_saved && !SaveUserStorageFile(user, profile.user)) {
+        WriteFatalStderr("Could not write Calendar USER user.bin\n");
+        user_saved = false;
+      }
+      bool local_saved = SaveRoot(calendar.main_window->device_state,
+          "Could not serialize Calendar LOCAL device state\n") &&
+          SaveRoot(calendar.local.preferences, "Could not serialize Calendar LOCAL preferences\n") &&
+          SaveRoot(calendar.local.view, "Could not serialize Calendar LOCAL view state\n");
+      if (local_saved && !SaveUserStorageFile(local, profile.local)) {
+        WriteFatalStderr("Could not write Calendar LOCAL local/user.bin\n");
+        local_saved = false;
+      }
       return user_saved && local_saved ? 0 : 1;
     };
     return RunEmbeddedApplicationModelSession(user, local,
@@ -276,6 +290,14 @@ void ATRegisterMacCalendarApplication(void) { RegisterMacCalendar(); }
 }
 
 - (void)refresh { _session->proxy.Invoke(kCalendarRootId, &CalendarApplication::Submit, CalendarCommand::Refresh); }
+- (void)observeSystemAppearance {
+  auto environment = ui::macos::ReadMacDeviceEnvironment();
+  _session->proxy.EnqueueModelWork([environment = std::move(environment)](ae::Domain& domain) {
+    auto& calendar = *domain.Find(kCalendarRootId).as<CalendarApplication>();
+    calendar.main_window->device_state->ObserveEnvironment(
+        environment, ui::UiEnvironmentReason::kSystemNotification);
+  });
+}
 - (void)tick { _session->proxy.Invoke(kCalendarRootId, &CalendarApplication::AdvanceClock); }
 - (void)acknowledge:(uint64_t)sequence {
   _session->proxy.Invoke(kCalendarRootId, &CalendarApplication::AcknowledgeReminder, sequence);
