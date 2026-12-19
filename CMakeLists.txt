@@ -259,6 +259,7 @@ if(WIN32)
     src/platform/windows/win_ui_environment.cpp
     src/platform/windows/win_ui_utf8.cpp
     src/platform/windows/win_ui_frame.cpp
+    src/platform/windows/win_notification_area.cpp
     src/platform/windows/win_ui_native_push_button.cpp
     src/platform/windows/win_ui_text_control_presenter.cpp
     src/platform/windows/win_ui_push_button_presenter.cpp
@@ -271,7 +272,7 @@ if(WIN32)
     src/platform/windows/win_application_host.cpp
   )
   target_link_libraries(apptraverse_ui_windows PUBLIC
-    apptraverse apptraverse_win32_support user32 gdi32 comctl32 oleacc ole32 uuid)
+    apptraverse apptraverse_win32_support user32 gdi32 comctl32 oleacc ole32 uuid shell32)
 endif()
 
 # Android presenter classes without their JNI Views: the build-host exporter
@@ -565,6 +566,8 @@ if(WIN32)
   apptraverse_add_surfaces_windows_library(apptraverse_surfaces_windows_v1
     apptraverse_surfaces_v1)
 endif()
+
+include(cmake/desktop_profiles.cmake)
 
 if(APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
   add_subdirectory(examples/main_window_runtime_demo)

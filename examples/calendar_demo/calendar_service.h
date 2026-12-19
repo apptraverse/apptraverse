@@ -8,8 +8,6 @@
 
 namespace apptraverse::example::calendar {
 
-inline constexpr std::size_t kDemoEventCount = 24;
-
 enum class CalendarCommand { Connect, Refresh, Disconnect };
 enum class CalendarStatus {
   Unconfigured, Disconnected, Connecting, Ready, Reconnect, Offline, AuthorizationFailed, PrimaryReady,
@@ -23,7 +21,7 @@ struct CalendarSnapshot {
 class CalendarService {
  public:
   // Publications run on the service thread. The consumer posts them to its model queue.
-  explicit CalendarService(std::function<void(CalendarSnapshot)> publish, bool demo = false);
+  explicit CalendarService(std::function<void(CalendarSnapshot)> publish);
   ~CalendarService();
 
   void Submit(CalendarCommand command);

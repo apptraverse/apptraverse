@@ -22,6 +22,17 @@ class CalendarViewEvent : public EventFor<CalendarViewState, CalendarViewEvent> 
   AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row))
 };
 
+class CalendarPeriodEvent : public EventFor<CalendarViewState, CalendarPeriodEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarPeriodEvent",
+                           CalendarPeriodEvent, Event, 0)
+ protected:
+  CalendarPeriodEvent() = default;
+ public:
+  explicit CalendarPeriodEvent(ae::ObjProp prop) : EventFor{prop} {}
+  int period_index{};
+  AE_OBJECT_REFLECT(AE_MMBR(period_index))
+};
+
 void CalendarViewState::Set(int horizon, int top) {
   if (horizon_index == horizon && top_row == top) return;
   auto event = CalendarViewEvent::ptr::Create(ae::CreateWith{*domain});
@@ -30,9 +41,21 @@ void CalendarViewState::Set(int horizon, int top) {
   CommitLocal(std::move(event));
 }
 
+void CalendarViewState::SetPeriod(int period) {
+  if (period_index == period) return;
+  auto event = CalendarPeriodEvent::ptr::Create(ae::CreateWith{*domain});
+  event->period_index = period;
+  CommitLocal(std::move(event));
+}
+
 void CalendarViewState::Apply(CalendarViewEvent const& e) {
   horizon_index = e.horizon_index;
   top_row = e.top_row;
+  NoteMaterializedChange();
+}
+
+void CalendarViewState::Apply(CalendarPeriodEvent const& event) {
+  period_index = event.period_index;
   NoteMaterializedChange();
 }
 
@@ -154,32 +177,57 @@ std::string EventLabel(CalendarEvent const& meeting, bool russian) {
   return when + "   " + meeting.title;
 }
 
+std::int64_t UnixNow() {
+  return std::chrono::duration_cast<std::chrono::seconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+bool IsHorizonIndex(int index) {
+  return index >= 0 && static_cast<std::size_t>(index) < kCalendarHorizons.size();
+}
+
+std::int64_t HorizonEnd(int index, std::int64_t now) {
+  return now + std::chrono::seconds{std::chrono::days{kCalendarHorizons[index]}}.count();
+}
+
 std::string const kNoTimedMeeting = "No upcoming timed meetings";
 
 APPTRAVERSE_REGISTER(CalendarApplication);
 APPTRAVERSE_REGISTER(CalendarButton);
+APPTRAVERSE_REGISTER(CalendarChoice);
 APPTRAVERSE_REGISTER(CalendarPresentationEvent);
 APPTRAVERSE_REGISTER(CalendarWindowVisibilityEvent);
 APPTRAVERSE_REGISTER(CalendarLocal);
 APPTRAVERSE_REGISTER(CalendarPreferencesEvent);
 APPTRAVERSE_REGISTER(CalendarViewState);
 APPTRAVERSE_REGISTER(CalendarViewEvent);
+APPTRAVERSE_REGISTER(CalendarPeriodEvent);
 
 }  // namespace
 
 void RegisterCalendarModel() {
   (void)&g_apptraverse_registrar_CalendarApplication;
   (void)&g_apptraverse_registrar_CalendarButton;
+  (void)&g_apptraverse_registrar_CalendarChoice;
   (void)&g_apptraverse_registrar_CalendarPresentationEvent;
   (void)&g_apptraverse_registrar_CalendarWindowVisibilityEvent;
   (void)&g_apptraverse_registrar_CalendarLocal;
   (void)&g_apptraverse_registrar_CalendarPreferencesEvent;
   (void)&g_apptraverse_registrar_CalendarViewState;
   (void)&g_apptraverse_registrar_CalendarViewEvent;
+  (void)&g_apptraverse_registrar_CalendarPeriodEvent;
 }
 
 void CalendarButton::HandlePushButtonClicked() {
   application->Submit(command);
+}
+
+void CalendarChoice::SetSelectedIndex(int index) {
+  UiListContainer::HandleListRowSelectionChanged(static_cast<std::size_t>(index));
+}
+
+void CalendarChoice::HandleListRowSelectionChanged(std::size_t row_index) {
+  application->SetPreference(setting, static_cast<int>(row_index));
 }
 
 void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
@@ -202,6 +250,10 @@ void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
   auto const no_history = JournalRetentionPolicy{.max_events = 0};
   SetJournalRetentionPolicy(no_history);
   controls.meetings->SetJournalRetentionPolicy(no_history);
+  for (auto const& choice : {controls.language, controls.theme, controls.horizon, controls.period}) {
+    choice.Load();
+    choice->SetJournalRetentionPolicy(no_history);
+  }
   main_window->device_state->SetJournalRetentionPolicy(no_history);
   local.preferences.Load();
   local.preferences->SetJournalRetentionPolicy(no_history);
@@ -215,6 +267,11 @@ void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
   if (main_window->device_state->appearance.theme != initial.theme) {
     main_window->device_state->SetAppearance({initial.theme, false});
   }
+  auto const appearance = main_window->device_state->appearance;
+  controls.language->SetSelectedIndex(initial.language);
+  controls.theme->SetSelectedIndex(appearance.soften_dark ? 3 : static_cast<int>(appearance.theme));
+  controls.horizon->SetSelectedIndex(local.view->horizon_index);
+  controls.period->SetSelectedIndex(local.view->period_index);
   visible_rows_ = ui::ResolvePresentedListRowPrimaryTexts(*controls.meetings, 0);
   AdvanceClock();
 }
@@ -241,8 +298,9 @@ void CalendarApplication::AdvanceClock() {
 }
 
 void CalendarApplication::SetHorizon(int index) {
-  if (index < 0 || static_cast<std::size_t>(index) >= kCalendarHorizons.size()) return;
+  if (!IsHorizonIndex(index)) return;
   local.view->Set(index, local.view->top_row);
+  controls.horizon->SetSelectedIndex(index);
   PublishPresentation(status);
 }
 
@@ -274,12 +332,21 @@ void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
     case CalendarSetting::Language:
       if (value < 0 || value > 1) return;
       next.language = value;
+      controls.language->SetSelectedIndex(value);
       break;
     case CalendarSetting::Theme:
       if (value < 0 || value > 3) return;
       next.theme = value == 3 ? ui::UiThemeMode::kDark : static_cast<ui::UiThemeMode>(value);
       main_window->device_state->SetAppearance({next.theme, value == 3});
+      controls.theme->SetSelectedIndex(value);
       break;
+    case CalendarSetting::Horizon: SetHorizon(value); return;
+    case CalendarSetting::Period:
+      if (!IsHorizonIndex(value)) return;
+      local.view->SetPeriod(value);
+      controls.period->SetSelectedIndex(value);
+      UpdateMeetingList();
+      return;
     case CalendarSetting::PinWidget: next.pinned = value != 0; break;
     case CalendarSetting::MainMaximized: next.main_maximized = value != 0; break;
     case CalendarSetting::WidgetMaximized: next.widget_maximized = value != 0; break;
@@ -299,7 +366,9 @@ void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
 void CalendarApplication::UpdateMeetingList() {
   std::vector<std::string> rows;
   rows.reserve(events_.size());
+  auto const cutoff = HorizonEnd(local.view->period_index, UnixNow());
   for (auto const& meeting : events_) {
+    if (meeting.start_unix_seconds >= cutoff) continue;
     rows.push_back(EventLabel(meeting, local.preferences->value.language == 1));
   }
   if (rows == visible_rows_) return;
@@ -323,8 +392,7 @@ void CalendarApplication::UpdateMeetingList() {
 }
 
 void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
-  auto const now = std::chrono::duration_cast<std::chrono::seconds>(
-      std::chrono::system_clock::now().time_since_epoch()).count();
+  auto const now = UnixNow();
   auto clock = FormatTime(now, "%H:%M");
   if (clock.size() == 5 && now % 2 != 0) clock.replace(2, 1, "\xe2\x80\x88");
   auto const upcoming = std::min_element(events_.begin(), events_.end(),
@@ -336,8 +404,7 @@ void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
       });
   bool const has_meeting = upcoming != events_.end() && !upcoming->all_day &&
                            upcoming->start_unix_seconds >= now &&
-                           upcoming->start_unix_seconds < now + std::chrono::seconds{
-                               std::chrono::days{kCalendarHorizons[local.view->horizon_index]}}.count();
+                           upcoming->start_unix_seconds < HorizonEnd(local.view->horizon_index, now);
   bool const russian = local.preferences->value.language == 1;
   auto const status_text = StatusText(next_status, russian);
   auto const next_meeting = has_meeting

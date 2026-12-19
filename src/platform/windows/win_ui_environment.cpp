@@ -141,11 +141,14 @@ struct WinUiEnvironment::ModernSettings {
   bool initialized{false};
   Microsoft::WRL::ComPtr<ABI::Windows::UI::ViewManagement::IUISettings2> text;
   Microsoft::WRL::ComPtr<ABI::Windows::UI::ViewManagement::IUISettings3> colors;
+  Microsoft::WRL::ComPtr<ABI::Windows::UI::ViewManagement::IUISettings4> effects;
   Microsoft::WRL::ComPtr<SettingsHandler> handler;
   EventRegistrationToken text_token{};
   EventRegistrationToken color_token{};
+  EventRegistrationToken effects_token{};
   bool text_subscribed{false};
   bool color_subscribed{false};
+  bool effects_subscribed{false};
   struct NotificationTarget {
     std::atomic<HWND> window;
     UINT_PTR token;
@@ -178,6 +181,7 @@ struct WinUiEnvironment::ModernSettings {
     if (FAILED(result)) return;
     object.As(&text);
     object.As(&colors);
+    object.As(&effects);
     std::weak_ptr<NotificationTarget> weak = notification;
     handler = Microsoft::WRL::Callback<SettingsHandler>(
         [weak](ABI::Windows::UI::ViewManagement::IUISettings*, IInspectable*) -> HRESULT {
@@ -189,12 +193,14 @@ struct WinUiEnvironment::ModernSettings {
         });
     if (text) text_subscribed = SUCCEEDED(text->add_TextScaleFactorChanged(handler.Get(), &text_token));
     if (colors) color_subscribed = SUCCEEDED(colors->add_ColorValuesChanged(handler.Get(), &color_token));
+    if (effects) effects_subscribed = SUCCEEDED(effects->add_AdvancedEffectsEnabledChanged(handler.Get(), &effects_token));
   }
   ~ModernSettings() {
     notification->window.store(nullptr);
     if (text_subscribed) text->remove_TextScaleFactorChanged(text_token);
     if (color_subscribed) colors->remove_ColorValuesChanged(color_token);
-    handler.Reset(); colors.Reset(); text.Reset();
+    if (effects_subscribed) effects->remove_AdvancedEffectsEnabledChanged(effects_token);
+    handler.Reset(); effects.Reset(); colors.Reset(); text.Reset();
     if (initialized) uninitialize();
     if (module != nullptr) FreeLibrary(module);
   }
@@ -227,6 +233,9 @@ void WinUiEnvironment::Refresh(UiAppearancePreferences preferences) {
   HIGHCONTRASTW contrast{sizeof(contrast)};
   bool const has_contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) != FALSE;
   high_contrast_ = has_contrast && (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
+  boolean effects{};
+  transparency_effects_ = modern_->effects &&
+      SUCCEEDED(modern_->effects->get_AdvancedEffectsEnabled(&effects)) && effects;
   if (has_contrast) snapshot_.supported_settings |= kSystemHighContrast;
   if (modern_->colors) snapshot_.supported_settings |= kSystemDarkMode;
   background_ = GetSysColor(COLOR_WINDOW);

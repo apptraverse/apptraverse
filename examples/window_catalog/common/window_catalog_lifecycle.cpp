@@ -61,6 +61,7 @@ int WindowCatalogModelSession::Run(
   // Ordinary Debug constructs the current supply in RAM. Only lifecycle
   // checkpointing writes USER; explicit --distill-only owns supply export.
   state_dir /= "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
+  if (!local_state_dir.empty()) local_state_dir /= state_dir.filename();
   state_dir /= "user";
   ae::RamDomainStorage backing;
   std::set<ae::ObjId> constant_ids;
@@ -83,9 +84,10 @@ int WindowCatalogModelSession::Run(
 #endif
   ae::RamDomainStorage user_storage;
   ae::RamDomainStorage local_storage;
+  auto const local_dir = local_state_dir.empty() ? state_dir / "local" : local_state_dir;
 #if !defined(APPTRAVERSE_WINDOW_CATALOG_DEBUG_BOOTSTRAP)
   if (!LoadUserStorageFile(user_storage, state_dir) ||
-      !LoadUserStorageFile(local_storage, state_dir / "local")) {
+      !LoadUserStorageFile(local_storage, local_dir)) {
     WriteFatalStderr("fatal: cannot load catalog object state\n");
     return 1;
   }
@@ -106,7 +108,7 @@ int WindowCatalogModelSession::Run(
   hooks.persist = [&](WindowCatalog& catalog) -> int {
     SaveWindowCatalogPersistentSnapshot(catalog);
     if (!SaveUserStorageFile(user_storage, state_dir) ||
-        !SaveUserStorageFile(local_storage, state_dir / "local")) {
+        !SaveUserStorageFile(local_storage, local_dir)) {
       WriteFatalStderr("fatal: WindowCatalog shutdown save failed\n");
       return 1;
     }

@@ -13,10 +13,18 @@ add_executable(win32_calendar_demo_load_only WIN32 windows/calendar_app.cpp)
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
   target_sources(win32_calendar_demo PRIVATE windows/calendar_app_graph.cpp)
   target_compile_definitions(win32_calendar_demo PRIVATE APPTRAVERSE_CALENDAR_DEBUG_SUPPLY)
+  add_executable(calendar_distill windows/calendar_distill.cpp windows/calendar_app_graph.cpp)
+  target_link_libraries(calendar_distill PRIVATE calendar_demo_model apptraverse_ui_windows)
+  if(MSVC)
+    target_compile_options(calendar_distill PRIVATE /utf-8)
+  elseif(MINGW)
+    target_link_options(calendar_distill PRIVATE -municode)
+  endif()
   add_custom_command(OUTPUT "${calendar_supply}"
-    COMMAND $<TARGET_FILE:win32_calendar_demo> --distill-only "${calendar_supply_directory}"
-    DEPENDS win32_calendar_demo VERBATIM
-    COMMENT "Distill Windows Calendar supply with the Debug application")
+    COMMAND $<TARGET_FILE:calendar_distill>
+    WORKING_DIRECTORY "${calendar_supply_directory}"
+    DEPENDS calendar_distill VERBATIM
+    COMMENT "Distill Windows Calendar supply")
 else()
   set(APPTRAVERSE_CALENDAR_DEBUG_SUPPLY_HEADER
     "${PROJECT_SOURCE_DIR}/build/win64-ninja-msvc-debug/examples/calendar_demo/generated_distilled/embedded_calendar_supply.h"
@@ -28,17 +36,20 @@ else()
 endif()
 target_sources(win32_calendar_demo_load_only PRIVATE "${calendar_supply}")
 
-foreach(target win32_calendar_demo win32_calendar_demo_load_only)
+function(configure_calendar_executable target service)
   target_include_directories(${target} PRIVATE "${calendar_supply_directory}")
-  target_link_libraries(${target} PRIVATE calendar_demo_model calendar_service
-    apptraverse_ui_windows shell32 user32 comctl32)
+  target_link_libraries(${target} PRIVATE calendar_demo_model ${service}
+    apptraverse_ui_windows apptraverse_desktop_profiles shell32 user32 comctl32)
   if(MSVC)
     target_compile_options(${target} PRIVATE /utf-8)
     target_link_options(${target} PRIVATE /ENTRY:wmainCRTStartup)
   elseif(MINGW)
     target_link_options(${target} PRIVATE -municode)
   endif()
-endforeach()
+endfunction()
+
+configure_calendar_executable(win32_calendar_demo calendar_service)
+configure_calendar_executable(win32_calendar_demo_load_only calendar_service)
 
 if(BUILD_TESTING)
   include(calendar_tests.cmake)

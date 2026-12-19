@@ -123,6 +123,7 @@ foreach(_catalog_demo win32_window_catalog_demo win32_window_catalog_demo_load_o
   target_link_libraries(${_catalog_demo} PRIVATE
     window_catalog_window_catalog
     apptraverse_ui_windows
+    apptraverse_desktop_profiles
     user32
     gdi32
   )

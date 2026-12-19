@@ -123,22 +123,23 @@ std::filesystem::path RuntimeDemoExe() {
 struct CatalogFrame {
   int x = 0;
   int y = 0;
-  int client_width = 0;
-  int client_height = 0;
+  int width = 0;
+  int height = 0;
 };
 
 CatalogFrame ReadCatalogFrame(HWND hwnd) {
-  CatalogFrame frame;
-  apptraverse::ui::windows::ReadModelFrameFromHwnd(
-      hwnd, frame.x, frame.y, frame.client_width, frame.client_height);
-  return frame;
+  // The stored placement describes the outer frame. A deferred layout can
+  // add or remove a native scrollbar without changing that frame.
+  RECT rect{};
+  CHECK(GetWindowRect(hwnd, &rect));
+  return {rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top};
 }
 
 bool FramesNearEqual(CatalogFrame const& a, CatalogFrame const& b,
                      int tolerance = 3) {
   return std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance &&
-         std::abs(a.client_width - b.client_width) <= tolerance &&
-         std::abs(a.client_height - b.client_height) <= tolerance;
+         std::abs(a.width - b.width) <= tolerance &&
+         std::abs(a.height - b.height) <= tolerance;
 }
 
 void ApplyCatalogFrame(HWND hwnd, int x, int y, int client_width,
@@ -1880,7 +1881,7 @@ void RunFullscreenRestartPersistenceAcceptance() {
     if (!restored_frames) {
       auto print_frame = [](char const* label, CatalogFrame frame) {
         std::cerr << label << " x=" << frame.x << " y=" << frame.y
-            << " client=" << frame.client_width << 'x' << frame.client_height << '\n';
+            << " outer=" << frame.width << 'x' << frame.height << '\n';
       };
       print_frame("normal_main_expected", normal_main);
       print_frame("normal_main_actual", ReadCatalogFrame(main));

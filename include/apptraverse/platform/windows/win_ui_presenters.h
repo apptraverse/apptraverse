@@ -25,6 +25,8 @@ namespace apptraverse::ui::windows {
 
 class WinUiEnvironment;
 
+enum class WinWindowBackdrop { kSolid, kBlurred };
+
 class WinWindowPresenter : public UiWindowPresenter {
 
   APPTRAVERSE_NAMED_OBJECT("apptraverse::ui::windows::WinWindowPresenter",
@@ -105,6 +107,16 @@ class WinDesktopWindowPresenter : public UiDesktopWindowPresenter {
   void RefreshFullscreenBounds(bool frame_changed = false);
   bool HandlePresentationShortcut(MSG const& message);
 
+  // Runtime-only presentation policies. A positive width enables fitting the
+  // normal window to its content up to that width in DIPs and the monitor's
+  // work area. Zero keeps the ordinary resizable-window behavior.
+  void SetPresentationContentFit(double max_client_width_dip);
+  bool FitsPresentationContent() const { return max_fit_client_width_dip_ > 0; }
+  void SetPresentationBackdrop(WinWindowBackdrop backdrop);
+  bool HasPresentationBackdrop() const { return backdrop_active_; }
+  COLORREF PresentationForeground() const;
+  void SetPresentationTopmost(bool topmost);
+
   // Runtime presentation only: constraints come from the UI mirror, while
   // measurements, DPI, focus and actual rectangles stay local to this window.
   bool NativeCaptionProvidesClose() const override { return true; }
@@ -172,7 +184,9 @@ class WinDesktopWindowPresenter : public UiDesktopWindowPresenter {
   void KeepInCurrentWorkArea();
   bool NativeMeasurementsReady() const;
   void ApplyPendingLayout();
-  UiConstraintLayoutResult ComputeLocalLayout() const;
+  UiConstraintLayoutResult ComputeLocalLayout(int fit_max_width_px = 0) const;
+  void FitContentToWorkArea();
+  void ApplyPresentationBackdrop();
   void ApplyChildAppearance(HWND child);
   void SyncFullscreenAction();
   void ScrollContent(int bar, WPARAM command);
@@ -192,6 +206,10 @@ class WinDesktopWindowPresenter : public UiDesktopWindowPresenter {
   bool applying_layout_{false};
   bool layout_pending_{false};
   bool applying_settings_{false};
+  double max_fit_client_width_dip_{};
+  std::optional<POINT> content_fit_anchor_;
+  WinWindowBackdrop backdrop_{WinWindowBackdrop::kSolid};
+  bool backdrop_active_{};
   int scroll_x_{0};
   int scroll_y_{0};
   int wheel_delta_{0};
@@ -259,6 +277,35 @@ class WinListContainerPresenter : public UiListContainerPresenter {
 
   HWND hwnd_;
 
+};
+
+class WinDropDownPresenter : public UiListContainerPresenter {
+  APPTRAVERSE_NAMED_OBJECT(::apptraverse::ui::native_schema::kDropDown,
+                           WinDropDownPresenter, UiListContainerPresenter, 0)
+
+ protected:
+  WinDropDownPresenter() = default;
+
+ public:
+  explicit WinDropDownPresenter(ae::ObjProp prop) : UiListContainerPresenter{prop} {}
+
+  template <typename Dnv>
+  void Load(ae::Version<0>, Dnv& dnv) { dnv(base_); }
+
+  template <typename Dnv>
+  void Save(ae::Version<0>, Dnv& dnv) const { dnv(base_); }
+
+  void OnLoad() override;
+  void OnModelChanged() override;
+  void OnUnload() override;
+  bool OnCommand(std::uint32_t command_id, std::uint16_t notification_code) override;
+
+ private:
+  WinDesktopWindowPresenter* Desktop() const;
+
+  HWND hwnd_{};
+  std::vector<std::string> displayed_labels_;
+  std::int32_t displayed_model_selection_{-1};
 };
 
 // The desktop window, push button and list presenters used by Windows apps.

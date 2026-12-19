@@ -6,6 +6,9 @@
 
 namespace apptraverse::ui::windows {
 
+inline constexpr UINT kWinWrappedLabelDrawFlags =
+    DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX | DT_EXTERNALLEADING;
+
 DWORD WindowStyleForClientFrame();
 void ClientSizeToOuter(int client_width, int client_height, int& outer_width,
                        int& outer_height, bool has_menu = false);

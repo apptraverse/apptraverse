@@ -1,4 +1,7 @@
 #include "calendar_service.h"
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+#include "tests/calendar_fixture_events.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -100,30 +103,31 @@ EventsResult FetchEvents(std::string_view access_token, std::stop_token stop) {
   return result;
 }
 
-std::vector<CalendarEvent> DemoEvents() {
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+std::vector<CalendarEvent> FixtureEvents() {
   auto const now = UnixNow();
   auto const day_seconds = std::chrono::seconds{std::chrono::days{1}}.count();
   auto const midnight = now - now % day_seconds;
   std::vector<CalendarEvent> events{{"focus-day", "Focus day", {}, midnight, midnight + day_seconds, true},
-          {"team-sync", "Team sync", {}, now + 75, now + 1875, false},
+          {"team-sync", kLongFixtureTitle, {}, now + 75, now + 1875, false},
           {"design-review", "Design review", {}, now + 7200, now + 9000, false}};
-  for (std::size_t i = events.size(); i < kDemoEventCount; ++i) {
+  for (std::size_t i = events.size(); i < kFixtureEventCount; ++i) {
     auto const start = now + static_cast<std::int64_t>(i) * 7200;
     auto const serial = std::to_string(i - 2);
     events.push_back({"session-" + serial, "Session " + serial, {}, start, start + 1800, false});
   }
   return events;
 }
+#endif
 
 }  // namespace
 
 class CalendarService::Impl {
  public:
-  Impl(std::function<void(CalendarSnapshot)> publish, bool demo)
+  explicit Impl(std::function<void(CalendarSnapshot)> publish)
       : publish_{std::move(publish)},
         credentials_{Environment("APPTRAVERSE_GOOGLE_CALENDAR_CLIENT_ID"),
                      Environment("APPTRAVERSE_GOOGLE_CALENDAR_CLIENT_SECRET")},
-        demo_{demo},
         worker_{[this](std::stop_token stop) { Run(stop); }} {}
 
   ~Impl() {
@@ -150,10 +154,11 @@ class CalendarService::Impl {
 
  private:
   void Run(std::stop_token stop) {
-    if (demo_) {
-      snapshot_.events = DemoEvents();
-      Publish(CalendarStatus::Ready);
-    } else if (credentials_.client_id.empty()) {
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+    snapshot_.events = FixtureEvents();
+    Publish(CalendarStatus::Ready);
+#else
+    if (credentials_.client_id.empty()) {
       Publish(CalendarStatus::Unconfigured);
     } else {
       auto stored = LoadGoogleRefreshToken(credentials_.client_id);
@@ -162,6 +167,7 @@ class CalendarService::Impl {
                                                   : CalendarStatus::Connecting;
       Publish(stored.error ? CalendarStatus::AuthorizationFailed : status);
     }
+#endif
 
     auto next_refresh = Clock::now();
     while (!stop.stop_requested()) {
@@ -202,13 +208,13 @@ class CalendarService::Impl {
   }
 
   void Connect(std::stop_token stop) {
-    if (demo_) {
-      if (snapshot_.status != CalendarStatus::Ready) {
-        snapshot_.events = DemoEvents();
-        Publish(CalendarStatus::Ready);
-      }
-      return;
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+    if (snapshot_.status != CalendarStatus::Ready) {
+      snapshot_.events = FixtureEvents();
+      Publish(CalendarStatus::Ready);
     }
+    return;
+#endif
     if (credentials_.client_id.empty()) {
       return;
     }
@@ -232,13 +238,15 @@ class CalendarService::Impl {
   }
 
   void Disconnect(std::stop_token stop) {
-    if (credentials_.client_id.empty() && !demo_) {
+#ifndef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+    if (credentials_.client_id.empty()) {
       return;
     }
-    if (!demo_ && !DeleteGoogleRefreshToken(credentials_.client_id)) {
+    if (!DeleteGoogleRefreshToken(credentials_.client_id)) {
       Publish(CalendarStatus::Offline);
       return;
     }
+#endif
     auto revoke_token = std::exchange(refresh_token_, {});
     access_token_.clear();
     snapshot_.events.clear();
@@ -249,10 +257,12 @@ class CalendarService::Impl {
   }
 
   void ReadCalendar(std::stop_token stop) {
-    if (demo_ && snapshot_.status == CalendarStatus::Ready) {
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+    if (snapshot_.status == CalendarStatus::Ready) {
       Publish(CalendarStatus::Ready);
       return;
     }
+#endif
     if (refresh_token_.empty() || stop.stop_requested()) {
       return;
     }
@@ -324,7 +334,6 @@ class CalendarService::Impl {
 
   std::function<void(CalendarSnapshot)> publish_;
   GoogleCredentials const credentials_;
-  bool const demo_;
   CalendarSnapshot snapshot_{CalendarStatus::Unconfigured, {}};
   std::string refresh_token_;
   std::string access_token_;
@@ -336,8 +345,8 @@ class CalendarService::Impl {
   std::jthread worker_;
 };
 
-CalendarService::CalendarService(std::function<void(CalendarSnapshot)> publish, bool demo)
-    : impl_{std::make_unique<Impl>(std::move(publish), demo)} {}
+CalendarService::CalendarService(std::function<void(CalendarSnapshot)> publish)
+    : impl_{std::make_unique<Impl>(std::move(publish))} {}
 
 CalendarService::~CalendarService() = default;
 

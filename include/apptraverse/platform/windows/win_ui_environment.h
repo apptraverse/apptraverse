@@ -42,6 +42,7 @@ class WinUiEnvironment {
   double scale() const { return scale_; }
   double text_scale() const { return text_scale_; }
   bool high_contrast() const { return high_contrast_; }
+  bool transparency_effects() const { return transparency_effects_; }
   bool dark() const { return dark_; }
   COLORREF background() const { return background_; }
   COLORREF foreground() const { return foreground_; }
@@ -59,6 +60,7 @@ class WinUiEnvironment {
   double scale_{1.0};
   double text_scale_{1.0};
   bool high_contrast_{false};
+  bool transparency_effects_{false};
   bool dark_{false};
   COLORREF background_{0};
   COLORREF foreground_{0};

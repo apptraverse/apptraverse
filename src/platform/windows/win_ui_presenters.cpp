@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <dwmapi.h>
 #include <limits>
 #include "apptraverse/model_object_proxy.h"
 #include "apptraverse/platform/windows/win_ui_environment.h"
@@ -21,6 +22,32 @@ constexpr wchar_t kDesktopWindowClass[] = L"AppTraverseUiDesktopWindow";
 constexpr std::uint16_t kBnClicked = 0;
 constexpr std::uint16_t kLbnSelchange = 1;
 constexpr std::uint16_t kLbnDblclk = 2;
+
+// Optional DWM APIs preserve the Win7 import surface and let older systems
+// keep their ordinary opaque palette.
+struct WinBackdropApi {
+  using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+  using ExtendFrame = HRESULT(WINAPI*)(HWND, MARGINS const*);
+  HMODULE module{LoadWinSystemModule(L"dwmapi.dll")};
+  SetAttribute set{module ? reinterpret_cast<SetAttribute>(GetProcAddress(module, "DwmSetWindowAttribute")) : nullptr};
+  ExtendFrame extend{module ? reinterpret_cast<ExtendFrame>(GetProcAddress(module, "DwmExtendFrameIntoClientArea")) : nullptr};
+  ~WinBackdropApi() { if (module) FreeLibrary(module); }
+};
+
+SIZE NonclientSize(HWND window) {
+  using AdjustForDpi = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+  static auto const adjust = reinterpret_cast<AdjustForDpi>(GetProcAddress(
+      GetModuleHandleW(L"user32.dll"), "AdjustWindowRectExForDpi"));
+  DWORD const style = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE)) &
+                      ~(WS_HSCROLL | WS_VSCROLL);
+  DWORD const ex_style = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE));
+  BOOL const has_menu = GetMenu(window) != nullptr;
+  RECT bounds{};
+  if (!(adjust ? adjust(&bounds, style, has_menu, ex_style, GetWinWindowDpi(window))
+               : AdjustWindowRectEx(&bounds, style, has_menu, ex_style)))
+    FatalWin32("AdjustWindowRectEx content fitting", GetLastError());
+  return {bounds.right - bounds.left, bounds.bottom - bounds.top};
+}
 
 void SetUserData(HWND hwnd, void* value) {
   SetLastError(ERROR_SUCCESS);
@@ -125,6 +152,7 @@ LRESULT CALLBACK WinDesktopWindowPresenter::WndProc(HWND hwnd, UINT msg,
     return 0;
   }
   if (msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED || msg == WM_SYSCOLORCHANGE ||
+      (msg == WM_DWMCOMPOSITIONCHANGED && presenter->backdrop_ != WinWindowBackdrop::kSolid) ||
       msg == WM_DISPLAYCHANGE || msg == WM_DEVICECHANGE || msg == WM_POWERBROADCAST) {
     presenter->RefreshPresentationSettings();
     return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -160,7 +188,10 @@ LRESULT CALLBACK WinDesktopWindowPresenter::WndProc(HWND hwnd, UINT msg,
   }
   if (msg == WM_ERASEBKGND && presenter->environment_) {
     RECT rect{}; GetClientRect(hwnd, &rect);
-    FillRect(reinterpret_cast<HDC>(wparam), &rect, presenter->environment_->background_brush());
+    auto brush = presenter->HasPresentationBackdrop()
+        ? static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH))
+        : presenter->environment_->background_brush();
+    FillRect(reinterpret_cast<HDC>(wparam), &rect, brush);
     return 1;
   }
   if ((msg == WM_CTLCOLORLISTBOX || msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLOREDIT) && presenter->environment_) {
@@ -217,6 +248,7 @@ LRESULT CALLBACK WinDesktopWindowPresenter::WndProc(HWND hwnd, UINT msg,
     // any topology revision deferred by the modal loop now; a real user move
     // or explicit RequestFrame is protected by pending_user_placement_.
     presenter->ApplyLocalPlacement();
+    if (presenter->FitsPresentationContent()) presenter->RefreshLayout();
   }
   if (msg == WM_WINDOWPOSCHANGED && !presenter->applying_native_frame_ &&
       !presenter->applying_layout_ && !presenter->applying_settings_) {
@@ -227,6 +259,11 @@ LRESULT CALLBACK WinDesktopWindowPresenter::WndProc(HWND hwnd, UINT msg,
     bool const geometry_changed = position == nullptr ||
         (position->flags & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE);
     if (geometry_changed) {
+      if (presenter->FitsPresentationContent() && !IsZoomed(hwnd) && !IsIconic(hwnd)) {
+        if (position && !(position->flags & SWP_NOMOVE))
+          presenter->content_fit_anchor_ = POINT{position->x, position->y};
+        presenter->RefreshLayout();
+      }
       if (!presenter->applying_local_placement_)
         presenter->ReportEnvironmentFromNative();
       if (presenter->interactive_move_active_) {
@@ -533,6 +570,8 @@ void WinDesktopWindowPresenter::OnUnload() {
   fullscreen_ = false;
   changing_fullscreen_ = false;
   fullscreen_action_ = nullptr;
+  content_fit_anchor_.reset();
+  backdrop_active_ = false;
 }
 
 WinDesktopWindowPresenter* WinDesktopWindowPresenter::FromNativeWindow(HWND window) {
@@ -556,6 +595,61 @@ bool WinDesktopWindowPresenter::DarkTheme() const {
 
 COLORREF WinDesktopWindowPresenter::BackgroundColor() const {
   return environment_ ? environment_->background() : GetSysColor(COLOR_WINDOW);
+}
+
+COLORREF WinDesktopWindowPresenter::PresentationForeground() const {
+  auto const foreground = environment_ ? environment_->foreground() : GetSysColor(COLOR_WINDOWTEXT);
+  // In the frame extended by DWM, pure black reveals the composited surface.
+  // Use a near-black foreground so dark glyphs remain visible on light acrylic.
+  return backdrop_active_ && foreground == RGB(0, 0, 0) ? RGB(24, 24, 24) : foreground;
+}
+
+void WinDesktopWindowPresenter::SetPresentationContentFit(double max_client_width_dip) {
+  if (max_fit_client_width_dip_ == max_client_width_dip) return;
+  max_fit_client_width_dip_ = max_client_width_dip;
+  content_fit_anchor_.reset();
+  for (auto const& child : native_children_) InvalidateRect(child.hwnd, nullptr, TRUE);
+  RefreshLayout();
+}
+
+void WinDesktopWindowPresenter::SetPresentationBackdrop(WinWindowBackdrop backdrop) {
+  if (backdrop_ == backdrop) return;
+  backdrop_ = backdrop;
+  ApplyPresentationBackdrop();
+}
+
+void WinDesktopWindowPresenter::SetPresentationTopmost(bool topmost) {
+  if (!hwnd_ || ((GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) == topmost) return;
+  if (!SetWindowPos(hwnd_, topmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER))
+    FatalWin32("SetWindowPos window topmost", GetLastError());
+}
+
+void WinDesktopWindowPresenter::ApplyPresentationBackdrop() {
+  if (!hwnd_ || !environment_ || (backdrop_ == WinWindowBackdrop::kSolid && !backdrop_active_)) return;
+  // DWMWA_SYSTEMBACKDROP_TYPE first appeared in Windows 11 build 22621.
+  // Passing it to older DWM versions safely fails without a PE import.
+  static WinBackdropApi const api;
+  if (!api.set || !api.extend) return;
+  constexpr DWORD kSystemBackdropType = 38;
+  constexpr DWORD kNone = 1;
+  constexpr DWORD kDesktopAcrylic = 3;
+  bool active = false;
+  if (backdrop_ == WinWindowBackdrop::kBlurred && !HighContrast() &&
+      environment_->transparency_effects()) {
+    MARGINS const full{-1, -1, -1, -1};
+    active = SUCCEEDED(api.set(hwnd_, kSystemBackdropType, &kDesktopAcrylic, sizeof(kDesktopAcrylic))) &&
+             SUCCEEDED(api.extend(hwnd_, &full));
+  }
+  if (!active) {
+    api.set(hwnd_, kSystemBackdropType, &kNone, sizeof(kNone));
+    MARGINS const none{};
+    api.extend(hwnd_, &none);
+  }
+  if (backdrop_active_ != active) {
+    backdrop_active_ = active;
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+  }
 }
 
 void WinDesktopWindowPresenter::ApplyChildAppearance(HWND child) {
@@ -611,6 +705,7 @@ void WinDesktopWindowPresenter::RefreshPresentationSettings() {
   auto const* local = LocalDeviceState();
   applied_appearance_ = local->appearance;
   environment_->Refresh(applied_appearance_);
+  ApplyPresentationBackdrop();
   for (auto const& child : native_children_) ApplyChildAppearance(child.hwnd);
   applying_settings_ = false;
   RefreshLayout();
@@ -734,6 +829,7 @@ void WinDesktopWindowPresenter::ApplyLocalPlacement() {
       FatalWin32("SetWindowPos local placement", GetLastError());
   }
   applied_placement_revision_ = placement->revision;
+  if (FitsPresentationContent()) content_fit_anchor_ = POINT{x, y};
   if (maximized) ShowWindow(hwnd_, SW_MAXIMIZE);
   applying_native_frame_ = prior_native;
   applying_local_placement_ = false;
@@ -786,7 +882,7 @@ bool WinDesktopWindowPresenter::NativeMeasurementsReady() const {
   return ready(ready, *root);
 }
 
-UiConstraintLayoutResult WinDesktopWindowPresenter::ComputeLocalLayout() const {
+UiConstraintLayoutResult WinDesktopWindowPresenter::ComputeLocalLayout(int fit_max_width_px) const {
   UiLayoutNode const* const root = LayoutRoot();
   if (hwnd_ == nullptr) return {};
   double const scale = LayoutScale();
@@ -795,6 +891,7 @@ UiConstraintLayoutResult WinDesktopWindowPresenter::ComputeLocalLayout() const {
   HDC const dc = GetDC(hwnd_);
   if (!dc) FatalWin32("GetDC control measurements", GetLastError());
   HGDIOBJ const previous = SelectObject(dc, environment_->font());
+  bool const wrap_label = FitsPresentationContent() || HasPresentationBackdrop();
   std::vector<UiLayoutMeasurement> measurements;
   for (auto const& child : native_children_) {
     wchar_t class_name[32]{}; GetClassNameW(child.hwnd, class_name, 32);
@@ -814,10 +911,14 @@ UiConstraintLayoutResult WinDesktopWindowPresenter::ComputeLocalLayout() const {
         int const length=GetWindowTextLengthW(child.hwnd);std::wstring text(length+1,L'\0');GetWindowTextW(child.hwnd,text.data(),length+1);
         RECT bounds{};DrawTextW(dc,text.c_str(),length,&bounds,DT_CALCRECT|DT_SINGLELINE|DT_NOPREFIX);
         preferred_width=(bounds.right-bounds.left)/scale;
-        std::size_t begin=0;
-        while(begin<static_cast<std::size_t>(length)){
-          auto end=text.find_first_of(L" \t\r\n",begin);if(end==std::wstring::npos||end>static_cast<std::size_t>(length))end=length;
-          SIZE word{};GetTextExtentPoint32W(dc,text.data()+begin,static_cast<int>(end-begin),&word);minimum_width=std::max(minimum_width,word.cx/scale);begin=end+1;
+        if (wrap_label) {
+          minimum_width = metrics.tmMaxCharWidth / scale;
+        } else {
+          std::size_t begin=0;
+          while(begin<static_cast<std::size_t>(length)){
+            auto end=text.find_first_of(L" \t\r\n",begin);if(end==std::wstring::npos||end>static_cast<std::size_t>(length))end=length;
+            SIZE word{};GetTextExtentPoint32W(dc,text.data()+begin,static_cast<int>(end-begin),&word);minimum_width=std::max(minimum_width,word.cx/scale);begin=end+1;
+          }
         }
       }
       measurements.push_back({child.control_id,label?minimum_width:metrics.tmAveCharWidth/scale*4,
@@ -849,6 +950,15 @@ UiConstraintLayoutResult WinDesktopWindowPresenter::ComputeLocalLayout() const {
   // solver. Scroll only content, keeping fullscreen exit reachable at any size.
   UiConstraintLayoutResult toolbar;
   double toolbar_height = 0;
+  double width = client.right / scale;
+  if (fit_max_width_px > 0) {
+    double const max_width = fit_max_width_px / scale;
+    auto const intrinsic = ComputeUiConstraintLayout(*root, max_width, 0, measurements);
+    if (!intrinsic.valid) FatalWin32(intrinsic.error.c_str(), ERROR_INVALID_DATA);
+    // Round the chosen viewport once, before measuring wrapped native text.
+    width = std::min(static_cast<double>(fit_max_width_px),
+                     std::ceil(intrinsic.preferred_width * scale)) / scale;
+  }
   if (fullscreen_action_) {
     auto remeasure_toolbar = [&](std::uint32_t id, double width) {
       auto measured = *std::find_if(measurements.begin(), measurements.end(),
@@ -862,14 +972,14 @@ UiConstraintLayoutResult WinDesktopWindowPresenter::ComputeLocalLayout() const {
       measured.preferred_height = std::max(measured.preferred_height, measured.min_height);
       return measured;
     };
-    toolbar = ComputeUiConstraintLayout(*FullscreenActionLayout(), client.right / scale, 0, measurements,
+    toolbar = ComputeUiConstraintLayout(*FullscreenActionLayout(), width, 0, measurements,
         remeasure_toolbar);
     if (!toolbar.valid) FatalWin32(toolbar.error.c_str(), ERROR_INVALID_DATA);
     toolbar_height = toolbar.content_height;
   }
   auto solve_content = [&] {
-    return ComputeUiConstraintLayout(*root, client.right / scale,
-        std::max(0.0, client.bottom / scale - toolbar_height), measurements);
+    return ComputeUiConstraintLayout(*root, width,
+        fit_max_width_px > 0 ? 0 : std::max(0.0, client.bottom / scale - toolbar_height), measurements);
   };
   auto result = solve_content();
   // Width-dependent text wrapping is measured with the actual native font.
@@ -894,7 +1004,13 @@ UiConstraintLayoutResult WinDesktopWindowPresenter::ComputeLocalLayout() const {
       std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
       GetWindowTextW(child->hwnd, text.data(), length + 1);
       RECT text_rect{0, 0, std::max(1, static_cast<int>(std::floor((rect->width - horizontal_padding) * scale))), 0};
-      DrawTextW(dc, text.c_str(), length, &text_rect, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+      auto const font = label && wrap_label
+          ? reinterpret_cast<HFONT>(SendMessageW(child->hwnd, WM_GETFONT, 0, 0)) : nullptr;
+      auto const prior = font ? SelectObject(dc, font) : nullptr;
+      UINT const format = label && wrap_label
+          ? kWinWrappedLabelDrawFlags : DT_WORDBREAK | DT_NOPREFIX;
+      DrawTextW(dc, text.c_str(), length, &text_rect, DT_CALCRECT | format);
+      if (prior) SelectObject(dc, prior);
       double const height = (text_rect.bottom - text_rect.top) / scale + vertical_padding;
       if (height > measured.min_height + 0.01) {
         measured.min_height = height;
@@ -911,6 +1027,37 @@ UiConstraintLayoutResult WinDesktopWindowPresenter::ComputeLocalLayout() const {
   result.content_height += toolbar_height;
   result.controls.insert(result.controls.end(), toolbar.controls.begin(), toolbar.controls.end());
   return result;
+}
+
+void WinDesktopWindowPresenter::FitContentToWorkArea() {
+  if (!FitsPresentationContent() || interactive_move_active_ || fullscreen_ ||
+      changing_fullscreen_ || IsZoomed(hwnd_) || IsIconic(hwnd_)) return;
+  MONITORINFO monitor{sizeof(monitor)};
+  if (!GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &monitor))
+    FatalWin32("GetMonitorInfoW content fitting", GetLastError());
+  RECT frame{};
+  if (!GetWindowRect(hwnd_, &frame)) FatalWin32("GetWindowRect content fitting", GetLastError());
+  if (!content_fit_anchor_) content_fit_anchor_ = POINT{frame.left, frame.top};
+  auto const& work = monitor.rcWork;
+  LONG const max_width = work.right - work.left;
+  LONG const max_height = work.bottom - work.top;
+  if (max_width <= 0 || max_height <= 0) return;
+  auto const nonclient = NonclientSize(hwnd_);
+  double const scale = LayoutScale();
+  int const client_cap = static_cast<int>(std::clamp(
+      std::floor(max_fit_client_width_dip_ * scale), 1.0,
+      static_cast<double>(std::max(1L, max_width - nonclient.cx))));
+  auto const layout = ComputeLocalLayout(client_cap);
+  LONG const width = std::min(max_width, nonclient.cx + std::min<LONG>(client_cap,
+      static_cast<LONG>(std::ceil(layout.content_width * scale))));
+  LONG const height = std::min(max_height, nonclient.cy + static_cast<LONG>(
+      std::min(static_cast<double>(max_height), std::ceil(layout.content_height * scale))));
+  LONG const x = std::clamp(content_fit_anchor_->x, work.left, work.right - width);
+  LONG const y = std::clamp(content_fit_anchor_->y, work.top, work.bottom - height);
+  if (x == frame.left && y == frame.top && width == frame.right - frame.left &&
+      height == frame.bottom - frame.top) return;
+  if (!SetWindowPos(hwnd_, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE))
+    FatalWin32("SetWindowPos content fitting", GetLastError());
 }
 
 UiControlLayout WinDesktopWindowPresenter::ResolveChildLayout(UiControlLayout requested) const {
@@ -946,6 +1093,7 @@ void WinDesktopWindowPresenter::RefreshLayout() {
 void WinDesktopWindowPresenter::ApplyPendingLayout() {
   if (applying_layout_ || !environment_) return;
   applying_layout_ = true;
+  FitContentToWorkArea();
   UiConstraintLayoutResult result;
   for (int pass = 0; pass < 2; ++pass) {
     result = ComputeLocalLayout();
@@ -1241,6 +1389,71 @@ void WinListContainerPresenter::OnUnload() {
     FatalWin32("DestroyWindow Ui list", GetLastError());
   }
   hwnd_ = nullptr;
+}
+
+WinDesktopWindowPresenter* WinDropDownPresenter::Desktop() const {
+  return static_cast<WinDesktopWindowPresenter*>(window_presenter.operator->());
+}
+
+void WinDropDownPresenter::OnLoad() {
+  auto* desktop = Desktop();
+  hwnd_ = CreateWindowExW(
+      0, L"COMBOBOX", nullptr,
+      WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+      layout_x, layout_y, layout_width, layout_height, desktop->hwnd(),
+      reinterpret_cast<HMENU>(static_cast<INT_PTR>(control_id)),
+      GetModuleHandleW(nullptr), nullptr);
+  if (!hwnd_) FatalWin32("CreateWindowExW Ui dropdown", GetLastError());
+  SetUserData(hwnd_, this);
+  desktop->RegisterChildControl(hwnd_, control_id);
+  OnModelChanged();
+}
+
+void WinDropDownPresenter::OnModelChanged() {
+  // The native popup owns its provisional highlight until it closes.
+  if (SendMessageW(hwnd_, CB_GETDROPPEDSTATE, 0, 0)) return;
+
+  auto labels = ResolveListRowPrimaryTexts(window_presenter->locale->language_index());
+  if (labels != displayed_labels_) {
+    SendMessageW(hwnd_, CB_RESETCONTENT, 0, 0);
+    for (auto const& label : labels) {
+      auto const text = Utf8ToWide(label);
+      if (SendMessageW(hwnd_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str())) < 0)
+        FatalWin32("CB_ADDSTRING Ui dropdown", ERROR_NOT_ENOUGH_MEMORY);
+    }
+    displayed_labels_ = std::move(labels);
+    displayed_model_selection_ = -1;
+    Desktop()->RefreshLayout();
+  }
+
+  auto const selection = container->selection_index;
+  if (selection != displayed_model_selection_) {
+    if (SendMessageW(hwnd_, CB_GETCURSEL, 0, 0) != selection &&
+        SendMessageW(hwnd_, CB_SETCURSEL, selection, 0) == CB_ERR && selection != -1)
+      FatalWin32("CB_SETCURSEL Ui dropdown", ERROR_INVALID_DATA);
+    displayed_model_selection_ = selection;
+  }
+}
+
+bool WinDropDownPresenter::OnCommand(std::uint32_t, std::uint16_t notification) {
+  if (notification == CBN_CLOSEUP) {
+    OnModelChanged();
+    return true;
+  }
+  if (!notify_list_selection_change || notification != CBN_SELCHANGE) return false;
+  auto const selection = SendMessageW(hwnd_, CB_GETCURSEL, 0, 0);
+  if (selection != CB_ERR)
+    SubmitListRowSelectionChangedFromUi(static_cast<std::size_t>(selection));
+  return true;
+}
+
+void WinDropDownPresenter::OnUnload() {
+  Desktop()->UnregisterChildControl(hwnd_);
+  SetUserData(hwnd_, nullptr);
+  if (!DestroyWindow(hwnd_)) FatalWin32("DestroyWindow Ui dropdown", GetLastError());
+  hwnd_ = nullptr;
+  displayed_labels_.clear();
+  displayed_model_selection_ = -1;
 }
 
 }  // namespace apptraverse::ui::windows

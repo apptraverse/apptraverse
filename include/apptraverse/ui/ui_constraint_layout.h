@@ -76,6 +76,7 @@ struct UiConstraintLayoutResult {
   double content_height{0};
   bool overflow_x{false};
   bool overflow_y{false};
+  double preferred_width{0};
 };
 
 // Optional width-dependent text measurement. Called with the allocated logical

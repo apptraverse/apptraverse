@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "apptraverse/application_model_runtime.h"
+#include "apptraverse/desktop_profile.h"
 #include "apptraverse/model_object_proxy.h"
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/windows/win_application_host.h"
@@ -35,17 +36,6 @@
 #endif
 
 namespace {
-
-std::filesystem::path DefaultStateDir() {
-  wchar_t module_path[MAX_PATH]{};
-  DWORD const len = GetModuleFileNameW(nullptr, module_path, MAX_PATH);
-  if (len == 0 || len >= MAX_PATH) {
-    apptraverse::WriteFatalStderr("fatal: cannot resolve application directory\n");
-    std::abort();
-  }
-  return std::filesystem::path{module_path}.parent_path() /
-         "surfaces_catalog_s0_proto_state";
-}
 
 apptraverse::ui::windows::WinDesktopWindowPresenter* CatalogWindowPresenter(
     apptraverse::CatalogWindow& window) {
@@ -193,8 +183,7 @@ int main(int argc, char** argv) {
   FreeConsole();
   apptraverse::EnsureWindowCatalogGraphRegistration();
 
-  std::filesystem::path state_dir = DefaultStateDir();
-  std::filesystem::path local_seed_dir;
+  apptraverse::WindowCatalogModelSession session;
   for (int i = 1; i < argc; ++i) {
     std::string_view arg{argv[i]};
 #if defined(APPTRAVERSE_WINDOW_CATALOG_DEBUG_BOOTSTRAP)
@@ -204,21 +193,27 @@ int main(int argc, char** argv) {
     }
 #endif
     if (arg == "--state-dir" && i + 1 < argc) {
-      state_dir = argv[++i];
+      session.state_dir = argv[++i];
     }
     if (arg == "--local-seed-dir" && i + 1 < argc) {
 #if defined(APPTRAVERSE_WINDOW_CATALOG_DEBUG_BOOTSTRAP)
       apptraverse::WriteFatalStderr("fatal: --local-seed-dir requires the load-only build\n");
       return 2;
 #else
-      local_seed_dir = argv[++i];
+      session.local_seed_dir = argv[++i];
 #endif
     }
   }
 
-  apptraverse::WindowCatalogModelSession session;
-  session.state_dir = state_dir;
-  session.local_seed_dir = local_seed_dir;
+  if (session.state_dir.empty()) {
+    auto profile = apptraverse::ResolveDesktopProfile("WindowCatalog");
+    if (!profile) {
+      apptraverse::WriteFatalStderr("fatal: cannot resolve WindowCatalog profile\n");
+      return 1;
+    }
+    session.state_dir = std::move(profile->user);
+    session.local_state_dir = std::move(profile->local);
+  }
   apptraverse::ui::windows::EnsureWinProcessDpiAwareness();
   {
     // Sample on the UI thread, then compare/resolve on the model thread before

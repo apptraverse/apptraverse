@@ -21,6 +21,25 @@ std::wstring ReadText(HWND hwnd) {
   value.resize(copied);
   return value;
 }
+
+void PaintPresentationLabel(HWND label, HDC dc, WinDesktopWindowPresenter const& desktop) {
+  RECT bounds{};
+  if (!GetClientRect(label, &bounds)) return;
+  auto const brush = desktop.HasPresentationBackdrop()
+      ? static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH))
+      : reinterpret_cast<HBRUSH>(SendMessageW(GetParent(label), WM_CTLCOLORSTATIC,
+                                             reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(label)));
+  FillRect(dc, &bounds, brush);
+  auto const font = reinterpret_cast<HFONT>(SendMessageW(label, WM_GETFONT, 0, 0));
+  auto const previous = font ? SelectObject(dc, font) : nullptr;
+  int const mode = SetBkMode(dc, TRANSPARENT);
+  auto const color = SetTextColor(dc, desktop.PresentationForeground());
+  auto const text = ReadText(label);
+  DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &bounds, kWinWrappedLabelDrawFlags);
+  SetTextColor(dc, color);
+  SetBkMode(dc, mode);
+  if (previous) SelectObject(dc, previous);
+}
 }  // namespace
 void WinAccessibleName::Set(HWND hwnd, std::string const& name) {
   if (name.empty())
@@ -130,6 +149,28 @@ LRESULT CALLBACK WinTextControlPresenter::Subclass(HWND hwnd, UINT msg,
                                                    WPARAM w, LPARAM l, UINT_PTR,
                                                    DWORD_PTR data) {
   auto* self = reinterpret_cast<WinTextControlPresenter*>(data);
+  if (self->control->kind == UiTextControlKind::kLabel) {
+    auto const* desktop = WinDesktopWindowPresenter::FromNativeWindow(GetParent(hwnd));
+    if (desktop && (desktop->FitsPresentationContent() || desktop->HasPresentationBackdrop())) {
+      if (msg == WM_ERASEBKGND) return 1;
+      if (msg == WM_PRINTCLIENT) {
+        PaintPresentationLabel(hwnd, reinterpret_cast<HDC>(w), *desktop);
+        return 0;
+      }
+      if (msg == WM_PAINT) {
+        PAINTSTRUCT paint{};
+        auto const dc = BeginPaint(hwnd, &paint);
+        if (dc) PaintPresentationLabel(hwnd, dc, *desktop);
+        EndPaint(hwnd, &paint);
+        return 0;
+      }
+      if (msg == WM_SETTEXT || msg == WM_SETFONT) {
+        auto const result = DefSubclassProc(hwnd, msg, w, msg == WM_SETFONT ? FALSE : l);
+        if (msg == WM_SETTEXT || l) InvalidateRect(hwnd, nullptr, FALSE);
+        return result;
+      }
+    }
+  }
   if (msg == WM_GETDLGCODE && self->control->kind == UiTextControlKind::kEdit) {
     auto const* input = reinterpret_cast<MSG const*>(l);
     if (input && input->message == WM_KEYDOWN && input->wParam == VK_RETURN)

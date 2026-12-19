@@ -12,22 +12,19 @@ Use the VS 2022 x64 developer shell and configure an ordinary Debug build.
 ```powershell
 cmake --preset win64-ninja-msvc-debug -DAPPTRAVERSE_BUILD_CALENDAR_DEMO=ON -DAPPTRAVERSE_BUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF
 cmake --build --preset win64-ninja-msvc-debug --target win32_calendar_demo
-& .\build\win64-ninja-msvc-debug\examples\calendar_demo\win32_calendar_demo.exe --demo
+& .\build\win64-ninja-msvc-debug\examples\calendar_demo\win32_calendar_demo.exe
 ```
-
-`--demo` displays sample events and lets you exercise disconnect and reconnect
-locally. Run the executable without `--demo` to use Google Calendar.
 
 Build `win32_calendar_demo_load_only` to run the same application from the
 embedded supply. This variant restores device-local window placement from
-`%LOCALAPPDATA%\AppTraverse\CalendarPrototype` on a normal launch. You can
-choose another directory with `--state-dir`. The demo defaults to an in-memory
-profile.
+`%LOCALAPPDATA%\AppTraverse\CalendarPrototype` automatically. Launch the
+application without command-line arguments.
 
 ## Window and appearance settings
 
-The main window has language and theme dropdowns. English and Russian are
-available, with system, light, dark and soft dark appearance. Right-click the
+The main window has AppTraverse dropdown presenters for language, theme, and
+the two event periods. English and Russian are available, with system, light,
+dark and soft dark appearance. Right-click the
 notification-area icon and select **Keep widget on top** to pin or unpin
 the Next meeting window. Turning pinning on also shows the widget if it was
 hidden. **Show widget** shows it without changing the pin.
@@ -35,16 +32,21 @@ hidden. **Show widget** shows it without changing the pin.
 Click the tray icon to open the main window. The widget uses a larger Windows
 message font and blinks the clock separator once a second. Use the widget
 dropdown to choose a window of 1, 3, 7, 14 or 30 days for the next timed
-meeting. The main event list shows the next 30 days.
+meeting. The Events dropdown chooses the main list's period independently and
+defaults to 30 days. The widget sizes itself to the clock and the meeting text
+within the monitor's work area, wrapping longer titles. Its optional glass
+backdrop uses a solid surface when blur is unavailable or high contrast is on.
 
 Use **Exit** in the tray to save the profile. The embedded application restores
-language, theme, pinning, widget horizon, the first visible list row, window
+language, theme, pinning, both periods, the first visible list row, window
 visibility and maximization from LOCAL.
-Window sizes and positions use AppTraverse's device state, including preferred
-monitor, DPI and the monitor work area.
+AppTraverse restores the main window's size and each window's location,
+including the preferred monitor. The widget calculates its size for its
+current content and display.
 
 To build the embedded MinSizeRel executable, first build
-`win32_calendar_demo_load_only` in Debug to generate its supply. Then configure
+`win32_calendar_demo_load_only` in Debug to generate its supply with the
+separate `calendar_distill` build tool. Then configure
 a separate Ninja build with `CMAKE_BUILD_TYPE=MinSizeRel` and
 `APPTRAVERSE_BUILD_CALENDAR_DEMO=ON`. Set
 `APPTRAVERSE_CALENDAR_DEBUG_SUPPLY_HEADER` if the Debug build used a directory
@@ -79,4 +81,5 @@ successful list in memory during network interruptions. The model receives
 connection state and event data through its queue. Only the service and the
 operating-system credential store handle OAuth tokens.
 
-[AppTraverse canon review and verification](CANON.md)
+[AppTraverse Application Canon](../../docs/architecture/ApplicationCanon.md)
+· [Earlier Calendar prototype audit](CANON.md)
