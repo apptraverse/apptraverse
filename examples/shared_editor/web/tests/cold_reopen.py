@@ -57,12 +57,21 @@ def main():
 
 def run_browser(port, seed, channel):
     with sync_playwright() as engine:
-        launch = {"headless": True}
+        launch = {"headless": True, "args": [
+            "--disable-background-networking",
+            "--proxy-server=http://127.0.0.1:1",
+            "--proxy-bypass-list=127.0.0.1",
+        ]}
         if channel:
             launch["channel"] = channel
         browser = engine.chromium.launch(**launch)
         try:
-            context = browser.new_context()
+            context = browser.new_context(service_workers="block")
+            fixture_origin = f"http://127.0.0.1:{port}/"
+            context.route("**/*", lambda route: route.continue_()
+                          if route.request.url.startswith(fixture_origin) else route.abort())
+            # A routed socket stays mocked unless connected to its server.
+            context.route_web_socket("**/*", lambda _socket: None)
             page = context.new_page()
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
