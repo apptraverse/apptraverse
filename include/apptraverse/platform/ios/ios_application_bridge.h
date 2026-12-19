@@ -45,6 +45,10 @@ struct IosApplicationBridgeCallbacks {
   // Required by requestBackgroundSave; runs on the continuing model session's
   // thread/Domain behind already accepted work. It must preserve the live graph.
   std::function<int(ae::Domain& domain)> persist_model;
+  // Optional mounted-session shutdown. The consumer requests model stop when
+  // its services have finished submitting their final work.
+  std::function<void(ae::Obj&, ModelObjectProxy&, std::function<void()>)>
+      on_application_quit;
 };
 
 ATIosApplicationBridge* MakeIosApplicationBridge(

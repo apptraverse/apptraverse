@@ -487,7 +487,12 @@ class IosNativeViews final
 - (void)requestStop {
   if (_stopping) return;
   _stopping = true;
-  _runtime->RequestStop();
+  if (self.delegate != nil && _callbacks.on_application_quit && _uiSession) {
+    _callbacks.on_application_quit(_uiSession->root(), *_proxy,
+                                  [self] { _runtime->RequestStop(); });
+  } else {
+    _runtime->RequestStop();
+  }
 }
 
 - (NSInteger)finishTeardown {
