@@ -40,7 +40,8 @@ shared_text disconnect host-profile CLIENT_UID
 shared_text leave bob-profile
 ```
 
-The host reports admission and presence changes. Temporary offline peers remain
+The host reports admission and client presence changes. Each client reports
+the host’s initial presence and subsequent changes. Temporary offline peers remain
 in the list. Removing a peer stops queued and future event delivery to that peer.
 A client that leaves explicitly waits for the host to accept the leave.
 Ctrl+C closes the process and preserves its replica for restart.

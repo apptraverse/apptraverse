@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -190,6 +191,7 @@ int Run(fs::path const& profile, bool host, std::string name, std::string host_u
   bool started = false;
   bool joined = false;
   std::string last_status;
+  std::optional<Presence> last_host_presence;
   std::map<std::string, ParticipantView> peers;
   std::set<std::string> seen;
   ChatView view;
@@ -222,6 +224,14 @@ int Run(fs::path const& profile, bool host, std::string name, std::string host_u
     ProcessCommands(control, session, host);
     if (host && changed) ReportPeers(view, peers);
     if (!host && view.in_room && changed) {
+      for (auto const& peer : view.participants) {
+        if (peer.uid != host_uid) continue;
+        if (last_host_presence != peer.presence) {
+          std::cout << "PRESENCE " << peer.uid << ' ' << Status(peer.presence) << '\n';
+          last_host_presence = peer.presence;
+        }
+        break;
+      }
       for (auto const& record : view.message_records) {
         if (!seen.insert(record.id).second) continue;
         if (record.received_at_utc_us && record.sent_at_utc_us != 0) {
