@@ -2,7 +2,7 @@
 
 Use this canon for new AppTraverse applications. Enable the [distribution canon](DistributionCanon.md) only when the application explicitly requires managed delivery, updates, or rollback.
 
-1. Build a complete object graph with all required links before dependent code runs.
+1. Build a complete object graph with all required links before dependent code runs. During distillation, author the initial graph and prepare the supply prefabs for runtime instances created from templates. Follow the required [Prefab and Clone contract](PrefabAndClone.md) when authoring or instantiating prefabs.
 2. Report failures at the boundary that loads required state or creates native resources.
 3. Set persistent defaults explicitly in the supply builder, loader, or event producer.
 4. Represent real lifecycle states, including lazy, closed, disabled, and waiting for a parent.
