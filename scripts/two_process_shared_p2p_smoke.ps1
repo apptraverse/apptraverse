@@ -1,5 +1,5 @@
 param(
-  [Parameter(Mandatory)][string]$BuildDir,
+  [string]$BuildDir = (Join-Path $PSScriptRoot '../build/win64-ninja-msvc-debug'),
   [string]$Config = 'Debug'
 )
 
