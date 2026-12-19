@@ -7,24 +7,32 @@ import AppTraverseMacBridge
 import AppTraverseIosBridge
 #endif
 
-struct AppleControlID: LayoutValueKey {
-    static let defaultValue: UInt32 = 0
+public struct AppleControlID: LayoutValueKey {
+    public static let defaultValue: UInt32 = 0
 }
 
-struct AppleConstraintLayout: Layout {
+public struct AppleConstraintLayout: Layout {
     let definition: ATAppleWindowLayout
     let viewport: CGSize
+    let compactDefinition: ATAppleWindowLayout?
 
-    func makeCache(subviews: Subviews) -> ATAppleLayoutResult? { nil }
+    public init(definition: ATAppleWindowLayout, viewport: CGSize,
+                compactDefinition: ATAppleWindowLayout? = nil) {
+        self.definition = definition
+        self.viewport = viewport
+        self.compactDefinition = compactDefinition
+    }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
+    public func makeCache(subviews: Subviews) -> ATAppleLayoutResult? { nil }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews,
                       cache: inout ATAppleLayoutResult?) -> CGSize {
         let result = solve(subviews)
         cache = result
         return result.contentSize
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
                        subviews: Subviews, cache: inout ATAppleLayoutResult?) {
         let result = cache ?? solve(subviews)
         for view in subviews {
@@ -37,12 +45,18 @@ struct AppleConstraintLayout: Layout {
 
     private func solve(_ subviews: Subviews) -> ATAppleLayoutResult {
         let controls = subviews.map { (id: $0[AppleControlID.self], view: $0) }
-        return definition.solveViewport(viewport, controlIDs: controls.map { NSNumber(value: $0.id) }) {
+        let measure: (UInt32, Double) -> CGSize = {
             id, width in
             let view = controls.first { $0.id == id }!.view
             let proposal = width < 0 ? ProposedViewSize.unspecified :
                 ProposedViewSize(width: width, height: nil)
             return view.sizeThatFits(proposal)
         }
+        let ids = controls.map { NSNumber(value: $0.id) }
+        let result = definition.solveViewport(viewport, controlIDs: ids, measure: measure)
+        if let compactDefinition, result.preferredWidth > viewport.width {
+            return compactDefinition.solveViewport(viewport, controlIDs: ids, measure: measure)
+        }
+        return result
     }
 }

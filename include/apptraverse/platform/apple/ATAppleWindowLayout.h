@@ -7,6 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface ATAppleLayoutResult : NSObject
 @property(nonatomic, readonly) CGSize contentSize;
+@property(nonatomic, readonly) double preferredWidth;
 - (CGRect)frameForControl:(uint32_t)controlID NS_SWIFT_NAME(frame(forControl:));
 @end
 
