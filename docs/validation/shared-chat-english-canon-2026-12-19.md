@@ -108,10 +108,20 @@ The Linux native fixture requires GTK, Xvfb, D-Bus, Openbox and xdotool for
 the private X11 session. The Linux LOCAL object currently records the normal
 frame and monitor. The GTK presenter does not save or restore maximization.
 
-The X11 transcript fixture verified follow-latest, no viewport jump upon
-receipt, and restoration after closing a client and rejoining a live host.
-The restarted client began with an empty transcript, loaded only its
-LOCAL anchor, and resolved the anchor against the host's history snapshot.
+Both GTK backends verified follow-latest, no viewport jump upon receipt,
+and restoration after closing a client and rejoining a live host. The
+restarted client began with an empty transcript, loaded only its LOCAL anchor
+and resolved the anchor against the host's history snapshot. X11 also used
+native keyboard events. Wayland exercised native entry activation and focus
+without injecting compositor-global key events.
+
+```sh
+unshare -Urn python3 tools/run_chat_acceptance.py --desktop-only --build-dir /home/nickc/chat-canon-linux-1219/build
+```
+
+The current Linux runner passed SharedSync, the RAM chat test and the
+X11 native fixture. The separate WSLg Wayland fixture passed using
+`GDK_BACKEND=wayland` on the same Debug build. Linux Release is unverified.
 
 Apple adapters can read `ChatUi::TranscriptScroll()`, resolve the row with
 `ChatUi::ResolveTranscriptScroll()`, and submit an observation via

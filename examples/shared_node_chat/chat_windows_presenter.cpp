@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include "apptraverse/model_object_proxy.h"
+#include "apptraverse/platform/windows/win32_fatal.h"
 #include "apptraverse/platform/windows/win_ui_environment.h"
 #include "apptraverse/platform/windows/win_ui_utf8.h"
 #include "chat_controls.h"
