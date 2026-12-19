@@ -83,16 +83,26 @@ def assert_keyboard_reaches(page, control_ids):
     assert control_ids <= focused, focused
 
 
-def join_peer(page, host):
+def join_peer(page, host, paste=False):
     if host:
         expect(control(page, 108)).to_be_enabled(timeout=30_000)
     page.wait_for_function("Module._SharedFixturePreparePeer()", timeout=30_000)
     if not host:
         expect(control(page, 104)).to_be_enabled(timeout=30_000)
         invite = control(page, 103)
-        invite.press_sequentially(PEER_UID[:4])
-        expect(invite).to_have_value(PEER_UID[:4])
-        invite.fill(PEER_UID)
+        if paste:
+            invite.press_sequentially(PEER_UID[:4])
+            expect(invite).to_have_value(PEER_UID[:4])
+            invite.evaluate(
+                "el => el.addEventListener('paste', "
+                "e => { window.fixtureTrustedPaste = e.isTrusted; }, {once: true})"
+            )
+            page.evaluate("uid => navigator.clipboard.writeText(uid)", PEER_UID)
+            invite.press("ControlOrMeta+A")
+            invite.press("ControlOrMeta+V")
+            assert page.evaluate("window.fixtureTrustedPaste") is True
+        else:
+            invite.press_sequentially(PEER_UID)
         expect(invite).to_have_value(PEER_UID)
         invite.press("Enter")
     try:
@@ -124,11 +134,32 @@ def check_transcript_scroll(page):
     assert page.evaluate("Module._SharedFixtureTranscriptOffset()") == expected_offset
     assert abs(transcript.evaluate("el => el.scrollTop") - expected_top) <= 1
 
-    # The transport fixture is RAM-only. Remount the real presenter over the
-    # same retained SharedNode transcript and LOCAL-backed model anchor.
+    # Remount during the same browser turn as both edits so the first is
+    # unacknowledged and the latest text exists only in the native editor.
     old_control = transcript.element_handle()
-    page.evaluate("Module._SharedFixtureRemount()")
+    assert page.evaluate(
+        """() => {
+          const el = document.querySelector('[data-apptraverse-control-id="107"]');
+          el.focus();
+          for (const text of ['older draft', 'unsent before remount']) {
+            el.value = text;
+            el.dispatchEvent(new InputEvent('input', {bubbles: true}));
+          }
+          el.setSelectionRange(2, 5, 'forward');
+          const edit = el.__apptraverseTextEdits;
+          const pending = edit.inFlight && edit.dirty;
+          Module._SharedFixtureRemount();
+          return pending;
+        }"""
+    )
     assert old_control.evaluate("el => !el.isConnected")
+    composer = control(page, 107)
+    expect(composer).to_have_value("unsent before remount")
+    expect(composer).to_be_focused()
+    assert composer.evaluate(
+        "el => el.selectionStart === 2 && el.selectionEnd === 5 "
+        "&& el.selectionDirection === 'forward'"
+    )
     expect(transcript).to_have_value(re.compile("late fixture message"))
     assert page.evaluate("Module._SharedFixtureTranscriptOffset()") == expected_offset
     page.wait_for_function(
@@ -166,6 +197,16 @@ def check_host(page, profile, evidence):
     expect(transcript).to_have_value(re.compile("native-caret"))
     assert transcript.input_value().count("native-caret") == 1
 
+    composer.fill("rapid first")
+    composer.press("Enter")
+    composer.fill("rapid second")
+    expect_peer_received(page, "rapid first")
+    expect(composer).to_have_value("rapid second")
+    composer.press("Enter")
+    expect_peer_received(page, "rapid second")
+    expect(composer).to_have_value("")
+
+    composer.fill("superseded button draft")
     composer.fill("button message")
     control(page, 108).click()
     expect_peer_received(page, "button message")
@@ -220,11 +261,11 @@ def check_host(page, profile, evidence):
     expect_peer_received(page, "after reload")
 
 
-def check_client(page, evidence):
+def check_client(page, evidence, paste=False):
     wait_for_chat(page)
     assert_layout(page, host=False)
     expect(control(page, 108)).to_be_disabled()
-    join_peer(page, host=False)
+    join_peer(page, host=False, paste=paste)
     expect(control(page, 103)).to_have_js_property("readOnly", True)
     control(page, 107).fill("client reply")
     control(page, 107).press("Enter")
@@ -293,11 +334,11 @@ def main():
             context.route("**/*", route_request)
             context.route_web_socket("**/*", route_socket)
 
-        def open_fixture(context, role):
+        def open_fixture(context, role, case=""):
             page = context.new_page()
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("console", watch_console)
-            profile = f"{role}{stamp}"
+            profile = f"{role}{case}{stamp}"
             query = urlencode({"role": role, "profile": profile, "loadOnly": "1"})
             page.goto(f"{args.url}?{query}", timeout=120_000)
             return page, profile
@@ -308,12 +349,13 @@ def main():
             permissions=["clipboard-read", "clipboard-write"],
         ) as context:
             configure_context(context)
-            for role, test in (("host", check_host), ("client", check_client)):
-                page, profile = open_fixture(context, role)
-                if role == "host":
-                    test(page, profile, args.evidence_dir)
-                else:
-                    test(page, args.evidence_dir)
+            page, profile = open_fixture(context, "host")
+            check_host(page, profile, args.evidence_dir)
+            page.close()
+            for case in ("typing", "paste"):
+                page, _ = open_fixture(context, "client", case)
+                check_client(page, args.evidence_dir if case == "typing" else None,
+                             paste=case == "paste")
                 page.close()
         with browser.new_context(locale="ru-RU") as context:
             configure_context(context)
@@ -324,7 +366,8 @@ def main():
     assert not external, external
     assert not errors, errors
     print("PASS Chrome/WASM local join and exchange, native controls, keyboard, "
-          "clipboard, caret, localization, theme changes, transcript remount, "
+          "full ID typing, native paste, caret, draft remount, localization, "
+          "theme changes, transcript remount, "
           "viewport scrolling and LOCAL reload")
 
 
