@@ -4,7 +4,9 @@
 #include <set>
 #include <thread>
 #include <utility>
-#include "apptraverse/aether_connection.h"
+#ifndef APPTRAVERSE_CHAT_UI_LOCAL_ONLY
+#  include "apptraverse/aether_connection.h"
+#endif
 #include "apptraverse/application_model_runtime.h"
 #include "apptraverse/application_ui_session.h"
 #include "apptraverse/distilled_domain_export.h"
@@ -26,13 +28,19 @@
 #endif
 namespace apptraverse::chat::gui {
 namespace {
-ConnectionAdapters DefaultChatAdapters(std::filesystem::path const& path) {
-  return MakeAetherConnectionAdapters(path, "shared-node-chat");
-}
-
 [[noreturn]] void Fail(char const* text) {
   WriteFatalStderr(text);
   std::abort();
+}
+ChatSession::AdaptersFactory WithDefaultAdapters(ChatSession::AdaptersFactory adapters) {
+  if (adapters) return adapters;
+#ifdef APPTRAVERSE_CHAT_UI_LOCAL_ONLY
+  Fail("SharedNode Chat fixture requires an explicitly supplied local adapter\n");
+#else
+  return [](std::filesystem::path const& path) {
+    return MakeAetherConnectionAdapters(path, "shared-node-chat");
+  };
+#endif
 }
 std::set<ae::ObjId> Constants(ae::RamDomainStorage const& backing) {
   std::set<ae::ObjId> result;
@@ -78,7 +86,7 @@ struct Session::Impl {
                   },
                   {},
                   std::move(flush_transport),
-                  adapters ? std::move(adapters) : DefaultChatAdapters} {}
+                  WithDefaultAdapters(std::move(adapters))} {}
   std::filesystem::path profile;
   std::string name, initial_host;
   bool host{}, load_only{}, started{};

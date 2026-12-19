@@ -42,6 +42,9 @@ platform entry points.
 - The GUI session accepts the same adapter factory as the headless chat
   session. Native test targets inject a private in-memory peer hub. The
   ordinary application still creates the appropriate Æther adapter.
+- Win32 and Web local fixtures link the chat model and platform presenters
+  without the Æther transport SDK. Fixture startup requires an explicit
+  local adapter.
 - Windows restores saved appearance when the launch leaves the theme
   unspecified. The native fixture exercises the same Win32 presenter
   factories and session as the application.
@@ -76,7 +79,7 @@ pre-existing, separately defined LOCAL maximization Event.
 ## Reproducing desktop checks
 
 ```powershell
-cmake --build build/canon-windows --config Debug --target apptraverse_shared_node_headless_check apptraverse_shared_chat_ram_test shared_node_chat apptraverse_shared_chat_ui_model_test apptraverse_shared_chat_ui_checkpoint_test apptraverse_shared_chat_win32_local_test
+cmake --build build/canon-windows --config Debug --target apptraverse_shared_node_headless_check apptraverse_shared_chat_ram_test apptraverse_shared_chat_ui_model_test apptraverse_shared_chat_ui_checkpoint_test apptraverse_shared_chat_win32_local_test
 python tools/run_chat_acceptance.py --desktop-only --build-dir build/canon-windows --config Debug
 ctest --test-dir build/canon-windows -C Debug --output-on-failure -R '^apptraverse_shared_chat_(ram|ui_model)_test$'
 ```
@@ -84,12 +87,14 @@ ctest --test-dir build/canon-windows -C Debug --output-on-failure -R '^apptraver
 The Windows acceptance targets can be configured with
 `APPTRAVERSE_SHARED_NODE_TESTS_ONLY=ON`, `APPTRAVERSE_BUILD_SHARED_NODE_CHAT=ON`,
 `APPTRAVERSE_BUILD_AETHER_LINK=ON` and `BUILD_TESTING=ON`. Local fixtures
-avoid cloud access even though the production application links the SDK. The
+use a private memory adapter. The production application links the SDK. The
 accepted Objects source is revision `2e2ac62e` plus the baseline AppTraverse
 patch `obj-id-thread-safe-v1`.
 
 Running `python tools/run_chat_acceptance.py --build-dir build/fixture-not-built`
 reports each missing fixture as `NOT_RUN` and exits with status 77.
+The legacy PowerShell entry point reports the same status. It exercises two
+fixture peers in one process.
 
 The Linux Debug RAM test passed under a private network namespace. The initial
 GTK fixture passed on both X11 with Xvfb/Openbox and Wayland with WSLg. It
@@ -132,3 +137,38 @@ prefix. Adapters can keep a pending anchor across an empty initial publication.
 The portable companion supply was independently generated twice with
 `apptraverse_chat_apple_ui_exporter --companion-supply <output>`. Both files
 had SHA-256 `c306deb7ab86a2cf0bcde797591388cc9bef01cf26c4dcacda9cd99a0abd235e`.
+
+## Android ARM32 handoff
+
+The Debug native library and both APKs built successfully for `armeabi-v7a`.
+Android build tools verified the fixture package
+`com.apptraverse.sharedchat.fixture`, activity
+`com.apptraverse.sharedchat.MainActivity`, minimum API 24 and target API 34.
+The test package targets only the fixture. The available Android 34 emulator
+exposed x86-64 and ARM64, so the Galaxy A01 runtime check was left to its owner.
+
+| APK | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `sharednode-chat-local-fixture-armeabi-v7a.apk` | 4,846,042 | `569a8c9748f116bd2e09a3a20fc5751b8cbf941561e66b628253e3d64c0b1076` |
+| `sharednode-chat-local-fixture-arm-androidTest.apk` | 26,358 | `2da1913c80848cd98c03da8fd4a72a1e2178eff0e6a4967f67150253f4629ee3` |
+
+Build from `examples/shared_node_chat/android` with the pinned dependency
+cache, JDK 20 and the Android NDK. The native compile reused the configured
+`app/.cxx/Debug/1f394h1l/armeabi-v7a` tree.
+
+```powershell
+cmake --build app/.cxx/Debug/1f394h1l/armeabi-v7a --target shared_chat_android --parallel 2
+.\gradlew.bat --offline --max-workers=1 --no-daemon -PchatAbis=armeabi-v7a -PchatLocalFixture=true "-Papptraverse.cmakeInitialCache=<worktree>/.artifacts/android-canon/local-cache.cmake" :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+Install both APKs with `adb -s SERIAL install -r <apk>`. Then run:
+
+```sh
+adb -s SERIAL shell am instrument -w -r -e mode fixture_host -e profile canon_host com.apptraverse.sharedchat.fixture.test/com.apptraverse.sharedchat.GenericChatInstrumentation
+adb -s SERIAL shell am force-stop com.apptraverse.sharedchat.fixture
+adb -s SERIAL shell am instrument -w -r -e mode fixture_join -e profile canon_join com.apptraverse.sharedchat.fixture.test/com.apptraverse.sharedchat.GenericChatInstrumentation
+```
+
+Use unused profile names for each run. The `local_prepare` and `local_verify`
+modes cover the cold LOCAL case. Force-stop the fixture between those modes
+and pass the prepare run's printed `expectedUid` and `oldPid` to verify.

@@ -1,5 +1,5 @@
-function(configure_shared_chat_web target)
-  target_link_libraries(${target} PRIVATE apptraverse_shared_chat_ui apptraverse_ui_web)
+function(configure_shared_chat_web target ui)
+  target_link_libraries(${target} PRIVATE ${ui} apptraverse_ui_web)
   target_compile_options(${target} PRIVATE -pthread)
   target_link_options(${target} PRIVATE
     --bind
@@ -14,11 +14,11 @@ function(configure_shared_chat_web target)
 endfunction()
 
 add_executable(shared_node_chat_web main.cpp)
-configure_shared_chat_web(shared_node_chat_web)
+configure_shared_chat_web(shared_node_chat_web apptraverse_shared_chat_ui)
 configure_file(push-worker.js ${CMAKE_CURRENT_BINARY_DIR}/push-worker.js COPYONLY)
 
 add_executable(apptraverse_shared_chat_web_fixture EXCLUDE_FROM_ALL main.cpp)
-configure_shared_chat_web(apptraverse_shared_chat_web_fixture)
+configure_shared_chat_web(apptraverse_shared_chat_web_fixture apptraverse_shared_chat_ui_fixture)
 set_target_properties(apptraverse_shared_chat_web_fixture PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/test-artifacts/shared-chat-web")
 target_compile_definitions(apptraverse_shared_chat_web_fixture PRIVATE

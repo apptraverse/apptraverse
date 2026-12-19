@@ -267,6 +267,7 @@ def main():
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
+        print(f"Chrome {browser.version}", flush=True)
 
         def configure_context(context):
             context.route("**/*", route_request)

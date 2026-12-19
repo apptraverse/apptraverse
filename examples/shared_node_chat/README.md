@@ -34,17 +34,21 @@ The current chat graph, messages, drafts, names and pending receipts live only
 in RAM. Send/receive, checkpoint and shutdown never write chat business USER.
 Closing a process discards that graph; a returning participant explicitly joins
 the live host again and may receive its retained snapshot. The SDK identity
-remains private under the independent `transport/sdk` profile. Native device
-preferences and window placement alone persist in `local/user.bin`, using the
-ordinary native object format. Old experimental chat business files are neither
-read nor deleted. Earlier platform restore reports retain their historical scope
-and are superseded by this policy.
+remains private under the independent `transport/sdk` profile. The native
+object file `local/user.bin` stores device preferences, window placement and
+the transcript anchor on backends that support it. The anchor identifies the
+message and offset to restore when peer history arrives. Old experimental
+chat business files are neither read nor deleted. Earlier platform restore
+reports retain their historical scope and are superseded by this policy.
 
 The Windows GUI reopens its profile's UI LOCAL in both Debug and Release.
 Other Debug hosts use fresh UI LOCAL under `debug-run-*` unless their load-only
 mode is selected.
 Shipping consumers use the matching embedded supply; the Debug exporter prepares
 that supply without adding application migrations.
+
+Regenerate the portable Events and transcript LOCAL backing with the Debug
+`apptraverse_chat_apple_ui_exporter --companion-supply examples/shared_node_chat/generated/chat_ui_events.h`.
 
 ```powershell
 ./examples/shared_node_chat/run_demo.ps1
