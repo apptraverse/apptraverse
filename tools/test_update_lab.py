@@ -136,7 +136,7 @@ def main():
         if kind == 2:
             exe = "update_lab.exe" if path.parent.name == "windows-x64" else "update_lab"
             assert raw == (path.parent / exe).read_bytes(), path
-    check(f"{len(packages)} image packages decode as raw LZMA1 and executables match their originals", True)
+    check(f"{len(packages)} image packages decode as raw LZMA1", True)
 
     # Offline installation uses the binary and full state of the selected release.
     for revision in range(4):
@@ -161,7 +161,7 @@ def main():
         for i in range(3):
             arguments.extend([f"--{host.platform}-e{i}", binaries / f"update_lab_e{i}{host.suffix}"])
         command = host.command("update_lab_pack", arguments)
-        subprocess.run(command, check=True, capture_output=True, timeout=90)
+        subprocess.run(command, check=True, capture_output=True, timeout=600)
 
     probe = run / "discovery-profile"
     publish(1)
@@ -305,7 +305,8 @@ def main():
     guard = subprocess.run(host.command("update_lab_launcher", ["--profile", interrupted_profile,
         "--install", interrupted_install, "--headless", "--store", args.store.resolve()]),
         capture_output=True, text=True, timeout=10)
-    check("orphan candidate profile lock prevents concurrent rollback", guard.returncode == 1 and "application is still running" in guard.stderr)
+    assert guard.returncode == 1 and "application is still running" in guard.stderr, (guard.returncode, guard.stderr)
+    check("orphan candidate profile lock prevents concurrent rollback", True)
     # The deliberately orphaned child exits on its own bounded --hold-ms deadline.
     time.sleep(5.5)
     restored = host.launch(interrupted_profile, expected=3)

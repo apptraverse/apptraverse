@@ -22,6 +22,10 @@ enum {
   LanguageList = 101, ReleaseList, NoteEdit, SaveNote, Add, SlowControl, Bad, ExportUser, ImportUser,
   CheckUpdateButton, DataUpdateButton, ExeUpdateButton, PauseDownloadButton
 };
+struct ListDisplay {
+  std::vector<std::string> rows;
+  int selection{-1};
+};
 class Window {
  public:
   using Slot = ControlSlot;
@@ -37,7 +41,7 @@ class Window {
   std::array<RECT, static_cast<std::size_t>(Slot::Broken) + 1> frames{};
   std::unique_ptr<win::WinUiEnvironment> environment;
   win::WinAccessibleName language_name, release_name, note_name, clone_name, progress_name;
-  std::vector<std::string> language_rows, release_rows, clone_rows;
+  ListDisplay language_rows, release_rows, clone_rows;
   std::string published_note;
   HWND artwork{}, localized_artwork{};
   HBITMAP artwork_bitmap{}, localized_artwork_bitmap{};
@@ -85,20 +89,25 @@ class Window {
     if (!progress || rect.right == 0 || rect.bottom == 0) return;
     auto root = NativeLayout(Lifecycle(), !artwork_path.empty(), !localized_artwork_path.empty());
     std::vector<apptraverse::ui::UiLayoutMeasurement> measurements;
-    for (auto button : {refresh, update_data, update_exe, save, add, pause_download, export_button, import_button, bad}) {
-      if (!button) continue;
-      auto length = GetWindowTextLengthW(button);
+    for (std::uint32_t slot = 1; slot < controls.size(); ++slot) {
+      auto control = controls[slot];
+      if (!control) continue;
+      auto& measurement = measurements.emplace_back();
+      measurement.control_id = slot;
+      wchar_t kind[16]{};
+      GetClassNameW(control, kind, 16);
+      if (lstrcmpiW(kind, WC_BUTTONW) != 0) continue;
+      auto length = GetWindowTextLengthW(control);
       std::wstring text(length + 1, L'\0');
-      GetWindowTextW(button, text.data(), static_cast<int>(text.size()));
-      HDC dc = GetDC(button);
+      GetWindowTextW(control, text.data(), static_cast<int>(text.size()));
+      HDC dc = GetDC(control);
       auto previous = SelectObject(dc, environment->font());
       SIZE extent{};
       GetTextExtentPoint32W(dc, text.data(), length, &extent);
       SelectObject(dc, previous);
-      ReleaseDC(button, dc);
-      auto slot = std::find(controls.begin(), controls.end(), button) - controls.begin();
-      double width = extent.cx * 96.0 / dpi + 26;
-      measurements.push_back({static_cast<std::uint32_t>(slot), width, 0, width, 0});
+      ReleaseDC(control, dc);
+      measurement.min_width = measurement.preferred_width = extent.cx * 96.0 / dpi + 26;
+      measurement.min_height = measurement.preferred_height = extent.cy * 96.0 / dpi + 10;
     }
     auto result = apptraverse::ui::ComputeUiConstraintLayout(
         root, rect.right * 96.0 / dpi, rect.bottom * 96.0 / dpi, measurements);
@@ -162,8 +171,9 @@ class Window {
     EnableWindow(update_data, interactive && display.data_available);
     EnableWindow(update_exe, interactive && display.exe_available);
   }
-  void UpdateList(HWND control, std::vector<std::string>& shown, std::vector<std::string> rows, int selection) {
-    if (shown != rows) {
+  void UpdateList(HWND control, ListDisplay& shown, std::vector<std::string> rows, int selection) {
+    bool rows_changed = shown.rows != rows;
+    if (rows_changed) {
       auto top = SendMessageW(control, LB_GETTOPINDEX, 0, 0);
       SendMessageW(control, LB_RESETCONTENT, 0, 0);
       for (auto const& row : rows) {
@@ -171,10 +181,15 @@ class Window {
         SendMessageW(control, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
       }
       if (top > 0 && static_cast<std::size_t>(top) < rows.size()) SendMessageW(control, LB_SETTOPINDEX, top, 0);
-      shown = std::move(rows);
+      shown.rows = std::move(rows);
     }
-    if (SendMessageW(control, LB_GETCURSEL, 0, 0) != selection)
-      SendMessageW(control, LB_SETCURSEL, selection, 0);
+    // A progress publication must not overwrite a native selection already
+    // in flight to CommandMessage. Apply changes to the published selection.
+    if (rows_changed || shown.selection != selection) {
+      shown.selection = selection;
+      if (SendMessageW(control, LB_GETCURSEL, 0, 0) != selection)
+        SendMessageW(control, LB_SETCURSEL, selection, 0);
+    }
   }
   void WriteSmokeTree(ViewData const& d) {
     auto accessible_name = [](HWND control) {

@@ -87,6 +87,8 @@ int main(int argc, char** argv) {
     }
     else if (arg == "--image" && n + 1 < argc) image = fs::absolute(argv[++n]);
     else if (arg == "--seed" && n + 1 < argc) seed = fs::absolute(argv[++n]);
+    else if ((arg == "--store" || arg == "--snapshot-file" || arg == "--export" || arg == "--import") && n + 1 < argc)
+      forwarded.insert(forwarded.end(), {arg, fs::absolute(argv[++n]).string()});
     else if (arg == "--health-timeout-ms" && n + 1 < argc) timeout_ms = static_cast<unsigned>(std::stoul(argv[++n]));
     else if (arg == "--suppress-candidate-health") suppress_health = true;
     else forwarded.push_back(std::move(arg));
