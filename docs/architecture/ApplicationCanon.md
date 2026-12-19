@@ -6,7 +6,7 @@ Use this canon for new AppTraverse applications. Enable the [distribution canon]
 2. Report failures at the boundary that loads required state or creates native resources.
 3. Set persistent defaults explicitly in the supply builder, loader, or event producer.
 4. Represent real lifecycle states, including lazy, closed, disabled, and waiting for a parent.
-5. Keep the model authoritative. Route UI commands through a presenter and the model proxy, apply Events on the model thread, and publish the result to the UI mirror.
+5. Keep the model authoritative. After initial construction or load, change model state only by applying Events on the model thread. Route UI commands through a presenter and the model proxy. Publish the result to the UI mirror.
 6. Keep presenters thin. They translate platform input, measure content, and apply the published projection. Business decisions belong in the model.
 7. Use the common application host, sessions, layout, and controls. Library code stays independent of individual examples.
 8. Register the required types at the application entry point.
@@ -26,7 +26,7 @@ Use this canon for new AppTraverse applications. Enable the [distribution canon]
 22. Verify business behavior headlessly and native input and presentation with targeted UI checks.
 23. Start prototypes with an explicit S0 schema. Define compatibility and migration when the application requires they be supported.
 24. Handle real platform, storage, and service failures at their boundaries. Execute side effects in every build configuration.
-25. Use the components required by the application. Add platform or service capabilities when the task calls for them.
+25. Reuse AppTraverse components and presenters when they meet the application's requirements. Generate missing components and presenters in the project's own component library, following the same model and presentation contracts. Contributors can propose reusable implementations for inclusion in AppTraverse. Add platform or service capabilities when the task calls for them.
 26. Follow the library's C++20 build profile and object system. Keep platform types at the native boundary.
 27. Build Debug incrementally by default. Build other configurations when requested and verify the actual artifact.
 28. Include synchronization and distribution clients only for explicitly enabled features. Direct access to an external API uses that API's own service boundary.
