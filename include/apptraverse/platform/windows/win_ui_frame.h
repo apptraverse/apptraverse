@@ -3,11 +3,17 @@
 
 #include <windows.h>
 #include <string>
+#include <string_view>
 
 namespace apptraverse::ui::windows {
 
 inline constexpr UINT kWinWrappedLabelDrawFlags =
     DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX | DT_EXTERNALLEADING;
+
+// Paint text with premultiplied alpha for a client area extended into DWM
+// glass. The caller supplies the selected font and an opaque fallback.
+bool TryDrawWinCompositedText(HWND window, HDC dc, RECT bounds,
+                              std::wstring_view text, UINT format, COLORREF color);
 
 DWORD WindowStyleForClientFrame();
 void ClientSizeToOuter(int client_width, int client_height, int& outer_width,
