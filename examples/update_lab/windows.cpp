@@ -86,8 +86,8 @@ class Window {
   void Layout() {
     RECT rect{};
     GetClientRect(window, &rect);
-    if (!progress || rect.right == 0 || rect.bottom == 0) return;
-    auto root = NativeLayout(Lifecycle(), !artwork_path.empty(), !localized_artwork_path.empty());
+    if (!ui || rect.right == 0 || rect.bottom == 0) return;
+    auto const& root = static_cast<LabView const&>(ui->root()).layout;
     std::vector<apptraverse::ui::UiLayoutMeasurement> measurements;
     for (std::uint32_t slot = 1; slot < controls.size(); ++slot) {
       auto control = controls[slot];
@@ -271,7 +271,6 @@ class Window {
     Text(language_label, d.text[Language]); Text(release_label, d.text[Version]);
     language_name.Set(languages, d.text[Language]);
     release_name.Set(releases, d.text[Version]);
-    progress_name.Set(progress, d.text.size() == LifecycleTextCount ? d.text[Percent] : d.text[Downloading]);
     if (!Lifecycle()) {
       Text(note_label, d.text[Note]);
       note_name.Set(note, d.text[Note]);
@@ -304,6 +303,7 @@ class Window {
     }
     auto const& download = view.download->state;
     auto display = DescribeDownload(d, download, Lifecycle());
+    progress_name.Set(progress, display.accessible_name);
     SendMessageW(progress, PBM_SETRANGE32, 0, 1000);
     SendMessageW(progress, PBM_SETPOS, display.total ? display.done * 1000 / display.total : 0, 0);
     Text(pause_download, display.pause);
