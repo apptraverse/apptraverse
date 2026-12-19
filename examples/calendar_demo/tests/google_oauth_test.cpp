@@ -111,6 +111,12 @@ void CheckTokens() {
                               false, {});
   Check(token.access_token == "synthetic-token" && token.expires_in == 3600,
         "Successful refresh must retain access token and expiry");
+  Check(HasCalendarScope(kCalendarScopes), "Accept the new read-only events grant");
+  Check(IsCalendarReadPath(L"/calendar/v3/calendars/group%40example.com/events?singleEvents=true") &&
+            IsCalendarReadPath(L"/calendar/v3/users/me/calendarList?maxResults=250"),
+        "Allow the calendar list and events on a secondary calendar");
+  Check(!IsCalendarReadPath(L"/calendar/v3/calendars/group%2Fother/events?singleEvents=true"),
+        "Reject a separator in the calendar ID segment");
 
   auto const id = "calendar-oauth-local-test-" + RandomKey();
   auto const missing = LoadGoogleRefreshToken(id);

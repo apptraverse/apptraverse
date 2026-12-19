@@ -34,36 +34,69 @@ std::string Environment(char const* key) {
 
 struct EventsResult {
   unsigned status;
+  bool primary_only{};
   std::vector<CalendarEvent> events;
 };
 
-EventsResult FetchEvents(std::string_view access_token, std::stop_token stop) {
-  EventsResult result{200, {}};
-  auto const begin = UnixNow();
-  auto const end = begin + std::chrono::seconds{kEventWindow}.count();
+template <class Page, class Path, class Parse, class Collect>
+unsigned ReadPages(std::string_view access_token, std::stop_token stop,
+                   Path path_for, Parse parse, Collect collect) {
   std::set<std::string> page_tokens;
   std::string page_token;
   do {
-    if (stop.stop_requested()) {
-      return {0, {}};
-    }
-    auto const path = GoogleCalendarEventsPath(begin, end, page_token);
+    if (stop.stop_requested()) return 0;
+    auto const path = path_for(page_token);
     auto const response = GetGoogleCalendar(std::wstring(path.begin(), path.end()),
                                             access_token, stop);
-    if (response.status != 200) {
-      return {response.status, {}};
-    }
-    GoogleCalendarPage page;
-    if (!ParseGoogleCalendarPage(response.body, page)) {
-      return {0, {}};
-    }
-    result.events.insert(result.events.end(), std::make_move_iterator(page.events.begin()),
-                         std::make_move_iterator(page.events.end()));
+    if (response.status != 200) return response.status;
+    Page page;
+    if (!parse(response.body, page)) return 0;
+    collect(page);
     page_token = std::move(page.next_page_token);
-    if (!page_token.empty() && !page_tokens.insert(page_token).second) {
-      return {0, {}};
-    }
+    if (!page_token.empty() && !page_tokens.insert(page_token).second) return 0;
   } while (!page_token.empty());
+  return 200;
+}
+
+EventsResult FetchEvents(std::string_view access_token, std::stop_token stop) {
+  std::set<std::string> calendars;
+  auto const list_status = ReadPages<GoogleCalendarListPage>(
+      access_token, stop, GoogleCalendarListPath, ParseGoogleCalendarListPage,
+      [&](GoogleCalendarListPage& page) {
+        calendars.insert(std::make_move_iterator(page.selected_ids.begin()),
+                         std::make_move_iterator(page.selected_ids.end()));
+      });
+  // Earlier installations have a stored grant for events only. Keep their
+  // primary events visible and let the user authorize the additional calendars.
+  if (list_status == 403) {
+    calendars = {"primary"};
+  } else if (list_status != 200) {
+    return {list_status, false, {}};
+  }
+
+  EventsResult result{200, list_status == 403, {}};
+  auto const begin = UnixNow();
+  auto const end = begin + std::chrono::seconds{kEventWindow}.count();
+  for (auto const& calendar : calendars) {
+    auto const offset = result.events.size();
+    auto const status = ReadPages<GoogleCalendarPage>(access_token, stop,
+        [&](std::string_view token) { return GoogleCalendarEventsPath(begin, end, token, calendar); },
+        ParseGoogleCalendarPage, [&](GoogleCalendarPage& page) {
+          for (auto& event : page.events) {
+            event.id = calendar + "\n" + event.id;
+            result.events.push_back(std::move(event));
+          }
+        });
+    if (!result.primary_only && (status == 404 || status == 410)) {
+      // A subscription can disappear between listing the calendars and reading it.
+      result.events.resize(offset);
+      continue;
+    }
+    if (status != 200) return {status, false, {}};
+  }
+  std::stable_sort(result.events.begin(), result.events.end(), [](auto const& a, auto const& b) {
+    return a.start_unix_seconds < b.start_unix_seconds;
+  });
   return result;
 }
 
@@ -179,7 +212,8 @@ class CalendarService::Impl {
     if (credentials_.client_id.empty()) {
       return;
     }
-    if (!refresh_token_.empty()) {
+    auto const upgrading = snapshot_.status == CalendarStatus::PrimaryReady;
+    if (!refresh_token_.empty() && !upgrading) {
       ReadCalendar(stop);
       return;
     }
@@ -189,7 +223,7 @@ class CalendarService::Impl {
       return;
     }
     if (token.access_token.empty() || token.refresh_token.empty()) {
-      Publish(CalendarStatus::AuthorizationFailed);
+      Publish(upgrading ? CalendarStatus::PrimaryReady : CalendarStatus::AuthorizationFailed);
       return;
     }
     if (UseToken(std::move(token))) {
@@ -237,7 +271,7 @@ class CalendarService::Impl {
     }
     if (result.status == 200) {
       snapshot_.events = std::move(result.events);
-      Publish(CalendarStatus::Ready);
+      Publish(result.primary_only ? CalendarStatus::PrimaryReady : CalendarStatus::Ready);
     } else if (result.status == 401) {
       RequireReconnect();
     } else {

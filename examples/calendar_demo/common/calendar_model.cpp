@@ -105,6 +105,7 @@ std::string StatusText(CalendarStatus status, bool russian) {
       case CalendarStatus::Disconnected: return "Подключите календарь Google";
       case CalendarStatus::Connecting: return "Ожидание ответа Google";
       case CalendarStatus::Ready: return "Календарь Google подключён";
+      case CalendarStatus::PrimaryReady: return "Только основной календарь. Подключите остальные.";
       case CalendarStatus::Reconnect: return "Подключите календарь повторно";
       case CalendarStatus::AuthorizationFailed: return "Ошибка подключения. Попробуйте снова.";
       case CalendarStatus::Offline: return "Календарь недоступен. Попробуйте обновить.";
@@ -122,6 +123,7 @@ std::string StatusText(CalendarStatus status, bool russian) {
     case CalendarStatus::Disconnected: return disconnected;
     case CalendarStatus::Connecting: return connecting;
     case CalendarStatus::Ready: return ready;
+    case CalendarStatus::PrimaryReady: return "Primary calendar only. Connect to include the others.";
     case CalendarStatus::Reconnect: return reconnect;
     case CalendarStatus::AuthorizationFailed: return authorization_failed;
     case CalendarStatus::Offline: return offline;
@@ -297,10 +299,8 @@ void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
 void CalendarApplication::UpdateMeetingList() {
   std::vector<std::string> rows;
   rows.reserve(events_.size());
-  auto const limit = std::chrono::duration_cast<std::chrono::seconds>(
-      (std::chrono::system_clock::now() + std::chrono::days{kCalendarListDays}).time_since_epoch()).count();
   for (auto const& meeting : events_) {
-    if (meeting.start_unix_seconds < limit) rows.push_back(EventLabel(meeting, local.preferences->value.language == 1));
+    rows.push_back(EventLabel(meeting, local.preferences->value.language == 1));
   }
   if (rows == visible_rows_) return;
   visible_rows_ = std::move(rows);
@@ -348,7 +348,8 @@ void CalendarApplication::PublishPresentation(CalendarStatus next_status) {
 
   std::string new_reminder_id, new_reminder_title, new_reminder_url;
   std::size_t due_count = 0;
-  if (next_status == CalendarStatus::Ready || next_status == CalendarStatus::Offline) {
+  if (next_status == CalendarStatus::Ready || next_status == CalendarStatus::PrimaryReady ||
+      next_status == CalendarStatus::Offline) {
     for (auto const& meeting : events_) {
       if (meeting.all_day || meeting.start_unix_seconds < now ||
           meeting.start_unix_seconds - now > 300) continue;
@@ -388,9 +389,12 @@ void CalendarApplication::Apply(CalendarPresentationEvent const& event) {
   controls.clock_text->Materialize(event.clock, {}, true, true, true);
   controls.next_meeting_text->Materialize(event.next_meeting, {}, true, true, true);
   controls.connect->MaterializeEnabled(status == CalendarStatus::Disconnected ||
-      status == CalendarStatus::Reconnect || status == CalendarStatus::AuthorizationFailed);
-  controls.refresh->MaterializeEnabled(status == CalendarStatus::Ready || status == CalendarStatus::Offline);
+      status == CalendarStatus::Reconnect || status == CalendarStatus::AuthorizationFailed ||
+      status == CalendarStatus::PrimaryReady);
+  controls.refresh->MaterializeEnabled(status == CalendarStatus::Ready || status == CalendarStatus::PrimaryReady ||
+                                       status == CalendarStatus::Offline);
   controls.disconnect->MaterializeEnabled(status == CalendarStatus::Connecting || status == CalendarStatus::Ready ||
+                                         status == CalendarStatus::PrimaryReady ||
                                          status == CalendarStatus::Offline || status == CalendarStatus::Reconnect);
   if (!event.reminder_id.empty()) {
     reminder_id = event.reminder_id;

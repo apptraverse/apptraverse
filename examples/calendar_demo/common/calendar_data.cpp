@@ -191,6 +191,21 @@ void AppendQueryValue(std::string& path, std::string_view value) {
   }
 }
 
+bool ReadNextPageToken(GoogleJsonValue const& page, std::string& value) {
+  auto const* next = page.Find("nextPageToken");
+  if (!next) return true;
+  if (next->kind != Kind::kString) return false;
+  value = next->text;
+  return true;
+}
+
+void AppendPageToken(std::string& path, std::string_view page_token) {
+  if (!page_token.empty()) {
+    path += "&pageToken=";
+    AppendQueryValue(path, page_token);
+  }
+}
+
 }  // namespace
 
 bool ParseGoogleCalendarPage(std::string_view json, GoogleCalendarPage& result) {
@@ -199,10 +214,7 @@ bool ParseGoogleCalendarPage(std::string_view json, GoogleCalendarPage& result) 
     return false;
   }
   GoogleCalendarPage page;
-  if (auto const* next = object.Find("nextPageToken")) {
-    if (next->kind != Kind::kString) return false;
-    page.next_page_token = next->text;
-  }
+  if (!ReadNextPageToken(object, page.next_page_token)) return false;
   if (auto const* events = object.Find("items")) {
     if (events->kind != Kind::kArray) return false;
     page.events.reserve(events->array.size());
@@ -217,25 +229,61 @@ bool ParseGoogleCalendarPage(std::string_view json, GoogleCalendarPage& result) 
   return true;
 }
 
+bool ParseGoogleCalendarListPage(std::string_view json, GoogleCalendarListPage& result) {
+  GoogleJsonValue object;
+  if (!ParseGoogleJson(json, object) || object.kind != Kind::kObject || object.Find("error")) {
+    return false;
+  }
+  auto const* kind = object.Find("kind");
+  if (!kind || kind->kind != Kind::kString || kind->text != "calendar#calendarList") return false;
+  GoogleCalendarListPage page;
+  if (!ReadNextPageToken(object, page.next_page_token)) return false;
+  if (auto const* items = object.Find("items")) {
+    if (items->kind != Kind::kArray) return false;
+    for (auto const& calendar : items->array) {
+      if (calendar.kind != Kind::kObject) return false;
+      auto const* selected = calendar.Find("selected");
+      if (!selected) continue;
+      if (selected->kind != Kind::kBoolean) return false;
+      if (selected->text == "false") continue;
+      auto const* role = calendar.Find("accessRole");
+      auto const* id = calendar.Find("id");
+      if (!role || role->kind != Kind::kString || !id ||
+          id->kind != Kind::kString || id->text.empty()) return false;
+      if (role->text == "reader" || role->text == "writer" || role->text == "owner" ||
+          role->text == "writerWithoutPrivateAccess") {
+        page.selected_ids.push_back(id->text);
+      }
+    }
+  }
+  result = std::move(page);
+  return true;
+}
+
+std::string GoogleCalendarListPath(std::string_view page_token) {
+  std::string path = "/calendar/v3/users/me/calendarList?showHidden=false&maxResults=250"
+                     "&fields=kind,nextPageToken,items(id,selected,accessRole)";
+  AppendPageToken(path, page_token);
+  return path;
+}
+
 std::string GoogleCalendarEventsPath(std::int64_t time_min_unix_seconds,
                                      std::int64_t time_max_unix_seconds,
-                                     std::string_view page_token) {
-  if (time_min_unix_seconds >= time_max_unix_seconds) return {};
+                                     std::string_view page_token, std::string_view calendar_id) {
+  if (time_min_unix_seconds >= time_max_unix_seconds || calendar_id.empty()) return {};
   auto const minimum = UtcTimestamp(time_min_unix_seconds);
   auto const maximum = UtcTimestamp(time_max_unix_seconds);
   if (minimum.empty() || maximum.empty()) return {};
 
-  std::string path = "/calendar/v3/calendars/primary/events?singleEvents=true"
-                     "&showDeleted=false&orderBy=startTime&timeZone=UTC&maxResults=250"
-                     "&fields=kind,nextPageToken,items(id,summary,status,start,end,hangoutLink,"
-                     "conferenceData(entryPoints(entryPointType,uri)))&timeMin=";
+  std::string path = "/calendar/v3/calendars/";
+  AppendQueryValue(path, calendar_id);
+  path += "/events?singleEvents=true&showDeleted=false&orderBy=startTime&timeZone=UTC&maxResults=250"
+          "&fields=kind,nextPageToken,items(id,summary,status,start,end,hangoutLink,"
+          "conferenceData(entryPoints(entryPointType,uri)))&timeMin=";
   AppendQueryValue(path, minimum);
   path += "&timeMax=";
   AppendQueryValue(path, maximum);
-  if (!page_token.empty()) {
-    path += "&pageToken=";
-    AppendQueryValue(path, page_token);
-  }
+  AppendPageToken(path, page_token);
   return path;
 }
 

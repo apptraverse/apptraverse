@@ -32,10 +32,10 @@ notification-area icon and select **Keep widget on top** to pin or unpin
 the Next meeting window. Turning pinning on also shows the widget if it was
 hidden. **Show widget** shows it without changing the pin.
 
-Double-click the widget to open the main window. The widget uses a larger
-version of the Windows message font and blinks the clock separator once a
-second. Use the widget dropdown to choose a window of 1, 3, 7, 14 or 30 days
-for the next timed meeting. The main event list still shows seven days.
+Click the tray icon to open the main window. The widget uses a larger Windows
+message font and blinks the clock separator once a second. Use the widget
+dropdown to choose a window of 1, 3, 7, 14 or 30 days for the next timed
+meeting. The main event list shows the next 30 days.
 
 Use **Exit** in the tray to save the profile. The embedded application restores
 language, theme, pinning, widget horizon, the first visible list row, window
@@ -58,9 +58,11 @@ other than the standard preset. Build the `win32_calendar_demo` target.
 2. Set `APPTRAVERSE_GOOGLE_CALENDAR_CLIENT_ID` and, if the Desktop app credentials
    include one, `APPTRAVERSE_GOOGLE_CALENDAR_CLIENT_SECRET` in the launch environment.
 3. Start the executable and choose **Connect Google Calendar**. Approve access in the system
-   browser. The client asks for read access to events in owned calendars using
-   `https://www.googleapis.com/auth/calendar.events.owned.readonly`. This
-   example reads only the account's primary calendar.
+   browser. The client asks for read-only access to the calendar list and events.
+   It reads the calendars selected in Google Calendar that allow reading events.
+   Users of earlier builds can select **Connect Google Calendar** again to
+   add the calendar-list permission while keeping their original connection
+   until the new consent succeeds.
 
 The C++ client uses a temporary loopback callback for the OAuth authorization
 code and WinHTTP for Google's token and Calendar endpoints. Windows Credential

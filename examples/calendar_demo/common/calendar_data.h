@@ -25,6 +25,11 @@ struct GoogleCalendarPage {
   std::string next_page_token;
 };
 
+struct GoogleCalendarListPage {
+  std::vector<std::string> selected_ids;
+  std::string next_page_token;
+};
+
 // Reads one page of a full events.list snapshot. Cancelled events are omitted.
 // On failure the caller keeps its existing page or published snapshot.
 [[nodiscard]] bool ParseGoogleCalendarPage(std::string_view json,
@@ -32,7 +37,10 @@ struct GoogleCalendarPage {
 
 [[nodiscard]] std::string GoogleCalendarEventsPath(
     std::int64_t time_min_unix_seconds, std::int64_t time_max_unix_seconds,
-    std::string_view page_token = {});
+    std::string_view page_token = {}, std::string_view calendar_id = "primary");
+
+[[nodiscard]] bool ParseGoogleCalendarListPage(std::string_view json, GoogleCalendarListPage& result);
+[[nodiscard]] std::string GoogleCalendarListPath(std::string_view page_token = {});
 
 }  // namespace apptraverse::example::calendar
 

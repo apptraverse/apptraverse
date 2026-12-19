@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
 
 #include <array>
 #include <cstdio>
@@ -328,9 +329,11 @@ int wmain(int argc, wchar_t** argv) {
       !child.Wait([&] { return !IsWindowVisible(app.main); })) {
     return Fail("Closing the calendar did not hide it to the notification area");
   }
-  if (!PostMessageW(app.widget, WM_LBUTTONDBLCLK, 0, 0) ||
+  DWORD_PTR result{};
+  if (!Send(app.widget, WM_LBUTTONDBLCLK, 0, 0, result) || IsWindowVisible(app.main) ||
+      !PostMessageW(app.main, WM_APP + 62, 0, NIN_SELECT) ||
       !child.Wait([&] { return IsWindowVisible(app.main); })) {
-    return Fail("Double-clicking the widget did not reopen the calendar");
+    return Fail("Only the tray command should reopen the calendar");
   }
   if (!PostMessageW(app.widget, WM_CLOSE, 0, 0) ||
       !child.Wait([&] { return !IsWindowVisible(app.widget); })) {

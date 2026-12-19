@@ -30,8 +30,13 @@ namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
-constexpr std::string_view kCalendarScope =
+constexpr std::string_view kLegacyCalendarScope =
     "https://www.googleapis.com/auth/calendar.events.owned.readonly";
+constexpr std::string_view kCalendarEventsScope =
+    "https://www.googleapis.com/auth/calendar.events.readonly";
+constexpr std::string_view kCalendarScopes =
+    "https://www.googleapis.com/auth/calendar.events.readonly "
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
 constexpr std::string_view kCallbackPath = "/oauth2callback";
 constexpr std::size_t kMaxResponseBytes = 4 * 1024 * 1024;
 
@@ -400,7 +405,8 @@ GoogleTokenResult TokenError(std::string error, bool reconnect = false) {
 bool HasCalendarScope(std::string_view scopes) {
   while (!scopes.empty()) {
     auto const end = scopes.find(' ');
-    if (scopes.substr(0, end) == kCalendarScope) return true;
+    auto const scope = scopes.substr(0, end);
+    if (scope == kCalendarEventsScope || scope == kLegacyCalendarScope) return true;
     if (end == std::string_view::npos) break;
     scopes.remove_prefix(end + 1);
   }
@@ -459,7 +465,7 @@ GoogleTokenResult AuthorizeGoogle(GoogleCredentials const& credentials, std::sto
   redirect += kCallbackPath;
   auto const url = WidenAscii("https://accounts.google.com/o/oauth2/v2/auth?" + Form({
       {"client_id", credentials.client_id}, {"redirect_uri", redirect},
-      {"response_type", "code"}, {"scope", kCalendarScope}, {"access_type", "offline"},
+      {"response_type", "code"}, {"scope", kCalendarScopes}, {"access_type", "offline"},
       {"prompt", "consent"}, {"code_challenge", challenge},
       {"code_challenge_method", "S256"}, {"state", state},
   }));
@@ -502,9 +508,27 @@ bool RevokeGoogle(std::string_view refresh_token, std::stop_token stop) {
          PostToken(L"/revoke", Form({{"token", refresh_token}}), stop).status == 200;
 }
 
+bool IsCalendarReadPath(std::wstring_view path) {
+  if (path.starts_with(L"/calendar/v3/users/me/calendarList?")) return true;
+  constexpr std::wstring_view root = L"/calendar/v3/calendars/";
+  if (!path.starts_with(root)) return false;
+  path.remove_prefix(root.size());
+  auto const end = path.find(L'/');
+  if (end == path.npos || !path.substr(end).starts_with(L"/events?")) return false;
+  auto id = path.substr(0, end);
+  if (id.empty() || id == L"." || id == L"..") return false;
+  for (std::size_t i = 0; i < id.size(); ++i) {
+    if (id[i] >= L'!' && id[i] <= L'~' && Unreserved(static_cast<char>(id[i]))) continue;
+    auto const escaped = id.substr(i, 3);
+    if (escaped != L"%40" && escaped != L"%23" && escaped != L"%2B") return false;
+    i += 2;
+  }
+  return true;
+}
+
 GoogleHttpResult GetGoogleCalendar(std::wstring_view path, std::string_view access_token,
                                   std::stop_token stop) {
-  if (!path.starts_with(L"/calendar/v3/calendars/primary/events?") ||
+  if (!IsCalendarReadPath(path) ||
       !std::ranges::all_of(path, [](wchar_t c) { return c >= L'!' && c <= L'~' && c != L'#'; }) ||
       !VisibleAscii(access_token)) {
     return {};
