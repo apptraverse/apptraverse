@@ -24,7 +24,7 @@ ui::UiLocalizationString::ptr Label(ae::Domain& domain, Translations text) {
   auto label = ui::UiLocalizationString::ptr::Create(ae::CreateWith{domain});
   MarkConstant(*label);
   for (auto const* translation : {text.first, text.second}) {
-    auto value = ui::UiString::ptr::Create(ae::CreateWith{domain});
+    auto value = ui::UiString::ptr::Create(ae::CreateWith{domain}.with_flags(ae::ObjFlags::kUnloadedByDefault));
     MarkConstant(*value);
     value->utf8 = translation;
     label->strings.push_back(std::move(value));
