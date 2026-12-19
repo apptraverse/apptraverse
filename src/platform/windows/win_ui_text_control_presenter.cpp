@@ -25,18 +25,18 @@ std::wstring ReadText(HWND hwnd) {
 void PaintPresentationLabel(HWND label, HDC dc, WinDesktopWindowPresenter const& desktop) {
   RECT bounds{};
   if (!GetClientRect(label, &bounds)) return;
-  auto const brush = desktop.HasPresentationBackdrop()
-      ? static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH))
-      : reinterpret_cast<HBRUSH>(SendMessageW(GetParent(label), WM_CTLCOLORSTATIC,
-                                             reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(label)));
-  FillRect(dc, &bounds, brush);
   auto const font = reinterpret_cast<HFONT>(SendMessageW(label, WM_GETFONT, 0, 0));
   auto const previous = font ? SelectObject(dc, font) : nullptr;
   int const mode = SetBkMode(dc, TRANSPARENT);
-  auto const color = SetTextColor(dc, desktop.PresentationForeground());
+  auto const foreground = desktop.PresentationForeground();
   auto const text = ReadText(label);
-  DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &bounds, kWinWrappedLabelDrawFlags);
-  SetTextColor(dc, color);
+  if (!desktop.HasPresentationBackdrop() ||
+      !TryDrawWinCompositedText(label, dc, bounds, text, kWinWrappedLabelDrawFlags, foreground)) {
+    auto const brush = reinterpret_cast<HBRUSH>(SendMessageW(GetParent(label), WM_CTLCOLORSTATIC,
+        reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(label)));
+    FillRect(dc, &bounds, brush);
+    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &bounds, kWinWrappedLabelDrawFlags);
+  }
   SetBkMode(dc, mode);
   if (previous) SelectObject(dc, previous);
 }

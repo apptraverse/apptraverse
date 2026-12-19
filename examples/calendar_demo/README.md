@@ -35,7 +35,8 @@ dropdown to choose a window of 1, 3, 7, 14 or 30 days for the next timed
 meeting. The Events dropdown chooses the main list's period independently and
 defaults to 30 days. The widget sizes itself to the clock and the meeting text
 within the monitor's work area, wrapping longer titles. Its optional glass
-backdrop uses a solid surface when blur is unavailable or high contrast is on.
+backdrop uses a solid surface when blur is unavailable, high contrast is on,
+or the app theme differs from the system theme.
 
 Use **Exit** in the tray to save the profile. The embedded application restores
 language, theme, pinning, both periods, the first visible list row, window

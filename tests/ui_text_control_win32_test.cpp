@@ -15,6 +15,7 @@
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/windows/win_presentation_host.h"
 #include "apptraverse/platform/windows/win_ui_environment.h"
+#include "apptraverse/platform/windows/win_ui_frame.h"
 #include "apptraverse/platform/windows/win_ui_presenters.h"
 #include "apptraverse/platform/windows/win_ui_text_control_presenter.h"
 #include "apptraverse/ui/ui_presented_window_composition.h"
@@ -89,6 +90,40 @@ AccessibleState Accessible(HWND hwnd) {
   VariantClear(&state);
   object->Release();
   return result;
+}
+
+void VerifyCompositedBlack(HWND label, bool expect_composition) {
+  using namespace ui::windows;
+  constexpr int width = 160;
+  constexpr int height = 48;
+  HDC const dc = CreateCompatibleDC(nullptr);
+  CHECK(dc);
+  BITMAPINFO bitmap{};
+  bitmap.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+  void* bits = nullptr;
+  HBITMAP const image = CreateDIBSection(dc, &bitmap, DIB_RGB_COLORS, &bits, nullptr, 0);
+  CHECK(image && bits);
+  auto const prior_image = SelectObject(dc, image);
+  HFONT const font = CreateFontW(-28, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+  CHECK(font);
+  auto const prior_font = SelectObject(dc, font);
+  auto const drawn = TryDrawWinCompositedText(label, dc, {0, 0, width, height}, L"Black",
+      kWinWrappedLabelDrawFlags, RGB(0, 0, 0));
+  // Systems with visual styles and transparency disabled can use the ordinary
+  // opaque fallback, but a supported compositor must preserve black and alpha.
+  if (expect_composition) CHECK(drawn);
+  if (drawn) {
+    CHECK(GdiFlush());
+    auto const* pixels = static_cast<DWORD const*>(bits);
+    CHECK(std::find(pixels, pixels + width * height, 0xff000000) != pixels + width * height);
+    CHECK(std::find(pixels, pixels + width * height, 0) != pixels + width * height);
+  }
+  SelectObject(dc, prior_font);
+  DeleteObject(font);
+  SelectObject(dc, prior_image);
+  DeleteObject(image);
+  DeleteDC(dc);
 }
 int main() {
   EnableNoninteractiveCrt();
@@ -268,6 +303,7 @@ int main() {
     drain();
     CHECK(root->client_width() == original_width);
     HWND label = mirror.presenters[3]->hwnd();
+    VerifyCompositedBlack(label, environment.transparency_effects() && !environment.high_contrast());
     RECT label_rect{};
     GetWindowRect(label, &label_rect);
     HDC label_dc = GetDC(label);
