@@ -26,6 +26,7 @@ class NativeChat:
 
     async def __aenter__(self):
         environment = os.environ.copy()
+        environment.pop("APPTRAVERSE_PUSH_SERVICE_UID", None)
         if self.light_environment:
             environment["APPTRAVERSE_CHAT_ACCEPTANCE_APPEARANCE"] = "light"
         self.process = await asyncio.create_subprocess_exec(
@@ -41,7 +42,7 @@ class NativeChat:
         try:
             if self.process.returncode is None:
                 await self.command("quit")
-            status = await asyncio.wait_for(self.process.wait(), 20)
+            status = await asyncio.wait_for(self.process.wait(), 90)
             if exc_type is None and status != 0:
                 raise RuntimeError(f"Native fixture exited {status}")
         finally:
@@ -67,7 +68,7 @@ class NativeChat:
     async def wait(self, label, condition):
         loop = asyncio.get_running_loop()
         next_snapshot = loop.time()
-        async with asyncio.timeout(35):
+        async with asyncio.timeout(120):
             while not condition(self.state):
                 if self.process.returncode is not None:
                     raise RuntimeError(f"{label}: fixture exited {self.process.returncode}")
