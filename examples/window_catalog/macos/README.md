@@ -29,7 +29,8 @@ another parent. Child Close stores into RAM; application Close or Cmd-Q drains
 accepted work and writes one `user.bin`.
 
 `macos_window_catalog_demo_load_only` is the explicit cold-load consumer of the
-embedded supply prepared by the Debug application's `--distill-only` mode.
+embedded supply produced by `apptraverse_export_window_catalog_macos` in the
+Debug build.
 Start it with an empty `--state-dir`, close it, then restart with the same path
 to resume its USER. Do not mix USER generated against a different distilled
 supply. Application S0 profiles are experimental and are not migrated.
@@ -41,8 +42,10 @@ presenters add catalog-specific list intents and main-viewport reporting to the
 generic macOS presenters. The shared `WindowCatalogModelSession` owns the model
 runtime, publication sidecars, RAM USER and shutdown persistence.
 
-SwiftUI renders the mirror using model-provided rectangles: the same catalog
-list, four rectangular buttons, localized labels and adaptive layout as Windows.
+SwiftUI renders the shared layout. The main window owns the list and Add,
+Open and Delete, plus the Theme, Language and Layout menus. Each window has
+one fullscreen action at the top trailing edge, with F11 and Escape for the
+focused window.
 AppKit supplies independent titled, resizable windows, window placement, native
 Close, Cmd-W/Cmd-Q and stacking. Row double-click opens or focuses a child.
 Native handles and adapters remain transient. Model changes never originate by
@@ -62,8 +65,7 @@ the build's `macos-acceptance` directory. This does not require screen-recording
 or Accessibility permission. It is distinct from external mouse/keyboard UI
 automation, which needs a compatible Computer Use service.
 
-The iPhone port is deferred by the current user instruction; existing iOS
-sources are not claimed to be verified by the macOS work.
+The [iOS port](../ios/README.md) has its own native acceptance fixture.
 
 ## MinSizeRel size policy
 

@@ -54,6 +54,7 @@ struct MacNativeWindowAttachment: NSViewRepresentable {
             let id = sceneID
             observe(NSWindow.willCloseNotification, window) { $0.nativeWindowClosed(id, $1) }
             observe(NSWindow.didBecomeKeyNotification, window) { $0.nativeWindowFocused(id, $1) }
+            observe(NSWindow.didResignKeyNotification, window) { $0.nativeWindowResignedKey(id, $1) }
             observe(NSWindow.willMoveNotification, window) { [weak self] host, window in
                 guard NSEvent.pressedMouseButtons & 1 != 0 else { return }
                 self?.trackMove(from: window.frame)

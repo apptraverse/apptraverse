@@ -9,10 +9,6 @@ private struct WindowCatalogMain: App {
     init() {
         ATRegisterWindowCatalogApplication()
         let arguments = CommandLine.arguments
-        if let index = arguments.firstIndex(of: "--distill-only"),
-           arguments.indices.contains(index + 1) {
-            exit(ATDistillWindowCatalogApplication(arguments[index + 1]) ? 0 : 2)
-        }
         let directory: String?
         if let index = arguments.firstIndex(of: "--state-dir"),
            arguments.indices.contains(index + 1) {

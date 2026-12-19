@@ -15,11 +15,13 @@ private final class CatalogScenario {
     let directory: URL
     let evidence: URL
     let cold: Bool
+    let compositionOnly: Bool
 
-    init(directory: URL, evidence: URL, cold: Bool) {
+    init(directory: URL, evidence: URL, cold: Bool, compositionOnly: Bool) {
         self.directory = directory
         self.evidence = evidence
         self.cold = cold
+        self.compositionOnly = compositionOnly
         host = MacApplicationHost {
             ATCreateWindowCatalogApplicationBridge(directory.path, $0)
         }
@@ -108,6 +110,33 @@ private final class CatalogScenario {
         }
     }
 
+    private func menuItem(_ title: String, in menu: NSMenu?) -> NSMenuItem? {
+        guard let menu else { return nil }
+        for item in menu.items where !item.isHidden && !item.isSeparatorItem {
+            if item.title == title { return item }
+            if let nested = menuItem(title, in: item.submenu) { return nested }
+        }
+        return nil
+    }
+
+    private func menuChoices(_ group: String) -> [String]? {
+        guard let menu = menuItem(group, in: NSApp.mainMenu)?.submenu else { return nil }
+        menu.update()
+        return menu.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title)
+    }
+
+    private func catalogControlsMatch(_ labels: [String]) -> Bool {
+        guard let main else { return false }
+        let buttons = main.buttons.sorted { $0.controlID < $1.controlID }
+        return main.lists.map(\.controlID) == [5001] && buttons.map(\.controlID) == [5002, 5003, 5004] &&
+            buttons.map(\.title) == labels && main.snapshot?.state.display?.actionControlID == 5300
+    }
+
+    private func childControlsMatch(_ adapter: MacWindowAdapter?) -> Bool {
+        guard let snapshot = adapter?.snapshot else { return false }
+        return snapshot.buttons.isEmpty && snapshot.lists.isEmpty && snapshot.state.display?.actionControlID == 5300
+    }
+
     private func savedFiles() -> [URL] {
         let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)
         return (files?.allObjects as? [URL] ?? []).filter { $0.lastPathComponent == "user.bin" }
@@ -119,8 +148,9 @@ private final class CatalogScenario {
             if Date() >= deadline {
                 print("Activation: active=\(NSApp.isActive), policy=\(NSApp.activationPolicy().rawValue), key=\(String(describing: NSApp.keyWindow?.title)), order=\(NSApp.orderedWindows.map(\.title))")
                 fflush(stdout)
+                fputs("Timed out: \(name). Windows: \(host.windows.values.map(\.title)), sizes: \(host.windows.values.map { ($0.title, $0.clientSize) })\n", stderr)
+                exit(1)
             }
-            precondition(Date() < deadline, "Timed out: \(name). Windows: \(host.windows.values.map(\.title)), sizes: \(host.windows.values.map { ($0.title, $0.clientSize) })")
             try! await Task.sleep(nanoseconds: 25_000_000)
         }
         print("PASS: \(name)")
@@ -132,6 +162,10 @@ private final class CatalogScenario {
 
         let snapshot = evidence.appendingPathComponent("catalog.json")
         try! FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+        if compositionOnly {
+            await verifyWindowComposition()
+            return
+        }
         if cold {
             let saved = try! JSONDecoder().decode(SavedCatalog.self, from: Data(contentsOf: snapshot))
             let expected = saved.rows
@@ -164,6 +198,11 @@ private final class CatalogScenario {
                     && self.frameMatches(restoredChild.frame, saved.childFrame)
                     && self.hasClientSize(self.child(2), CGSize(width: 210, height: 260))
             }
+            await wait("cold main and child keep their respective localized controls") {
+                self.catalogControlsMatch(["Добавить", "Открыть", "Удалить"]) && self.childControlsMatch(self.child(2))
+            }
+            captureLayout(restoredWindow, "cold-main")
+            captureLayout(restoredChild, "cold-child")
             select(expected[0])
             await wait("SwiftUI list binding selects the closed row") { self.list?.selectedRow == 0 }
             button("Открыть").click()
@@ -196,6 +235,26 @@ private final class CatalogScenario {
                 return frames.frame(forControl: buttonID).minX > frames.frame(forControl: listID).maxX
             }
             captureLayout(window, "wide")
+            await wait("the catalog owns its graph controls") {
+                self.catalogControlsMatch(["Add", "Open", "Delete"])
+            }
+            await focus(window)
+            var previousMenuDiagnostic = ""
+            await wait("the focused catalog owns the native Theme and Language menus") {
+                guard NSApp.isActive && window.isKeyWindow else { return false }
+                let theme = self.menuChoices("Theme") ?? []
+                let language = self.menuChoices("Language") ?? []
+                if theme == ["From system", "Light", "Dark", "Soft dark"] && language == ["English", "Русский"] {
+                    return true
+                }
+                let groups = NSApp.mainMenu?.items.flatMap { $0.submenu?.items.map(\.title) ?? [] } ?? []
+                let diagnostic = "Native menu: Theme=\(theme), Language=\(language), groups=\(groups)"
+                if diagnostic != previousMenuDiagnostic {
+                    print(diagnostic)
+                    previousMenuDiagnostic = diagnostic
+                }
+                return false
+            }
             await wait("main window receives the Windows layout commands") {
                 self.host.contextMenuItems.map(\.title) == [
                     "Layout: Automatic", "Layout: Horizontal", "Layout: Vertical",
@@ -239,6 +298,13 @@ private final class CatalogScenario {
             }
             let nativeMain = host.nativeWindows[main!.sceneID]!
             let nativeChild = host.nativeWindows[child(1)!.sceneID]!
+            await focus(nativeChild)
+            await wait("the native child has only its fullscreen action and no catalog menu groups") {
+                NSApp.isActive && nativeChild.isKeyWindow && self.childControlsMatch(self.child(1)) &&
+                    self.menuItem("Theme", in: NSApp.mainMenu) == nil &&
+                    self.menuItem("Language", in: NSApp.mainMenu) == nil
+            }
+            captureLayout(nativeChild, "child-windowed")
             precondition(nativeMain !== nativeChild && nativeMain.tabGroup?.windows.count ?? 1 == 1)
             let first = list!.rows[0].id
             let firstScene = child(1)!.sceneID
@@ -344,6 +410,20 @@ private final class CatalogScenario {
                     && !self.isFullscreen(self.main)
                     && self.child(2)?.snapshot?.state.display?.actionTitle == "Выйти из полноэкранного режима"
             }
+            await wait("the in-window fullscreen action is absent from the application menu") {
+                self.menuItem("Выйти из полноэкранного режима", in: NSApp.mainMenu) == nil
+            }
+            captureLayout(nativeSecond, "child-fullscreen")
+            pressFullscreenKey("\u{F70E}", code: 103, in: nativeSecond)
+            await wait("F11 also exits the focused child fullscreen without changing the catalog") {
+                self.child(2)?.snapshot?.state.display?.isFullscreen == false
+                    && !nativeSecond.styleMask.contains(.fullScreen) && !self.isFullscreen(self.main)
+                    && self.frameMatches(nativeSecond.frame, normalChild)
+            }
+            pressFullscreenKey("\u{F70E}", code: 103, in: nativeSecond)
+            await wait("F11 re-enters the focused child fullscreen") {
+                self.isFullscreen(self.child(2))
+            }
             pressFullscreenKey("\u{1B}", code: 53, in: nativeSecond)
             await wait("child exits fullscreen to the same normal frame") {
                 !nativeSecond.styleMask.contains(.fullScreen) && self.frameMatches(nativeSecond.frame, normalChild)
@@ -393,6 +473,38 @@ private final class CatalogScenario {
         }
     }
 
+    @MainActor private func verifyWindowComposition() async {
+        await wait("the native catalog mounts with its own list and actions") {
+            self.mounted(self.main) && self.catalogControlsMatch(["Add", "Open", "Delete"])
+        }
+        let identityFile = evidence.appendingPathComponent("composition-rows.json")
+        let phase: String
+        if cold {
+            let rows = try! JSONDecoder().decode([UInt64].self, from: Data(contentsOf: identityFile))
+            await wait("the cold catalog restores the same child holder") {
+                self.list?.rows.map(\.id) == rows && self.mounted(self.child(1))
+            }
+            phase = "composition-cold"
+        } else {
+            precondition(list!.rows.isEmpty)
+            button("Add").click()
+            await wait("Add opens an independent native child") {
+                self.list?.rows.count == 1 && self.mounted(self.child(1))
+            }
+            try! JSONEncoder().encode(list!.rows.map(\.id)).write(to: identityFile)
+            phase = "composition-seed"
+        }
+        await wait("the native child has its own fullscreen action and no catalog actions") {
+            self.childControlsMatch(self.child(1))
+        }
+        let catalogWindow = host.nativeWindows[main!.sceneID]!
+        let childWindow = host.nativeWindows[child(1)!.sceneID]!
+        precondition(catalogWindow !== childWindow)
+        captureLayout(catalogWindow, phase + "-main")
+        captureLayout(childWindow, phase + "-child")
+        host.requestStop()
+    }
+
     func verifyShutdown(_ status: Int32) {
         precondition(status == 0, "Model shutdown failed: \(status)")
         let files = savedFiles()
@@ -415,7 +527,8 @@ private struct MacWindowCatalogAcceptance: App {
             return URL(fileURLWithPath: arguments[arguments.firstIndex(of: name)! + 1])
         }
         let scenario = CatalogScenario(directory: argument("--state-dir"), evidence: argument("--artifacts"),
-            cold: CommandLine.arguments.contains("--cold"))
+            cold: CommandLine.arguments.contains("--cold"),
+            compositionOnly: CommandLine.arguments.contains("--composition-only"))
         _host = StateObject(wrappedValue: scenario.host)
         scenario.host.onFinished = { scenario.verifyShutdown($0) }
         Task { await scenario.run() }
