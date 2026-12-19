@@ -17,12 +17,21 @@
 namespace apptraverse::ui::web {
 namespace {
 
-APPTRAVERSE_EM_JS_HANDLE(ApptraverseCreateListElement, (int control_id), (control_id), {
+APPTRAVERSE_EM_JS_HANDLE(ApptraverseCreateListElement,
+                        (int control_id, unsigned presenter_id, int selectable),
+                        (control_id, presenter_id, selectable), {
   var list = document.createElement('div');
   list.className = 'apptraverse-list';
   list.dataset.apptraverseControlId = String(control_id);
   list.setAttribute('role', 'listbox');
+  list.id = 'at-list-' + (presenter_id >>> 0);
+  if (selectable) list.tabIndex = 0;
   return Emval.toHandle(list);
+});
+
+EM_JS(void, ApptraverseSetListAccessibleName,
+      (emscripten::EM_VAL list, const char* name), {
+  Emval.toValue(Number(list)).setAttribute('aria-label', UTF8ToString(Number(name)));
 });
 
 EM_JS(void, ApptraverseSetListLayout, (emscripten::EM_VAL list, int x, int y,
@@ -49,12 +58,14 @@ EM_JS(void, ApptraverseListClearRows, (emscripten::EM_VAL list), {
 
 EM_JS(void, ApptraverseListAppendRow, (emscripten::EM_VAL list, int row_index,
                                         const char* text_utf8), {
+  var el = Emval.toValue(Number(list));
   var row = document.createElement('div');
   row.className = 'apptraverse-list-row';
   row.dataset.rowIndex = String(row_index);
+  row.id = el.id + '-option-' + row_index;
   row.setAttribute('role', 'option');
   row.textContent = UTF8ToString(Number(text_utf8));
-  Emval.toValue(Number(list)).appendChild(row);
+  el.appendChild(row);
 });
 
 EM_JS(void, ApptraverseListUpdateRowText, (emscripten::EM_VAL list, int row_index,
@@ -79,10 +90,19 @@ EM_JS(void, ApptraverseListApplySelection, (emscripten::EM_VAL list,
       row.setAttribute('aria-selected', 'false');
     }
   }
+  var selected = el.children[selection_index];
+  if (!selected) {
+    el.removeAttribute('aria-activedescendant');
+  } else if (el.getAttribute('aria-activedescendant') !== selected.id) {
+    el.setAttribute('aria-activedescendant', selected.id);
+    if (document.activeElement === el) {
+      selected.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    }
+  }
 });
 
 EM_JS(void, ApptraverseBindListInteraction, (emscripten::EM_VAL list,
-                                              void* self), {
+                                              void* self, int selectable), {
   var el = Emval.toValue(Number(list));
   var clickFn = function(ev) {
     if (ev.detail > 1) {
@@ -107,6 +127,34 @@ EM_JS(void, ApptraverseBindListInteraction, (emscripten::EM_VAL list,
   el.__apptraverseListDblClick = dblFn;
   el.addEventListener('click', clickFn);
   el.addEventListener('dblclick', dblFn);
+  if (selectable) {
+    var keyFn = function(ev) {
+      if (ev.defaultPrevented || ev.isComposing || ev.altKey || ev.ctrlKey ||
+          ev.metaKey || ev.shiftKey || !el.children.length) return;
+      var current = el.querySelector('[aria-selected="true"]');
+      var index = current ? Number(current.dataset.rowIndex) : -1;
+      var last = el.children.length - 1;
+      if (ev.key === 'Enter') {
+        if (index >= 0) {
+          ev.preventDefault();
+          Module['_ApptraverseWebUiListRowActivated'](self, index);
+        }
+        return;
+      }
+      var next;
+      switch (ev.key) {
+        case 'Home': next = 0; break;
+        case 'End': next = last; break;
+        case 'ArrowDown': next = Math.min(last, index + 1); break;
+        case 'ArrowUp': next = index < 0 ? last : Math.max(0, index - 1); break;
+        default: return;
+      }
+      ev.preventDefault();
+      if (next !== index) Module['_ApptraverseWebUiListSelectionChanged'](self, next);
+    };
+    el.addEventListener('keydown', keyFn);
+    el.__apptraverseListKey = keyFn;
+  }
 });
 
 EM_JS(void, ApptraverseUnbindListInteraction, (emscripten::EM_VAL list), {
@@ -120,6 +168,11 @@ EM_JS(void, ApptraverseUnbindListInteraction, (emscripten::EM_VAL list), {
   if (dblFn) {
     el.removeEventListener('dblclick', dblFn);
     delete el.__apptraverseListDblClick;
+  }
+  var keyFn = el.__apptraverseListKey;
+  if (keyFn) {
+    el.removeEventListener('keydown', keyFn);
+    delete el.__apptraverseListKey;
   }
 });
 
@@ -173,9 +226,10 @@ void WebListContainerPresenter::OnLoad() {
   }
 
   dom_refs_ = new WebListContainerDomRefs();
-  dom_refs_->list_element =
-      ApptraverseCreateListElement(static_cast<int>(control_id));
-  ApptraverseBindListInteraction(dom_refs_->list_element, this);
+  int const selectable = notify_list_selection_change ? 1 : 0;
+  dom_refs_->list_element = ApptraverseCreateListElement(
+      static_cast<int>(control_id), obj_id.id(), selectable);
+  ApptraverseBindListInteraction(dom_refs_->list_element, this, selectable);
   AppendDomChild(parent, dom_refs_->list_element);
   SyncFromMirror();
   desktop->RegisterChildControl(dom_refs_->list_element, control_id);
@@ -183,6 +237,10 @@ void WebListContainerPresenter::OnLoad() {
 
 void WebListContainerPresenter::SyncFromMirror() {
   int const language_index = window_presenter->locale->language_index();
+  auto const accessible_name =
+      window_presenter->ResolvePresentedWindowTitle(language_index);
+  ApptraverseSetListAccessibleName(dom_refs_->list_element,
+                                   accessible_name.c_str());
   std::vector<std::string> const desired =
       ResolveListRowPrimaryTexts(language_index);
 
