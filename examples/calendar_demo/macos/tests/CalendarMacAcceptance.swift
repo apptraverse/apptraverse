@@ -1,0 +1,226 @@
+import AppKit
+import AppTraverseCalendarMac
+import Foundation
+import SwiftUI
+@testable import AppTraverseMacUI
+
+private struct SavedProjection: Codable {
+    let mainFrame: CGRect
+    let widgetTopLeft: CGPoint
+    let rows: [String]
+    let lastSync: Int64
+}
+
+@MainActor
+private final class CalendarAcceptance {
+    let desktop: CalendarMacDesktop
+    private let root: URL
+    private let recovery: Bool
+
+    private var profile: URL { root.appendingPathComponent("profile", isDirectory: true) }
+    private var saved: URL { root.appendingPathComponent("seed.json") }
+    private var offlineMarker: URL { root.appendingPathComponent("offline.marker") }
+
+    init(root: URL, phase: String) {
+        precondition(phase == "seed" || phase == "recover", "Invalid Calendar fixture phase")
+        self.root = root
+        self.recovery = phase == "recover"
+        self.desktop = CalendarMacDesktop(
+            profileDirectory: root.appendingPathComponent("profile", isDirectory: true).path)
+    }
+
+    func run() async {
+        desktop.host.sessionDidFinish = { [self] status in
+            precondition(status == 0, "Calendar shutdown failed")
+            for path in ["user.bin", "local/user.bin"] {
+                let data = try! Data(contentsOf: profile.appendingPathComponent(path))
+                precondition(!data.isEmpty, "Native Calendar profile is missing \(path)")
+            }
+            print("PASS: Calendar shutdown persisted separate USER and LOCAL")
+            fflush(stdout)
+            exit(status)
+        }
+        await wait("Calendar restores its SwiftUI window projection") { [self] in
+            guard let state = desktop.state else { return false }
+            let main = desktop.host.windows[state.mainToken]
+            let widget = desktop.host.windows[state.widgetToken]
+            guard state.mainToken != state.widgetToken, main?.clientSize != nil, widget != nil,
+                  desktop.host.nativeWindow(for: state.mainToken) != nil else { return false }
+            if recovery { return true }
+            return widget?.clientSize != nil && desktop.host.nativeWindow(for: state.widgetToken) != nil
+        }
+        if recovery { await verifyRecovery() }
+        else { await seed() }
+        desktop.host.requestStop()
+    }
+
+    private func seed() async {
+        await wait("initial provider snapshot appears in the main list and next-meeting widget") { [self] in
+            guard let state = desktop.state else { return false }
+            return state.meetingCount == 24 && state.lastSync > 0 &&
+                state.rows.contains { $0.title.contains("Focus day") } &&
+                state.nextMeetingText.contains("Team sync")
+        }
+        let state = desktop.state!
+        let main = desktop.host.nativeWindow(for: state.mainToken)!
+        let widget = desktop.host.nativeWindow(for: state.widgetToken)!
+        let host = desktop.host
+        let clock = state.clockText
+        await wait("widget clock updates on the model timer") { [self] in
+            guard let text = desktop.state?.clockText else { return false }
+            return !clock.isEmpty && text != clock
+        }
+
+        // These command numbers are the common CalendarSetting values.
+        desktop.selectSetting(0, value: 1)  // Language
+        desktop.selectSetting(1, value: 3)  // Soft dark
+        desktop.selectSetting(5, value: 1)  // Widget horizon
+        desktop.selectSetting(6, value: 3)  // Main period
+        desktop.selectSetting(2, value: 1)  // Pin widget
+        await wait("published settings reach the native widget and the shared window host") { [self] in
+            guard let state = desktop.state else { return false }
+            return state.language == 1 && state.theme == 3 && state.horizon == 1 &&
+                state.period == 3 && state.pinned && widget.level == .floating &&
+                host.windows[state.mainToken]?.softenDark == true
+        }
+
+        let workArea = main.screen!.visibleFrame
+        let mainSize = CGSize(width: floor(workArea.width * 0.51),
+                              height: floor(workArea.height * 0.62))
+        let mainFrame = CGRect(origin: CGPoint(x: workArea.minX + 48, y: workArea.minY + 46),
+                               size: mainSize)
+        move(main, token: state.mainToken, to: mainFrame)
+        let widgetArea = widget.screen!.visibleFrame
+        var widgetFrame = widget.frame
+        widgetFrame.origin = CGPoint(x: widgetArea.maxX - widgetFrame.width - 26,
+                                    y: widgetArea.maxY - widgetFrame.height - 74)
+        move(widget, token: state.widgetToken, to: widgetFrame)
+        await wait("both native windows accept their respective test placement") {
+            Self.same(main.frame, mainFrame) && Self.same(Self.topLeft(widget.frame), Self.topLeft(widgetFrame))
+        }
+
+        desktop.windowAction(3)  // HideWidget
+        await wait("model hiding orders the widget out and retains its native window") { [self] in
+            desktop.state?.widgetVisible == false && !widget.isVisible &&
+                host.nativeWindow(for: state.widgetToken) === widget
+        }
+        let published = desktop.state!
+        let projection = SavedProjection(mainFrame: main.frame, widgetTopLeft: Self.topLeft(widget.frame),
+                                         rows: published.rows.map(\.title), lastSync: published.lastSync)
+        try! JSONEncoder().encode(projection).write(to: saved, options: .atomic)
+    }
+
+    private func verifyRecovery() async {
+        let savedProjection = try! JSONDecoder().decode(SavedProjection.self, from: Data(contentsOf: saved))
+        await wait("cold offline launch renders the saved USER snapshot and freshness") { [self] in
+            guard let state = desktop.state else { return false }
+            return state.status == 5 && state.lastSync == savedProjection.lastSync &&
+                state.statusText.contains("Синхр.") &&
+                state.rows.map(\.title) == savedProjection.rows
+        }
+        let state = desktop.state!
+        let host = desktop.host
+        let main = host.nativeWindow(for: state.mainToken)!
+        await wait("the same startup restores LOCAL preferences, main placement and widget visibility") { [self] in
+            guard let state = desktop.state else { return false }
+            return state.language == 1 && state.theme == 3 && state.horizon == 1 &&
+                state.period == 3 && state.pinned && state.mainVisible && main.isVisible &&
+                !state.widgetVisible && host.nativeWindow(for: state.widgetToken)?.isVisible != true &&
+                Self.same(main.frame, savedProjection.mainFrame)
+        }
+        desktop.windowAction(2)  // ToggleWidget
+        await wait("showing the restored widget retains its pin and LOCAL position while offline") { [self] in
+            guard let widget = host.nativeWindow(for: state.widgetToken) else { return false }
+            return desktop.state?.widgetVisible == true && widget.isVisible && widget.level == .floating &&
+                Self.same(Self.topLeft(widget.frame), savedProjection.widgetTopLeft)
+        }
+        let clock = desktop.state!.clockText
+        await wait("the offline clock continues without a provider response") { [self] in
+            desktop.state?.clockText != clock
+        }
+        try! FileManager.default.removeItem(at: offlineMarker)
+        guard let mainAdapter = host.windows[state.mainToken],
+              let refresh = mainAdapter.buttons.first(where: { $0.title == "Обновить" && $0.enabled }) else {
+            preconditionFailure("The native Calendar Refresh button must be enabled offline")
+        }
+        refresh.click()
+        await wait("Refresh replaces offline USER with the resumed provider snapshot") { [self] in
+            guard let state = desktop.state else { return false }
+            return state.status == 3 && state.lastSync >= savedProjection.lastSync &&
+                state.rows.contains { $0.title.contains("Focus day after reconnect") }
+        }
+
+        let token = state.widgetToken
+        host.nativeWindow(for: token)!.performClose(nil)
+        await wait("closing the native widget hides its logical window") { [self] in
+            desktop.state?.widgetVisible == false && desktop.state?.widgetToken == token &&
+                host.nativeWindow(for: token)?.isVisible != true
+        }
+        desktop.windowAction(2)  // ToggleWidget
+        await wait("reopening a title-bar-closed widget preserves its identity and pin") { [self] in
+            guard let window = host.nativeWindow(for: token) else { return false }
+            return desktop.state?.widgetVisible == true && desktop.state?.widgetToken == token &&
+                window.isVisible && window.level == .floating
+        }
+    }
+
+    private func move(_ window: NSWindow, token: UInt64, to frame: CGRect) {
+        let host = desktop.host
+        let scene = host.windows[token]!.sceneID
+        host.nativeWindowWillMove(scene, window)
+        window.setFrame(frame, display: true)
+        host.nativeWindowInteractionFinished(scene, window, commit: true)
+    }
+
+    private static func topLeft(_ frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.minX, y: frame.maxY)
+    }
+
+    private static func same(_ first: CGPoint, _ second: CGPoint) -> Bool {
+        abs(first.x - second.x) <= 2 && abs(first.y - second.y) <= 2
+    }
+
+    private static func same(_ first: CGRect, _ second: CGRect) -> Bool {
+        same(topLeft(first), topLeft(second)) &&
+            abs(first.width - second.width) <= 2 && abs(first.height - second.height) <= 2
+    }
+
+    private func wait(_ step: String, until ready: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(14)
+        while !ready() {
+            guard ContinuousClock.now < deadline else {
+                let state = desktop.state
+                let windows = desktop.host.windows.values.map { ($0.title, String(describing:
+                    desktop.host.nativeWindow(for: $0.id)?.frame)) }
+                preconditionFailure("Calendar timeout on \(step). Provider status \(String(describing: state?.status)) " +
+                                    "with \(String(describing: state?.meetingCount)) meetings. Windows \(windows)")
+            }
+            try! await Task.sleep(for: .milliseconds(30))
+        }
+        print("PASS: \(step)")
+        fflush(stdout)
+    }
+}
+
+@main
+private struct MacCalendarAcceptance: App {
+    private let test: CalendarAcceptance
+    @StateObject private var desktop: CalendarMacDesktop
+
+    @MainActor init() {
+        let environment = ProcessInfo.processInfo.environment
+        guard let root = environment["APPTRAVERSE_MAC_CALENDAR_TEST_ROOT"],
+              let phase = environment["APPTRAVERSE_MAC_CALENDAR_TEST_PHASE"] else {
+            preconditionFailure("Calendar acceptance needs its isolated runner")
+        }
+        let test = CalendarAcceptance(root: URL(fileURLWithPath: root, isDirectory: true), phase: phase)
+        self.test = test
+        _desktop = StateObject(wrappedValue: test.desktop)
+        Task { @MainActor in await test.run() }
+    }
+
+    var body: some Scene {
+        MacApplicationScenes(host: desktop.host)
+        MenuBarExtra("Calendar Test", systemImage: "calendar") { desktop.statusMenu }
+    }
+}

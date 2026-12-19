@@ -401,11 +401,13 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
     private var openingScenes = Set<UUID>()
     private var openScene: ((UUID) -> Void)?
     private var pendingPresentations: [(id: UUID, activate: Bool)] = []
+    private var hiddenScenes = Set<UUID>()
     private var didSchedulePresentations = false
     private var terminating = false
     var onFinished: (Int32) -> Void = { exit($0) }
     public var sessionDidFinish: ((Int32) -> Void)?
     public var willStopSession: (() -> Void)?
+    public var nativeWindowDidBind: ((UInt64, NSWindow) -> Void)?
 
     public func setCustomContent(token: UInt64, parent: UInt64, order: UInt32,
                                  view: AnyView, overlayControl: UInt32 = 0) {
@@ -417,6 +419,25 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
     }
     public func activateWindows() {
         for adapter in windows.values { present(adapter.sceneID, activate: true) }
+    }
+
+    public func nativeWindow(for token: UInt64) -> NSWindow? {
+        windows[token].flatMap { nativeWindows[$0.sceneID] }
+    }
+
+    public func setWindowVisible(_ visible: Bool, token: UInt64, activate: Bool = false) {
+        guard let adapter = windows[token], !terminating else { return }
+        let id = adapter.sceneID
+        if visible {
+            hiddenScenes.remove(id)
+            if activate || nativeWindows[id]?.isVisible != true {
+                present(id, activate: activate)
+            }
+        } else {
+            hiddenScenes.insert(id)
+            pendingPresentations.removeAll { $0.id == id }
+            nativeWindows[id]?.orderOut(nil)
+        }
     }
 
     public init(bridgeFactory: @escaping
@@ -472,6 +493,8 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
         if boundScenes.insert(id).inserted {
             bridge.bindNativeWindow(native, token: adapter.id,
                                     chromeHeight: Double(adapter.chromeMeasurement?.height ?? 0))
+            if hiddenScenes.contains(id) { native.orderOut(nil) }
+            nativeWindowDidBind?(adapter.id, native)
         }
         if pendingFrames.remove(adapter.id) != nil { bridge.applyRequestedNativeFrame(adapter.id) }
         if let display = snapshot.state.display {
@@ -585,6 +608,7 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
     }
 
     private func present(_ id: UUID, activate: Bool) {
+        guard !hiddenScenes.contains(id) else { return }
         pendingPresentations.append((id, activate))
         schedulePresentations()
     }
@@ -649,6 +673,7 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
         let adapter = windows.removeValue(forKey: token)!
         pendingFrames.remove(token)
         boundScenes.remove(adapter.sceneID)
+        hiddenScenes.remove(adapter.sceneID)
         openingScenes.remove(adapter.sceneID)
         schedulePresentations()
         if adapter.sceneID != primarySceneID { nativeWindows.close(adapter.sceneID) }
