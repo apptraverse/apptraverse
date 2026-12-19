@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <string>
 #include <string_view>
+#include "../calendar_service.h"
 
 namespace {
 
@@ -132,6 +133,24 @@ bool VerifyDropdown(HWND parent, unsigned id) {
   return Send(combo, CB_SHOWDROPDOWN, FALSE, 0, result) && expanded;
 }
 
+bool VerifyClock(ChildProcess const& child, HWND widget) {
+  auto const clock = GetDlgItem(widget, 106);
+  DWORD_PTR large{}, normal{};
+  if (!Send(clock, WM_GETFONT, 0, 0, large) ||
+      !Send(GetDlgItem(widget, 107), WM_GETFONT, 0, 0, normal) ||
+      !large || large == normal) return false;
+  bool colon = false, blank = false;
+  return child.Wait([&] {
+    wchar_t text[16]{};
+    DWORD_PTR length{};
+    if (Send(clock, WM_GETTEXT, 16, reinterpret_cast<LPARAM>(text), length) && length == 5) {
+      colon = colon || text[2] == L':';
+      blank = blank || text[2] == L'\u2008';
+    }
+    return colon && blank;
+  });
+}
+
 int Fail(char const* reason) {
   std::fprintf(stderr, "%s\n", reason);
   return 1;
@@ -140,7 +159,8 @@ int Fail(char const* reason) {
 bool WaitForDemo(ChildProcess const& child, AppWindows& app) {
   return child.Wait([&] {
     EnumWindows(FindWindows, reinterpret_cast<LPARAM>(&app));
-    return app.main && app.widget && RowCount(app.main, 3) && VerifyWidget(app.widget);
+    return app.main && app.widget &&
+           RowCount(app.main, apptraverse::example::calendar::kDemoEventCount) && VerifyWidget(app.widget);
   });
 }
 
@@ -184,10 +204,12 @@ int VerifyDeviceRestore(wchar_t const* executable) {
   auto verify = [](AppWindows const& app) {
     wchar_t title[64]{};
     GetWindowTextW(app.main, title, 64);
-    DWORD_PTR language{}, theme{};
+    DWORD_PTR language{}, theme{}, horizon{}, scroll{};
     return std::wstring_view{title} == L"Календарь Google" &&
            Send(GetDlgItem(app.main, 108), CB_GETCURSEL, 0, 0, language) && language == 1 &&
            Send(GetDlgItem(app.main, 109), CB_GETCURSEL, 0, 0, theme) && theme == 3 &&
+           Send(GetDlgItem(app.main, 110), CB_GETCURSEL, 0, 0, horizon) && horizon == 3 &&
+           Send(GetDlgItem(app.main, 105), LB_GETTOPINDEX, 0, 0, scroll) && scroll == 4 &&
            (GetWindowLongPtrW(app.widget, GWL_EXSTYLE) & WS_EX_TOPMOST);
   };
   auto move = [](HWND window, int dx, int dy, RECT& target, bool resize) {
@@ -217,7 +239,8 @@ int VerifyDeviceRestore(wchar_t const* executable) {
     auto const dy = alternate.other ? alternate.work.top + 48 - widget_start.top : 30;
     if (!move(app.widget, dx, dy, widget_moved, true) ||
         (alternate.other && MonitorFromWindow(app.widget, MONITOR_DEFAULTTONEAREST) != alternate.other) ||
-        !choose(app.main, 108, 1) || !choose(app.main, 109, 3) ||
+        !choose(app.main, 108, 1) || !choose(app.main, 109, 3) || !choose(app.main, 110, 3) ||
+        !Send(GetDlgItem(app.main, 105), LB_SETTOPINDEX, 4, 0, result) ||
         !Send(app.main, WM_COMMAND, 5, 0, result) ||
         !child.Wait([&]{ return verify(app); })) {
       return Fail("Could not update and save calendar settings and both windows");
@@ -289,22 +312,29 @@ int wmain(int argc, wchar_t** argv) {
   if (!WaitForDemo(child, app)) {
     return Fail("Calendar and widget did not show the demo events");
   }
-  if (!VerifyDropdown(app.main, 108) || !VerifyDropdown(app.main, 109)) {
+  if (!VerifyDropdown(app.main, 108) || !VerifyDropdown(app.main, 109) || !VerifyDropdown(app.main, 110)) {
     return Fail("Calendar settings dropdown did not show all options");
   }
+  if (!VerifyClock(child, app.widget)) return Fail("Widget clock did not enlarge and blink");
 
   if (!Click(app.main, 104) || !child.Wait([&] { return RowCount(app.main, 0); }) ||
-      !Click(app.main, 102) || !child.Wait([&] { return RowCount(app.main, 3); })) {
+      !Click(app.main, 102) || !child.Wait([&] {
+        return RowCount(app.main, apptraverse::example::calendar::kDemoEventCount);
+      })) {
     return Fail("Native disconnect/connect did not replace the event list");
   }
 
-  if (!PostMessageW(app.widget, WM_CLOSE, 0, 0) ||
-      !child.Wait([&] { return !IsWindowVisible(app.widget); })) {
-    return Fail("Closing the widget did not hide it");
-  }
   if (!PostMessageW(app.main, WM_CLOSE, 0, 0) ||
       !child.Wait([&] { return !IsWindowVisible(app.main); })) {
     return Fail("Closing the calendar did not hide it to the notification area");
+  }
+  if (!PostMessageW(app.widget, WM_LBUTTONDBLCLK, 0, 0) ||
+      !child.Wait([&] { return IsWindowVisible(app.main); })) {
+    return Fail("Double-clicking the widget did not reopen the calendar");
+  }
+  if (!PostMessageW(app.widget, WM_CLOSE, 0, 0) ||
+      !child.Wait([&] { return !IsWindowVisible(app.widget); })) {
+    return Fail("Closing the widget did not hide it");
   }
 
   if (!child.Stop(app.main)) {

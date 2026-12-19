@@ -116,18 +116,19 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   settings.flow = ui::UiLayoutFlow::kHorizontal;
   settings.gap = 8;
   settings.children = {Control(kCalendarLanguageControl, 162, 28),
-                       Control(kCalendarThemeControl, 162, 28)};
+                       Control(kCalendarThemeControl, 162, 28),
+                       Control(kCalendarHorizonControl, 162, 28)};
   main_content.children = {Control(kStatus, 280, 22), std::move(buttons), std::move(settings),
                            Control(kMeetings, 280, 100, 1)};
   ui::UiLayoutNode widget_content;
   widget_content.flow = ui::UiLayoutFlow::kVertical;
   widget_content.padding = 14;
   widget_content.gap = 8;
-  widget_content.children = {Control(kClock, 180, 24), Control(kNextMeeting, 180, 38, 1)};
+  widget_content.children = {Control(kClock, 180, 42), Control(kNextMeeting, 180, 38, 1)};
 
   app->main_window = Window(domain, "Google Calendar", 130, 120, 650, 410,
                             std::move(main_content), locale, device);
-  app->widget_window = Window(domain, "Next meeting", 820, 120, 340, 110,
+  app->widget_window = Window(domain, "Next meeting", 820, 120, 340, 168,
                               std::move(widget_content), locale, device);
   app->controls.status_text = AddText(*app, *app->main_window, kStatus, "Checking Google Calendar connection");
   app->controls.clock_text = AddText(*app, *app->widget_window, kClock, "");
@@ -149,8 +150,8 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   list->notify_list_selection_change = false;
   app->presenters.push_back(list);
 
-  app->local = CalendarLocal::ptr::Create(ae::CreateWith{domain});
-  app->local->value = {};
+  app->local.preferences = CalendarLocal::ptr::Create(ae::CreateWith{domain});
+  app->local.preferences->value = {};
   auto translate = [&](ui::UiLocalizationString& label, const char* text) {
     auto value = ui::UiString::ptr::Create(ae::CreateWith{domain});
     value->utf8 = text;
@@ -161,6 +162,9 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   translate(*app->controls.connect->label, "Подключить");
   translate(*app->controls.refresh->label, "Обновить");
   translate(*app->controls.disconnect->label, "Отключить");
+  app->local.view = CalendarViewState::ptr::Create(ae::CreateWith{domain});
+  app->local.view->horizon_index = 2;
+  app->local.view->top_row = 0;
 
   FinalizeDistilledGraph(*app);
   SaveDistilledRoot(*app);

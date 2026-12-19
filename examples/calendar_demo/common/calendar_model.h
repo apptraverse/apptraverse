@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <array>
 #include <functional>
 #include <string>
 #include <unordered_set>
@@ -24,6 +25,9 @@ enum class CalendarWindowAction { ShowCalendar, HideCalendar, ToggleWidget, Hide
 enum class CalendarSetting { Language, Theme, PinWidget, MainMaximized, WidgetMaximized };
 inline constexpr unsigned kCalendarLanguageControl = 108;
 inline constexpr unsigned kCalendarThemeControl = 109;
+inline constexpr unsigned kCalendarHorizonControl = 110;
+inline constexpr std::array kCalendarHorizons{1, 3, 7, 14, 30};
+inline constexpr int kCalendarListDays = 7;
 
 struct CalendarPreferences {
   int language{};
@@ -46,6 +50,27 @@ class CalendarLocal : public NodeFor<CalendarLocal, ClientLocalState> {
   template <class D> void Save(ae::Version<0>, D& d) const { d(base_, value); }
   void Set(CalendarPreferences const& next);
   void Apply(CalendarPreferencesEvent const& event);
+};
+
+class CalendarViewEvent;
+class CalendarViewState : public NodeFor<CalendarViewState, ClientLocalState> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarViewState", CalendarViewState, ClientLocalState, 0)
+ protected:
+  CalendarViewState() = default;
+ public:
+  explicit CalendarViewState(ae::ObjProp prop) : NodeFor{prop} {}
+  int horizon_index{}, top_row{};
+  AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row))
+  template <class D> void Load(ae::Version<0>, D& d) { d(base_, horizon_index, top_row); }
+  template <class D> void Save(ae::Version<0>, D& d) const { d(base_, horizon_index, top_row); }
+  void Set(int horizon, int top);
+  void Apply(CalendarViewEvent const& e);
+};
+
+struct CalendarLocalRoots {
+  CalendarLocal::ptr preferences;
+  CalendarViewState::ptr view;
+  AE_REFLECT_MEMBERS(preferences, view)
 };
 
 struct CalendarWindowVisibility {
@@ -97,7 +122,7 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
 
   ui::UiDesktopWindow::ptr main_window;
   ui::UiDesktopWindow::ptr widget_window;
-  CalendarLocal::ptr local;
+  CalendarLocalRoots local;
   CalendarControls controls;
   std::vector<Presenter::ptr> presenters;
   CalendarStatus status{CalendarStatus::Unconfigured};
@@ -125,6 +150,8 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
   void AdvanceClock();
   void RequestWindowAction(CalendarWindowAction action);
   void SetPreference(CalendarSetting setting, int value);
+  void SetHorizon(int index);
+  void SetListTop(int index);
   void Apply(CalendarPresentationEvent const& event);
   void Apply(CalendarWindowVisibilityEvent const& event);
 

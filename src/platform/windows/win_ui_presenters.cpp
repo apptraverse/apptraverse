@@ -364,6 +364,7 @@ void WinDesktopWindowPresenter::OnLoad() {
   auto const desktop = desktop_window();
   HINSTANCE const instance = GetModuleHandleW(nullptr);
   WNDCLASSW wc{};
+  wc.style = CS_DBLCLKS;
   wc.lpfnWndProc = &WinDesktopWindowPresenter::WndProc;
   wc.hInstance = instance;
   wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
@@ -800,9 +801,11 @@ UiConstraintLayoutResult WinDesktopWindowPresenter::ComputeLocalLayout() const {
     wchar_t class_name[32]{}; GetClassNameW(child.hwnd, class_name, 32);
     bool const button = wcscmp(class_name, L"Button") == 0;
     if (!button) {
+      bool const label=wcscmp(class_name,L"Static")==0;
+      auto const font = label ? reinterpret_cast<HFONT>(SendMessageW(child.hwnd, WM_GETFONT, 0, 0)) : nullptr;
+      auto const previous_font = font ? SelectObject(dc, font) : nullptr;
       TEXTMETRICW metrics{}; GetTextMetricsW(dc, &metrics);
       auto const line=(metrics.tmHeight+metrics.tmExternalLeading)/scale;
-      bool const label=wcscmp(class_name,L"Static")==0;
       bool const edit=wcscmp(class_name,L"Edit")==0;
       bool const multiline=edit&&(GetWindowLongPtrW(child.hwnd,GWL_STYLE)&ES_MULTILINE);
       bool const list=wcscmp(class_name,L"ListBox")==0;
@@ -820,6 +823,7 @@ UiConstraintLayoutResult WinDesktopWindowPresenter::ComputeLocalLayout() const {
       }
       measurements.push_back({child.control_id,label?minimum_width:metrics.tmAveCharWidth/scale*4,
           line*(multiline||list?3:1)+8,preferred_width,line+8});
+      if (previous_font) SelectObject(dc, previous_font);
       continue;
     }
     int const length = GetWindowTextLengthW(child.hwnd);

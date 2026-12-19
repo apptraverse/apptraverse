@@ -60,6 +60,18 @@ class CalendarShell {
     widget_ = WindowHandle(*app.widget_window);
     language_ = CreateCombo(kCalendarLanguageControl);
     theme_ = CreateCombo(kCalendarThemeControl);
+    horizon_ = CreateCombo(kCalendarHorizonControl);
+    list_ = GetDlgItem(main_, 105);
+    clock_ = GetDlgItem(widget_, 106);
+    for (auto id : {106, 107}) {
+      auto child = GetDlgItem(widget_, id);
+      SetWindowLongPtrW(child, GWL_STYLE, GetWindowLongPtrW(child, GWL_STYLE) | SS_NOTIFY);
+    }
+    if (!SetWindowSubclass(list_, ListSubclass, kShellSubclass, reinterpret_cast<DWORD_PTR>(this)) ||
+        !SetWindowSubclass(clock_, ClockSubclass, kShellSubclass, reinterpret_cast<DWORD_PTR>(this))) {
+      FatalWin32("SetWindowSubclass Calendar controls", GetLastError());
+    }
+    SendMessageW(clock_, WM_SETFONT, SendMessageW(clock_, WM_GETFONT, 0, 0), TRUE);
     taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
     if (!SetWindowSubclass(main_, Subclass, kShellSubclass,
                            reinterpret_cast<DWORD_PTR>(this))) {
@@ -75,17 +87,29 @@ class CalendarShell {
   }
 
   void ApplySettings(CalendarApplication const& app) {
-    auto const next = app.local->value;
+    auto const next = app.local.preferences->value;
     auto const previous = settings_;
     settings_ = next;
     if (!settings_initialized_ || previous.language != next.language) {
       FillCombo(language_, {L"English", L"Русский"});
       if (next.language == 1) FillCombo(theme_, {L"Системная тема", L"Светлая тема", L"Тёмная тема", L"Мягкая тёмная тема"});
       else FillCombo(theme_, {L"System theme", L"Light theme", L"Dark theme", L"Soft dark theme"});
+      if (next.language == 1) FillCombo(horizon_, {L"Виджет: 1 день", L"Виджет: 3 дня", L"Виджет: 7 дней",
+                                                  L"Виджет: 14 дней", L"Виджет: 30 дней"});
+      else FillCombo(horizon_, {L"Widget: 1 day", L"Widget: 3 days", L"Widget: 7 days",
+                                L"Widget: 14 days", L"Widget: 30 days"});
     }
     SendMessageW(language_, CB_SETCURSEL, next.language, 0);
     auto const appearance = app.main_window->device_state->appearance;
     SendMessageW(theme_, CB_SETCURSEL, appearance.soften_dark ? 3 : static_cast<WPARAM>(appearance.theme), 0);
+    SendMessageW(horizon_, CB_SETCURSEL, app.local.view->horizon_index, 0);
+    auto const count = SendMessageW(list_, LB_GETCOUNT, 0, 0);
+    if (list_replaced_ && count > 0) {
+      list_replaced_ = false;
+      restoring_scroll_ = true;
+      SendMessageW(list_, LB_SETTOPINDEX, std::min<LRESULT>(app.local.view->top_row, count - 1), 0);
+      restoring_scroll_ = false;
+    }
     if (!settings_initialized_ || previous.pinned != next.pinned) {
       if (!SetWindowPos(widget_, next.pinned ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
@@ -197,7 +221,7 @@ class CalendarShell {
   void ArmClock() const {
     SYSTEMTIME now{};
     GetLocalTime(&now);
-    auto const milliseconds = (60u - now.wSecond) * 1000u - now.wMilliseconds;
+    auto const milliseconds = 1000u - now.wMilliseconds;
     if (SetTimer(main_, kClockTimer, milliseconds, nullptr) == 0) {
       FatalWin32("SetTimer Calendar clock", GetLastError());
     }
@@ -263,6 +287,13 @@ class CalendarShell {
                     word == SIZE_MAXIMIZED);
     }
     if (window == widget_) {
+      if (message == WM_LBUTTONDBLCLK ||
+          (message == WM_NCLBUTTONDBLCLK && word == HTCAPTION) ||
+          (message == WM_COMMAND && HIWORD(word) == STN_DBLCLK &&
+           (LOWORD(word) == 106 || LOWORD(word) == 107))) {
+        ShowCalendar();
+        return 0;
+      }
       if (message == WM_NCDESTROY) RemoveWindowSubclass(window, Subclass, kShellSubclass);
       return DefSubclassProc(window, message, word, parameter);
     }
@@ -277,6 +308,11 @@ class CalendarShell {
       }
       if (reinterpret_cast<HWND>(parameter) == theme_) {
         SetPreference(CalendarSetting::Theme, static_cast<int>(SendMessageW(theme_, CB_GETCURSEL, 0, 0)));
+        return 0;
+      }
+      if (reinterpret_cast<HWND>(parameter) == horizon_) {
+        proxy_.Invoke(kCalendarRootId, &CalendarApplication::SetHorizon,
+                      static_cast<int>(SendMessageW(horizon_, CB_GETCURSEL, 0, 0)));
         return 0;
       }
     }
@@ -323,11 +359,53 @@ class CalendarShell {
     return reinterpret_cast<CalendarShell*>(data)->OnMessage(window, message, word, parameter);
   }
 
+  static LRESULT CALLBACK ClockSubclass(HWND window, UINT message, WPARAM word,
+                                       LPARAM parameter, UINT_PTR, DWORD_PTR data) {
+    auto& shell = *reinterpret_cast<CalendarShell*>(data);
+    if (message == WM_SETFONT && word) {
+      LOGFONTW spec{};
+      if (GetObjectW(reinterpret_cast<HFONT>(word), sizeof(spec), &spec) != sizeof(spec)) {
+        FatalWin32("GetObjectW Calendar clock font", GetLastError());
+      }
+      spec.lfHeight *= 2;
+      spec.lfWidth = 0;
+      auto large = CreateFontIndirectW(&spec);
+      if (!large) FatalWin32("CreateFontIndirectW Calendar clock", GetLastError());
+      auto const result = DefSubclassProc(window, message, reinterpret_cast<WPARAM>(large), parameter);
+      if (shell.clock_font_) DeleteObject(shell.clock_font_);
+      shell.clock_font_ = large;
+      return result;
+    }
+    if (message == WM_NCDESTROY) {
+      RemoveWindowSubclass(window, ClockSubclass, kShellSubclass);
+      auto const result = DefSubclassProc(window, message, word, parameter);
+      if (shell.clock_font_) DeleteObject(std::exchange(shell.clock_font_, nullptr));
+      return result;
+    }
+    return DefSubclassProc(window, message, word, parameter);
+  }
+
+  static LRESULT CALLBACK ListSubclass(HWND window, UINT message, WPARAM word,
+                                      LPARAM parameter, UINT_PTR, DWORD_PTR data) {
+    auto& shell = *reinterpret_cast<CalendarShell*>(data);
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(window, ListSubclass, kShellSubclass);
+    if (message == LB_RESETCONTENT) shell.list_replaced_ = true;
+    auto const result = DefSubclassProc(window, message, word, parameter);
+    if (!shell.restoring_scroll_ && !shell.list_replaced_ && (message == WM_MOUSEWHEEL || message == WM_VSCROLL ||
+        message == WM_KEYDOWN || message == LB_SETTOPINDEX)) {
+      shell.proxy_.Invoke(kCalendarRootId, &CalendarApplication::SetListTop,
+                          static_cast<int>(SendMessageW(window, LB_GETTOPINDEX, 0, 0)));
+    }
+    return result;
+  }
+
   ApplicationModelRuntime& runtime_;
   ModelObjectProxy proxy_{[this](auto work) { runtime_.Post(std::move(work)); }};
   HWND main_{};
   HWND widget_{};
-  HWND language_{}, theme_{};
+  HWND language_{}, theme_{}, horizon_{}, list_{}, clock_{};
+  HFONT clock_font_{};
+  bool list_replaced_{true}, restoring_scroll_{};
   UINT taskbar_created_{};
   bool has_icon_{};
   CalendarWindowVisibility published_visibility_;
@@ -383,9 +461,12 @@ int RunCalendar(bool demo, std::filesystem::path const& profile) {
       auto const& device = root.main_window->device_state;
       ae::DomainGraph graph{device.domain()};
       auto const saved = graph.SaveRoot(device.cached(), device.id());
-      ae::DomainGraph settings_graph{root.local.domain()};
-      auto const settings_saved = settings_graph.SaveRoot(root.local.cached(), root.local.id());
-      if (saved.IsErr() || settings_saved.IsErr() || !SaveUserStorageFile(local, local_profile)) {
+      ae::DomainGraph settings_graph{root.local.preferences.domain()};
+      auto const settings_saved = settings_graph.SaveRoot(root.local.preferences.cached(), root.local.preferences.id());
+      ae::DomainGraph view_graph{root.local.view.domain()};
+      auto const view_saved = view_graph.SaveRoot(root.local.view.cached(), root.local.view.id());
+      if (saved.IsErr() || settings_saved.IsErr() || view_saved.IsErr() ||
+          !SaveUserStorageFile(local, local_profile)) {
         WriteFatalStderr("Could not save Calendar device state\n");
         return 1;
       }
