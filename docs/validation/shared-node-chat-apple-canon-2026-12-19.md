@@ -39,3 +39,57 @@ An independent source review covered the 30 numbered rules in the four canons. P
 | Distribution 1–2 | The shipped LOCAL shape, existing object IDs and supply provenance stay unchanged. No migration or broader cross-version compatibility claim was introduced. |
 | Distribution 3–5 | Managed delivery, activation and rollback are outside this example's contract. |
 | Distribution 6 | SharedNode sync is appropriate for replicated chat. The fixture exercises the same synchronization/session path with an in-memory peer. |
+
+## Local verification commands
+
+From this worktree, use Xcode 15.2 with the macOS 14.2 and iOS 17.2 SDKs and
+MacPorts Clang 20. The local acceptance targets select the real chat UI, session
+and model sources and link a separate in-memory transport factory. The iOS
+acceptance bundle ID is `org.apptraverse.SharedNodeChat.ios.acceptance`.
+
+```sh
+mac_build=../apple-chat-audit-mac-build
+ios_build=../apple-chat-audit-ios-build
+evidence=../apple-chat-audit-evidence-20261219
+mkdir -p "$evidence"
+
+cmake -S . -B "$mac_build" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DAE_NO_DEBUG_LOG=ON \
+  -DCMAKE_C_COMPILER=/opt/local/bin/clang-mp-20 \
+  -DCMAKE_CXX_COMPILER=/opt/local/bin/clang++-mp-20 \
+  -DCMAKE_OBJC_COMPILER=/opt/local/bin/clang-mp-20 \
+  -DCMAKE_OBJCXX_COMPILER=/opt/local/bin/clang++-mp-20 \
+  -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)" \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DBUILD_TESTING=ON \
+  -DAPPTRAVERSE_BUILD_EXAMPLES=OFF -DAPPTRAVERSE_BUILD_AETHER_LINK=ON \
+  -DAPPTRAVERSE_BUILD_SHARED_NODE_CHAT=ON
+cmake --build "$mac_build" --parallel 2 --target \
+  apptraverse_shared_node_headless_check apptraverse_object_clone_test \
+  apptraverse_shared_chat_ui_model_test apptraverse_shared_chat_ram_test \
+  apptraverse_shared_chat_macos_local_acceptance \
+  apptraverse_shared_chat_ui_checkpoint_local_test
+ctest --test-dir "$mac_build" -C Debug --output-on-failure \
+  -R '^apptraverse_(object_clone|shared_chat_ui_model|shared_chat_ram)_test$'
+"$mac_build/examples/shared_node_chat/macos/apptraverse_shared_chat_ui_checkpoint_local_test" \
+  "$evidence/ui-checkpoint-profile"
+python3 tests/run_shared_chat_macos_local.py \
+  --exe "$mac_build/examples/shared_node_chat/macos/apptraverse_shared_chat_macos_local_acceptance" \
+  --out "$evidence/macos" --screenshots --local-seed-profile "$evidence/ui-checkpoint-profile"
+
+cmake -S . -B "$ios_build" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DAE_NO_DEBUG_LOG=ON \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/ios-simulator.cmake \
+  -DCMAKE_CXX_FLAGS_DEBUG=-g0 -DBUILD_TESTING=ON \
+  -DAPPTRAVERSE_SHARED_NODE_TESTS_ONLY=ON -DAPPTRAVERSE_BUILD_EXAMPLES=OFF \
+  -DAPPTRAVERSE_BUILD_AETHER_LINK=ON -DAPPTRAVERSE_BUILD_SHARED_NODE_CHAT=ON
+cmake --build "$ios_build" --parallel 2 --target apptraverse_shared_chat_ios_local_acceptance
+python3 tests/run_shared_chat_ios_local.py --device "$simulator_id" \
+  --app "$ios_build/examples/shared_node_chat/ios/apptraverse_shared_chat_ios_local_acceptance.app" \
+  --out "$evidence/ios" --derived-data "$evidence/ios-xctest"
+```
+
+`simulator_id` selects an isolated iOS 17.2 iPhone 15 Pro in this run. The runner
+exports XCResult artifacts and the fixture's synthetic profile before removing
+the acceptance and XCTest bundles. Reused CPM source caches and matching compiler
+feature results avoid repopulating existing dependencies. Each evidence run
+uses fresh fixture profiles and output paths.
