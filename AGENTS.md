@@ -39,7 +39,7 @@ and Web use their documented logical client-surface coordinates. Equal-data
 explicit RequestFrame still publishes runtime intent; replay does not issue it.
 
 User model allocation is mandatory for this work: GPT-6 Astra ultra performs the
-read-only audit of all 30 mandatory Canon rules; GPT-6.1 Sol high owns all coding.
+read-only audit of the then-current 30 Canon rules; GPT-6.1 Sol high owns all coding.
 The audit records dispositions for all 30 rules in the examined scope, not a
 certification of every possible environment or runtime scenario.
 
@@ -156,7 +156,7 @@ supersedes demo profile-restore acceptance; SDK identity storage is separate.
 - Windows USER uses ordinary RamDomainStorage over embedded BACKING. Child Close saves only to RAM; application shutdown writes one user.bin. Normal Debug always creates a fresh graph and does not load prior USER. No separate checkpoint sidecar.
 - Prefer incremental **Debug** builds; do not clean/rebuild without cause. **No** Release by default, no fresh populate without user request.
 - Update [docs/versioning/PROGRESS.md](docs/versioning/PROGRESS.md) only after verified steps. Do not mark PASS without execution.
-- Standing user instruction (2026-11-18): publish completed, verified AppTraverse changes to `origin/main` by default. This supplies the explicit authorization for `main` required by Canon rule 30 and historical notes. Follow a different destination or publication hold when the user specifies one for the task.
+- Standing user instruction (2026-11-18): publish completed, verified AppTraverse changes to `origin/main` by default. Follow a different destination or publication hold when the user specifies one for the task.
 - Commit on the working branch and integrate into `main` without rewriting remote history. Force-push and PR creation still require a separate explicit request.
 - Distilled UI graph contract is mandatory (button, label, locale, window_presenter, links): do not re-validate with optional runtime checks, fallbacks, or silent skips in presenters.
 - Runtime lifecycle states (`ReadyForPresentation`, activated parent, disabled control, closed/lazy window) are real; do not conflate them with missing graph links.
@@ -184,7 +184,7 @@ Acceptance checkpoint (2026-11-10): these three ports are implemented and tested
 - **Priority:** WindowCatalog integration across the explicitly authorized ports, Windows and headless. Preserve the common application template; CI, MinimalApp/other examples, remaining platforms, administration and the long-term P3/P4 roadmap require a separate task.
 - **Boundary:** common/backend libraries не зависят от examples/WindowCatalog; native host/controls принадлежат backend, модель/Events/prefab/composition — приложению. Независимый MinimalApp проверяет переиспользование. Не копировать SurfacesModelSession и mirror-код в новые порты.
 - **Deferred (не возвращать в активную очередь без отдельного задания):** Object Core T16/T17, полная матрица Clone/upgrade, `kSupplyConstantIds` replacement, production hardening, resource download matrices — см. PLAN §P3 DEFERRED.
-- **Canon:** Follow the [Application Canon](docs/architecture/ApplicationCanon.md) for new work. Apply the [Distribution Canon](docs/architecture/DistributionCanon.md) to explicitly opted-in delivery. The [2026-11-10 architecture record](docs/architecture/AppTraverse_Architecture_RU.md) preserves historical decisions and evidence.
+- **Canon.** Follow the [application canon](docs/architecture/ApplicationCanon.md) and its linked contracts. Apply the [UI architecture canon](docs/architecture/UIArchitectureCanon.md) to native or Web interfaces, and the [UI component canon](docs/architecture/UIComponentCanon.md) to components. Use the [versioning and distribution canon](docs/architecture/DistributionCanon.md) when the application supports updates or rollback. The [2026-11-10 architecture record](docs/architecture/AppTraverse_Architecture_RU.md) preserves historical decisions and evidence.
 - **SharedNode / replication / Æther network client:** **full removal** (**P1.1**), not OFF or stubs.
 - **U5.1** (`8c863bc`) shutdown-save exit code — keep; do not revert.
 - No production-hardening (corrupt checkpoint, recovery, disk-full) unless explicitly assigned.
