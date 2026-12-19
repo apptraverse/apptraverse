@@ -1,4 +1,5 @@
 #include "calendar_model.h"
+#include "calendar_events.h"
 
 #include <algorithm>
 #include <array>
@@ -6,37 +7,35 @@
 #include <ctime>
 #include <limits>
 #include <utility>
+#include <cstdlib>
+#include <cstdio>
 
+#include "apptraverse/object_clone.h"
+#include "apptraverse/distill.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/ui/ui_presented_window_lifecycle.h"
 #include "apptraverse/ui/ui_locale_settings.h"
 
 namespace apptraverse::example::calendar {
+namespace {
+template <class T>
+ae::ObjPtr<T> Instantiate(ae::Domain& domain, ae::ObjPtr<T> const& source) {
+  auto prefab = source;
+  auto loaded = prefab.Load();
+  auto result = CloneCanonicalRoot(domain, *loaded, domain,
+      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
+  if (!result) {
+    std::fprintf(stderr, "Could not instantiate Calendar prefab (%d)\n", static_cast<int>(result.error));
+    std::abort();
+  }
+  return ae::ObjPtr<T>{result.root};
+}
+}
 
-class CalendarUserSnapshotEvent : public EventFor<CalendarUserState, CalendarUserSnapshotEvent> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarUserSnapshotEvent", CalendarUserSnapshotEvent, Event, 0)
- protected:
-  CalendarUserSnapshotEvent() = default;
- public:
-  explicit CalendarUserSnapshotEvent(ae::ObjProp prop) : EventFor{prop} {}
-  std::vector<CalendarMeeting> meetings;
-  std::int64_t synchronized_at{};
-  std::string cache_owner;
-  AE_OBJECT_REFLECT(AE_MMBR(meetings), AE_MMBR(synchronized_at), AE_MMBR(cache_owner))
-};
 
-class CalendarEventsExpiredEvent : public EventFor<CalendarUserState, CalendarEventsExpiredEvent> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarEventsExpiredEvent", CalendarEventsExpiredEvent, Event, 0)
- protected:
-  CalendarEventsExpiredEvent() = default;
- public:
-  explicit CalendarEventsExpiredEvent(ae::ObjProp prop) : EventFor{prop} {}
-  std::int64_t timed_cutoff{}, date_cutoff{};
-  AE_OBJECT_REFLECT(AE_MMBR(timed_cutoff), AE_MMBR(date_cutoff))
-};
 
 void CalendarUserState::Replace(std::vector<CalendarMeeting> next, std::int64_t synchronized_at, std::string owner) {
-  auto event = CalendarUserSnapshotEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = Instantiate(*domain, snapshot_prefab);
   event->meetings = std::move(next);
   event->synchronized_at = synchronized_at;
   event->cache_owner = std::move(owner);
@@ -66,7 +65,7 @@ void CalendarUserState::Expire(std::int64_t now) {
   if (std::none_of(meetings.begin(), meetings.end(), [&](CalendarMeeting const& meeting) {
         return meeting.end_unix_seconds <= (meeting.all_day ? date_cutoff : now);
       })) return;
-  auto event = CalendarEventsExpiredEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = Instantiate(*domain, expired_prefab);
   event->timed_cutoff = now;
   event->date_cutoff = date_cutoff;
   Commit(std::move(event));
@@ -79,30 +78,11 @@ void CalendarUserState::Apply(CalendarEventsExpiredEvent const& event) {
   NoteMaterializedChange();
 }
 
-class CalendarViewEvent : public EventFor<CalendarViewState, CalendarViewEvent> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarViewEvent", CalendarViewEvent, Event, 0)
- protected:
-  CalendarViewEvent() = default;
- public:
-  explicit CalendarViewEvent(ae::ObjProp prop) : EventFor{prop} {}
-  int horizon_index{}, top_row{};
-  AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row))
-};
 
-class CalendarPeriodEvent : public EventFor<CalendarViewState, CalendarPeriodEvent> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarPeriodEvent",
-                           CalendarPeriodEvent, Event, 0)
- protected:
-  CalendarPeriodEvent() = default;
- public:
-  explicit CalendarPeriodEvent(ae::ObjProp prop) : EventFor{prop} {}
-  int period_index{};
-  AE_OBJECT_REFLECT(AE_MMBR(period_index))
-};
 
 void CalendarViewState::Set(int horizon, int top) {
   if (horizon_index == horizon && top_row == top) return;
-  auto event = CalendarViewEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = Instantiate(*domain, view_event_prefab);
   event->horizon_index = horizon;
   event->top_row = top;
   CommitLocal(std::move(event));
@@ -110,7 +90,7 @@ void CalendarViewState::Set(int horizon, int top) {
 
 void CalendarViewState::SetPeriod(int period) {
   if (period_index == period) return;
-  auto event = CalendarPeriodEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = Instantiate(*domain, period_event_prefab);
   event->period_index = period;
   CommitLocal(std::move(event));
 }
@@ -126,19 +106,10 @@ void CalendarViewState::Apply(CalendarPeriodEvent const& event) {
   NoteMaterializedChange();
 }
 
-class CalendarPreferencesEvent : public EventFor<CalendarLocal, CalendarPreferencesEvent> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarPreferencesEvent", CalendarPreferencesEvent, Event, 0)
- protected:
-  CalendarPreferencesEvent() = default;
- public:
-  explicit CalendarPreferencesEvent(ae::ObjProp prop) : EventFor{prop} {}
-  CalendarPreferences value;
-  AE_OBJECT_REFLECT(AE_MMBR(value))
-};
 
 void CalendarLocal::Set(CalendarPreferences const& next) {
   if (next == value) return;
-  auto event = CalendarPreferencesEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = Instantiate(*domain, event_prefab);
   event->value = next;
   CommitLocal(std::move(event));
 }
@@ -148,72 +119,9 @@ void CalendarLocal::Apply(CalendarPreferencesEvent const& event) {
   NoteMaterializedChange();
 }
 
-class CalendarSnapshotEvent : public EventFor<CalendarApplication, CalendarSnapshotEvent> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarSnapshotEvent",
-                           CalendarSnapshotEvent, Event, 0)
- protected:
-  CalendarSnapshotEvent() = default;
- public:
-  explicit CalendarSnapshotEvent(ae::ObjProp property) : EventFor{property} {}
-  CalendarStatus status{};
-  std::vector<CalendarMeeting> meetings;
-  AE_OBJECT_REFLECT(AE_MMBR(status), AE_MMBR(meetings))
-};
 
-class CalendarPresentationEvent
-    : public EventFor<CalendarApplication, CalendarPresentationEvent> {
-  APPTRAVERSE_NAMED_OBJECT(
-      "apptraverse::example::calendar::CalendarPresentationEvent",
-      CalendarPresentationEvent, Event, 0)
- protected:
-  CalendarPresentationEvent() = default;
 
- public:
-  explicit CalendarPresentationEvent(ae::ObjProp property) : EventFor{property} {}
 
-  CalendarStatus status{};
-  std::string status_text;
-  std::string clock;
-  std::string next_meeting;
-  std::string reminder_id;
-  std::string reminder_title;
-  std::string reminder_url;
-  std::vector<std::string> reminded;
-  std::vector<std::string> pending_reminders;
-  std::uint64_t reminder_sequence{};
-  AE_OBJECT_REFLECT(AE_MMBR(status), AE_MMBR(status_text), AE_MMBR(clock), AE_MMBR(next_meeting),
-                    AE_MMBR(reminder_id), AE_MMBR(reminder_title),
-                    AE_MMBR(reminder_url), AE_MMBR(reminded), AE_MMBR(pending_reminders),
-                    AE_MMBR(reminder_sequence))
-};
-
-class CalendarReminderAcknowledgedEvent
-    : public EventFor<CalendarApplication, CalendarReminderAcknowledgedEvent> {
-  APPTRAVERSE_NAMED_OBJECT(
-      "apptraverse::example::calendar::CalendarReminderAcknowledgedEvent",
-      CalendarReminderAcknowledgedEvent, Event, 0)
- protected:
-  CalendarReminderAcknowledgedEvent() = default;
- public:
-  explicit CalendarReminderAcknowledgedEvent(ae::ObjProp property) : EventFor{property} {}
-  std::uint64_t sequence{};
-  AE_OBJECT_REFLECT(AE_MMBR(sequence))
-};
-
-class CalendarWindowVisibilityEvent
-    : public EventFor<CalendarApplication, CalendarWindowVisibilityEvent> {
-  APPTRAVERSE_NAMED_OBJECT(
-      "apptraverse::example::calendar::CalendarWindowVisibilityEvent",
-      CalendarWindowVisibilityEvent, Event, 0)
- protected:
-  CalendarWindowVisibilityEvent() = default;
-
- public:
-  explicit CalendarWindowVisibilityEvent(ae::ObjProp property) : EventFor{property} {}
-
-  CalendarWindowVisibility value;
-  AE_OBJECT_REFLECT(AE_MMBR(value))
-};
 
 namespace {
 
@@ -336,9 +244,20 @@ void CalendarChoice::HandleListRowSelectionChanged(std::size_t row_index) {
   application->SetPreference(setting, static_cast<int>(row_index));
 }
 
+void CalendarApplication::BindRuntimePrefabs() {
+  local.preferences.Load();
+  local.view.Load();
+  user_state.Load();
+  local.preferences->event_prefab = prefabs.preferences;
+  local.view->view_event_prefab = prefabs.view;
+  local.view->period_event_prefab = prefabs.period;
+  user_state->snapshot_prefab = prefabs.user_snapshot;
+  user_state->expired_prefab = prefabs.expired;
+}
+
 void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
   submit_ = std::move(submit);
-  user_state.Load();
+  BindRuntimePrefabs();
   user_state->SetJournalRetentionPolicy({.max_events = 0});
   ui::LoadPresentedWindow(main_window);
   ui::LoadPresentedWindow(widget_window);
@@ -380,7 +299,8 @@ void CalendarApplication::Prepare(std::function<void(CalendarCommand)> submit) {
   controls.theme->SetSelectedIndex(appearance.soften_dark ? 3 : static_cast<int>(appearance.theme));
   controls.horizon->SetSelectedIndex(local.view->horizon_index);
   controls.period->SetSelectedIndex(local.view->period_index);
-  auto initial_snapshot = CalendarSnapshotEvent::ptr::Create(ae::CreateWith{*domain});
+  MaterializeActiveLabels();
+  auto initial_snapshot = Instantiate(*domain, prefabs.snapshot);
   initial_snapshot->status = status;
   initial_snapshot->meetings.clear();
   Commit(std::move(initial_snapshot));
@@ -421,7 +341,7 @@ void CalendarApplication::ReceiveAt(CalendarSnapshot snapshot, std::int64_t now)
     user_state->Replace(std::move(meetings), now, snapshot.cache_owner);
   }
   user_state->Expire(now);
-  auto event = CalendarSnapshotEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = Instantiate(*domain, prefabs.snapshot);
   event->status = snapshot.status;
   bool const can_display = snapshot.status == CalendarStatus::Ready || snapshot.status == CalendarStatus::PrimaryReady ||
       snapshot.status == CalendarStatus::Connecting || snapshot.status == CalendarStatus::Offline;
@@ -454,7 +374,7 @@ void CalendarApplication::AdvanceClockAt(std::int64_t now) {
   user_state->Expire(now);
   bool const expired = user_state->meetings.size() != before;
   if (expired && cache_allowed_) {
-    auto event = CalendarSnapshotEvent::ptr::Create(ae::CreateWith{*domain});
+    auto event = Instantiate(*domain, prefabs.snapshot);
     event->status = status;
     event->meetings = user_state->meetings;
     Commit(std::move(event));
@@ -466,7 +386,7 @@ void CalendarApplication::AdvanceClockAt(std::int64_t now) {
 void CalendarApplication::AcknowledgeReminder(std::uint64_t sequence) {
   if (sequence == 0 || sequence != session.reminder_sequence ||
       sequence == session.acknowledged_reminder_sequence || session.reminder_id.empty()) return;
-  auto event = CalendarReminderAcknowledgedEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = Instantiate(*domain, prefabs.acknowledged);
   event->sequence = sequence;
   Commit(std::move(event));
 }
@@ -496,7 +416,7 @@ void CalendarApplication::RequestWindowAction(CalendarWindowAction action) {
     case CalendarWindowAction::HideWidget: desired.widget = false; break;
   }
   if (desired == visibility) return;
-  auto change = CalendarWindowVisibilityEvent::ptr::Create(ae::CreateWith{*domain});
+  auto change = Instantiate(*domain, prefabs.visibility);
   change->value = desired;
   Commit(std::move(change));
   auto preferences = local.preferences->value;
@@ -537,11 +457,23 @@ void CalendarApplication::SetPreference(CalendarSetting setting, int value) {
     RequestWindowAction(CalendarWindowAction::ToggleWidget);
   } else if (setting == CalendarSetting::Language) {
     main_window->presenter->locale->SubmitLanguageIndexFromUi(next.language);
+    MaterializeActiveLabels();
     UpdateMeetingList();
     PublishPresentation(status);
   }
 }
 
+void CalendarApplication::MaterializeActiveLabels() {
+  auto const language = local.preferences->value.language;
+  main_window->presenter->title->MaterializeLanguage(language);
+  widget_window->presenter->title->MaterializeLanguage(language);
+  for (auto const& button : {controls.connect, controls.refresh, controls.disconnect})
+    button->label->MaterializeLanguage(language);
+  for (auto const& choice : {controls.language, controls.theme, controls.horizon, controls.period}) {
+    for (auto const& row : choice->rows)
+      row.Load()->primary_text.Load()->MaterializeLanguage(language);
+  }
+}
 void CalendarApplication::UpdateMeetingList() {
   UpdateMeetingList(UnixNow());
 }
@@ -561,18 +493,17 @@ void CalendarApplication::UpdateMeetingList(std::int64_t now) {
   }
   if (rows == ui::ResolvePresentedListRowPrimaryTexts(*controls.meetings, 0)) return;
 
-  auto change = ui::ReplaceUiListRowsEvent::ptr::Create(ae::CreateWith{*domain});
+  auto change = Instantiate(*domain, prefabs.replace_rows);
   change->selection_index = -1;
   change->rows.reserve(rows.size());
   for (auto const& text : rows) {
-    auto row = ui::UiListRow::ptr::Create(ae::CreateWith{*domain});
-    auto value = ui::UiString::ptr::Create(ae::CreateWith{*domain});
-    value->utf8 = text;
-    row->primary_text = ui::UiLocalizationString::ptr::Create(ae::CreateWith{*domain});
-    row->primary_text->strings.push_back(std::move(value));
-    row->primary_text->strings.push_back(row->primary_text->strings.front());
-    InitializeRuntimeNode(*row->primary_text, *row);
-    InitializeRuntimeNode(*row, *controls.meetings);
+    auto row = Instantiate(*domain, prefabs.meeting_row);
+    row->primary_text.Load();
+    row->primary_text->strings.front().Load()->utf8 = text;
+    row->CopyMaterializedChangeNotifierFrom(*controls.meetings);
+    row->primary_text->CopyMaterializedChangeNotifierFrom(*row);
+    row->primary_text->CaptureBaseState();
+    row->CaptureBaseState();
     change->rows.push_back(std::move(row));
   }
   controls.meetings->Commit(std::move(change));
@@ -654,7 +585,7 @@ void CalendarApplication::PublishPresentation(CalendarStatus next_status, std::i
     return;
   }
 
-  auto event = CalendarPresentationEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = Instantiate(*domain, prefabs.presentation);
   event->status = next_status;
   event->status_text = status_text;
   event->clock = clock;

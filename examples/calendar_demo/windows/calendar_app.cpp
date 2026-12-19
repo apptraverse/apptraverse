@@ -84,6 +84,13 @@ class CalendarShell {
     auto const next = app.local.preferences->value;
     auto const previous = settings_;
     settings_ = next;
+    refresh_enabled_ = app.controls.refresh->enabled();
+    if ((!settings_initialized_ || previous.language != next.language) && tray_.available()) {
+      if (!tray_.SetTooltip(next.language == 1 ? L"Календарь Google" : L"Google Calendar")) {
+        tray_.Remove();
+        AddTrayIcon();
+      }
+    }
     if (!settings_initialized_ || previous.pinned != next.pinned) {
       ui::windows::WinDesktopWindowPresenter::FromNativeWindow(widget_)
           ->SetPresentationTopmost(next.pinned);
@@ -137,7 +144,7 @@ class CalendarShell {
     auto const icon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
     if (!icon) FatalWin32("LoadIconW Calendar tray", GetLastError());
     if (!tray_.Install(main_, 1, kTrayMessage, icon,
-                       L"Google Calendar") && !published_visibility_.main) {
+                       settings_.language == 1 ? L"Календарь Google" : L"Google Calendar") && !published_visibility_.main) {
       RequestWindowAction(CalendarWindowAction::ShowCalendar);
     }
     TryPresentReminder();
@@ -193,7 +200,8 @@ class CalendarShell {
                                          : (ru ? L"Показать виджет" : L"Show widget")},
         ui::windows::WinTrayMenuItem{kPinWidget, ru ? L"Виджет поверх всех окон" : L"Keep widget on top",
                                     settings_.pinned},
-        ui::windows::WinTrayMenuItem{kRefreshCalendar, ru ? L"Обновить события" : L"Refresh events"},
+        ui::windows::WinTrayMenuItem{kRefreshCalendar, ru ? L"Обновить события" : L"Refresh events", false,
+                                    refresh_enabled_},
         ui::windows::WinTrayMenuItem{0, nullptr},
         ui::windows::WinTrayMenuItem{kExit, ru ? L"Выход" : L"Exit"}};
     POINT cursor{};
@@ -272,9 +280,10 @@ class CalendarShell {
   HWND widget_{};
   UINT taskbar_created_{};
   ui::windows::WinNotificationArea tray_;
-  CalendarWindowVisibility published_visibility_;
-  CalendarPreferences settings_;
+  CalendarWindowVisibility published_visibility_{true, true};
+  CalendarPreferences settings_{0, ui::UiThemeMode::kAuto, false, true, true, false, false};
   bool settings_initialized_{};
+  bool refresh_enabled_{};
   CalendarReminderDelivery reminder_delivery_;
 };
 

@@ -200,7 +200,7 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   app->presenters.push_back(list);
 
   app->local.preferences = CalendarLocal::ptr::Create(ae::CreateWith{domain});
-  app->local.preferences->value = {};
+  app->local.preferences->value = {.language = 0, .theme = ui::UiThemeMode::kAuto, .pinned = false, .main_visible = true, .widget_visible = true, .main_maximized = false, .widget_maximized = false};
   AppendTranslation(*app->main_window->presenter->title, "Календарь Google");
   AppendTranslation(*app->widget_window->presenter->title, "Ближайшая встреча");
   AppendTranslation(*app->controls.connect->label, "Подключить");
@@ -248,6 +248,7 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
     FinalizeDistilledGraph(*app);
     app->CaptureBaseState();
   }
+  BuildCalendarPrefabs(*app);
   SaveDistilledRoot(*app);
 }
 
