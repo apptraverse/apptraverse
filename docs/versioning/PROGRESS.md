@@ -1,3 +1,23 @@
+## Calendar — macOS SwiftUI port, 2026-12-19
+
+The macOS example uses the shared Calendar model and native Events with
+AppTraverse's SwiftUI host. The model stores snapshots and meeting expiry
+in USER and saves the window layout and settings in LOCAL. The read-only
+Google Desktop OAuth flow uses the system browser, URLSession and Keychain.
+
+On macOS 13.7.8 Intel, two headless tests and the native Calendar fixture
+passed. The fixture verified cold restoration, cached meetings during an
+offline start, and refreshed meetings after reconnecting its synthetic
+provider. The macOS host lifecycle test and WindowCatalog acceptance also
+passed.
+
+The separate distiller produced byte-identical supplies. The MinSizeRel
+executable measured 2,245,016 bytes and the bundle's regular files totaled
+2,246,017 bytes. It opened both windows without arguments and persisted
+USER and LOCAL on quit in a temporary profile. Authenticated Google
+consent, real Keychain access and Notification Center delivery remain
+unverified. See the [macOS build and test instructions](../../examples/calendar_demo/macos/README.md).
+
 ## Calendar — smaller Linux MinSizeRel, 2026-12-19
 
 The Calendar-only Linux size profile uses size-oriented code generation,
