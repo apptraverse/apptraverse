@@ -21,6 +21,7 @@
 #include "apptraverse/platform/linux/linux_ui_window_presenter.h"
 #include "chat_linux_accessibility.h"
 #include "chat_linux_transcript_scroll.h"
+#include "chat_linux_window_mode.h"
 #include "chat_ui_session.h"
 
 namespace gui = apptraverse::chat::gui;
@@ -71,6 +72,7 @@ struct Application final {
   apptraverse::ui::linux::LinuxPresentationHost host{};
   std::unique_ptr<gui::Session> session;
   gui::LinuxTranscriptScroll transcript;
+  gui::LinuxWindowMode window_mode;
   std::atomic<bool> closing{false}, queued{false};
   std::uint64_t copied{};
   std::vector<std::string> messages;
@@ -85,6 +87,7 @@ struct Application final {
           if (app.closing) return G_SOURCE_REMOVE;
           if (!app.transcript.Apply(*app.session, app.host)) return G_SOURCE_REMOVE;
           auto* model = app.session->Mirror();
+          app.window_mode.Apply(*app.session);
           gui::ApplyLinuxAccessibility(*model);
           if (model->copy_request != app.copied) {
             app.copied = model->copy_request;

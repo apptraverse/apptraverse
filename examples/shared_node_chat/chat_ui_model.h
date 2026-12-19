@@ -14,6 +14,7 @@
 #include "apptraverse/ui/ui_localization_string.h"
 #include "apptraverse/ui/ui_presenters.h"
 #include "apptraverse/ui/ui_text_control.h"
+#include "chat_window_mode.h"
 
 namespace apptraverse::chat::gui {
 enum class Control : unsigned {
@@ -259,15 +260,16 @@ class ChatControlPresenter : public Presenter {
 };
 class ChatUiEvent;
 enum class Action : unsigned;
-struct ChatNativeControls {
+struct ChatNativePresentation {
   std::vector<ChatTextControl::ptr> text;
   std::vector<ChatActionButton::ptr> actions;
   std::vector<Presenter::ptr> presenters;
-  AE_REFLECT_MEMBERS(text, actions, presenters)
+  ChatWindowModeState::ptr window_mode;
+  AE_REFLECT_MEMBERS(text, actions, presenters, window_mode)
 };
 class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatUi", ChatUi,
-                           ui::UiDesktopWindow, 1)
+                           ui::UiDesktopWindow, 2)
  protected:
   ChatUi() = default;
   void OnClientSizeChanged() override;
@@ -282,7 +284,7 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   // Legacy Apple adapter descriptions remain source compatible. Native
   // non-Apple presentations use the standard control graph below.
   Layout layout;
-  ChatNativeControls native;
+  ChatNativePresentation native;
   ui::UiListContainer::ptr participants;
   std::uint64_t copy_request{};
   std::vector<std::string> message_ids;
@@ -297,6 +299,7 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
       native.actions, native.presenters, participants, copy_request);
     message_ids.clear();
     transcript = {};
+    native.window_mode = {};
     RequireLocalizedLabels();
   }
   template <class D>
@@ -308,6 +311,10 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   void Load(ae::Version<1>, D& d) { d(base_, message_ids, transcript); }
   template <class D>
   void Save(ae::Version<1>, D& d) const { d(base_, message_ids, transcript); }
+  template <class D>
+  void Load(ae::Version<2>, D& d) { d(base_, native.window_mode); }
+  template <class D>
+  void Save(ae::Version<2>, D& d) const { d(base_, native.window_mode); }
   std::string Text(Label label) const;
   void RequireLocalizedLabels() const;
   std::string Title() const;
@@ -328,6 +335,8 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   void CompleteSend(std::uint64_t revision, bool committed);
   void RecoverInterruptedSend();
   void BindCompanionSupply();
+  bool WindowMaximized() const;
+  void ObserveWindowMaximized(bool maximized);
   TranscriptAnchor TranscriptScroll() const;
   std::optional<TranscriptPosition> ResolveTranscriptScroll() const;
   void ObserveTranscriptScroll(TranscriptAnchor value);
