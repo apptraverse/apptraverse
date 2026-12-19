@@ -50,9 +50,11 @@ struct CatalogProfile {
 
   int Persist(apptraverse::WindowCatalog& catalog) {
     apptraverse::SaveWindowCatalogPersistentSnapshot(catalog);
-    return apptraverse::SaveUserStorageFile(user, directory) &&
-                   apptraverse::SaveUserStorageFile(local, directory / "local")
-               ? 0 : 1;
+    bool const user_saved = apptraverse::SaveUserStorageFile(user, directory);
+    bool const local_saved = apptraverse::SaveUserStorageFile(local, directory / "local");
+    if (!user_saved) apptraverse::WriteFatalStderr("cannot write WindowCatalog iOS USER user.bin\n");
+    if (!local_saved) apptraverse::WriteFatalStderr("cannot write WindowCatalog iOS LOCAL local/user.bin\n");
+    return user_saved && local_saved ? 0 : 1;
   }
 
   int Run(apptraverse::ApplicationModelRuntime& runtime,
@@ -76,14 +78,26 @@ struct CatalogProfile {
       auto const& graph = apptraverse::embedded_distilled::window_catalog::kEmbeddedGraph;
       apptraverse::InstallEmbeddedDistilledBacking(backing, graph);
       constants = apptraverse::EmbeddedSupplyConstantIdSet(graph);
-      if (!apptraverse::LoadUserStorageFile(user, directory)) return 1;
-      if (!apptraverse::LoadUserStorageFile(local, directory / "local")) return 1;
+      if (!apptraverse::LoadUserStorageFile(user, directory)) {
+        apptraverse::WriteFatalStderr("cannot read or decode WindowCatalog iOS USER user.bin\n");
+        return 1;
+      }
+      if (!apptraverse::LoadUserStorageFile(local, directory / "local")) {
+        apptraverse::WriteFatalStderr("cannot read or decode WindowCatalog iOS LOCAL local/user.bin\n");
+        return 1;
+      }
 #endif
+      // The separate iOS prefab root is in both supplies, outside the common
+      // Catalog graph's constant ID collection.
+      constants.insert(apptraverse::kIosCatalogSettingsPrefabsId);
+      constants.insert(apptraverse::kIosCatalogSettingsPresentedPrefabId);
       prepared = true;
     }
     apptraverse::ApplicationModelSessionHooks<apptraverse::WindowCatalog> hooks;
     hooks.prepare = [&environment](apptraverse::WindowCatalog& catalog) {
       apptraverse::PrepareWindowCatalogForRun(catalog);
+      static_cast<apptraverse::IosCatalogUiState&>(
+          *catalog.persisted.device_state).BindSettingsEventPrefab();
       catalog.EnableLocalWindowLifecycle();
       catalog.persisted.device_state->ObserveEnvironment(
           environment, apptraverse::ui::UiEnvironmentReason::kStartup);

@@ -1,10 +1,9 @@
 # iOS WindowCatalog
 
 WindowCatalog uses the shared C++20 model, Events, graph factory, clone/history,
-model runtime, UI mirror and ordinary RAM BACKING/USER. SwiftUI renders model
-rectangles; UIKit supplies the list and page control. Two thin catalog-specific
-presenters adapt the generic iOS backend. There is no copy of the runtime or
-mirror in the application.
+model runtime, UI mirror and separate RAM BACKING, USER and LOCAL stores.
+SwiftUI renders the shared layout, list and page navigation. Catalog-specific
+presenters adapt the generic iOS backend.
 
 ## Build
 
@@ -82,7 +81,10 @@ Add creates and activates a page. A tap selects a holder. Open or a
 double-tap opens or activates it. Delete removes the selected holder, and
 Close leaves its row available for reopening. A SwiftUI page picker and
 horizontal swipes navigate the model's mobile ring. Language and Theme are
-the same distilled commands used on macOS. MinimalApp shares the host and
+the same distilled commands used on macOS. They are available in the Settings
+sheet opened by the gear on the main page. Settings visibility belongs to LOCAL
+and changes through the iOS supply's typed Settings event prefab.
+MinimalApp shares the host and
 supplies a single active page with its own Open Detail and Close Detail actions.
 
 Both apps use the Apple SwiftUI constraint layout. Controls are measured in

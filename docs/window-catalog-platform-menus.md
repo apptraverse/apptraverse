@@ -1,19 +1,20 @@
 # WindowCatalog: platform menus and system appearance
 
-Windows, Linux, Android and Web expose the shared appearance and language choices.
-The macOS and iOS implementations expose Language through Swift and follow
-system appearance. Web consumes the same menu definition through labeled native DOM select controls.
+Windows, Linux, macOS, Android, iOS and Web expose the shared appearance and
+language choices. Web consumes the menu definition through labeled native DOM
+select controls.
 
 ## User interface
 
-Windows, GTK, Android and Web WindowCatalog expose two application menu groups:
+WindowCatalog exposes two groups:
 
 - Theme: From system, Light, Dark, Soft dark.
 - Language: English, Русский (language endonyms).
 
-The menu has no separate window or overrides for font family, weight, text size,
-high contrast or keyboard cues. Text and layout follow the OS. On the ports
-that use the menu, Language replaces the old content button.
+On macOS the groups are in the native menu bar for the focused catalogue
+window. On iOS the gear in the catalogue opens a Settings sheet that contains
+both groups. Text and layout follow the OS for font family, weight, text size,
+high contrast and keyboard cues.
 
 The existing layout context menu remains a constraint-engine demonstration;
 it is separate from language and appearance preferences.
@@ -36,8 +37,8 @@ continues observing its own OS. Use matching supplies for the S0 profiles.
 Native input -> presenter/proxy -> CatalogUiState command -> model Event ->
 publication -> UI mirror -> native menu. The presentation layer maps the same
 labels, commands and selection to Win32 HMENU, GTK radio items, Android
-submenus, labeled DOM selects, AppKit NSMenu or SwiftUI Menu. Menu choices and command behavior
-belong to the model.
+submenus, labeled DOM selects or SwiftUI commands and menus. Menu choices and
+command behavior belong to the model.
 Active language materialization releases inactive string slots; native handles
 and rendering caches are not serialized.
 
@@ -67,8 +68,8 @@ This change removes demo font/cue painting policy, not the existing dark palette
 | Adapter | How to follow system theme | Menu policy |
 | --- | --- | --- |
 | Windows / classic Win32 | Read changes; apply supported native appearance APIs and existing adapter palette. Win7 has no modern application dark preference. | Theme + Language. Auto uses only available OS facts. |
-| macOS / AppKit | NSAppearance and semantic colors drive the WindowCatalog host. | Language only, in the Swift AppKit menu bar. |
-| iOS / SwiftUI | Semantic colors follow system appearance. | Language only, in the SwiftUI toolbar. |
+| macOS / SwiftUI | Uses the system appearance in Auto and applies the selected palette through the SwiftUI host. | Theme and Language in the native menu bar for the catalogue window. |
+| iOS / SwiftUI | Uses the system appearance in Auto and applies the selected palette to the SwiftUI content and Settings sheet. | Theme and Language in Settings, opened by the catalogue gear. |
 | Android / Views | Existing adapter palette follows the OS in Auto and keeps native controls. Text uses the Android scaling path. | Theme + Language in the Activity options menu. |
 | Linux / GTK | GTK theme/style context and GtkSettings provide the system baseline. The adapter also supports explicit palettes. | Theme + Language in the GTK menu bar. |
 | Web / native DOM | Declare `color-scheme`; preserve browser forced colors and form rendering; adapt authored page surfaces with CSS system colors/media queries. | Theme + Language through labeled native selects. Shell surfaces and window pages use adapter-applied theme, live media changes and forced-colors priority. |

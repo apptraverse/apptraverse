@@ -130,6 +130,22 @@ def main():
                 print(f"PASS {label}: {result['checkpoints']} checkpoints", flush=True)
         check_os_background(options.device, evidence, stamp)
     finally:
+        if sys.exc_info()[0] is not None:
+            for bundle in installed:
+                try:
+                    container = pathlib.Path(run(
+                        "xcrun", "simctl", "get_app_container", options.device, bundle, "data",
+                        capture_output=True, timeout=60).stdout.strip())
+                    for run_id in (stamp, stamp + "-os"):
+                        source = container / "Documents/WindowCatalogAcceptance" / run_id
+                        if source.is_dir():
+                            target = evidence / "failed" / bundle / run_id
+                            target.mkdir(parents=True, exist_ok=True)
+                            for file in source.iterdir():
+                                if file.is_file():
+                                    shutil.copy2(file, target / file.name)
+                except (subprocess.SubprocessError, OSError) as error:
+                    print(f"Could not retain evidence for {bundle}: {error}", file=sys.stderr)
         cleanup_errors = []
         for bundle in reversed(installed):
             try:

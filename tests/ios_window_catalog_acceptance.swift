@@ -195,16 +195,31 @@ private final class Acceptance {
             })
             step("cold settings can be dismissed from the restored model", action: {
                 self.host.setSettingsPresented(false)
-            }, ready: { self.host.settingsState?.isPresented == false })
+            }, ready: {
+                self.host.settingsState?.isPresented == false &&
+                    self.window?.rootViewController?.presentedViewController == nil
+            })
             step("cold main page", action: { self.goMain() }, ready: {
                 self.host.activeToken == self.main?.id
+            }, check: {
+                let buttons = self.main!.buttons.sorted { $0.controlID < $1.controlID }
+                require(self.main!.lists.map(\.controlID) == [5001] &&
+                        buttons.map(\.controlID) == [5002, 5003, 5004] &&
+                        buttons.map(\.title) == ["Добавить", "Открыть", "Удалить"], "cold main controls changed")
+                self.snapshot("cold-main")
             })
             step("cold SwiftUI list selection", action: { self.selectRow(1) }, ready: {
                 self.list?.selectedRow == 1
             })
             step("cold closed page reopens", action: { self.click("Открыть") }, ready: {
                 self.child(3) != nil && self.host.activeToken == self.child(3)?.id
-            }, check: { require(self.child(3)!.identity == self.expected!.closed, "cold reopened window identity changed") })
+            }, check: {
+                let child = self.child(3)!
+                require(child.identity == self.expected!.closed, "cold reopened window identity changed")
+                require(child.lists.isEmpty && child.buttons.map(\.controlID) == [5006] &&
+                        child.buttons.map(\.title) == ["Закрыть"], "cold child must own only Close")
+                self.snapshot("cold-child")
+            })
         } else { seed() }
         if !osBackground || cold {
             step("orderly shutdown", action: { self.host.requestStop() }, ready: {
@@ -220,6 +235,10 @@ private final class Acceptance {
             self.main != nil && self.host.activeToken == self.main!.id && self.main?.snapshot?.buttons.count == 3 && self.catalogLayoutIsHorizontal(false)
         }, check: {
             require(self.list!.rows.isEmpty, "fresh catalog must be empty")
+            require(self.main!.lists.map(\.controlID) == [5001], "main must own the Catalog list")
+            let buttons = self.main!.buttons.sorted { $0.controlID < $1.controlID }
+            require(buttons.map(\.controlID) == [5002, 5003, 5004] &&
+                    buttons.map(\.title) == ["Add", "Open", "Delete"], "main Catalog action placement")
             require(self.userFiles().isEmpty, "fresh profile unexpectedly loaded")
             self.systemDark = self.window!.traitCollection.userInterfaceStyle == .dark
             require(self.host.latestSettings?.dark == self.systemDark, "incorrect initial system appearance")
@@ -238,6 +257,9 @@ private final class Acceptance {
         }, check: {
             self.firstIdentity = self.list!.rows[0].id
             require(self.host.pageTokens.count == 2, "mobile ring missing child")
+            require(self.child(1)!.lists.isEmpty &&
+                    self.child(1)!.buttons.map(\.controlID) == [5006] &&
+                    self.child(1)!.buttons.map(\.title) == ["Close"], "child must own only Close")
             self.snapshot("child")
         })
         step("landscape viewport and SwiftUI Close layout", action: { self.rotate(.landscapeLeft) }, ready: {

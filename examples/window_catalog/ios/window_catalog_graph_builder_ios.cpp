@@ -1,11 +1,32 @@
 #include "window_catalog_graph.h"
+
 #include <utility>
+
+#include "apptraverse/distill.h"
 #include "window_catalog_graph_builder.h"
 #include "window_catalog_menu.h"
 #include "window_catalog_presenters_ios.h"
 #include "window_catalog_settings_ios.h"
 
 namespace apptraverse {
+namespace {
+
+void SaveIosCatalogSettingsPrefabs(ae::Domain& domain) {
+  auto prefabs = IosCatalogSettingsPrefabs::ptr::Create(
+      ae::CreateWith{domain}.with_id(kIosCatalogSettingsPrefabsId));
+  auto event = SetIosCatalogSettingsPresentedEvent::ptr::Create(
+      ae::CreateWith{domain}.with_id(kIosCatalogSettingsPresentedPrefabId));
+  ae::ObjectScope const scope{kIosCatalogSettingsPrefabsId, {}, true};
+  prefabs->SetObjectScope(scope);
+  event->SetObjectScope(scope);
+  event->presented = false;
+  SaveDistilledRoot(*event);
+  event.SetFlags(event.flags() | ae::ObjFlags::kUnloadedByDefault);
+  prefabs->set_presented = std::move(event);
+  SaveDistilledRoot(*prefabs);
+}
+
+}  // namespace
 
 WindowCatalog::ptr BuildWindowCatalogGraph(ae::Domain& domain) {
   WindowCatalogPresenterFactory factory;
@@ -41,6 +62,7 @@ WindowCatalog::ptr BuildWindowCatalogGraph(ae::Domain& domain) {
   auto catalog = BuildWindowCatalogGraph(domain, factory, std::move(options));
   ComposeCatalogMenu(domain, *catalog, CatalogThemeHandling::kAdapterAppliesTheme,
                      CatalogMenuShell::kIos);
+  SaveIosCatalogSettingsPrefabs(domain);
   return catalog;
 }
 

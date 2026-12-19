@@ -1,7 +1,7 @@
 # Host-side Debug preparation for the simulator's embedded consumer. It uses
 # exactly the same iOS graph/builders; no simulator executable runs on macOS.
 add_executable(apptraverse_export_window_catalog_ios
-  window_catalog_export_ios.cpp
+  ../../tools/export_window_catalog.cpp
   ../window_catalog_graph_ios.cpp
   ../window_catalog_graph_builder_ios.cpp
   ../../common/window_catalog_distillation.cpp)
