@@ -3,10 +3,11 @@
 SharedNode chat has targets for Windows, GTK Linux, Android, the browser, macOS and
 iPhone. A host creates a room and participants join using the host Aether ID.
 All targets use the same chat model and Æther stream format.
-On Windows the chat follows the system UI language and theme at startup.
-Russian Windows selects Russian; other Windows languages use English.
-Override either setting for one process with `--lang system|en|ru` and
-`--theme system|light|dark|soft-dark`. Windows High Contrast takes precedence.
+On Windows the chat follows the system UI language at startup and restores
+the profile's appearance preference. A new profile follows the system theme.
+Russian Windows selects Russian by default. Use `--lang system|en|ru` for the
+launch language and `--theme system|light|dark|soft-dark` to set the appearance
+preference. Windows High Contrast takes precedence.
 The window uses the same native controls, font/DPI measurements, accessibility
 notifications and constraint solver as WindowCatalog. Each profile restores
 the normal window rectangle, preferred monitor and maximized state.

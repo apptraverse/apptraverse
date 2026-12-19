@@ -89,9 +89,17 @@ def join_peer(page, host):
     page.wait_for_function("Module._SharedFixturePreparePeer()", timeout=30_000)
     if not host:
         expect(control(page, 104)).to_be_enabled(timeout=30_000)
-        control(page, 103).press_sequentially(PEER_UID)
-        control(page, 103).press("Enter")
-    expect(control(page, 108)).to_be_enabled(timeout=30_000)
+        invite = control(page, 103)
+        invite.press_sequentially(PEER_UID[:4])
+        expect(invite).to_have_value(PEER_UID[:4])
+        invite.fill(PEER_UID)
+        expect(invite).to_have_value(PEER_UID)
+        invite.press("Enter")
+    try:
+        expect(control(page, 108)).to_be_enabled(timeout=30_000)
+    except AssertionError as error:
+        status = control(page, 109).inner_text()
+        raise AssertionError(f"Fixture join status: {status}") from error
     expect(control(page, 105)).to_contain_text(PEER, timeout=30_000)
 
 
@@ -167,15 +175,25 @@ def check_host(page, profile, evidence):
     expect(composer).to_have_value("unsent draft")
 
     window = page.locator("#chat [data-apptraverse-desktop-window]")
+    viewport = page.locator("#chat")
     page.emulate_media(color_scheme="dark")
     expect(window).to_have_attribute("data-apptraverse-theme", "dark")
     assert window.evaluate("(el) => getComputedStyle(el).backgroundColor") != "rgb(255, 255, 255)"
     page.emulate_media(forced_colors="active")
     expect(window).to_have_attribute("data-apptraverse-theme", "system")
+    expect(viewport).to_have_css("color-scheme", "light dark")
     page.emulate_media(forced_colors="none", color_scheme="light")
     expect(window).to_have_attribute("data-apptraverse-theme", "light")
+    expect(viewport).to_have_css("color-scheme", "light")
+    light_background = viewport.evaluate("el => getComputedStyle(el).backgroundColor")
     page.evaluate("Module._SharedFixtureSetDark()")
     expect(window).to_have_attribute("data-apptraverse-theme", "dark")
+    expect(viewport).to_have_css("color-scheme", "dark")
+    dark_background = viewport.evaluate("el => getComputedStyle(el).backgroundColor")
+    assert dark_background != light_background
+    expect(viewport).to_have_css(
+        "background-color", window.evaluate("el => getComputedStyle(el).backgroundColor")
+    )
     if evidence:
         page.screenshot(path=evidence / "web-host-dark.png")
         (evidence / "web-host-aria.txt").write_text(
@@ -185,6 +203,8 @@ def check_host(page, profile, evidence):
     page.reload()
     wait_for_chat(page)
     expect(window).to_have_attribute("data-apptraverse-theme", "dark")
+    expect(viewport).to_have_css("color-scheme", "dark")
+    expect(viewport).to_have_css("background-color", dark_background)
     expect(composer).to_have_value("")
     expect(transcript).to_have_value("")
     assert page.evaluate(
