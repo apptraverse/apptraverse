@@ -62,7 +62,7 @@ bool FlushTransport() {
   barrier.ready.wait(lock, [&] { return barrier.done; });
   return barrier.ok;
 }
-apptraverse::ui::web::WebPresentationHost host;
+apptraverse::ui::web::WebPresentationHost host{.coalesce_native_text_edits = true};
 emscripten::val mount = emscripten::val::undefined();
 std::uint64_t copied{};
 std::vector<std::string> presented_message_ids;
