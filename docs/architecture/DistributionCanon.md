@@ -1,12 +1,33 @@
-# AppTraverse distribution canon
+# AppTraverse versioning and distribution canon
 
-Apply this canon alongside the [application canon](ApplicationCanon.md) when an application opts into managed distribution. The application must identify the Æther client or adapter and the distribution service client it uses.
+Apply this canon alongside the [application canon](ApplicationCanon.md) when
+an application supports version transitions, rollback, or managed delivery.
+Applications with independently installed releases can use the compatibility
+rules without opting into managed delivery.
 
-1. Declare the distribution endpoint, client, delivery scope, and supported release transitions in the application composition.
-2. Keep the transport adapter at the distribution boundary. The service client fetches release metadata and supply or executable artifacts. The application model owns update intent, observable progress, and activation decisions.
-3. Stage updates before activation. Keep the running release usable until the new supply and executable are ready, and preserve the previous release for the supported rollback path.
-4. Keep release-owned BACKING, portable USER state, and device-owned LOCAL state under their existing ownership rules. Define explicit schema and compatibility rules for upgrades and rollback. A previous version must open a compatible snapshot or follow the release's declared rollback procedure.
-5. Preserve semantic meaning during migrations. A successful download or installation does not establish state compatibility.
-6. Verify interruption, retry, activation, restart, and rollback on the supported release pair. Exercise a user-state change between upgrade and rollback and check the promised outcome.
+1. Define compatibility across executable versions, supply releases, object
+   schemas, and persistent state. Start prototypes with an explicit schema.
+   Declare which saved USER and LOCAL profiles each release can open and when a
+   migration is required.
+2. Preserve existing instances across supply evolution. A saved instance layer
+   takes precedence. If a compatible supply adds a layer that the instance
+   lacks, resolve its initial data through stable origin and the compatible
+   supply. New prefab defaults apply to new instances. Preserve existing
+   user state and history.
+3. For managed delivery, identify the Æther client or adapter and the
+   distribution service client. Declare the endpoint, delivery scope, and
+   supported transitions in composition. Keep transport at the service
+   boundary. The application model owns update intent, observable progress,
+   and activation.
+4. Stage updates before activation. Keep the active release usable until the
+   required supply and executable are ready. Keep BACKING, USER, and LOCAL
+   under their normal ownership rules. Define recovery when activation fails.
+5. Define rollback as a supported state transition. The previous release
+   reopens a compatible saved snapshot or follows the declared compatibility
+   procedure. Preserve semantic meaning during migration. Test interruption,
+   retry, activation, restart, and rollback, including a user-state change
+   between update and rollback.
+6. Enable synchronization only when the application replicates state. Direct
+   integrations with an external API use that service's adapter.
 
-[UpdateLab](../update_lab.md) is the repository's opt-in reference for this workflow.
+[UpdateLab](../update_lab.md) is the repository's managed-delivery reference.

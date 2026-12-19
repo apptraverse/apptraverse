@@ -1,7 +1,7 @@
 # Google Calendar for desktop
 
 This AppTraverse example shows upcoming Google Calendar events in a native
-window and desktop widget on Windows and Linux. It runs in the notification area, checks
+window and desktop widget on Windows, Linux, and macOS. It runs in the notification area, checks
 for updates in the background and schedules reminders from the events it
 has already read.
 
@@ -85,6 +85,8 @@ unrelated desktop example fixtures. Build the Calendar test targets and
 The native test uses Xvfb when available. Wayland compositors can limit
 absolute placement and keeping the widget above other windows.
 
+For the SwiftUI application, follow the [macOS build and test instructions](macos/README.md).
+
 Linux Calendar enables its size profile for `MinSizeRel` by default. The
 shipping targets use the system C++ runtime. Set
 `APPTRAVERSE_CALENDAR_MINIMUM_SIZE=OFF` to return to the standard AppTraverse
@@ -114,9 +116,9 @@ Leave relocation packing at its default OFF for older glibc installations.
    until the new consent succeeds.
 
 The C++ client uses a temporary loopback callback for the OAuth authorization
-code. It uses WinHTTP and Windows Credential Manager on Windows. On Linux
-it uses libcurl for HTTPS, GIO to open the browser and libsecret to store
-the refresh token in Secret Service. The account can
+code. Windows uses WinHTTP and Windows Credential Manager. Linux uses
+libcurl, GIO, and Secret Service. macOS uses URLSession, the system browser,
+and Keychain. The account can
 be disconnected from the application. Google accounts can also revoke access
 from their account settings. External Testing authorizations for Calendar
 expire after seven days. Public release generally requires verification of the
@@ -165,5 +167,7 @@ windows. For cross-monitor coverage, use two displays with different scaling
 and check the DPI values printed by verbose CTest.
 
 [AppTraverse Application Canon](../../docs/architecture/ApplicationCanon.md)
+· [UI Architecture Canon](../../docs/architecture/UIArchitectureCanon.md)
+· [UI Component Canon](../../docs/architecture/UIComponentCanon.md)
 · [Windows canon review and test results](../../docs/validation/calendar-windows-canon-2026-12-18.md)
 · [Earlier Calendar prototype audit](CANON.md)
