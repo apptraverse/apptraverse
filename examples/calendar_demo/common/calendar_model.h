@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "aether-objects/domain_storage/ram_domain_storage.h"
 #include "apptraverse/ui/ui_desktop_window.h"
 #include "apptraverse/ui/ui_list_container.h"
 #include "apptraverse/ui/ui_text_control.h"
@@ -16,6 +17,7 @@ namespace apptraverse::example::calendar {
 
 inline const ae::ObjId kCalendarRootId{0x07CA0001};
 inline const ae::ObjId kCalendarUserStateId{4000};
+inline constexpr char kCalendarProfileName[] = "CalendarS0";
 
 class CalendarApplication;
 class CalendarSnapshotEvent;
@@ -65,22 +67,22 @@ class CalendarLocal : public NodeFor<CalendarLocal, ClientLocalState> {
 class CalendarViewEvent;
 class CalendarPeriodEvent;
 class CalendarViewState : public NodeFor<CalendarViewState, ClientLocalState> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarViewState", CalendarViewState, ClientLocalState, 1)
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::calendar::CalendarViewState", CalendarViewState, ClientLocalState, 0)
  protected:
   CalendarViewState() = default;
  public:
   explicit CalendarViewState(ae::ObjProp prop) : NodeFor{prop} {}
   int horizon_index, top_row;
   int period_index;
-  AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row), AE_MMBR(period_index))
+  std::string top_meeting;
+  AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row), AE_MMBR(period_index), AE_MMBR(top_meeting))
   template <class D> void Load(ae::Version<0>, D& d) {
-    d(base_, horizon_index, top_row);
-    period_index = kDefaultCalendarPeriodIndex;
+    d(base_, horizon_index, top_row, period_index, top_meeting);
   }
-  template <class D> void Save(ae::Version<0>, D& d) const { d(base_, horizon_index, top_row); }
-  template <class D> void Load(ae::Version<1>, D& d) { d(base_, period_index); }
-  template <class D> void Save(ae::Version<1>, D& d) const { d(base_, period_index); }
-  void Set(int horizon, int top);
+  template <class D> void Save(ae::Version<0>, D& d) const {
+    d(base_, horizon_index, top_row, period_index, top_meeting);
+  }
+  void Set(int horizon, int top, std::string const& meeting);
   void SetPeriod(int period);
   void Apply(CalendarViewEvent const& e);
   void Apply(CalendarPeriodEvent const& event);
@@ -268,12 +270,16 @@ class CalendarApplication : public NodeFor<CalendarApplication> {
   void MaterializeActiveLabels();
 
   std::function<void(CalendarCommand)> submit_;
+  // Derived in the same pass as the visible labels, in display order.
+  std::vector<std::string> visible_meeting_ids_;
   bool disconnect_pending_{};
   bool cache_allowed_{};
   std::int64_t next_list_update_{}, last_list_clock_{};
 };
 
 void RegisterCalendarModel();
+[[nodiscard]] bool ValidateCalendarPartitions(ae::RamDomainStorage const& user,
+                                              ae::RamDomainStorage const& local);
 void BuildCalendarPrefabs(CalendarApplication& app);
 
 }  // namespace apptraverse::example::calendar

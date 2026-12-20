@@ -5,6 +5,10 @@ window and desktop widget on Windows, Linux, and macOS. It runs in the notificat
 for updates in the background and schedules reminders from the events it
 has already read.
 
+The current prototype uses an isolated CalendarS0 profile. It starts with
+fresh settings and an empty event cache, leaving earlier experimental files
+untouched. Credentials remain in the operating system credential store.
+
 ## Build on Windows
 
 Use the VS 2022 x64 developer shell and configure an ordinary Debug build.
@@ -17,7 +21,7 @@ cmake --build --preset win64-ninja-msvc-debug --target win32_calendar_demo
 
 Build `win32_calendar_demo_load_only` to run the same application from the
 embedded supply. This variant restores device-local window placement from
-`%LOCALAPPDATA%\AppTraverse\CalendarPrototype` automatically. Launch the
+`%LOCALAPPDATA%\AppTraverse\CalendarS0` automatically. Launch the
 application without command-line arguments.
 
 ## Window and appearance settings
@@ -75,8 +79,8 @@ cmake --build build/calendar-linux --target linux_calendar_demo
 ```
 
 The Linux build runs a separate distiller. The embedded build automatically
-uses `$XDG_DATA_HOME/AppTraverse/CalendarPrototype` for USER and
-`$XDG_STATE_HOME/AppTraverse/CalendarPrototype/local` for LOCAL. The XDG
+uses `$XDG_DATA_HOME/AppTraverse/CalendarS0` for USER and
+`$XDG_STATE_HOME/AppTraverse/CalendarS0/local` for LOCAL. The XDG
 defaults are `~/.local/share` and `~/.local/state`. As on Windows, ordinary
 Debug starts with a fresh graph. For Linux tests, configure with
 `BUILD_TESTING=ON` and `APPTRAVERSE_SHARED_NODE_TESTS_ONLY=ON` to omit
@@ -130,7 +134,7 @@ next 30 days of events. It refreshes every five minutes or on request from
 the window or tray. The model records successful snapshots in USER through
 native Events. The embedded build saves USER on normal exit. On Windows
 it also saves on confirmed Windows session end in
-`%APPDATA%\AppTraverse\CalendarPrototype\user.bin`.
+`%APPDATA%\AppTraverse\CalendarS0\user.bin`.
 Device settings and window state go into the separate LOCAL profile.
 Only the service and the operating-system credential store handle OAuth tokens.
 

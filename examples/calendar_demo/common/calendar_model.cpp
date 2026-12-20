@@ -80,11 +80,12 @@ void CalendarUserState::Apply(CalendarEventsExpiredEvent const& event) {
 
 
 
-void CalendarViewState::Set(int horizon, int top) {
-  if (horizon_index == horizon && top_row == top) return;
+void CalendarViewState::Set(int horizon, int top, std::string const& meeting) {
+  if (horizon_index == horizon && top_row == top && top_meeting == meeting) return;
   auto event = Instantiate(*domain, view_event_prefab);
   event->horizon_index = horizon;
   event->top_row = top;
+  event->top_meeting = meeting;
   CommitLocal(std::move(event));
 }
 
@@ -98,6 +99,7 @@ void CalendarViewState::SetPeriod(int period) {
 void CalendarViewState::Apply(CalendarViewEvent const& e) {
   horizon_index = e.horizon_index;
   top_row = e.top_row;
+  top_meeting = e.top_meeting;
   NoteMaterializedChange();
 }
 
@@ -232,6 +234,25 @@ void RegisterCalendarModel() {
   (void)&g_apptraverse_registrar_CalendarPeriodEvent;
 }
 
+bool ValidateCalendarPartitions(ae::RamDomainStorage const& user,
+                                ae::RamDomainStorage const& local) {
+  for (auto const& [id, layers] : user.state) {
+    if (!layers || local.state.contains(id) || layers->contains(ClientLocalState::kClassId))
+      return false;
+    if (auto it = layers->find(CalendarUserState::kClassId); it != layers->end() &&
+        (it->second.size() != 1 || !it->second.contains(0))) return false;
+  }
+  for (auto const& [id, layers] : local.state) {
+    if (!layers || id == kCalendarUserStateId || layers->contains(CalendarUserState::kClassId))
+      return false;
+    for (auto type : {CalendarViewState::kClassId, CalendarLocal::kClassId}) {
+      if (auto it = layers->find(type); it != layers->end() &&
+          (it->second.size() != 1 || !it->second.contains(0))) return false;
+    }
+  }
+  return true;
+}
+
 void CalendarButton::HandlePushButtonClicked() {
   application->Submit(command);
 }
@@ -342,7 +363,10 @@ void CalendarApplication::ReceiveAt(CalendarSnapshot snapshot, std::int64_t now)
   if (snapshot.status == CalendarStatus::Disconnected || snapshot.status == CalendarStatus::Offline)
     disconnect_pending_ = false;
   user_state.Load();
-  if (snapshot.clear_user_state) user_state->Replace({}, 0);
+  if (snapshot.clear_user_state) {
+    user_state->Replace({}, 0);
+    local.view->Set(local.view->horizon_index, 0, {});
+  }
   else if (snapshot.status == CalendarStatus::Ready || snapshot.status == CalendarStatus::PrimaryReady) {
     std::vector<CalendarMeeting> meetings;
     meetings.reserve(snapshot.events.size());
@@ -407,13 +431,16 @@ void CalendarApplication::Apply(CalendarReminderAcknowledgedEvent const& event) 
 
 void CalendarApplication::SetHorizon(int index) {
   if (!IsHorizonIndex(index)) return;
-  local.view->Set(index, local.view->top_row);
+  local.view->Set(index, local.view->top_row, local.view->top_meeting);
   controls.horizon->SetSelectedIndex(index);
   PublishPresentation(status);
 }
 
 void CalendarApplication::SetListTop(int index) {
-  local.view->Set(local.view->horizon_index, std::max(0, index));
+  if (index < 0 || static_cast<std::size_t>(index) >= visible_meeting_ids_.size()) return;
+  // A user at the top follows the start of the list when new meetings arrive.
+  local.view->Set(local.view->horizon_index, index,
+                  index == 0 ? std::string{} : visible_meeting_ids_[index]);
 }
 
 void CalendarApplication::RequestWindowAction(CalendarWindowAction action) {
@@ -490,6 +517,8 @@ void CalendarApplication::UpdateMeetingList() {
 void CalendarApplication::UpdateMeetingList(std::int64_t now) {
   std::vector<std::string> rows;
   rows.reserve(session.meetings.size());
+  visible_meeting_ids_.clear();
+  visible_meeting_ids_.reserve(session.meetings.size());
   auto const cutoff = HorizonEnd(local.view->period_index, now);
   last_list_clock_ = now;
   next_list_update_ = std::numeric_limits<std::int64_t>::max();
@@ -499,6 +528,16 @@ void CalendarApplication::UpdateMeetingList(std::int64_t now) {
       continue;
     }
     rows.push_back(EventLabel(meeting, local.preferences->value.language == 1));
+    visible_meeting_ids_.push_back(meeting.id + "@" + std::to_string(meeting.start_unix_seconds));
+  }
+  // Preserve the anchor while the service is connecting or the period hides it.
+  auto& view = *local.view;
+  if (!view.top_meeting.empty()) {
+    auto const found = std::find(visible_meeting_ids_.begin(), visible_meeting_ids_.end(),
+                                 view.top_meeting);
+    if (found != visible_meeting_ids_.end())
+      view.Set(view.horizon_index, static_cast<int>(found - visible_meeting_ids_.begin()),
+               view.top_meeting);
   }
   if (rows == ui::ResolvePresentedListRowPrimaryTexts(*controls.meetings, 0)) return;
 

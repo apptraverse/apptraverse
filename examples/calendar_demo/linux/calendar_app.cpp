@@ -429,6 +429,9 @@ int RunCalendar(DesktopProfileDirectories const& profile) {
         (!profile.local.empty() && !LoadUserStorageFile(local, profile.local))) {
       std::fputs("Could not load Calendar state\n", stderr); return;
     }
+    if (!ValidateCalendarPartitions(user, local)) {
+      std::fputs("Invalid Calendar S0 USER or LOCAL partition\n", stderr); return;
+    }
 #endif
     ApplicationModelSessionHooks<CalendarApplication> hooks;
     hooks.prepare = [&](CalendarApplication& app) {
@@ -484,7 +487,7 @@ int main() {
   EnsureCalendarPresenterRegistration();
   DesktopProfileDirectories profile;
 #if !defined(APPTRAVERSE_CALENDAR_DEBUG_SUPPLY)
-  auto resolved = ResolveDesktopProfile("CalendarPrototype");
+  auto resolved = ResolveDesktopProfile(kCalendarProfileName);
   if (!resolved) { std::fputs("Could not resolve Calendar profile\n", stderr); return 1; }
   profile = std::move(*resolved);
 #endif

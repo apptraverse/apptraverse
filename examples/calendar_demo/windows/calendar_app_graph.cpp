@@ -208,10 +208,10 @@ void BuildCalendarSupply(ae::RamDomainStorage& storage) {
   app->local.view = CalendarViewState::ptr::Create(ae::CreateWith{domain});
   app->local.view->horizon_index = 2;
   app->local.view->top_row = 0;
+  app->local.view->top_meeting.clear();
   app->local.view->period_index = kDefaultCalendarPeriodIndex;
 
-  // The historical bases of the existing LOCAL roots are stored in profiles.
-  // Allocate them before extending the supplied graph with the settings UI.
+  // Allocate LOCAL bases before the settings controls in their own ID range.
   FinalizeDistilledGraph(*app);
   list->application = app;
   list->view = app->local.view;

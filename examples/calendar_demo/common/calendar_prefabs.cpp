@@ -16,6 +16,7 @@ void BuildCalendarPrefabs(CalendarApplication& app) {
   p.view = CalendarViewEvent::ptr::Create(ae::CreateWith{domain});
   p.view->horizon_index = 2;
   p.view->top_row = 0;
+  p.view->top_meeting.clear();
   p.period = CalendarPeriodEvent::ptr::Create(ae::CreateWith{domain});
   p.period->period_index = kDefaultCalendarPeriodIndex;
   p.preferences = CalendarPreferencesEvent::ptr::Create(ae::CreateWith{domain});

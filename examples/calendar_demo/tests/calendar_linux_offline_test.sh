@@ -64,8 +64,8 @@ saved_offset=$(sed -n 's/^scroll-offset=//p' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSE
 sleep 3
 grep -qx "scroll-offset=$saved_offset" "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE"
 stop_calendar
-test -s "$XDG_DATA_HOME/AppTraverse/CalendarPrototype/user.bin"
-test -s "$XDG_STATE_HOME/AppTraverse/CalendarPrototype/local/user.bin"
+test -s "$XDG_DATA_HOME/AppTraverse/CalendarS0/user.bin"
+test -s "$XDG_STATE_HOME/AppTraverse/CalendarS0/local/user.bin"
 
 touch "$APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE"
 start_calendar

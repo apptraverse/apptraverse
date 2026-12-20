@@ -31,7 +31,8 @@ class CalendarViewEvent : public EventFor<CalendarViewState, CalendarViewEvent> 
  public:
   explicit CalendarViewEvent(ae::ObjProp prop) : EventFor{prop} {}
   int horizon_index, top_row;
-  AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row))
+  std::string top_meeting;
+  AE_OBJECT_REFLECT(AE_MMBR(horizon_index), AE_MMBR(top_row), AE_MMBR(top_meeting))
 };
 
 class CalendarPeriodEvent : public EventFor<CalendarViewState, CalendarPeriodEvent> {

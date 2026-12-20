@@ -64,7 +64,7 @@ NSString* NativeText(std::string const& utf8) {
 
 DesktopProfileDirectories ProfileDirectories(NSString* supplied) {
   if (!supplied) {
-    if (auto profile = ResolveDesktopProfile("Calendar")) return *profile;
+    if (auto profile = ResolveDesktopProfile(kCalendarProfileName)) return *profile;
   } else if (char const* path = supplied.fileSystemRepresentation; path) {
     std::filesystem::path user{path};
     if (user.is_absolute()) return {user, user / "local"};
@@ -176,6 +176,10 @@ struct CalendarMacSession {
     }
     if (!LoadUserStorageFile(local, profile.local)) {
       WriteFatalStderr("Could not read or decode Calendar LOCAL local/user.bin\n");
+      return 1;
+    }
+    if (!ValidateCalendarPartitions(user, local)) {
+      WriteFatalStderr("Invalid Calendar S0 USER or LOCAL partition\n");
       return 1;
     }
 #endif
