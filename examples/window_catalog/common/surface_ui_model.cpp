@@ -41,6 +41,9 @@ ae::ObjPtr<T> CloneSurfaceEvent(SurfaceApplication& app,
     WriteFatalStderr("fatal: Surface typed event prefab Clone failed\n");
     std::abort();
   }
+  // Clone creates an independent root. A committed occurrence belongs to the
+  // topology journal, while the typed source remains constant in BACKING.
+  clone.root->SetObjectScope(app.object_scope());
   return ae::ObjPtr<T>{clone.root};
 }
 ui::UiLocalizationString::ptr Label(ae::Domain& d, Node& parent, std::string en, std::string ru, int language) {

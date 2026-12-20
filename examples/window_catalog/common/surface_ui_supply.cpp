@@ -38,6 +38,7 @@ void BuildSurfaceEventPrefabs(SurfaceApplication& app) {
 SurfaceApplication::ptr BuildSurfaceUi(ae::Domain& d, SurfaceFactories factories, bool v1) {
   ae::Domain::ObjectIdSequence ids{d, ae::ObjId{1000}, ae::ObjId{9999}};
   auto app = SurfaceApplication::ptr::Create(ae::CreateWith{d}.with_id(ApplicationId()));
+  app->SetObjectScope({app.id(), {}, false});
   app->factories = std::move(factories);
   app->v1 = v1;
   app->next_number = 2;
