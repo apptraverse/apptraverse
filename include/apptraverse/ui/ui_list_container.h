@@ -71,6 +71,7 @@ class UiListContainer : public NodeFor<UiListContainer> {
 
   std::vector<UiListRow::ptr> rows;
   std::int32_t selection_index;
+  virtual std::int32_t PresentationSelectionIndex() const { return selection_index; }
 
   void Apply(ReplaceUiListRowsEvent const& event);
   void Apply(RemoveUiListRowEvent const& event);

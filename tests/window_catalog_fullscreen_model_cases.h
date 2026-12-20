@@ -248,7 +248,7 @@ void TestFullscreenColdAndPlatformSeedPolicies(TestCatalogDisplayHandling source
     CHECK(user.Load({state.obj_id, CatalogUiState::kClassId, 0}).result == ae::DomainLoadResult::kEmpty);
     for (auto const& [id, _] : local.state) {
       auto const scope = local.ReadObjectScope(id);
-      CHECK(scope && scope->root_id == state.obj_id);
+      CHECK(scope && CollectClientLocalRoots(source.data).contains(scope->root_id));
     }
   }
   CHECK(source.data.state == original_supply);
@@ -359,6 +359,9 @@ void TestUserImportPreservesDormantLocalWindowState(bool compact,
     auto& state = static_cast<CatalogUiState&>(*catalog->persisted.device_state);
     state.SetImmediateEventCompaction(compact);
     catalog->EnableLocalWindowLifecycle();
+    auto* dormant_holder = catalog->FindHolderForWindow(dormant);
+    CHECK(dormant_holder);
+    catalog->OpenHolderWindow(*dormant_holder);
     state.ObserveEnvironment(environment, ui::UiEnvironmentReason::kStartup);
     state.ObserveWindow({dormant, "display-b", 144, 144, normal_frame},
                         ui::UiEnvironmentReason::kStartup);

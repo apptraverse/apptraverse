@@ -12,6 +12,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iomanip>
+#include <random>
+#include <sstream>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -25,6 +28,7 @@
 #include "aether-objects/obj/obj.h"
 
 #include "apptraverse/directory_domain_storage.h"
+#include "apptraverse/client_local_state.h"
 #include "apptraverse/distill.h"
 #include "apptraverse/embedded_distilled_domain.h"
 #include "apptraverse/object_macros.h"
@@ -180,10 +184,17 @@ struct ActiveDemoProcess {
   }
 };
 
+std::string NewProfileId() {
+  std::random_device random;
+  std::ostringstream id;
+  id << std::hex << std::setfill('0');
+  for (int i = 0; i != 4; ++i) id << std::setw(8) << random();
+  return id.str();
+}
+
 std::filesystem::path FreshStateDir(char const* tag) {
-  auto dir = std::filesystem::temp_directory_path() / "apptraverse_test" / tag;
+  auto dir = std::filesystem::temp_directory_path() / "apptraverse_test" / (std::string{tag} + "_" + NewProfileId());
   std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
   std::filesystem::create_directories(dir, ec);
   return dir;
 }
@@ -615,12 +626,8 @@ ae::ObjId CatalogLocaleObjId() {
 }
 
 std::filesystem::path NegativeStateDir(char const* suffix) {
-  auto dir = std::filesystem::temp_directory_path() / "apptraverse_test" /
-             ("window_catalog_win32_acceptance_" + std::string{suffix});
-  std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
-  std::filesystem::create_directories(dir, ec);
-  return dir;
+  auto const tag = "window_catalog_win32_acceptance_" + std::string{suffix};
+  return FreshStateDir(tag.c_str());
 }
 
 void CopyStateDir(std::filesystem::path const& from,
@@ -1387,29 +1394,6 @@ std::filesystem::path SelfTestExe() {
   return std::filesystem::path{path};
 }
 
-void DiagnoseUnsupportedSchemaOverlayFallback(
-    std::filesystem::path const& user_dir) {
-  ae::DomainQuery const v0{CatalogRootObjId(), WindowCatalog::kClassId, 0};
-  ae::RamDomainStorage user;
-  auto const user_profile = user_dir;
-  CHECK(apptraverse::LoadUserStorageFile(user, user_profile));
-  CHECK(user.Load(v0).result == ae::DomainLoadResult::kEmpty);
-  ae::DomainQuery const v1{CatalogRootObjId(), WindowCatalog::kClassId, 1};
-  CHECK(user.Load(v1).result == ae::DomainLoadResult::kLoaded);
-
-  ae::RamDomainStorage backing;
-  InstallEmbeddedDistilledBacking(backing, WindowCatalogEmbeddedGraph());
-  OverlayDomainStorage overlay{
-      user, backing, EmbeddedSupplyConstantIdSet(WindowCatalogEmbeddedGraph())};
-  ae::DomainLoad const overlay_v0 = overlay.Load(v0);
-  std::cerr
-      << "unsupported_schema_overlay_probe v0_after_user_v1_only result="
-      << static_cast<int>(overlay_v0.result)
-      << " (embedded subprocess would not fatal; USER-only probe required)"
-      << '\n';
-  CHECK(overlay_v0.result == ae::DomainLoadResult::kLoaded);
-}
-
 ChildRunResult RunUserOnlyLoadProbeCaptureStderr(
     std::filesystem::path const& state_dir, char const* scenario,
     DWORD timeout_ms = 30000) {
@@ -1470,10 +1454,12 @@ ChildRunResult RunUserOnlyLoadProbeCaptureStderr(
 }
 
 void ExpectUnsupportedSchemaLoadOnly(char const* scenario,
-                                     ChildRunResult const& result) {
-  bool const load_failed =
-      result.stderr_text.find("fatal: LoadApplication failed") !=
-      std::string::npos;
+                                     ChildRunResult const& result,
+                                     ae::ObjId expected_failure_id) {
+  auto const expected_error = "fatal: LoadApplication failed id=" +
+                              std::to_string(expected_failure_id.id()) + "\n";
+  bool const load_failed = result.stderr_text.find(expected_error) !=
+                           std::string::npos;
   if (result.exit_code == 0 || !load_failed) {
     std::cerr << "unsupported-schema scenario: " << scenario << '\n'
               << "child exit: dec=" << result.exit_code << " hex=0x" << std::hex
@@ -1484,6 +1470,56 @@ void ExpectUnsupportedSchemaLoadOnly(char const* scenario,
   }
   CHECK(result.exit_code != 0);
   CHECK(load_failed);
+}
+
+// Author one complete current-format fixture before introducing corruption.
+// Production profiles are differential; the strict loader below deliberately
+// has no mutable supply fallback and therefore needs complete writable layers.
+std::filesystem::path CreateStrictProbeState(std::filesystem::path const& good_state) {
+  auto const profile = NegativeStateDir("strict_current_s0_baseline");
+  ae::RamDomainStorage backing, saved_user, saved_local, user, local;
+  InstallEmbeddedDistilledBacking(backing, WindowCatalogEmbeddedGraph());
+  CHECK(LoadUserStorageFile(saved_user, good_state));
+  CHECK(LoadUserStorageFile(saved_local, good_state / "local"));
+  auto const roots = CollectClientLocalRoots(backing);
+  auto const constants = EmbeddedSupplyConstantIdSet(WindowCatalogEmbeddedGraph());
+  for (auto const& [id, layers] : backing.state) {
+    if (constants.contains(id)) continue;
+    auto const scope = backing.ReadObjectScope(id);
+    bool const is_local = roots.contains(id) || (scope && roots.contains(scope->root_id));
+    auto& writable = is_local ? local : user;
+    writable.state[id] = layers;
+    if (scope) writable.object_scopes[id] = *scope;
+  }
+  auto apply_saved = [](ae::RamDomainStorage& complete,
+                        ae::RamDomainStorage const& saved) {
+    for (auto const& [id, layers] : saved.state) {
+      if (!layers) {
+        complete.state[id] = std::nullopt;
+        continue;
+      }
+      auto& destination = complete.state[id];
+      if (!destination) destination.emplace();
+      for (auto const& [class_id, versions] : *layers)
+        (*destination)[class_id] = versions;
+    }
+    for (auto const& [id, scope] : saved.object_scopes)
+      complete.object_scopes[id] = scope;
+  };
+  apply_saved(user, saved_user);
+  apply_saved(local, saved_local);
+  CHECK(SaveUserStorageFile(user, profile));
+  CHECK(SaveUserStorageFile(local, profile / "local"));
+  return profile;
+}
+
+void ExpectStrictProbeValidControl(std::filesystem::path const& good_state) {
+  auto const result = RunUserOnlyLoadProbeCaptureStderr(good_state, "valid_current_s0");
+  if (result.exit_code != 0) {
+    std::cerr << "strict probe valid control failed exit=" << result.exit_code
+              << "\ncaptured stderr:\n" << result.stderr_text << '\n';
+  }
+  CHECK(result.exit_code == 0);
 }
 
 std::uint32_t UnknownStoredClassIdForTests() {
@@ -1552,7 +1588,8 @@ void RunRequiredUnknownClassIdNegativeTests(
     AddUnknownStoredClassLayerAlongsideRoot(dir);
     auto const result = RunUserOnlyLoadProbeCaptureStderr(
         dir, "unknown_class_id_alongside_root");
-    ExpectUnsupportedSchemaLoadOnly("unknown_class_id_alongside_root", result);
+    ExpectUnsupportedSchemaLoadOnly("unknown_class_id_alongside_root", result,
+                                    CatalogRootObjId());
   }
 
   {
@@ -1565,23 +1602,42 @@ void RunRequiredUnknownClassIdNegativeTests(
     auto const result = RunUserOnlyLoadProbeCaptureStderr(
         dir, "unknown_class_id_main_window_presenter");
     ExpectUnsupportedSchemaLoadOnly("unknown_class_id_main_window_presenter",
-                                    result);
+                                    result, CatalogMainWindowPresenterObjId());
   }
 }
 
 void RunRequiredUnsupportedSchemaNegativeTests(
     std::filesystem::path const& good_state,
-    std::filesystem::path const& /*load_only*/) {
-  {
-    auto const dir = NegativeStateDir("unsupported_schema_window_catalog_root");
-    CopyStateDir(good_state, dir);
-    RelocateStoredLayerVersion0To1(dir, CatalogRootObjId(),
-                                   WindowCatalog::kClassId);
-    DiagnoseUnsupportedSchemaOverlayFallback(dir);
-    auto const result = RunUserOnlyLoadProbeCaptureStderr(
-        dir, "unsupported_schema_window_catalog_root");
-    ExpectUnsupportedSchemaLoadOnly("unsupported_schema_window_catalog_root",
-                                    result);
+    std::filesystem::path const& load_only) {
+  // These application-owned roots are rejected by the actual startup boundary,
+  // including a future layer beside v0. Both native files must remain intact.
+  for (bool local_partition : {false, true}) {
+    for (bool retain_v0 : {false, true}) {
+      auto const scenario = std::string{"unsupported_"} +
+          (local_partition ? "local" : "user") +
+          (retain_v0 ? "_root_v0_and_v1" : "_root_v1_only");
+      auto const dir = NegativeStateDir(scenario.c_str());
+      CopyStateDir(good_state, dir);
+      auto const partition = local_partition ? dir / "local" : dir;
+      auto const root_id = local_partition
+          ? ae::ObjId{window_catalog_demo::ToObjId(window_catalog_demo::ObjId::PresentationState)}
+          : CatalogRootObjId();
+      auto const class_id = local_partition ? CatalogPresentationState::kClassId
+                                            : WindowCatalog::kClassId;
+      if (retain_v0) {
+        CopyStoredLayer(partition, {root_id, class_id, 0}, {root_id, class_id, 1});
+      } else {
+        RelocateStoredLayerVersion0To1(partition, root_id, class_id);
+      }
+      auto const user_before = ReadAllBytes(dir / "user.bin");
+      auto const local_before = ReadAllBytes(dir / "local" / "user.bin");
+      auto const result = RunLoadOnlyCaptureStderr(load_only, dir, scenario.c_str());
+      ExpectFatalLoadOnly(result, local_partition
+          ? "unsupported WindowCatalog LOCAL prototype partition"
+          : "unsupported WindowCatalog USER prototype partition");
+      CHECK(ReadAllBytes(dir / "user.bin") == user_before);
+      CHECK(ReadAllBytes(dir / "local" / "user.bin") == local_before);
+    }
   }
 
   {
@@ -1594,7 +1650,7 @@ void RunRequiredUnsupportedSchemaNegativeTests(
     auto const result = RunUserOnlyLoadProbeCaptureStderr(
         dir, "unsupported_schema_main_window_presenter");
     ExpectUnsupportedSchemaLoadOnly("unsupported_schema_main_window_presenter",
-                                    result);
+                                    result, CatalogMainWindowPresenterObjId());
   }
 }
 
@@ -1742,7 +1798,7 @@ void RunMenuLocalPersistenceAcceptance() {
     ExpectListRows(main, {L"Окно 1"});
     CloseProcessGracefully(main, cold.pi); cold.Release();
   }
-  // USER-only transfer preserves windows but does not carry language or theme.
+  // USER-only transfer preserves entries; visibility, language and theme stay LOCAL.
   auto const portable_profile = FreshStateDir("window_catalog_menu_user_only");
   CHECK(std::filesystem::copy_file(profile / "user.bin", portable_profile / "user.bin"));
   auto const portable = ReadDemoProfile(portable_profile, false);
@@ -1751,7 +1807,8 @@ void RunMenuLocalPersistenceAcceptance() {
   {
     ActiveDemoProcess transferred{StartDemo(exe, portable_profile)};
     HWND main = WaitCatalogMainWindow(transferred.pi.dwProcessId, std::chrono::seconds{30});
-    CHECK(main); WaitChromeReady(main); ExpectChromeEn(main); ExpectListRows(main, {L"Window 1"});
+    CHECK(main); WaitChromeReady(main); ExpectChromeEn(main); ExpectListRows(main, {L"Window 1 (Closed)"});
+    CHECK(TopLevelWindowsForPid(transferred.pi.dwProcessId).size() == 1);
     CloseProcessGracefully(main, transferred.pi); transferred.Release();
   }
 }
@@ -1846,6 +1903,12 @@ void RunFullscreenRestartPersistenceAcceptance() {
     ActiveDemoProcess process{StartDemo(load_only, transfer)};
     HWND const main = WaitCatalogMainWindow(process.pi.dwProcessId, std::chrono::seconds{30});
     CHECK(main); WaitChromeReady(main);
+    ExpectListRows(main, {L"Window 1 (Closed)"});
+    CHECK(TopLevelWindowsForPid(process.pi.dwProcessId).size() == 1);
+    SelectListIndex(main, 0);
+    CHECK(WaitUntil(std::chrono::seconds{5},
+                    [&] { return ControlEnabled(main, kOpenControlId); }));
+    ClickControl(main, kOpenControlId);
     HWND child = nullptr;
     CHECK(WaitUntil(std::chrono::seconds{10}, [&] {
       child = FindTopLevelWithTitle(process.pi.dwProcessId, L"Window 1");
@@ -2034,8 +2097,10 @@ void RunAcceptanceAndRequiredMainWindowNegatives() {
   RunRequiredChromePresenterNegativeTests(good_state, load_only);
   RunRequiredChromeButtonNegativeTests(good_state, load_only);
   RunLocalizedTextSupplyConstantTests(good_state);
-  RunRequiredUnsupportedSchemaNegativeTests(good_state, load_only);
-  RunRequiredUnknownClassIdNegativeTests(good_state, load_only);
+  auto const strict_state = CreateStrictProbeState(good_state);
+  ExpectStrictProbeValidControl(strict_state);
+  RunRequiredUnsupportedSchemaNegativeTests(strict_state, load_only);
+  RunRequiredUnknownClassIdNegativeTests(strict_state, load_only);
 }
 
 }  // namespace
@@ -2055,19 +2120,34 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (argc >= 4 && std::strcmp(argv[1], "--user-only-load-probe") == 0) {
-    ae::RamDomainStorage user;
-    auto const user_profile = argv[3];
-    if (!apptraverse::LoadUserStorageFile(user, user_profile)) return 2;
-    ae::RamDomainStorage supply;
-    apptraverse::test::InstallEmbeddedSupplyConstantLayers(supply);
+    ae::RamDomainStorage user, local, authored, supply_constants;
+    std::filesystem::path const profile{argv[3]};
+    if (!apptraverse::LoadUserStorageFile(user, profile)) return 2;
+    if (!apptraverse::LoadUserStorageFile(local, profile / "local")) return 2;
+    apptraverse::InstallEmbeddedDistilledBacking(
+        authored, apptraverse::test::WindowCatalogEmbeddedGraph());
+    apptraverse::test::InstallEmbeddedSupplyConstantLayers(supply_constants);
+    // Authored data determines routing only. The load overlay serves mutable
+    // layers exclusively from saved USER/LOCAL, with constant-only BACKING.
+    apptraverse::ClientLocalDomainStorage routed{
+        user, local, authored, apptraverse::CollectClientLocalRoots(authored)};
     apptraverse::OverlayDomainStorage storage{
-        user, supply,
+        routed, supply_constants,
         apptraverse::EmbeddedSupplyConstantIdSet(
             apptraverse::test::WindowCatalogEmbeddedGraph())};
     ae::Domain domain{storage};
-    (void)apptraverse::LoadApplication<apptraverse::WindowCatalog>(
+    auto catalog = apptraverse::LoadApplication<apptraverse::WindowCatalog>(
         domain, apptraverse::test::CatalogRootObjId());
-    return 1;
+    (void)apptraverse::LoadApplication<apptraverse::CatalogPresentationState>(
+        domain, catalog->persisted.presentation_state.id());
+    (void)apptraverse::LoadApplication<apptraverse::CatalogUiState>(
+        domain, catalog->persisted.device_state.id());
+    (void)apptraverse::LoadApplication<apptraverse::ui::UiLocaleSettings>(
+        domain, catalog->persisted.locale.id());
+    (void)apptraverse::LoadApplication<
+        apptraverse::example::surfaces::CatalogDesktopWindowPresenter>(
+        domain, apptraverse::test::CatalogMainWindowPresenterObjId());
+    return 0;
   }
   apptraverse::test::RunAcceptanceAndRequiredMainWindowNegatives();
   std::cout << "window_catalog_win32_acceptance_test OK\n";

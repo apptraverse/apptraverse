@@ -20,16 +20,6 @@
 #include "apptraverse/ui/ui_window_presenter.h"
 namespace apptraverse {
 namespace {
-ae::ObjFlags ClearUnloadedDefault(ae::ObjFlags flags) {
-  return static_cast<ae::ObjFlags>(
-      flags & ~ae::ObjFlags::kUnloadedByDefault);
-}
-ae::ObjFlags ClearUnloaded(ae::ObjFlags flags) {
-  return static_cast<ae::ObjFlags>(flags & ~ae::ObjFlags::kUnloaded);
-}
-ae::ObjFlags OpenObjFlags(ae::ObjFlags flags) {
-  return ClearUnloaded(ClearUnloadedDefault(flags));
-}
 ae::ObjFlags SetUnloadedDefault(ae::ObjFlags flags) {
   return static_cast<ae::ObjFlags>(
       flags | ae::ObjFlags::kUnloadedByDefault);
@@ -72,30 +62,26 @@ CatalogWindow::ptr WindowIdentity(WindowCatalog& catalog, ae::ObjId id) {
       ae::CreateWith{*catalog.domain}.with_id(id).with_flags(kLazyPrefabLinkFlags));
 }
 
-void MoveWindowToFront(WindowCatalog& catalog, ae::ObjId window_id) {
-  auto& order = catalog.persisted.window_order;
-  order.erase(std::remove_if(order.begin(), order.end(),
-      [window_id](auto const& window) { return window.id() == window_id; }),
-      order.end());
-  order.insert(order.begin(), WindowIdentity(catalog, window_id));
-  catalog.pending_focus_window = WindowIdentity(catalog, window_id);
+void CanonicalizeCatalogPresenterReference(CatalogWindow& window) {
+  // LOCAL owns visibility, while the portable child retains one intrinsically
+  // lazy presenter edge. Keep its cache for live traversal and Clone/rebinding.
+  window.presenter.SetFlags(window.presenter.flags() | kLazyPrefabLinkFlags);
 }
 
-void ForgetWindowPresentationState(WindowCatalog& catalog, ae::ObjId window_id) {
-  if (catalog.pending_focus_window.id() == window_id) {
-    catalog.pending_focus_window = {};
-  }
-  auto& order = catalog.persisted.window_order;
-  bool const was_active = !order.empty() && order.front().id() == window_id;
-  order.erase(std::remove_if(order.begin(), order.end(),
-      [window_id](auto const& window) { return window.id() == window_id; }),
-      order.end());
-  if (was_active) {
-    assert(!order.empty());  // The main window lives until application shutdown.
-    catalog.pending_focus_window = WindowIdentity(catalog, order.front().id());
-  }
+void LoadCatalogWindow(CatalogWindow::ptr& window) {
+  ui::LoadPresentedWindow(window);
+  CanonicalizeCatalogPresenterReference(*window);
+  LoadWindowCloseButton(*window);
 }
 
+void UnloadCatalogWindow(CatalogWindow::ptr& window) {
+  // Visibility belongs to LOCAL. Persist the portable graph before detaching
+  // runtime references, so native Close does not persist presenter flag changes.
+  CanonicalizeCatalogPresenterReference(*window);
+  ui::SavePresentedWindow(window);
+  window->presenter.Reset();
+  window.Reset();
+}
 
 void SaveWindowCatalogPersistentSnapshotImpl(WindowCatalog& catalog) {
   if (catalog.persisted.main_window.is_loaded()) {
@@ -104,6 +90,7 @@ void SaveWindowCatalogPersistentSnapshotImpl(WindowCatalog& catalog) {
   for (auto const& row : catalog.persisted.list->rows) {
     auto* holder = static_cast<WindowHolder*>(&*row);
     if (holder->window.is_loaded()) {
+      CanonicalizeCatalogPresenterReference(*holder->window);
       ui::SavePresentedWindow(holder->window);
     }
   }
@@ -116,15 +103,81 @@ void SaveWindowCatalogPersistentSnapshot(WindowCatalog& catalog) {
 }
 
 void RestoreLoadedCatalogWindows(WindowCatalog& catalog) {
+  catalog.PresentationState();
   for (auto const& row : catalog.persisted.list->rows) {
-    WindowHolder& holder = *static_cast<WindowHolder*>(&*row);
-    if (!holder.window.is_loaded()) {
+    row.Load();
+    auto& holder = static_cast<WindowHolder&>(*row);
+    if (!catalog.IsHolderWindowOpen(holder)) {
+      if (holder.window.is_loaded()) UnloadCatalogWindow(holder.window);
       continue;
     }
-    ui::LoadPresentedWindow(holder.window);
-    LoadWindowCloseButton(*holder.window);
+    LoadCatalogWindow(holder.window);
     BindLiveWindowNotifiers(catalog, *holder.window);
   }
+}
+
+void PrepareWindowCatalogPresentation(ae::Obj& root) {
+  auto& catalog = static_cast<WindowCatalog&>(root);
+  catalog.PresentationState();
+  catalog.persisted.list.Load();
+  for (auto const& row : catalog.persisted.list->rows) {
+    row.Load();
+    auto& holder = static_cast<WindowHolder&>(*row);
+    if (catalog.IsHolderWindowOpen(holder)) {
+      LoadCatalogWindow(holder.window);
+    } else if (holder.window.is_loaded()) {
+      holder.window->presenter.Reset();
+      holder.window.Reset();
+    }
+  }
+}
+
+void RequireWindowCatalogS0Shape(std::uint32_t shape) {
+  if (shape != 0x57435330u) {
+    WriteFatalStderr("fatal: unsupported WindowCatalog prototype profile shape; preserve this profile and use a fresh isolated S0 profile\n");
+    std::abort();
+  }
+}
+void RequireWindowCatalogS0Links(WindowCatalog const& catalog) {
+  // An earlier eager dependency may have failed before DNV reached this field.
+  // Preserve that load error; mandatory preparation validates absent LOCAL state.
+  auto const id = catalog.persisted.presentation_state.id();
+  if (id.is_valid() && id != ae::ObjId{
+      window_catalog_demo::ToObjId(window_catalog_demo::ObjId::PresentationState)}) {
+    WriteFatalStderr("fatal: WindowCatalog S0 requires its authored LOCAL presentation root\n");
+    std::abort();
+  }
+}
+CatalogPresentationState& WindowCatalog::PresentationState() {
+  if (persisted.presentation_state.id() != ae::ObjId{window_catalog_demo::ToObjId(
+          window_catalog_demo::ObjId::PresentationState)} || !persisted.presentation_state.Load()) {
+    WriteFatalStderr("fatal: unsupported WindowCatalog S0 profile: required LOCAL presentation root missing\n");
+    std::abort();
+  }
+  return *persisted.presentation_state;
+}
+CatalogPresentationState const& WindowCatalog::PresentationState() const {
+  return const_cast<WindowCatalog*>(this)->PresentationState();
+}
+WindowHolder::ptr WindowCatalog::SelectedHolder() const {
+  auto const& selected = PresentationState().selected;
+  for (auto const& row : persisted.list->rows)
+    if (row.id() == selected.id()) return WindowHolder::ptr{row};
+  return {};
+}
+std::vector<CatalogWindow::ptr> WindowCatalog::WindowOrder() const {
+  std::vector<CatalogWindow::ptr> order;
+  auto append = [&](ae::ObjId id) {
+    if (id == persisted.main_window.id() ||
+        const_cast<WindowCatalog*>(this)->FindHolderForWindow(id)) {
+      order.push_back(WindowIdentity(*const_cast<WindowCatalog*>(this), id));
+    }
+  };
+  for (auto const& window : PresentationState().window_order) append(window.id());
+  return order;
+}
+WindowCatalogMainClientViewport const& WindowCatalog::MainClientViewport() const {
+  return PresentationState().main_client_viewport;
 }
 bool WindowCatalog::CanApply(AddWindowCatalogEntryEvent const& event) const {
   ae::ObjId const incoming_id = event.holder.id();
@@ -150,40 +203,26 @@ void WindowCatalog::Apply(RemoveWindowCatalogEntryEvent const& event) {
                                  return row.id() == target_id;
                                });
   assert(it != rows.end());
-  ForgetWindowPresentationState(*this, static_cast<WindowHolder&>(**it).window.id());
   rows.erase(it);
-  if (persisted.selected.is_valid() && persisted.selected.id() == target_id) {
-    persisted.selected = {};
-  }
-  // Keep list selection_index consistent with persisted.selected after the row
-  // vector shrinks (indices shift; a stale index makes Open follow the list path
-  // while selected is empty or points elsewhere).
-  if (persisted.selected.is_valid()) {
-    persisted.selected.Load();
-    std::size_t const idx = RowIndexForHolder(*persisted.selected);
-    if (idx >= rows.size()) {
-      persisted.selected = {};
-      persisted.list->selection_index = -1;
-    } else {
-      persisted.list->selection_index = static_cast<std::int32_t>(idx);
-    }
-  } else {
-    persisted.list->selection_index = -1;
-  }
   RefreshChromeButtonEnabledState();
   NoteMaterializedChange();
 }
-void WindowCatalog::Apply(SetWindowCatalogSelectionEvent const& event) {
-  persisted.selected = event.holder;
-  persisted.list.Load();
-  if (event.holder.is_valid()) {
-    persisted.list->selection_index =
-        static_cast<std::int32_t>(RowIndexForHolder(*event.holder));
-  } else {
-    persisted.list->selection_index = -1;
-  }
-  RefreshChromeButtonEnabledState();
+void CatalogPresentationState::Apply(SetWindowCatalogSelectionEvent const& event) {
+  selected = event.holder;
+  selected.SetFlags(kLazyPrefabLinkFlags);
+  selected.Reset();
   NoteMaterializedChange();
+}
+std::int32_t CatalogListContainer::PresentationSelectionIndex() const {
+  catalog.Load();
+  auto const selected = catalog->SelectedHolder();
+  for (std::size_t i = 0; i < rows.size(); ++i)
+    if (rows[i].id() == selected.id()) return static_cast<std::int32_t>(i);
+  return -1;
+}
+void CatalogListContainer::HandleListRowSelectionChanged(std::size_t row_index) {
+  catalog.Load();
+  catalog->SubmitSelectionFromUi(row_index);
 }
 void CatalogListContainer::HandleListRowActivated(std::size_t row_index) {
   catalog.Load();
@@ -196,89 +235,29 @@ WindowHolder* AsHolder(ui::UiListRow& row) {
 WindowHolder const* AsHolder(ui::UiListRow const& row) {
   return static_cast<WindowHolder const*>(&row);
 }
-WindowHolder* FindListHolderByIdentity(WindowCatalog& catalog,
-                                       WindowHolder const& target) {
-  catalog.persisted.list.Load();
-  for (auto& row : catalog.persisted.list->rows) {
-    row.Load();
-    WindowHolder* holder = AsHolder(*row);
-    if (holder->obj_id == target.obj_id) {
-      return holder;
-    }
-  }
-  return nullptr;
-}
 }  // namespace
 
-void WindowCatalog::Apply(SetWindowCatalogOrderEvent const& event) {
+void CatalogPresentationState::Apply(SetWindowCatalogOrderEvent const& event) {
   assert(!event.ordered.empty());
-  auto const previous_active = persisted.window_order.empty()
-      ? ae::ObjId{} : persisted.window_order.front().id();
-  persisted.window_order = event.ordered;
-  // History and order retain identity only; the holder owns the loaded graph.
-  for (auto& window : persisted.window_order) {
+  window_order = event.ordered;
+  for (auto& window : window_order) {
     window.SetFlags(kLazyPrefabLinkFlags);
     window.Reset();
   }
-  if (previous_active != persisted.window_order.front().id()) {
-    pending_focus_window = WindowIdentity(*this, persisted.window_order.front().id());
-  }
   NoteMaterializedChange();
 }
-namespace {
-
-void ApplyChromeRect(ui::UiPushButtonPresenter& presenter,
-                     WindowCatalogChromeRect const& rect) {
-  presenter.layout_x = rect.x;
-  presenter.layout_y = rect.y;
-  presenter.layout_width = rect.width;
-  presenter.layout_height = rect.height;
-}
-
-void ApplyButtonChromeRect(Presenter::ptr& presenter,
-                           WindowCatalogChromeRect const& rect) {
-  presenter.Load();
-  ApplyChromeRect(static_cast<ui::UiPushButtonPresenter&>(*presenter), rect);
-}
-
-}  // namespace
-
-void WindowCatalog::Apply(SetWindowCatalogMainClientViewportEvent const& event) {
-  if (event.width <= 0 || event.height <= 0) {
-    return;
-  }
-  std::int32_t const dpi =
-      event.density_dpi > 0 ? event.density_dpi : 160;
-  if (event.width == persisted.main_client_viewport.width &&
-      event.height == persisted.main_client_viewport.height &&
-      dpi == persisted.main_client_viewport.density_dpi) {
-    return;
-  }
-  persisted.main_client_viewport.width = event.width;
-  persisted.main_client_viewport.height = event.height;
-  persisted.main_client_viewport.density_dpi = dpi;
-  WindowCatalogMainChromeLayout const layout =
-      ComputeWindowCatalogMainChromeLayout(event.width, event.height, dpi);
-  // Chrome presenters only: the desktop window frame is owned by the platform.
-  {
-    persisted.presenters.list_presenter.Load();
-    auto& list_presenter = static_cast<ui::UiListContainerPresenter&>(
-        *persisted.presenters.list_presenter);
-    list_presenter.layout_x = layout.list.x;
-    list_presenter.layout_y = layout.list.y;
-    list_presenter.layout_width = layout.list.width;
-    list_presenter.layout_height = layout.list.height;
-  }
-  ApplyButtonChromeRect(persisted.presenters.add_button_presenter, layout.add);
-  ApplyButtonChromeRect(persisted.presenters.open_button_presenter, layout.open);
-  ApplyButtonChromeRect(persisted.presenters.delete_button_presenter,
-                        layout.delete_button);
-  if (persisted.presenters.language_button_presenter.id().is_valid())
-    ApplyButtonChromeRect(persisted.presenters.language_button_presenter,
-                          layout.language);
+void CatalogPresentationState::Apply(SetWindowCatalogMainClientViewportEvent const& event) {
+  main_client_viewport = {event.width, event.height, event.density_dpi};
   NoteMaterializedChange();
 }
-
+void CatalogPresentationState::Apply(SetCatalogChildViewportEvent const& event) {
+  auto found = std::find_if(child_viewports.begin(), child_viewports.end(),
+      [&](auto const& entry) { return entry.window_id == event.window_id; });
+  CatalogChildViewport value{event.window_id, {event.width, event.height, event.density_dpi}};
+  if (found == child_viewports.end()) child_viewports.push_back(value);
+  else *found = value;
+  NoteMaterializedChange();
+}
 void BindWindowCatalogEventPrefabs(WindowCatalog& catalog) {
   catalog.event_prefabs = CatalogEventPrefabs::ptr::Declare(
       ae::CreateWith{*catalog.domain}
@@ -293,21 +272,21 @@ void WindowCatalog::SubmitMainClientViewportFromUi(std::int32_t width,
     return;
   }
   std::int32_t const dpi = density_dpi > 0 ? density_dpi : 160;
-  if (width == persisted.main_client_viewport.width &&
-      height == persisted.main_client_viewport.height &&
-      dpi == persisted.main_client_viewport.density_dpi) {
+  if (width == MainClientViewport().width &&
+      height == MainClientViewport().height &&
+      dpi == MainClientViewport().density_dpi) {
     return;
   }
   auto event = CloneCatalogEvent(*this, &CatalogEventPrefabs::main_viewport);
   event->width = width;
   event->height = height;
   event->density_dpi = dpi;
-  Commit(std::move(event));
+  PresentationState().CommitPresentation(std::move(event));
 }
 
 CatalogWindow::ptr WindowCatalog::ResolveActiveWindow() {
-  assert(!persisted.window_order.empty());
-  auto const active_id = persisted.window_order.front().id();
+  assert(!WindowOrder().empty());
+  auto const active_id = WindowOrder().front().id();
   if (active_id == persisted.main_window.id()) {
     return persisted.main_window;
   }
@@ -321,7 +300,7 @@ void WindowCatalog::ActivateWindow(CatalogWindow::ptr window) {
   // An explicit model action (Open/Next) may need to refocus an already active
   // window after another application took native focus. Native echo reports
   // themselves do not request focus or publish an unchanged order.
-  if (persisted.window_order.front().id() == window.id()) {
+  if (WindowOrder().front().id() == window.id()) {
     pending_focus_window = WindowIdentity(*this, window.id());
     NoteMaterializedChange();
   }
@@ -348,9 +327,9 @@ void WindowCatalog::SubmitActiveWindowFromUi(ae::ObjId window_obj_id) {
       return;  // A queued activation can outlive its open-window membership.
     }
   }
-  if (persisted.window_order.front().id() == window_obj_id) return;
+  if (WindowOrder().front().id() == window_obj_id) return;
   std::vector<std::uint32_t> ids{window_obj_id.id()};
-  for (auto const& window : persisted.window_order) {
+  for (auto const& window : WindowOrder()) {
     if (window.id() != window_obj_id) ids.push_back(window.id().id());
   }
   SetWindowOrderFromObjIds(std::move(ids));
@@ -373,45 +352,39 @@ void WindowCatalog::SubmitWindowNavigationFromUi(int delta) {
   ActivateWindow(ring[next]);
 }
 
-void WindowCatalog::SetWindowOrderFromObjIds(
-    std::vector<std::uint32_t> ordered_ids) {
-  ae::ObjId const main_id = persisted.main_window.id();
-  auto const is_open_catalog_window = [&](ae::ObjId id) {
-    if (id == main_id) return true;
-    auto* holder = FindHolderForWindow(id);
-    return holder != nullptr && IsHolderWindowOpen(*holder);
-  };
+void WindowCatalog::SetWindowOrderFromObjIds(std::vector<std::uint32_t> ordered_ids) {
+  auto& state = PresentationState();
   std::vector<CatalogWindow::ptr> ordered;
   std::unordered_set<ae::ObjId::Type> seen;
-  auto const append = [&](ae::ObjId id) {
-    if (id.is_valid() && is_open_catalog_window(id) && seen.insert(id.id()).second) {
+  auto append = [&](ae::ObjId id) {
+    if (id.is_valid() && seen.insert(id.id()).second)
       ordered.push_back(WindowIdentity(*this, id));
-    }
   };
-  for (auto const id : ordered_ids) append(ae::ObjId{id});
-  // Native reports can precede creation of a newly opened native window. Keep
-  // omitted open model windows, and filter stale closed/deleted native handles.
-  for (auto const& window : persisted.window_order) append(window.id());
-  if (ordered.size() == persisted.window_order.size() &&
-      std::equal(ordered.begin(), ordered.end(), persisted.window_order.begin(),
-          [](auto const& a, auto const& b) { return a.id() == b.id(); })) {
-    return;
+  for (auto id : ordered_ids) {
+    ae::ObjId const wid{id};
+    auto* holder = FindHolderForWindow(wid);
+    if (wid == persisted.main_window.id() || (holder && IsHolderWindowOpen(*holder))) append(wid);
   }
+  // Keep dormant device state for a portable identity absent from this USER.
+  for (auto const& window : state.window_order) append(window.id());
+  append(persisted.main_window.id());
+  if (ordered.size() == state.window_order.size() &&
+      std::equal(ordered.begin(), ordered.end(), state.window_order.begin(),
+          [](auto const& a, auto const& b) { return a.id() == b.id(); })) return;
+  auto const previous = WindowOrder().front().id();
   auto event = CloneCatalogEvent(*this, &CatalogEventPrefabs::order);
   event->ordered = std::move(ordered);
-  Commit(std::move(event));
+  state.CommitPresentation(std::move(event));
+  if (previous != WindowOrder().front().id()) pending_focus_window = WindowOrder().front();
 }
-void WindowCatalog::Apply(SetWindowCatalogOpenEvent const& event) {
-  WindowHolder* holder = FindListHolderByIdentity(*this, *event.holder);
-  if (holder == nullptr) {
-    return;
-  }
+void CatalogPresentationState::Apply(SetWindowCatalogOpenEvent const& event) {
+  if (event.forget)
+    std::erase_if(child_viewports, [&](auto const& value) { return value.window_id == event.window_id; });
+  std::erase_if(window_order, [&](auto const& window) { return window.id() == event.window_id; });
   if (event.open) {
-    holder->window.SetFlags(OpenObjFlags(holder->window.flags()));
-    MoveWindowToFront(*this, holder->window.id());
-  } else {
-    holder->window.SetFlags(SetUnloadedDefault(holder->window.flags()));
-    ForgetWindowPresentationState(*this, holder->window.id());
+    auto identity = CatalogWindow::ptr::Declare(ae::CreateWith{*domain}
+        .with_id(event.window_id).with_flags(kLazyPrefabLinkFlags));
+    window_order.insert(window_order.begin(), std::move(identity));
   }
   NoteMaterializedChange();
 }
@@ -457,9 +430,13 @@ void WindowCatalog::MaterializeCatalogStrings(int language_index) {
   }
 }
 void WindowCatalog::SelectHolder(WindowHolder::ptr holder) {
+  if (holder.id().is_valid()) {
+    holder.SetFlags(kLazyPrefabLinkFlags);
+    holder.Reset();
+  }
   auto event = CloneCatalogEvent(*this, &CatalogEventPrefabs::selection);
   event->holder = std::move(holder);
-  Commit(std::move(event));
+  PresentationState().CommitPresentation(std::move(event));
 }
 namespace {
 WindowHolder* FindCurrentHolderById(WindowCatalog& catalog, ae::ObjId holder_id) {
@@ -501,7 +478,10 @@ void WindowCatalog::OpenListRowFromUi(std::size_t row_index) {
   OpenRow(row_index);
 }
 bool WindowCatalog::IsHolderWindowOpen(WindowHolder const& holder) const {
-  return IsWindowCatalogHolderWindowOpen(holder);
+  auto const& order = PresentationState().window_order;
+  return std::any_of(order.begin(), order.end(), [&](auto const& window) {
+    return window.id() == holder.window.id();
+  });
 }
 
 void WindowCatalog::OpenHolderWindow(WindowHolder& holder) {
@@ -509,20 +489,13 @@ void WindowCatalog::OpenHolderWindow(WindowHolder& holder) {
     ActivateWindow(holder.window);
     return;
   }
-  ui::LoadPresentedWindow(holder.window);
-  // An open window persists with its presenter (and Close graph) eager.
-  Presented(*holder.window).presenter.SetFlags(
-      OpenObjFlags(Presented(*holder.window).presenter.flags()));
-  if (LoadWindowCloseButton(*holder.window)) {
-    holder.window->close_button.SetFlags(
-        OpenObjFlags(holder.window->close_button.flags()));
-    holder.window->close_button_presenter.SetFlags(
-        OpenObjFlags(holder.window->close_button_presenter.flags()));
-  }
+  LoadCatalogWindow(holder.window);
   auto open_event = CloneCatalogEvent(*this, &CatalogEventPrefabs::open);
-  open_event->holder = WindowHolder::ptr::MakeFromThis(&holder);
+  open_event->window_id = holder.window.id();
   open_event->open = true;
-  Commit(std::move(open_event));
+  open_event->forget = false;
+  PresentationState().CommitPresentation(std::move(open_event));
+  pending_focus_window = WindowIdentity(*this, holder.window.id());
   BindLiveWindowNotifiers(*this, *holder.window);
 }
 void WindowCatalog::CloseHolderWindow(WindowHolder& holder) {
@@ -533,16 +506,19 @@ void WindowCatalog::CloseHolderWindow(WindowHolder& holder) {
     pending_focus_window = {};
   }
   auto close_event = CloneCatalogEvent(*this, &CatalogEventPrefabs::open);
-  close_event->holder = WindowHolder::ptr::MakeFromThis(&holder);
+  close_event->window_id = holder.window.id();
   close_event->open = false;
-  Commit(std::move(close_event));
-  ui::UnloadPresentedWindow(holder.window);
+  close_event->forget = false;
+  PresentationState().CommitPresentation(std::move(close_event));
+  pending_focus_window = WindowOrder().front();
+  UnloadCatalogWindow(holder.window);
   WindowHolder::ptr::MakeFromThis(&holder).Save();
 }
 void WindowCatalog::AddWindow() {
   ae::Domain& domain = *persisted.list->domain;
   std::uint32_t const number = persisted.next_window_number;
   auto holder = WindowHolder::ptr::Create(ae::CreateWith{domain});
+  holder->SetObjectScope(object_scope());
   holder->window_number = number;
   holder->primary_text = persisted.texts.list_row_title_format;
   holder->delete_button = {};
@@ -551,8 +527,7 @@ void WindowCatalog::AddWindow() {
   auto window_body = window.Load();
   holder->window = window;
   holder->window.SetFlags(SetUnloadedDefault(holder->window.flags()));
-  Presented(*window_body).presenter.SetFlags(
-      SetUnloadedDefault(Presented(*window_body).presenter.flags()));
+  CanonicalizeCatalogPresenterReference(*window_body);
   // Clone preserves the supplied internal and external Close graph links.
   if (LoadWindowCloseButton(*window_body)) {
     MarkWindowCloseButtonUnloadedByDefault(*window_body);
@@ -577,25 +552,33 @@ void WindowCatalog::OpenRow(std::size_t row_index) {
   OpenHolderWindow(*AsHolder(*persisted.list->rows[row_index]));
 }
 void WindowCatalog::OpenSelected() {
-  if (!persisted.selected.is_valid()) {
+  if (!SelectedHolder().is_valid()) {
     return;
   }
-  persisted.selected.Load();
-  OpenHolderWindow(*persisted.selected);
+  auto holder = SelectedHolder();
+  holder.Load();
+  OpenHolderWindow(*holder);
 }
 void WindowCatalog::DeleteSelected() {
-  if (!persisted.selected.is_valid()) {
+  if (!SelectedHolder().is_valid()) {
     return;
   }
-  WindowHolder::ptr target = persisted.selected;
+  WindowHolder::ptr target = SelectedHolder();
   target.Load();
+  if (IsHolderWindowOpen(*target)) CloseHolderWindow(*target);
+  auto forget = CloneCatalogEvent(*this, &CatalogEventPrefabs::open);
+  forget->window_id = target->window.id();
+  forget->open = false;
+  forget->forget = true;
+  PresentationState().CommitPresentation(std::move(forget));
+  SelectHolder({});
   auto remove = CloneCatalogEvent(*this, &CatalogEventPrefabs::remove);
   remove->holder = target;
   Commit(std::move(remove));
   if (local_window_lifecycle_enabled)
     persisted.device_state->ForgetWindow(target->window.id());
   if (target->window.is_loaded()) {
-    ui::UnloadPresentedWindow(target->window);
+    UnloadCatalogWindow(target->window);
   }
 }
 void WindowCatalog::EnableLocalWindowLifecycle() {
@@ -622,10 +605,7 @@ void WindowCatalog::ClearPendingFocusWindow() {
   pending_focus_window = {};
 }
 void WindowCatalog::RefreshChromeButtonEnabledState() {
-  bool const has_selection = persisted.selected.is_valid();
-  persisted.buttons.open_button.Load();
-  persisted.buttons.delete_button.Load();
-  persisted.buttons.open_button->MaterializeEnabled(has_selection);
-  persisted.buttons.delete_button->MaterializeEnabled(has_selection);
+  // Open/Delete expose selection-derived enabled state through their presenter
+  // getter. Their authored portable button layers remain unchanged.
 }
 }  // namespace apptraverse

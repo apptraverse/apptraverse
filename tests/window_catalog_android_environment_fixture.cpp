@@ -41,7 +41,7 @@ int main(int argc, char** argv) {
   PrepareWindowCatalogForRun(*catalog);
   if (argc >= 3) {
     Require(std::string{argv[2]} == "override" || std::string{argv[2]} == "missing-control", "unknown operation");
-    auto root = catalog->persisted.main_window->layout->EffectiveRoot();
+    auto root = catalog->persisted.main_window->layout_state->EffectiveRoot();
     if (argc == 4) root.padding = std::strtod(argv[3], nullptr);
     else {
       ui::UiLayoutNode absent;
@@ -49,13 +49,13 @@ int main(int argc, char** argv) {
       absent.min_width = absent.min_height = 32;
       root.children.push_back(absent);
     }
-    catalog->persisted.main_window->layout->SetOverride(std::move(root));
+    catalog->persisted.main_window->layout_state->SetOverride(std::move(root));
     SaveWindowCatalogPersistentSnapshot(*catalog);
     Require(SaveUserStorageFile(user, profile), "cannot write USER");
     Require(SaveUserStorageFile(local, profile / "local"), "cannot write LOCAL");
   }
   auto const& state = *catalog->persisted.device_state;
-  auto const& layout = *catalog->persisted.main_window->layout;
+  auto const& layout = *catalog->persisted.main_window->layout_state;
   std::cout << "default_padding=" << layout.definition->root.padding
             << "\neffective_padding=" << layout.EffectiveRoot().padding
             << "\neffective_flow=" << static_cast<int>(layout.EffectiveRoot().flow)

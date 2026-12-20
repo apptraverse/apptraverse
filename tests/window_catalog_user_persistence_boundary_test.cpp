@@ -2,11 +2,16 @@
 #include <algorithm>
 #include "apptraverse/client_local_state.h"
 #include <filesystem>
+#include <iomanip>
+#include <random>
+#include <sstream>
 #include <fstream>
 #include <iterator>
 #include "apptraverse/single_file_user_storage.h"
 #include <iostream>
 #include <memory>
+#include <set>
+#include <vector>
 #include <string>
 
 #include "aether-objects/domain_storage/ram_domain_storage.h"
@@ -43,11 +48,18 @@ EmbeddedDistilledGraph const& CatalogGraph() {
   return embedded_distilled::window_catalog::kEmbeddedGraph;
 }
 
+std::string NewProfileId() {
+  std::random_device random;
+  std::ostringstream id;
+  id << std::hex << std::setfill('0');
+  for (int i = 0; i != 4; ++i) id << std::setw(8) << random();
+  return id.str();
+}
+
 std::filesystem::path TestUserDir(char const* tag) {
   auto const dir = std::filesystem::temp_directory_path() /
-                   "apptraverse_wc_user_persistence_boundary" / tag;
+                   "apptraverse_wc_user_persistence_boundary" / (std::string{tag} + "_" + NewProfileId());
   std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
   std::filesystem::create_directories(dir, ec);
   return dir;
 }
@@ -67,9 +79,11 @@ std::size_t CountRegularFiles(std::filesystem::path const& root) {
 }
 
 void FlushShutdownCatalog(WindowCatalog& catalog,
-                          ae::RamDomainStorage& disk, std::filesystem::path const& disk_profile) {
+                          ae::RamDomainStorage& disk, ae::RamDomainStorage& local,
+                          std::filesystem::path const& disk_profile) {
   SaveWindowCatalogPersistentSnapshot(catalog);
   CHECK(apptraverse::SaveUserStorageFile(disk, disk_profile));
+  CHECK(apptraverse::SaveUserStorageFile(local, disk_profile / "local"));
 }
 
 WindowHolder* AsHolder(ui::UiListRow::ptr const& row) {
@@ -123,6 +137,8 @@ struct EmbeddedCatalogSession {
   std::filesystem::path disk_profile;
   ae::RamDomainStorage disk;
   ae::RamDomainStorage backing;
+  ae::RamDomainStorage local;
+  std::unique_ptr<ClientLocalDomainStorage> routed;
   std::unique_ptr<OverlayDomainStorage> overlay;
   std::unique_ptr<InstrumentedDomainStorage> instrumented;
   std::unique_ptr<ae::Domain> domain;
@@ -131,9 +147,12 @@ struct EmbeddedCatalogSession {
                                   bool instrument_user_writes)
       : disk_profile{user_dir} {
     CHECK(apptraverse::LoadUserStorageFile(disk, disk_profile));
+    CHECK(apptraverse::LoadUserStorageFile(local, disk_profile / "local"));
     InstallEmbeddedDistilledBacking(backing, CatalogGraph());
+    routed = std::make_unique<ClientLocalDomainStorage>(
+        disk, local, backing, CollectClientLocalRoots(backing));
     overlay = std::make_unique<OverlayDomainStorage>(
-        disk, backing, EmbeddedSupplyConstantIdSet(CatalogGraph()));
+        *routed, backing, EmbeddedSupplyConstantIdSet(CatalogGraph()));
     if (instrument_user_writes) {
       instrumented = std::make_unique<InstrumentedDomainStorage>(
           *overlay);
@@ -145,13 +164,15 @@ struct EmbeddedCatalogSession {
 };
 
 void VerifyClosedChildFromRam(
-    ae::RamDomainStorage& user, ae::ObjId const& holder_id,
+    ae::RamDomainStorage& user, ae::RamDomainStorage& local,
+    ae::ObjId const& holder_id,
     ae::ObjId const& window_id, ae::ObjId const& expected_presenter_id,
     int expected_x, int expected_y, int expected_w, int expected_h,
     char const* expected_title) {
   ae::RamDomainStorage backing;
   InstallEmbeddedDistilledBacking(backing, CatalogGraph());
-  OverlayDomainStorage overlay{user, backing, EmbeddedSupplyConstantIdSet(CatalogGraph())};
+  ClientLocalDomainStorage routed{user, local, backing, CollectClientLocalRoots(backing)};
+  OverlayDomainStorage overlay{routed, backing, EmbeddedSupplyConstantIdSet(CatalogGraph())};
   ae::Domain cold_domain{overlay};
 
   ae::DomainGraph graph{&cold_domain};
@@ -167,10 +188,11 @@ void VerifyClosedChildFromRam(
 
   holder->window.Load();
   CatalogWindow& child = *holder->window;
-  CHECK(child.x() == expected_x);
-  CHECK(child.y() == expected_y);
-  CHECK(child.restore_client_width() == expected_w);
-  CHECK(child.restore_client_height() == expected_h);
+  auto catalog = LoadApplication<WindowCatalog>(cold_domain, CatalogId());
+  auto const* placement = catalog->persisted.device_state->PlacementFor(window_id);
+  CHECK(placement);
+  CHECK(placement->frame_dip ==
+        (ui::UiDisplayRect{expected_x, expected_y, expected_w, expected_h}));
   CHECK(CatalogWindowPresented(child).presenter.is_valid());
   CHECK(!CatalogWindowPresented(child).presenter.is_loaded());
   auto presenter = LoadCatalogWindowPresenter(child);
@@ -179,6 +201,14 @@ void VerifyClosedChildFromRam(
   CHECK(presenter->window.id() == window_id);
   CHECK(&*presenter->window == &child);
   CHECK(ReadPresenterTitle(*presenter) == expected_title);
+}
+
+void ObserveNativeFrame(WindowCatalog& catalog, ae::ObjId window_id,
+                        int x, int y, int width, int height) {
+  catalog.SubmitWindowFrameFromUi(window_id.id(), x, y, width, height, true);
+  catalog.persisted.device_state->ObserveWindow(
+      {window_id, "fixture-monitor", 96, 96, {x, y, width, height}},
+      ui::UiEnvironmentReason::kUserWindowChange);
 }
 
 void RunBoundaryScenario() {
@@ -214,14 +244,15 @@ void RunBoundaryScenario() {
     holder0->window.Load();
     CatalogWindow& child = *holder0->window;
     child.SetImmediateEventCompaction(true);
+    catalog->persisted.device_state->SetImmediateEventCompaction(true);
     for (int i = 0; i != 40; ++i) {
-      child.SubmitFrameFromNative(100 + i, 90 + i, 400 + i, 300 + i, true);
+      ObserveNativeFrame(*catalog, child.obj_id, 100 + i, 90 + i, 400 + i, 300 + i);
       CHECK(child.journal.empty());
       auto const& base = static_cast<CatalogWindow const&>(*child.base);
       CHECK(base.x() == child.x());
       CHECK(base.restore_client_width() == child.restore_client_width());
     }
-    child.SubmitFrameFromNative(200, 140, 501, 401, true);
+    ObserveNativeFrame(*catalog, child.obj_id, 200, 140, 501, 401);
     CHECK(child.journal.empty());
     // This branch exists only in the live presenter graph before Close.
     SetPresenterOnlyTitle(child, "Unsaved presenter title");
@@ -242,7 +273,7 @@ void RunBoundaryScenario() {
     CHECK(!holder0->window.is_loaded());
     CHECK(holder0->window.is_valid());
 
-    VerifyClosedChildFromRam(setup.disk, closed_holder_id, closed_window_id,
+    VerifyClosedChildFromRam(setup.disk, setup.local, closed_holder_id, closed_window_id,
                                     closed_presenter_id, 200, 140, 501, 401,
                                     "Unsaved presenter title");
 
@@ -254,16 +285,16 @@ void RunBoundaryScenario() {
     catalog->OpenHolderWindow(*holder0);
     holder0->window.Load();
     CatalogWindow& child_reopen = *holder0->window;
-    child_reopen.SubmitFrameFromNative(210, 150, 502, 402, true);
+    ObserveNativeFrame(*catalog, child_reopen.obj_id, 210, 150, 502, 402);
     CHECK(CountRegularFiles(user_dir) == files_after_close);
     CHECK(StoreDelta(setup.instrumented->SnapshotStats(), stats_reopen_work_before) ==
           0);
 
-    FlushShutdownCatalog(*catalog, setup.disk, user_dir);
+    FlushShutdownCatalog(*catalog, setup.disk, setup.local, user_dir);
   }
 
   std::size_t const files_after_shutdown = CountRegularFiles(user_dir);
-  CHECK(files_after_shutdown == 1);
+  CHECK(files_after_shutdown == 2);
 
   {
     EmbeddedCatalogSession cold_reload{user_dir, false};
@@ -275,10 +306,9 @@ void RunBoundaryScenario() {
     CHECK(holder0->obj_id == closed_holder_id);
     CHECK(holder0->window.id() == closed_window_id);
     holder0->window.Load();
-    CHECK(holder0->window->x() == 210);
-    CHECK(holder0->window->y() == 150);
-    CHECK(holder0->window->restore_client_width() == 502);
-    CHECK(holder0->window->restore_client_height() == 402);
+    auto const* placement = catalog->persisted.device_state->PlacementFor(closed_window_id);
+    CHECK(placement);
+    CHECK(placement->frame_dip == (ui::UiDisplayRect{210, 150, 502, 402}));
     auto presenter = LoadCatalogWindowPresenter(*holder0->window);
     CHECK(ReadPresenterTitle(*presenter) == "Unsaved presenter title");
     catalog->persisted.locale.Load();
@@ -299,7 +329,7 @@ void RunExistingUserNoWriteUntilBoundary() {
     auto catalog = LoadApplication<WindowCatalog>(domain, CatalogId());
     PrepareWindowCatalogForRun(*catalog);
     catalog->AddWindow();
-    FlushShutdownCatalog(*catalog, seed.disk, seed_dir);
+    FlushShutdownCatalog(*catalog, seed.disk, seed.local, seed_dir);
   }
   std::error_code ec;
   std::filesystem::copy(seed_dir, user_dir,
@@ -325,7 +355,7 @@ void RunExistingUserNoWriteUntilBoundary() {
   catalog->persisted.list.Load();
   WindowHolder* holder = AsHolder(catalog->persisted.list->rows.back());
   holder->window.Load();
-  holder->window->SubmitFrameFromNative(44, 55, 320, 240, true);
+  ObserveNativeFrame(*catalog, holder->window.id(), 44, 55, 320, 240);
   SetPresenterOnlyTitle(*holder->window, "Existing USER presenter title");
   ae::ObjId const window_id = holder->window.id();
   ae::ObjId const holder_id = holder->obj_id;
@@ -339,13 +369,13 @@ void RunExistingUserNoWriteUntilBoundary() {
   CHECK(StoreDelta(setup.instrumented->SnapshotStats(), stats0) > 0);
   CHECK(std::filesystem::last_write_time(file) == timestamp);
   CHECK(read_bytes() == bytes_before);
-  VerifyClosedChildFromRam(setup.disk, holder_id, window_id, presenter_id,
+  VerifyClosedChildFromRam(setup.disk, setup.local, holder_id, window_id, presenter_id,
                                   44, 55, 320, 240,
                                   "Existing USER presenter title");
-  FlushShutdownCatalog(*catalog, setup.disk, user_dir);
-  CHECK(CountRegularFiles(user_dir) == 1);
+  FlushShutdownCatalog(*catalog, setup.disk, setup.local, user_dir);
+  CHECK(CountRegularFiles(user_dir) == 2);
   EmbeddedCatalogSession cold{user_dir, false};
-  VerifyClosedChildFromRam(cold.disk, holder_id, window_id, presenter_id,
+  VerifyClosedChildFromRam(cold.disk, cold.local, holder_id, window_id, presenter_id,
                           44, 55, 320, 240, "Existing USER presenter title");
 
 }
@@ -372,9 +402,9 @@ void RunSessionIsolation() {
   WindowHolder* holder_a = AsHolder(catalog_a->persisted.list->rows[0]);
   WindowHolder* holder_b = AsHolder(catalog_b->persisted.list->rows[0]);
   holder_a->window.Load();
-  holder_a->window->SubmitFrameFromNative(10, 11, 120, 100, true);
+  ObserveNativeFrame(*catalog_a, holder_a->window.id(), 10, 11, 120, 100);
   holder_b->window.Load();
-  holder_b->window->SubmitFrameFromNative(1, 2, 100, 80, true);
+  ObserveNativeFrame(*catalog_b, holder_b->window.id(), 1, 2, 100, 80);
   CHECK(setup_a.instrumented->SnapshotStats().store_calls == 0);
   CHECK(setup_b.instrumented->SnapshotStats().store_calls == 0);
 
@@ -384,7 +414,7 @@ void RunSessionIsolation() {
   CHECK(setup_a.instrumented->SnapshotStats().store_calls == 0);
   CHECK(setup_b.instrumented->SnapshotStats().store_calls > 0);
 
-  holder_a->window->SubmitFrameFromNative(20, 21, 130, 110, true);
+  ObserveNativeFrame(*catalog_a, holder_a->window.id(), 20, 21, 130, 110);
   CHECK(CountRegularFiles(dir_a) == 0);
   CHECK(setup_a.instrumented->SnapshotStats().store_calls == 0);
 }
@@ -393,8 +423,9 @@ void RunClientLocalPartitionAndColdLoad() {
   ae::RamDomainStorage backing, portable, local;
   InstallEmbeddedDistilledBacking(backing, CatalogGraph());
   auto const roots = CollectClientLocalRoots(backing);
-  CHECK(roots.size() == 1);
-  auto const local_id = *roots.begin();
+  ae::ObjId const local_id{window_catalog_demo::ToObjId(window_catalog_demo::ObjId::DeviceState)};
+  CHECK(roots.contains(local_id));
+  CHECK(roots.contains(ae::ObjId{window_catalog_demo::ToObjId(window_catalog_demo::ObjId::PresentationState)}));
   {
     ClientLocalDomainStorage routed{portable, local, backing, roots};
     OverlayDomainStorage overlay{routed, backing, EmbeddedSupplyConstantIdSet(CatalogGraph())};
@@ -417,7 +448,7 @@ void RunClientLocalPartitionAndColdLoad() {
   for (auto const& [id, layers] : portable.state) {
     CHECK(!layers || !layers->contains(ClientLocalState::kClassId));
     auto scope = portable.ReadObjectScope(id);
-    CHECK(!scope || scope->root_id != local_id);
+    CHECK(!scope || !roots.contains(scope->root_id));
   }
   std::vector<std::uint8_t> bytes;
   bool const encoded = SerializeUserStorage(portable, bytes);
@@ -441,6 +472,137 @@ void RunClientLocalPartitionAndColdLoad() {
   }
 }
 
+
+std::string ReadNativeFile(std::filesystem::path const& file) {
+  std::ifstream input{file, std::ios::binary};
+  CHECK(input.good());
+  return {std::istreambuf_iterator<char>{input}, {}};
+}
+
+void RunTwoDeviceFileTransferAndSameBuildRestart(bool compact) {
+  auto const dir_a = TestUserDir(compact ? "transfer_compact_a" : "transfer_journal_a");
+  auto const dir_b = TestUserDir(compact ? "transfer_compact_b" : "transfer_journal_b");
+  ae::ObjId first_id, second_id, first_holder_id, second_holder_id;
+  std::vector<ae::ObjId> local_journal_ids;
+  auto configure_history = [compact](Node& node) {
+    node.SetImmediateEventCompaction(compact);
+    node.SetJournalCompactionBlocked(!compact);
+  };
+  auto remember_journal = [&](Node const& node) {
+    if (!compact) CHECK(!node.journal.empty());
+    for (auto const& record : node.journal) {
+      CHECK(record.event->object_scope().root_id == node.object_scope().root_id);
+      local_journal_ids.push_back(record.event.id());
+    }
+  };
+  // The initial portable snapshot gives both isolated devices the same entry
+  // identities. Their device state is then changed independently through Events.
+  {
+    EmbeddedCatalogSession a{dir_a, false};
+    auto catalog = LoadApplication<WindowCatalog>(*a.domain, CatalogId());
+    PrepareWindowCatalogForRun(*catalog);
+    catalog->AddWindow(); catalog->AddWindow();
+    auto* first = AsHolder(catalog->persisted.list->rows[0]);
+    auto* second = AsHolder(catalog->persisted.list->rows[1]);
+    first_id = first->window.id(); second_id = second->window.id();
+    first_holder_id = first->obj_id; second_holder_id = second->obj_id;
+    FlushShutdownCatalog(*catalog, a.disk, a.local, dir_a);
+  }
+  std::filesystem::copy_file(dir_a / "user.bin", dir_b / "user.bin");
+  auto const b_user_before_local_edits = ReadNativeFile(dir_b / "user.bin");
+  for (bool device_a : {false, true}) {
+    auto const& dir = device_a ? dir_a : dir_b;
+    EmbeddedCatalogSession setup{dir, false};
+    auto catalog = LoadApplication<WindowCatalog>(*setup.domain, CatalogId());
+    PrepareWindowCatalogForRun(*catalog);
+    auto& presentation = catalog->PresentationState();
+    auto& device = *catalog->persisted.device_state;
+    auto& locale = *catalog->persisted.locale;
+    configure_history(presentation); configure_history(device); configure_history(locale);
+    ui::UiDeviceEnvironment environment;
+    environment.message_font.family = device_a ? "DEVICE-A-LOCAL-ONLY" : "DEVICE-B-LOCAL-ONLY";
+    environment.monitors = {{device_a ? "monitor-a" : "monitor-b",
+                            {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, true, 0, 60}};
+    device.ObserveEnvironment(environment, ui::UiEnvironmentReason::kStartup);
+    device.SetAppearance({device_a ? ui::UiThemeMode::kDark : ui::UiThemeMode::kLight, device_a});
+    locale.SubmitLanguageIndexFromUi(device_a ? 1 : 0);
+    catalog->SubmitMainClientViewportFromUi(device_a ? 997 : 713, device_a ? 619 : 887, 160);
+    // Establish the same initial open set, then leave distinct visibility/MRU.
+    for (auto const& row : catalog->persisted.list->rows) catalog->OpenHolderWindow(*AsHolder(row));
+    catalog->UserCloseWindow(device_a ? second_id : first_id);
+    auto* chosen = AsHolder(catalog->persisted.list->rows[device_a ? 0 : 1]);
+    catalog->SelectHolder(WindowHolder::ptr::MakeFromThis(chosen));
+    catalog->SubmitHolderChildWindowClientSizeFromUi(chosen->window.id().id(),
+        device_a ? 631 : 421, device_a ? 419 : 717, 160);
+    device.ObserveWindow({chosen->window.id(), device_a ? "monitor-a" : "monitor-b", 96, 96,
+        device_a ? ui::UiDisplayRect{-217, 43, 631, 419} : ui::UiDisplayRect{31, -119, 421, 717}},
+        ui::UiEnvironmentReason::kUserWindowChange);
+    if (device_a) {
+      auto layout = catalog->persisted.main_window->layout_state;
+      auto root = layout->EffectiveRoot(); root.padding = 23;
+      layout->SetOverride(root);
+      catalog->AddWindow();
+      // The additional portable entry does not decide this device's active one.
+      catalog->ActivateWindow(chosen->window);
+    }
+    remember_journal(presentation); remember_journal(device);
+    FlushShutdownCatalog(*catalog, setup.disk, setup.local, dir);
+    auto const roots = CollectClientLocalRoots(setup.backing);
+    for (auto const& [id, layers] : setup.disk.state) {
+      CHECK(!layers || !layers->contains(ClientLocalState::kClassId));
+      auto const scope = setup.disk.ReadObjectScope(id);
+      CHECK(!scope || !roots.contains(scope->root_id));
+    }
+    for (auto const& [id, layers] : setup.local.state) CHECK(!setup.disk.state.contains(id));
+    for (auto const id : local_journal_ids) CHECK(!setup.disk.state.contains(id));
+    auto const user_bytes = ReadNativeFile(dir / "user.bin");
+    if (!device_a) CHECK(user_bytes == b_user_before_local_edits);
+    CHECK(user_bytes.find("DEVICE-A-LOCAL-ONLY") == std::string::npos);
+    CHECK(user_bytes.find("DEVICE-B-LOCAL-ONLY") == std::string::npos);
+    CHECK(user_bytes.find("monitor-a") == std::string::npos);
+    CHECK(user_bytes.find("monitor-b") == std::string::npos);
+  }
+  auto const b_local_before = ReadNativeFile(dir_b / "local" / "user.bin");
+  std::filesystem::copy_file(dir_a / "user.bin", dir_b / "user.bin",
+                            std::filesystem::copy_options::overwrite_existing);
+  CHECK(ReadNativeFile(dir_b / "local" / "user.bin") == b_local_before);
+  // Two genuine fresh sessions: import followed by a same-build cold restart.
+  for (int launch = 0; launch != 2; ++launch) {
+    EmbeddedCatalogSession b{dir_b, false};
+    auto catalog = LoadApplication<WindowCatalog>(*b.domain, CatalogId());
+    PrepareWindowCatalogForRun(*catalog);
+    CHECK(catalog->persisted.list->rows.size() == 3);
+    CHECK(catalog->persisted.main_window->layout_state->has_override);
+    CHECK(catalog->persisted.main_window->layout_state->EffectiveRoot().padding == 23);
+    CHECK(catalog->SelectedHolder().id() == second_holder_id);
+    CHECK(catalog->SelectedHolder().id() != first_holder_id);
+    CHECK(catalog->ResolveActiveWindow().id() == second_id);
+    CHECK(!catalog->IsHolderWindowOpen(*AsHolder(catalog->persisted.list->rows[0])));
+    CHECK(catalog->IsHolderWindowOpen(*AsHolder(catalog->persisted.list->rows[1])));
+    CHECK(!catalog->IsHolderWindowOpen(*AsHolder(catalog->persisted.list->rows[2])));
+    CHECK(catalog->MainClientViewport().width == 713);
+    CHECK(catalog->MainClientViewport().height == 887);
+    auto const& device = *catalog->persisted.device_state;
+    CHECK(device.environment.message_font.family == "DEVICE-B-LOCAL-ONLY");
+    CHECK(device.appearance.theme == ui::UiThemeMode::kLight);
+    CHECK(!device.appearance.soften_dark);
+    CHECK(catalog->persisted.locale->language_index() == 0);
+    auto const* placement = device.PlacementFor(second_id);
+    CHECK(placement);
+    CHECK(placement->preferred_monitor == "monitor-b");
+    CHECK(placement->frame_dip == (ui::UiDisplayRect{31, -119, 421, 717}));
+    CHECK(catalog->PresentationState().child_viewports.size() == 1);
+    CHECK(catalog->PresentationState().child_viewports.front().window_id == second_id);
+    CHECK(catalog->PresentationState().child_viewports.front().viewport.width == 421);
+    if (!compact) {
+      CHECK(!catalog->PresentationState().journal.empty());
+      CHECK(!device.journal.empty());
+    }
+    FlushShutdownCatalog(*catalog, b.disk, b.local, dir_b);
+  }
+  std::cout << "WINDOW_CATALOG_TWO_DEVICE_NATIVE_TRANSFER ok compact=" << compact << '\n';
+}
+
 }  // namespace
 }  // namespace apptraverse::test
 
@@ -450,6 +612,8 @@ int main() {
   apptraverse::test::RunExistingUserNoWriteUntilBoundary();
   apptraverse::test::RunSessionIsolation();
   apptraverse::test::RunClientLocalPartitionAndColdLoad();
+  for (bool compact : {false, true})
+    apptraverse::test::RunTwoDeviceFileTransferAndSameBuildRestart(compact);
   std::cout << "ALL_USER_PERSISTENCE_SCENARIOS_OK\n";
   return 0;
 }

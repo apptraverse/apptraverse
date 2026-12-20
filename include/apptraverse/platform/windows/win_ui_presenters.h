@@ -20,6 +20,7 @@
 #include "apptraverse/ui/ui_presenters.h"
 
 #include "apptraverse/platform/windows/win_ui_push_button_presenter.h"
+#include "apptraverse/platform/windows/win_ui_text_control_presenter.h"
 
 namespace apptraverse::ui::windows {
 
@@ -276,6 +277,7 @@ class WinListContainerPresenter : public UiListContainerPresenter {
   WinDesktopWindowPresenter* Desktop() const;
 
   HWND hwnd_;
+  WinAccessibleName accessible_name_;
 
 };
 

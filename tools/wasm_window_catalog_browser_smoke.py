@@ -211,6 +211,50 @@ def acceptance(page: Page, fresh_url: str, load_url: str, screenshot: Path) -> N
     assert len(new_debug) == 4 and all(f in new_debug for f in prior_debug)
 
 
+def keyboard_and_pager_acceptance(page: Page, fresh_url: str) -> None:
+    load(page, fresh_url)
+    control(page, 5002).click()
+    child_page(page)
+    main_page(page)
+    control(page, 5002).click()
+    child_page(page, 'Window 2')
+    main_page(page)
+
+    catalog = page.get_by_role('listbox', name='Window Catalog', exact=True)
+    page.locator('#shutdown-button').focus()
+    for _ in range(12):
+        page.keyboard.press('Tab')
+        if catalog.evaluate('el => el === document.activeElement'):
+            break
+    expect(catalog).to_be_focused()
+    page.keyboard.press('Home')
+    expect(catalog.get_by_role('option', selected=True)).to_have_text('Window 1')
+    page.keyboard.press('End')
+    expect(catalog.get_by_role('option', selected=True)).to_have_text('Window 2')
+    page.keyboard.press('Enter')
+    child_page(page, 'Window 2')
+
+    first_child = page.locator('#page-dots button').nth(1)
+    initial_dot = first_child.element_handle()
+    first_child.press('Enter')
+    child_page(page)
+    expect(first_child).to_have_attribute('aria-current', 'page')
+    expect(first_child).to_be_focused()
+    assert first_child.evaluate('(node, initial) => node === initial', initial_dot)
+
+    main_page(page)
+    page.emulate_media(forced_colors='active')
+    expect(page.locator(ACTIVE)).to_have_attribute('data-apptraverse-theme', 'system')
+    selected_row = catalog.get_by_role('option', selected=True)
+    expect(selected_row).to_have_css('forced-color-adjust', 'none')
+    active_dot = page.locator('#page-dots button[aria-current="page"]')
+    inactive_dot = page.locator('#page-dots button:not([aria-current="page"])').first
+    expect(active_dot).not_to_have_css(
+        'background-color', inactive_dot.evaluate('el => getComputedStyle(el).backgroundColor'))
+    page.emulate_media(forced_colors='none')
+    shutdown(page)
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser()
@@ -234,11 +278,12 @@ def main() -> int:
         page.on('console', record_console)
         try:
             acceptance(page, args.url, load_url, Path(args.screenshot))
+            keyboard_and_pager_acceptance(page, args.url)
             assert not errors, errors
             known_warning = 'error: Blocking on the main thread is very dangerous, see https://emscripten.org/docs/porting/pthreads.html#blocking-on-the-main-browser-thread'
             unexpected = [m for m in messages if m.startswith('error:') and m != known_warning]
             assert not unexpected, unexpected
-            print('PASS: Web WindowCatalog input, local layout/appearance, child Close, USER+LOCAL files, cold restarts, LOCAL-only language, fresh Debug')
+            print('PASS: Web WindowCatalog input, keyboard list and pager, forced colors, local layout/appearance, child Close, USER+LOCAL files, cold restarts, LOCAL-only language, fresh Debug')
             return 0
         except Exception as error:
             print('FAIL:', error)

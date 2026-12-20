@@ -53,7 +53,7 @@ void AndroidPresentationHost::SyncListContainer(
       "(Landroid/widget/LinearLayout;ILjava/lang/String;ZJ)V"); });
   int const language_index =
       presenter.window_presenter->locale->language_index();
-  int const selection = presenter.container->selection_index;
+  int const selection = presenter.container->PresentationSelectionIndex();
   std::vector<std::string> const labels =
       presenter.ResolveListRowPrimaryTexts(language_index);
   for (std::size_t i = 0; i < labels.size(); ++i) {

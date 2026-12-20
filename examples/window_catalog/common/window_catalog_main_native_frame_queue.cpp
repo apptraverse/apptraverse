@@ -44,23 +44,14 @@ void WindowCatalogMainNativeFrameQueue::Drain(ae::Domain& domain) {
       slot_.restore_frame.reset();
     }
 
-    auto window_obj = domain.Find(slot.main_window_id);
-    assert(window_obj && "main window native frame target must exist");
-    auto* window = window_obj.as<ui::UiDesktopWindow>();
-    // A later live report (for example maximization or WM_CLOSE) must not
-    // erase the last completed move/resize or lend it different coordinates.
-    if (slot.restore_frame) {
-      auto const& restore = *slot.restore_frame;
-      window->SubmitFrameFromNative(restore.x, restore.y,
-                                    restore.client_width,
-                                    restore.client_height, true);
-    }
+    auto catalog_obj = domain.Find(slot.catalog_id);
+    assert(catalog_obj && "main window native frame catalog must exist");
+    auto* catalog = catalog_obj.as<WindowCatalog>();
     auto const& live = slot.live_frame;
-    window->SubmitFrameFromNative(live.x, live.y, live.client_width,
-                                  live.client_height, false);
-    // Windows lays out controls locally from distilled constraints and native
-    // measurements. Persist the desktop frame, never publish measured chrome
-    // rectangles or this device's viewport through the catalog model.
+    catalog->SubmitWindowFrameFromUi(slot.main_window_id.id(), live.x, live.y,
+        live.client_width, live.client_height, false);
+    // Outer-frame placement and restore geometry are supplied independently by
+    // the adapter's typed UiDeviceState observation, in device-local DIPs.
 
     // Keep this task scheduled while applying outside the lock. Reports that
     // arrive during Apply belong to the next snapshot of this same drain,

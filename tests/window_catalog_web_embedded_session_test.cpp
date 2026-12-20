@@ -1,5 +1,8 @@
 #include <cstdlib>
 #include <filesystem>
+#include <iomanip>
+#include <random>
+#include <sstream>
 #include <iostream>
 
 #include "aether-objects/domain_storage/ram_domain_storage.h"
@@ -40,23 +43,32 @@ WindowHolder* AsHolder(ui::UiListRow::ptr const& row) {
   return static_cast<WindowHolder*>(row.operator->());
 }
 
+std::string NewProfileId() {
+  std::random_device random;
+  std::ostringstream id;
+  id << std::hex << std::setfill('0');
+  for (int i = 0; i != 4; ++i) id << std::setw(8) << random();
+  return id.str();
+}
+
 std::filesystem::path TestDir(char const* name) {
   auto const dir =
-      std::filesystem::temp_directory_path() / "apptraverse_test" / name;
+      std::filesystem::temp_directory_path() / "apptraverse_test" / (std::string{name} + "_" + NewProfileId());
   std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
   std::filesystem::create_directories(dir, ec);
   return dir;
 }
 
 void ShutdownSaveCatalog(WindowCatalog& catalog,
                          ae::RamDomainStorage const& user_storage,
+                         ae::RamDomainStorage const& local_storage,
                          std::filesystem::path const& profile) {
   SaveWindowCatalogPersistentSnapshot(catalog);
   CHECK(SaveUserStorageFile(user_storage, profile));
+  CHECK(SaveUserStorageFile(local_storage, profile / "local"));
   CHECK(std::filesystem::file_size(profile / "user.bin") > 0);
   CHECK(std::distance(std::filesystem::directory_iterator(profile),
-                      std::filesystem::directory_iterator{}) == 1);
+                      std::filesystem::directory_iterator{}) == 2);
 }
 
 void ExpectNoLocalizationSupplyBodiesInUser(
@@ -156,9 +168,10 @@ void TestWebEmbeddedBackingUserColdLoadWithoutNormalize() {
   ae::RamDomainStorage::ObjClassData const backing_snapshot = backing.state;
 
   auto const user_dir = TestDir("window_catalog_web_embedded_session");
-  ae::RamDomainStorage user_storage;
+  ae::RamDomainStorage user_storage, local_storage;
+  ClientLocalDomainStorage routed{user_storage, local_storage, backing, CollectClientLocalRoots(backing)};
   OverlayDomainStorage overlay{
-      user_storage, backing,
+      routed, backing,
       EmbeddedSupplyConstantIdSet(
           embedded_distilled::window_catalog_web::kEmbeddedGraph)};
 
@@ -189,16 +202,38 @@ void TestWebEmbeddedBackingUserColdLoadWithoutNormalize() {
     catalog->ActivateWindow(AsHolder(catalog->persisted.list->rows[1])->window);
     CHECK(close.EnabledForPresentation());
     CHECK(std::filesystem::is_empty(user_dir));
-    ShutdownSaveCatalog(*catalog, user_storage, user_dir);
+    ShutdownSaveCatalog(*catalog, user_storage, local_storage, user_dir);
     ExpectNoLocalizationSupplyBodiesInUser(*catalog, overlay, user_storage);
     CHECK(backing.state == backing_snapshot);
     catalog.Reset();
   }
 
   {
-    ae::RamDomainStorage cold_user;
+    ae::RamDomainStorage portable_user, own_local;
+    CHECK(LoadUserStorageFile(portable_user, user_dir));
+    ClientLocalDomainStorage portable_routed{portable_user, own_local, backing,
+                                            CollectClientLocalRoots(backing)};
+    OverlayDomainStorage portable_overlay{portable_routed, backing,
+        EmbeddedSupplyConstantIdSet(embedded_distilled::window_catalog_web::kEmbeddedGraph)};
+    ae::Domain destination{portable_overlay};
+    auto catalog = LoadApplication<WindowCatalog>(destination, kCatalogId);
+    PrepareWindowCatalogForRun(*catalog);
+    CHECK(catalog->persisted.list->rows.size() == 2);
+    CHECK(!catalog->SelectedHolder().is_valid());
+    CHECK(catalog->WindowOrder().size() == 1);
+    CHECK(catalog->ResolveActiveWindow().id() == catalog->persisted.main_window.id());
+    for (auto const& row : catalog->persisted.list->rows) {
+      CHECK(!catalog->IsHolderWindowOpen(*AsHolder(row)));
+      CHECK(!AsHolder(row)->window.is_loaded());
+    }
+  }
+
+  {
+    ae::RamDomainStorage cold_user, cold_local;
     CHECK(LoadUserStorageFile(cold_user, user_dir));
-    OverlayDomainStorage cold_overlay{cold_user, backing,
+    CHECK(LoadUserStorageFile(cold_local, user_dir / "local"));
+    ClientLocalDomainStorage cold_routed{cold_user, cold_local, backing, CollectClientLocalRoots(backing)};
+    OverlayDomainStorage cold_overlay{cold_routed, backing,
         EmbeddedSupplyConstantIdSet(embedded_distilled::window_catalog_web::kEmbeddedGraph)};
     ae::Domain cold_domain{cold_overlay};
     auto catalog = LoadApplication<WindowCatalog>(cold_domain, kCatalogId);
@@ -210,8 +245,10 @@ void TestWebEmbeddedBackingUserColdLoadWithoutNormalize() {
     CHECK(AsHolder(catalog->persisted.list->rows[1])->window.id() ==
           open_window_id);
     CHECK(!AsHolder(catalog->persisted.list->rows[0])->window.is_loaded());
+    CHECK(!AsHolder(catalog->persisted.list->rows[1])->window.is_loaded());
+    PrepareWindowCatalogForRun(*catalog);
     CHECK(AsHolder(catalog->persisted.list->rows[1])->window.is_loaded());
-    CHECK(catalog->persisted.list->selection_index == 1);
+    CHECK(catalog->persisted.list->PresentationSelectionIndex() == 1);
     catalog->persisted.locale.Load();
     CHECK(catalog->persisted.locale->language_index() == 0);
     CHECK(catalog->base.id() == catalog_base_id);
@@ -222,7 +259,7 @@ void TestWebEmbeddedBackingUserColdLoadWithoutNormalize() {
     catalog->AddWindow();
     catalog->persisted.list.Load();
     CHECK(catalog->persisted.list->rows.size() == 3);
-    ShutdownSaveCatalog(*catalog, cold_user, user_dir);
+    ShutdownSaveCatalog(*catalog, cold_user, cold_local, user_dir);
     CHECK(backing.state == backing_snapshot);
   }
 }

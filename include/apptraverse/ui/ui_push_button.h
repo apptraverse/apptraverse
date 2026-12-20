@@ -39,7 +39,7 @@ class UiPushButton : public NodeFor<UiPushButton> {
   }
 
   ae::ObjPtr<UiLocalizationString> label;
-  bool enabled() const { return enabled_; }
+  virtual bool enabled() const { return enabled_; }
   virtual bool visible() const { return true; }
   virtual std::uint32_t FocusControlAfterClick() const { return 0; }
 

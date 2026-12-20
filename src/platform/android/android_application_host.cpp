@@ -167,7 +167,7 @@ void AndroidApplicationHost::HandlePublicationOnMainThread(
   if (kind == ApplicationPublicationKind::Initial) {
     std::vector<std::uint8_t> bytes = runtime_.TakePublishedCopyForUiApply();
     ui_session_.emplace(bytes, presentation_host_.presenter_host(), model_proxy_,
-                        nullptr, presentation_host_.content_root != nullptr);
+                        callbacks_.prepare_ui_presenters, presentation_host_.content_root != nullptr);
     if (presentation_host_.content_root && callbacks_.after_initial) {
       callbacks_.after_initial(ui_session_->root());
     }

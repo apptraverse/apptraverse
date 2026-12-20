@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
     if (argc == 3) {
       // Acceptance-only compatible supply revision: stable identity and S0 schema.
       double padding = std::strtod(argv[2], nullptr);
-      catalog->persisted.main_window->layout->definition->root.padding = padding;
+      catalog->persisted.main_window->layout_state->definition->root.padding = padding;
       catalog->persisted.child_layout_definition->root.padding = padding;
     }
     apptraverse::FinalizeDistilledGraph(*catalog);

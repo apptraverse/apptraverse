@@ -44,7 +44,10 @@ class CatalogListContainer;
 
 class WindowCatalog;
 class CatalogEventPrefabs;
+class CatalogPresentationState;
 void BindWindowCatalogEventPrefabs(WindowCatalog& catalog);
+void RequireWindowCatalogS0Shape(std::uint32_t shape);
+void RequireWindowCatalogS0Links(WindowCatalog const& catalog);
 
 class WindowHolder;
 
@@ -71,11 +74,7 @@ class CatalogWindow : public NodeFor<CatalogWindow, ui::UiDesktopWindow> {
 
   void Load(ae::Version<0>, Dnv& dnv) {
 
-    // Existing portable S0 readers expect a trailing layout reference. Consume
-    // that wire slot without creating a second canonical edge: the inherited
-    // UiPresentedWindow layer owns layout_state.
-    ui::UiLayoutState::ptr s0_layout_projection;
-    dnv(base_, close_button, close_button_presenter, s0_layout_projection);
+    dnv(base_, close_button, close_button_presenter);
 
   }
 
@@ -83,9 +82,7 @@ class CatalogWindow : public NodeFor<CatalogWindow, ui::UiDesktopWindow> {
 
   void Save(ae::Version<0>, Dnv& dnv) const {
 
-    // Preserve the portable S0 byte shape for independently built platforms.
-    // This is a wire projection of the inherited edge, never separate state.
-    dnv(base_, close_button, close_button_presenter, layout_state);
+    dnv(base_, close_button, close_button_presenter);
 
   }
 
@@ -93,17 +90,11 @@ class CatalogWindow : public NodeFor<CatalogWindow, ui::UiDesktopWindow> {
   ae::ObjPtr<example::surfaces::CatalogCloseButton> close_button;
 
   ui::UiPushButtonPresenter::ptr close_button_presenter;
-  // Source compatibility for existing platform exporters. Rebinding is only
-  // possible through the canonical UiPresentedWindow::layout_state member.
-  ui::UiLayoutState::ptr const& layout{layout_state};
-
-  using UiDesktopWindow::Apply;
-  void Apply(SetCatalogChildViewportEvent const& event);
 
 };
 
 class SetCatalogChildViewportEvent
-    : public EventFor<CatalogWindow, SetCatalogChildViewportEvent> {
+    : public EventFor<CatalogPresentationState, SetCatalogChildViewportEvent> {
   APPTRAVERSE_NAMED_OBJECT(
       "apptraverse::example::surfaces::SetCatalogChildViewportEvent",
       SetCatalogChildViewportEvent, Event, 0)
@@ -114,8 +105,9 @@ class SetCatalogChildViewportEvent
  public:
   explicit SetCatalogChildViewportEvent(ae::ObjProp prop) : EventFor{prop} {}
 
-  AE_OBJECT_REFLECT(AE_MMBR(width), AE_MMBR(height), AE_MMBR(density_dpi))
+  AE_OBJECT_REFLECT(AE_MMBR(window_id), AE_MMBR(width), AE_MMBR(height), AE_MMBR(density_dpi))
 
+  ae::ObjId window_id;
   std::int32_t width;
   std::int32_t height;
   std::int32_t density_dpi;
@@ -149,7 +141,15 @@ class WindowHolder : public ui::UiListRow {
 
   void Save(ae::Version<0>, Dnv& dnv) const {
 
-    dnv(base_, window_number, window);
+    auto const scope = detail::DnvSerializationScope<std::decay_t<Dnv>>::Get(dnv);
+    if (!scope || (*scope != ae::GraphSerializationScope::LocalPersistent &&
+                   *scope != ae::GraphSerializationScope::HistoricalBaseSnapshot)) {
+      dnv(base_, window_number, window);
+      return;
+    }
+    auto identity = window;
+    identity.SetFlags(identity.flags() | ae::ObjFlags::kUnloadedByDefault | ae::ObjFlags::kUnloaded);
+    dnv(base_, window_number, identity);
 
   }
 
@@ -246,7 +246,6 @@ struct WindowCatalogMainClientViewport {
 struct WindowCatalogPersisted {
   std::uint32_t next_window_number;
 
-  WindowHolder::ptr selected;
 
   ae::ObjPtr<CatalogListContainer> list;
 
@@ -269,21 +268,12 @@ struct WindowCatalogPersisted {
 
   ui::UiDeviceState::ptr device_state;
 
-  // Complete open-window order: index zero is active on every platform.
-  // Lazy identity links do not retain another owner of the live window graph.
-  std::vector<CatalogWindow::ptr> window_order;
+  ae::ObjPtr<CatalogPresentationState> presentation_state;
 
-  // Main-window client viewport last reported by a presenter (0 = unknown
-  // width/height). Drives adaptive chrome layout of the list and the four main
-  // buttons.
-  WindowCatalogMainClientViewport main_client_viewport;
-
-  AE_REFLECT_MEMBERS(next_window_number, selected, list, main_window, locale,
+  AE_REFLECT_MEMBERS(next_window_number, list, main_window, locale,
 
                      texts, buttons, presenters, window_prefab,
-                     child_layout_definition, device_state, window_order,
-
-                     main_client_viewport)
+                     child_layout_definition, device_state, presentation_state)
 
 };
 
@@ -307,7 +297,11 @@ class WindowCatalog : public NodeFor<WindowCatalog> {
 
   void Load(ae::Version<0>, Dnv& dnv) {
 
-    dnv(base_, persisted);
+    std::uint32_t shape{};
+    dnv(base_, shape);
+    RequireWindowCatalogS0Shape(shape);
+    dnv(persisted);
+    RequireWindowCatalogS0Links(*this);
     BindWindowCatalogEventPrefabs(*this);
 
   }
@@ -316,8 +310,13 @@ class WindowCatalog : public NodeFor<WindowCatalog> {
 
   void Save(ae::Version<0>, Dnv& dnv) const {
 
-    dnv(base_, persisted);
+    std::uint32_t const shape = 0x57435330u;
+    dnv(base_, shape, persisted);
 
+  }
+
+  bool ShouldForceMaterializeLayer(std::uint32_t class_id, std::uint8_t version) const {
+    return class_id == kClassId || Node::ShouldForceMaterializeLayer(class_id, version);
   }
 
   WindowCatalogPersisted persisted;
@@ -331,7 +330,17 @@ class WindowCatalog : public NodeFor<WindowCatalog> {
     ids.insert(persisted.child_layout_definition.id());
     // A portable historical base retains the identity, never a copy of LOCAL.
     ids.insert(persisted.device_state.id());
+    ids.insert(persisted.presentation_state.id());
+    ids.insert(persisted.locale.id());
   }
+
+  CatalogPresentationState& PresentationState();
+  CatalogPresentationState const& PresentationState() const;
+  WindowHolder::ptr SelectedHolder() const;
+  std::vector<CatalogWindow::ptr> WindowOrder() const;
+  WindowCatalogMainClientViewport const& MainClientViewport() const;
+  void SubmitWindowFrameFromUi(std::uint32_t window_obj_id, std::int32_t x,
+      std::int32_t y, std::int32_t width, std::int32_t height, bool restore);
 
   [[nodiscard]] CatalogWindow::ptr ResolveActiveWindow();
 
@@ -341,13 +350,9 @@ class WindowCatalog : public NodeFor<WindowCatalog> {
 
   void Apply(RemoveWindowCatalogEntryEvent const& event);
 
-  void Apply(SetWindowCatalogSelectionEvent const& event);
 
-  void Apply(SetWindowCatalogOpenEvent const& event);
 
-  void Apply(SetWindowCatalogOrderEvent const& event);
 
-  void Apply(SetWindowCatalogMainClientViewportEvent const& event);
 
   // Presenter -> model: main window client size changed. No-op when unchanged.
   void SubmitMainClientViewportFromUi(std::int32_t width, std::int32_t height,
@@ -466,6 +471,8 @@ class CatalogListContainer : public ui::UiListContainer {
   ae::ObjPtr<WindowCatalog> catalog;
 
   void HandleListRowActivated(std::size_t row_index) override;
+  void HandleListRowSelectionChanged(std::size_t row_index) override;
+  std::int32_t PresentationSelectionIndex() const override;
 
 };
 
@@ -519,7 +526,7 @@ class RemoveWindowCatalogEntryEvent
 
 class SetWindowCatalogOpenEvent
 
-    : public EventFor<WindowCatalog, SetWindowCatalogOpenEvent> {
+    : public EventFor<CatalogPresentationState, SetWindowCatalogOpenEvent> {
 
   APPTRAVERSE_NAMED_OBJECT(
 
@@ -535,16 +542,17 @@ class SetWindowCatalogOpenEvent
 
   explicit SetWindowCatalogOpenEvent(ae::ObjProp prop) : EventFor{prop} {}
 
-  AE_OBJECT_REFLECT(AE_MMBR(holder), AE_MMBR(open))
+  AE_OBJECT_REFLECT(AE_MMBR(window_id), AE_MMBR(open), AE_MMBR(forget))
 
-  WindowHolder::ptr holder;
+  ae::ObjId window_id;
 
   bool open;
+  bool forget;  // explicit local Delete, never ordinary Close/import
 
 };
 
 class SetWindowCatalogOrderEvent
-    : public EventFor<WindowCatalog, SetWindowCatalogOrderEvent> {
+    : public EventFor<CatalogPresentationState, SetWindowCatalogOrderEvent> {
   APPTRAVERSE_NAMED_OBJECT(
       "apptraverse::example::surfaces::SetWindowCatalogOrderEvent",
       SetWindowCatalogOrderEvent, Event, 0)
@@ -572,7 +580,7 @@ class SetWindowCatalogOrderEvent
 };
 
 class SetWindowCatalogMainClientViewportEvent
-    : public EventFor<WindowCatalog, SetWindowCatalogMainClientViewportEvent> {
+    : public EventFor<CatalogPresentationState, SetWindowCatalogMainClientViewportEvent> {
   APPTRAVERSE_NAMED_OBJECT(
       "apptraverse::example::surfaces::SetWindowCatalogMainClientViewportEvent",
       SetWindowCatalogMainClientViewportEvent, Event, 0)
@@ -593,7 +601,7 @@ class SetWindowCatalogMainClientViewportEvent
 
 class SetWindowCatalogSelectionEvent
 
-    : public EventFor<WindowCatalog, SetWindowCatalogSelectionEvent> {
+    : public EventFor<CatalogPresentationState, SetWindowCatalogSelectionEvent> {
 
   APPTRAVERSE_NAMED_OBJECT(
 
@@ -614,6 +622,51 @@ class SetWindowCatalogSelectionEvent
   WindowHolder::ptr holder;
 
 };
+
+struct CatalogChildViewport {
+  ae::ObjId window_id;
+  WindowCatalogMainClientViewport viewport;
+  AE_REFLECT_MEMBERS(window_id, viewport)
+};
+
+// This authored root owns device presentation state and every persisted Event
+// that changes it. Links to portable objects retain identity only.
+class CatalogPresentationState : public NodeFor<CatalogPresentationState, ClientLocalState> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::CatalogPresentationState",
+                          CatalogPresentationState, ClientLocalState, 0)
+ protected:
+  CatalogPresentationState() = default;
+ public:
+  explicit CatalogPresentationState(ae::ObjProp prop) : NodeFor{prop} {}
+  WindowHolder::ptr selected;
+  std::vector<CatalogWindow::ptr> window_order;
+  WindowCatalogMainClientViewport main_client_viewport;
+  std::vector<CatalogChildViewport> child_viewports;
+  AE_OBJECT_REFLECT(AE_MMBR(selected), AE_MMBR(window_order),
+                    AE_MMBR(main_client_viewport), AE_MMBR(child_viewports))
+  template<class D> void Load(ae::Version<0>, D& d) {
+    d(base_, selected, window_order, main_client_viewport, child_viewports);
+  }
+  template<class D> void Save(ae::Version<0>, D& d) const {
+    d(base_, selected, window_order, main_client_viewport, child_viewports);
+  }
+  void CollectHistoricalCaptureLiveReferenceIds(std::set<ae::ObjId>& ids) const override {
+    if (selected.id().is_valid()) ids.insert(selected.id());
+    for (auto const& window : window_order) ids.insert(window.id());
+  }
+  bool ShouldForceMaterializeLayer(std::uint32_t class_id, std::uint8_t version) const {
+    return class_id == kClassId || Node::ShouldForceMaterializeLayer(class_id, version);
+  }
+  void CommitPresentation(Event::ptr event) { CommitLocal(std::move(event)); }
+  void Apply(SetWindowCatalogSelectionEvent const&);
+  void Apply(SetWindowCatalogOpenEvent const&);
+  void Apply(SetWindowCatalogOrderEvent const&);
+  void Apply(SetWindowCatalogMainClientViewportEvent const&);
+  void Apply(SetCatalogChildViewportEvent const&);
+};
+
+// Called before presenter discovery on both the model and the UI mirror.
+void PrepareWindowCatalogPresentation(ae::Obj& root);
 
 namespace example::surfaces {
 

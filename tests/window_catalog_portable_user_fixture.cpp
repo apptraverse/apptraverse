@@ -64,13 +64,13 @@ Snapshot Inspect(WindowCatalog& catalog) {
   Put(result, "language", catalog.persisted.locale->language_index());
   Put(result, "next_window_number", catalog.persisted.next_window_number);
   Put(result, "row_count", catalog.persisted.list->rows.size());
-  Put(result, "selection", catalog.persisted.list->selection_index);
-  Put(result, "selected_id", catalog.persisted.selected.id().id());
+  Put(result, "selection", catalog.persisted.list->PresentationSelectionIndex());
+  Put(result, "selected_id", catalog.SelectedHolder().id().id());
   Put(result, "active_id", catalog.ResolveActiveWindow().id().id());
-  Put(result, "window_order_count", catalog.persisted.window_order.size());
-  for (std::size_t i = 0; i < catalog.persisted.window_order.size(); ++i) {
+  Put(result, "window_order_count", catalog.WindowOrder().size());
+  for (std::size_t i = 0; i < catalog.WindowOrder().size(); ++i) {
     Put(result, "window_order." + std::to_string(i),
-        catalog.persisted.window_order[i].id().id());
+        catalog.WindowOrder()[i].id().id());
   }
   for (std::size_t i = 0; i < catalog.persisted.list->rows.size(); ++i) {
     auto& holder = Holder(catalog, i);
@@ -197,6 +197,7 @@ void Continue(WindowCatalog& catalog) {
   catalog.CloseHolderWindow(closed);
   // A viewport changes client size, never the saved free-window restore frame.
   auto& open = Holder(catalog, 0);
+  catalog.OpenHolderWindow(open);
   auto const restore_x = open.window->x();
   auto const restore_y = open.window->y();
   auto const restore_w = open.window->restore_client_width();
@@ -252,7 +253,11 @@ int main(int argc, char** argv) {
     Require(LoadUserStorageFile(local, destination_local), "destination LOCAL decode failed");
   }
   auto const existing_local = local.state;
-  if (local.state.empty() && !seed_dir.empty()) {
+  auto const local_path = operation == "transfer" ? destination_local : profile / "local";
+  std::error_code local_error;
+  bool const has_local_file = !local_path.empty() && std::filesystem::exists(local_path / "user.bin", local_error);
+  Require(!local_error, "cannot inspect existing LOCAL file");
+  if (!has_local_file && !seed_dir.empty()) {
     ae::RamDomainStorage seed;
     Require(LoadUserStorageFile(seed, seed_dir), "LOCAL seed decode failed");
     SeedClientLocalStorage(local, seed);
