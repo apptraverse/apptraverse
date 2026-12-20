@@ -67,8 +67,10 @@ Use a C++20 compiler, CMake, Ninja, GTK 3, libcurl, GLib/GIO and libsecret
 development packages. For example, Ubuntu provides `libgtk-3-dev`,
 `libcurl4-openssl-dev` and `libsecret-1-dev`. A Secret Service provider in
 the desktop session stores the Google refresh token. The tray icon uses GTK
-status icons where the desktop supports them. The main window menu gives
-access to widget visibility, pinning, refresh and exit on other desktops.
+status icons where the desktop supports them. Only desktops without a tray show
+the header menu for widget visibility, pinning, refresh and exit. If the tray
+disappears while the main window is hidden, the shell requests a visible main
+window through the model so the menu remains reachable.
 
 ```sh
 cmake -S . -B build/calendar-linux -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \

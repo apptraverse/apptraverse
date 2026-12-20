@@ -54,6 +54,22 @@ await_calendar() {
 
 start_calendar
 await_calendar 'status=Google Calendar connected'
+observation=$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE
+if grep -qx 'tray-available=false' "$observation"; then
+  grep -qx 'header-menu=true' "$observation"
+  printf hide-main >"$APPTRAVERSE_CALENDAR_FIXTURE_ACTION_FILE"
+  for visible in false true; do
+    for ((attempt=0; attempt<80; ++attempt)); do
+      if grep -qx "main-requested=$visible" "$observation" &&
+         grep -qx "main-visible=$visible" "$observation"; then break; fi
+      sleep 0.05
+    done
+    grep -qx "main-requested=$visible" "$observation"
+    grep -qx "main-visible=$visible" "$observation"
+  done
+else
+  grep -qx 'header-menu=false' "$observation"
+fi
 printf scroll >"$APPTRAVERSE_CALENDAR_FIXTURE_ACTION_FILE"
 for ((attempt=0; attempt<80; ++attempt)); do
   if grep -qx 'top-row=4' "$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE"; then break; fi
