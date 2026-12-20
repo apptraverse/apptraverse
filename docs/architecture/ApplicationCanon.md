@@ -3,8 +3,15 @@
 This core canon applies to every AppTraverse application. Applications with an
 interface also follow the [UI architecture canon](UIArchitectureCanon.md).
 Authors of controls and native adapters follow the [UI component canon](UIComponentCanon.md).
-Applications that support version transitions or managed delivery follow the
-[versioning and distribution canon](DistributionCanon.md).
+An explicit assignment for versioned releases, managed delivery, or a lifecycle
+experiment may invoke the [versioning and distribution canon](DistributionCanon.md).
+
+The current application prototypes use one S0 schema and the matching authored
+supply. Support the current format and exercise cold restart within that format.
+Use isolated profiles when validating a changed prototype shape. Prototype
+startup has no compatibility readers, schema transitions, or migrations for
+earlier experimental builds. Preserve existing profile files when rejecting an
+unsupported format.
 
 1. Build a complete object graph. Distillation authors the initial graph and
    prepares the prefabs used at runtime. Construction and loading establish all
@@ -17,7 +24,7 @@ Applications that support version transitions or managed delivery follow the
    invariant violations. Avoid repeated checks, silent skips, and substitute
    objects for required dependencies.
 3. Set persistent initial values explicitly. Supply builders, runtime
-   producers, loaders, and migrations assign the persistent values they own.
+   producers, and loaders assign the persistent values they own.
    Cloning carries the prefab's state into the new instance. Persistent
    semantics must not depend on in-class member initializers or constructor
    defaults. Initialize transient implementation state safely before use.
@@ -48,12 +55,17 @@ Applications that support version transitions or managed delivery follow the
    exercises persistent state with a matching supply. The delivery profile
    defines how the shipped program obtains the supply and which application
    arguments it accepts.
-10. Separate USER, LOCAL, and BACKING by ownership. Use independent instances of
-    ordinary RAM storage. USER contains portable application state. LOCAL
-    contains device-owned state. BACKING contains the authored supply, which
-    can be embedded or packaged separately. Resolve persistent profiles from
-    standard platform locations. Native handles, callbacks, subscriptions,
-    host bindings, and transient queues stay in runtime state.
+10. Define USER, LOCAL, and BACKING ownership in the authored graph. Give
+    portable state and device-owned state separate objects and scoped roots.
+    Each mutable persisted object has exactly one writable owner, USER or
+    LOCAL. Keep its persistent fields, materialized state, and persisted
+    journal in that layer. Record device observations on LOCAL model objects
+    through Events. A USER save or transfer excludes LOCAL layers and their
+    journal. BACKING holds the authored graph, initial values, and prefabs.
+    Use separate instances of ordinary RAM storage for the three layers and
+    resolve profile paths from standard platform locations. Native handles,
+    callbacks, subscriptions, host bindings, and transient queues stay in
+    runtime state.
 11. Separate in-memory materialization from disk persistence. Unload can retain
     the necessary layers in session RAM for a later load. Flush USER and LOCAL
     at the application's declared persistence boundaries. Ordinary movement,
@@ -75,7 +87,10 @@ Applications that support version transitions or managed delivery follow the
     when the model supports it and restores the same canonical state.
 15. Exercise the real model and session without native UI. A dedicated
     headless target covers business rules, Events, save and restore, and
-    applicable replay. Native input and presentation are separate contracts.
+    applicable replay. When both writable layers exist, restore a saved USER
+    with the LOCAL of a second isolated profile. Verify that USER restores
+    the portable values and LOCAL still supplies the second profile's device
+    state. Native input and presentation are separate contracts.
 
 The [November architecture compendium](AppTraverse_Architecture_RU.md) records
 the earlier architecture and the scope of its historical evidence.

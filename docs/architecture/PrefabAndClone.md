@@ -42,6 +42,9 @@ instance type during load and replay.
 
 ## Evolving a prefab
 
+This section applies to supply transitions explicitly covered by the
+[versioning and distribution canon](DistributionCanon.md).
+
 Existing instances retain their state and history when a later supply changes
 the prefab defaults. When a compatible supply adds a new layer, an existing
 instance's own saved layer takes precedence. If it has no such layer, resolve

@@ -30,6 +30,7 @@ bool WriteInstalled(fs::path const&, InstalledImage const&);
 bool LoadInstallation(fs::path const&, Installation&);
 bool SaveInstallation(fs::path const&, Installation const&);
 bool SnapshotProfile(fs::path const& installation, fs::path const& profile);
+bool RefreshStagedLocalState(fs::path const& installation, fs::path const& profile);
 bool RestoreProfile(fs::path const& installation, fs::path const& profile);
 bool StageExecutable(fs::path const& installation, fs::path const& profile, Bytes const&, unsigned version);
 bool StageExecutable(fs::path const& installation, fs::path const& profile, Bytes const&, unsigned version,
