@@ -55,6 +55,7 @@ class CalendarShell {
   ~CalendarShell() {
     if (timer_) g_source_remove(timer_);
     for (auto source : signals_) if (source) g_source_remove(source);
+    if (tray_selection_) g_signal_handlers_disconnect_by_data(tray_selection_, this);
     if (menu_) {
       g_object_remove_weak_pointer(G_OBJECT(menu_), reinterpret_cast<gpointer*>(&menu_));
       gtk_widget_destroy(menu_);
@@ -109,6 +110,15 @@ class CalendarShell {
     g_signal_connect(tray_, "activate", G_CALLBACK(Activate), this);
     g_signal_connect(tray_, "popup-menu", G_CALLBACK(Popup), this);
     g_signal_connect(tray_, "notify::embedded", G_CALLBACK(Embedded), this);
+    // A window manager can reparent an orphaned icon, leaving GtkStatusIcon
+    // embedded after the panel exits. Observe the XEmbed tray owner as well.
+    auto* screen = gtk_status_icon_get_screen(tray_);
+    auto* display = gdk_screen_get_display(screen);
+    if (gdk_display_supports_selection_notification(display)) {
+      auto const name = "_NET_SYSTEM_TRAY_S" + std::to_string(gdk_screen_get_number(screen));
+      tray_selection_ = gtk_clipboard_get_for_display(display, gdk_atom_intern(name.c_str(), FALSE));
+      g_signal_connect(tray_selection_, "owner-change", G_CALLBACK(TrayOwnerChanged), this);
+    }
     GError* error = nullptr;
     bus_ = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error);
     if (error) { std::fprintf(stderr, "Calendar notifications unavailable: %s\n", error->message); g_error_free(error); }
@@ -161,7 +171,7 @@ class CalendarShell {
   }
 
  private:
-  bool TrayAvailable() const { return tray_ && gtk_status_icon_is_embedded(tray_); }
+  bool TrayAvailable() const { return !tray_owner_lost_ && tray_ && gtk_status_icon_is_embedded(tray_); }
   void UpdateTrayAccess() {
     bool const available = TrayAvailable();
     gtk_widget_set_visible(menu_button_, !available);
@@ -191,6 +201,11 @@ class CalendarShell {
   }
   static void Embedded(GObject*, GParamSpec*, gpointer data) {
     static_cast<CalendarShell*>(data)->UpdateTrayAccess();
+  }
+  static void TrayOwnerChanged(GtkClipboard*, GdkEventOwnerChange* event, gpointer data) {
+    auto& self = *static_cast<CalendarShell*>(data);
+    self.tray_owner_lost_ = event->reason != GDK_OWNER_CHANGE_NEW_OWNER || !event->owner;
+    self.UpdateTrayAccess();
   }
   static gboolean Stop(gpointer data) { static_cast<CalendarShell*>(data)->runtime_.RequestStop(); return G_SOURCE_CONTINUE; }
   static gboolean Tick(gpointer data) {
@@ -418,6 +433,8 @@ class CalendarShell {
   ui::linux::LinuxDesktopWindowPresenter* main_presenter_{};
   GtkWidget* widget_viewport_{};
   GtkStatusIcon* tray_{};
+  GtkClipboard* tray_selection_{};
+  bool tray_owner_lost_{};
   GDBusConnection* bus_{};
   guint notification_signal_{}, notification_id_{}, timer_{}, signals_[3]{};
   ae::ObjId main_id_{}, widget_id_{};
