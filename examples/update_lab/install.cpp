@@ -1,5 +1,6 @@
 #include "install.h"
 #include <cerrno>
+#include <charconv>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -77,7 +78,7 @@ bool InstallExecutableFiles(fs::path const& directory, Bytes const& bytes, unsig
 }
 bool PrepareBitmapCache(fs::path const& profile, InstalledImage const& image, fs::path const& helper) {
   auto descriptor = profile / "local" / "bitmap-input.bin";
-  if (!fs::is_regular_file(helper) || !AtomicWrite(descriptor, Encode(image))) return false;
+  if (!fs::is_regular_file(helper) || !AtomicWrite(descriptor, EncodeInstalledImage(image))) return false;
 #ifdef _WIN32
   auto quote = [](std::wstring const& value) {
     std::wstring out{L"\""}; unsigned slashes = 0;
@@ -152,16 +153,86 @@ bool SaveCachedState(fs::path const& cache, std::string const& id, ae::RamDomain
 }
 bool ReadInstalled(fs::path const& profile, InstalledImage& installed) {
   Bytes bytes;
-  return ReadFile(profile / "local" / "installed.bin", bytes) && Decode(bytes, installed);
+  return ReadFile(profile / "local" / "installed.bin", bytes) && DecodeInstalledImage(bytes, installed);
 }
 bool WriteInstalled(fs::path const& profile, InstalledImage const& installed) {
-  return AtomicWrite(profile / "local" / "installed.bin", Encode(installed));
+  return AtomicWrite(profile / "local" / "installed.bin", EncodeInstalledImage(installed));
 }
 bool LoadInstallation(fs::path const& p, Installation& i) {
   Bytes b; return ReadFile(p / "installation.bin", b) && Decode(b, i);
 }
 bool SaveInstallation(fs::path const& p, Installation const& i) {
   return AtomicWrite(p / "installation.bin", Encode(i));
+}
+namespace {
+fs::path RollbackPoint(fs::path const& install, unsigned release) {
+  return install / "release-history" / ("R" + std::to_string(release) + ".bin");
+}
+bool ReadRollbackFloor(fs::path const& install, unsigned& floor) {
+  Bytes bytes;
+  return !install.empty() && ReadFile(install / "release-history/first.bin", bytes) && Decode(bytes, floor);
+}
+bool HasLocalReleaseFiles(fs::path const& install, fs::path const& profile, InstalledImage const& image) {
+  auto slot = install / "slots" / ("E" + std::to_string(image.release.executable));
+  if (!fs::is_regular_file(slot / BinaryName()) || !HasCachedComponent(Cache(profile), image.release.supply))
+    return false;
+  if (image.release.supply.starts_with("supply-cache/") && !fs::is_regular_file(slot / BitmapHelperName())) return false;
+  if (image.texture && !HasCachedComponent(Cache(profile), image.texture->component)) return false;
+  for (auto const& [locale, revision] : image.resources) {
+    auto resource = FindLanguage(image.release, locale);
+    if (!resource || resource->revision != revision ||
+        (!resource->full.empty() && !HasCachedComponent(Cache(profile), resource->full))) return false;
+  }
+  return true;
+}
+}
+bool CreateRollbackFloor(fs::path const& install, unsigned release) {
+  unsigned floor;
+  return ReadRollbackFloor(install, floor) ? release >= floor :
+      !fs::exists(install / "release-history/first.bin") &&
+      AtomicWrite(install / "release-history/first.bin", Encode(release));
+}
+bool RememberLocalRelease(fs::path const& install, InstalledImage const& image) {
+  Installation journal;
+  if (install.empty() || !LoadInstallation(install, journal) || journal.phase != "stable") return true;
+  return CreateRollbackFloor(install, image.release.id) &&
+      AtomicWrite(RollbackPoint(install, image.release.id), EncodeInstalledImage(image));
+}
+bool ReadLocalRelease(fs::path const& install, fs::path const& profile, unsigned release, InstalledImage& image) {
+  unsigned floor;
+  Bytes bytes;
+  return ReadRollbackFloor(install, floor) && release >= floor &&
+      ReadFile(RollbackPoint(install, release), bytes) && DecodeInstalledImage(bytes, image) &&
+      image.release.id == release && HasLocalReleaseFiles(install, profile, image);
+}
+std::vector<unsigned> LocalRollbackReleases(fs::path const& install, fs::path const& profile, unsigned current) {
+  std::vector<unsigned> releases;
+  unsigned floor;
+  if (!ReadRollbackFloor(install, floor) || current <= floor) return releases;
+  std::error_code ec;
+  fs::directory_iterator entry(install / "release-history", ec), end;
+  for (; !ec && entry != end; entry.increment(ec)) {
+    if (entry->path().extension() != ".bin") continue;
+    auto name = entry->path().stem().string();
+    if (!name.starts_with('R')) continue;
+    unsigned release;
+    auto value = std::from_chars(name.data() + 1, name.data() + name.size(), release);
+    if (value.ec != std::errc{} || value.ptr != name.data() + name.size() || release < floor || release >= current)
+      continue;
+    InstalledImage image;
+    if (ReadLocalRelease(install, profile, release, image)) releases.push_back(release);
+  }
+  return releases;
+}
+bool StageLocalRelease(fs::path const& install, fs::path const& profile, InstalledImage const& image) {
+  Installation journal;
+  if (!LoadInstallation(install, journal) || journal.phase != "stable" ||
+      !HasLocalReleaseFiles(install, profile, image) || !SnapshotProfile(install, profile)) return false;
+  journal.previous = journal.active;
+  journal.candidate = "E" + std::to_string(image.release.executable);
+  journal.candidate_version = image.release.executable;
+  journal.phase = "staged";
+  return SaveInstallation(install, journal);
 }
 bool SnapshotProfile(fs::path const& install, fs::path const& profile) {
   for (auto const& relative : {fs::path{"user.bin"}, fs::path{"local/user.bin"}, fs::path{"local/installed.bin"}}) {

@@ -38,6 +38,7 @@ KERNEL32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD,
 KERNEL32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 LANGUAGE_LIST, RELEASE_LIST, REFRESH_BUTTON, DATA_BUTTON, EXE_BUTTON, PAUSE_BUTTON = 101, 102, 110, 111, 112, 113
+TEXTURE_QUALITY_BUTTON = 114
 WM_COMMAND, WM_CLOSE, BM_CLICK = 0x0111, 0x0010, 0x00F5
 LB_GETCOUNT, LB_SETCURSEL, PBM_GETPOS = 0x018B, 0x0186, 0x0408
 GWL_STYLE, SS_TYPEMASK, SS_BITMAP, STM_GETIMAGE = -16, 0x1F, 0x0E, 0x0173
@@ -146,10 +147,11 @@ class Device:
     def command(self):
         source = ["--provider", self.args.provider] if self.args.provider else ["--store", self.args.store]
         image = self.args.seeds / "apps" / f"app-{self.app}" / "images" / "R0"
+        caps = ["--texture-formats", "jpeg,bc1", "--texture-budget", "portable"] if self.args.preset_quality_only else []
         return [
             self.args.bin / "update_lab_launcher.exe", "--app", self.app,
             "--profile", self.root / "profile", "--install", self.installation,
-            "--image", image, "--snapshot-file", self.snapshot, *source,
+            "--image", image, "--snapshot-file", self.snapshot, *source, *caps,
         ]
 
     def preview(self, suffix="preview"):
@@ -231,11 +233,37 @@ def main():
     parser.add_argument("--offers-only", type=int, metavar="LATEST")
     parser.add_argument("--pause-only", action="store_true", help="Exercise native pause and resume without fetching the EXE.")
     parser.add_argument("--bitmap-cache", action="store_true", help="Verify prepared BMP files and actual native bitmap controls in the opt-in install-file image.")
+    parser.add_argument("--preset-quality-only", action="store_true",
+                        help="Exercise the quality control in a preset-enabled Windows image.")
     args = parser.parse_args()
     args.bin, args.seeds, args.run = args.bin.resolve(), args.seeds.resolve(), args.run.resolve()
     if args.store:
         args.store = args.store.resolve()
     args.run.mkdir(parents=True)
+
+    if args.preset_quality_only:
+        device = Device(args, args.app)
+        try:
+            device.start("native-preset")
+            initial, hwnd = device.wait("full-source native preset", lambda data:
+                data["ready"] and data["texture_preset"] == "full-source" and data["texture_resolution"] == 240)
+            button = USER32.GetDlgItem(hwnd, TEXTURE_QUALITY_BUTTON)
+            assert button and USER32.IsWindowVisible(button) and USER32.IsWindowEnabled(button)
+            click(hwnd, TEXTURE_QUALITY_BUTTON)
+            low, _ = device.wait("native quality changed", lambda data:
+                data["phase"] == "activated" and data["texture_quality"] == 1 and data["texture_resolution"] == 96)
+            assert low["release"] == initial["release"] and low["executable"] == initial["executable"]
+            assert low["bitmap"] != initial["bitmap"] and not low["requested"]
+            with pathlib.Path(low["bitmap"]).open("rb") as preview:
+                assert struct.unpack_from("<I", preview.read(54), 18)[0] == 96
+            device.close()
+            device.start("native-preset-restart")
+            device.wait("native quality survives restart", lambda data:
+                data["ready"] and data["bitmap"] == low["bitmap"] and data["texture_quality"] == 1)
+            print("PASS visible Win32 quality button updates artwork locally and restores after restart", flush=True)
+        finally:
+            device.close()
+        return
 
     device, other = Device(args, args.app), Device(args, args.other_app)
     preview = device.preview()
@@ -337,29 +365,31 @@ def main():
             bitmap_checks.append(check)
         print("PASS EXE button downloads E1 and restarts with the same R3 data and USER", flush=True)
 
-        choose(hwnd, RELEASE_LIST, 1)
-        back, hwnd = device.wait("version list returns to R1/E0", lambda state:
-            state["release"] == 1 and state["executable"] == 0 and state["ready"] and state["update"]["release"] == 3, 600)
+        assert USER32.SendMessageW(USER32.GetDlgItem(hwnd, RELEASE_LIST), LB_GETCOUNT, 0, 0) == 2
+        choose(hwnd, RELEASE_LIST, 0)
+        back, hwnd = device.wait("version list restores previously active R0/E0", lambda state:
+            state["release"] == 0 and state["executable"] == 0 and state["ready"] and state["update"]["release"] == 3, 600)
+        assert not back["requested"] and "local release history" in back["message"], back
         assert back["language"] == "ru" and back["greeting"] != full["greeting"], back
         assert back["clone_ids"] == full["clone_ids"] and back["update"]["replace_executable"], back
         if args.bitmap_cache:
-            back_paths, back_times, check = assert_native_bitmaps(device, hwnd, back, 2, 0, "R1 rollback reuses original artwork")
+            back_paths, back_times, check = assert_native_bitmaps(device, hwnd, back, 2, 0, "R0 restore reuses original artwork")
             assert (back_paths, back_times) == (russian_paths, russian_times)
             assert all(path.is_file() and path.stat().st_mtime_ns == timestamp
                        for path, timestamp in zip(data_paths, data_times))
             bitmap_checks.append(check)
-        print("PASS version list switches back to R1/E0 and the newer version is offered again", flush=True)
+        print("PASS version list restores local R0/E0; the newer version is offered again", flush=True)
 
         click(hwnd, EXE_BUTTON)
         combined, hwnd = device.wait("single action applies data and EXE", lambda state:
             state["release"] == 3 and state["executable"] == 1 and state["ready"] and state["update"]["release"] == 3, 600)
-        assert "delta/1/2" in combined["requested"] and "delta/2/3" in combined["requested"], combined
+        assert ["delta/0/1", "delta/1/2", "delta/2/3"] == combined["requested"][:3], combined
         assert "executable/windows-x64/1" in combined["requested"], combined
         if args.bitmap_cache:
             combined_paths, combined_times, check = assert_native_bitmaps(device, hwnd, combined, 2, 1, "combined update reuses R3 artwork")
             assert (combined_paths, combined_times) == (data_paths, data_times)
             bitmap_checks.append(check)
-        print("PASS from R1, one update action applies the bin chain and E1 together", flush=True)
+        print("PASS from R0, one update action applies the forward chain and E1 together", flush=True)
 
         assert other.preview("independent")["update"]["release"] == 1
         results = {

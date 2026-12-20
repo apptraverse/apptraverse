@@ -88,6 +88,11 @@ def main():
     rollback = launch("--broken", expected=3)
     check("bad executable rollback restores image and matching old helper", rollback["release"] == 3 and
           rollback["executable"] == 1 and rollback["ready"] and rollback["phase"] == "rolled-back")
+    restored_r1 = launch("--release", "1", source=run / "no-service")
+    check("retained images restore offline and reuse the original JPEG-derived artwork",
+          restored_r1["release"] == 1 and restored_r1["executable"] == 0 and restored_r1["ready"] and
+          restored_r1["bitmap"] == str(bmp0) and not restored_r1["requested"] and
+          bmp0.stat().st_mtime_ns == first_stamp)
     full = launch(offline=True, device="offline-full-r3", image=3)
     check("offline R3 full image installs matching E1 helper", full["ready"] and full["release"] == 3 and full["executable"] == 1)
     image_helper = images / "R0" / platform / ("update_lab_bitmap_cache" + suffix)

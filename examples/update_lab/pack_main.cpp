@@ -36,17 +36,24 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (action == "delta" && argc == 7) {
+    auto from = static_cast<unsigned>(std::stoul(argv[4]));
+    auto to = static_cast<unsigned>(std::stoul(argv[5]));
+    if (from >= to) Fail("distribution deltas must move forward");
     ae::RamDomainStorage before, after;
     if (!apptraverse::DeserializeNativeStorage(before, ReadInput(argv[2])) ||
         !apptraverse::DeserializeNativeStorage(after, ReadInput(argv[3]))) Fail("native state read failed");
-    WriteOutput(argv[6], DeltaState(before, after, static_cast<unsigned>(std::stoul(argv[4])), static_cast<unsigned>(std::stoul(argv[5]))));
+    WriteOutput(argv[6], DeltaState(before, after, from, to));
     return 0;
   }
   if (action == "apply" && argc == 6) {
     ae::RamDomainStorage state;
     unsigned version = static_cast<unsigned>(std::stoul(argv[4]));
+    auto input = ReadInput(argv[3]);
+    StatePackage package{};
+    if (!Decode(input, package)) Fail("package read failed");
+    if (package.kind == 1 && package.from >= package.to) Fail("distribution deltas must move forward");
     if (!apptraverse::DeserializeNativeStorage(state, ReadInput(argv[2])) ||
-        !ApplyStatePackage(ReadInput(argv[3]), state, version)) Fail("delta source version does not match");
+        !ApplyStatePackage(input, state, version)) Fail("delta source version does not match");
     Bytes b; apptraverse::SerializeNativeStorage(state, b); WriteOutput(argv[5], b);
     std::cout << "{\"version\":" << version << "}\n";
     return 0;

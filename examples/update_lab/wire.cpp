@@ -108,21 +108,117 @@ bool CopyAtomic(fs::path const& source, fs::path const& dest) {
   return ReadFile(source, bytes) && AtomicWrite(dest, bytes);
 }
 namespace {
-struct LegacyCatalog {
+struct CatalogV3 {
   unsigned format, generation;
   std::vector<Release> releases;
   std::vector<Component> components;
   std::map<std::string, std::vector<unsigned>> platforms;
   AE_REFLECT_MEMBERS(format, generation, releases, components, platforms)
 };
+struct CatalogV4 {
+  unsigned format, generation;
+  std::vector<Release> releases;
+  std::vector<Component> components;
+  std::map<std::string, std::vector<unsigned>> platforms;
+  std::map<unsigned, std::vector<unsigned>> compatible_executables;
+  AE_REFLECT_MEMBERS(format, generation, releases, components, platforms, compatible_executables)
+};
+struct QueryV2 {
+  std::string platform;
+  unsigned current, executable;
+  Intent target;
+  std::map<std::string, unsigned> installed;
+  std::map<std::string, std::uint64_t> received;
+  AE_REFLECT_MEMBERS(platform, current, executable, target, installed, received)
+};
+struct OfferV2 {
+  UpdatePlanV2 preferred;
+  std::optional<std::uint64_t> data_only_remaining;
+  AE_REFLECT_MEMBERS(preferred, data_only_remaining)
+};
+}
+InstalledImage UpgradeImage(InstalledImageV2 old) {
+  return {std::move(old.release), std::move(old.resources), {}};
+}
+InstalledImageV2 UnprofiledImage(InstalledImage const& image) {
+  return {image.release, image.resources};
+}
+UpdatePlan UpgradePlan(UpdatePlanV2 old) {
+  return {std::move(old.available), UpgradeImage(std::move(old.image)),
+          std::move(old.intent), std::move(old.supply), std::move(old.resources), old.executable,
+          std::move(old.executable_id), std::move(old.files), old.bytes, old.remaining, {}, 0};
+}
+UpdatePlanV2 UnprofiledPlan(UpdatePlan const& plan) {
+  return {plan.available, UnprofiledImage(plan.image), plan.intent, plan.supply,
+          plan.resources, plan.executable, plan.executable_id, plan.files, plan.bytes, plan.remaining};
 }
 bool ReadCatalog(Bytes const& bytes, Catalog& catalog) {
-  if (Decode(bytes, catalog) && catalog.format == kCatalogFormat) return true;
-  LegacyCatalog old{};
-  if (!Decode(bytes, old) || old.format != 3) return false;
-  catalog = {kCatalogFormat, old.generation, std::move(old.releases),
-             std::move(old.components), std::move(old.platforms), {}};
+  if (!Decode(bytes, catalog) || catalog.format != kCatalogFormat) {
+    CatalogV4 previous{};
+    if (Decode(bytes, previous) && previous.format == 4) {
+      catalog = {kCatalogFormat, previous.generation, std::move(previous.releases),
+                 std::move(previous.components), std::move(previous.platforms),
+                 std::move(previous.compatible_executables), {}};
+    } else {
+      CatalogV3 old{};
+      if (!Decode(bytes, old) || old.format != 3) return false;
+      catalog = {kCatalogFormat, old.generation, std::move(old.releases),
+                 std::move(old.components), std::move(old.platforms), {}, {}};
+    }
+  }
+  // Old stores can still be reopened and republished. Their backward bytes are
+  // no longer part of the distributable inventory.
+  std::erase_if(catalog.components, [](auto const& c) { return !ForwardDeliveryId(c.id); });
   return true;
+}
+Bytes EncodeInstalledImage(InstalledImage const& image) {
+  if (image.texture) return Encode(image);
+  return Encode(UnprofiledImage(image));
+}
+bool DecodeInstalledImage(Bytes const& bytes, InstalledImage& image) {
+  if (Decode(bytes, image) && Encode(image) == bytes) return true;
+  InstalledImageV2 old{};
+  if (!Decode(bytes, old) || Encode(old) != bytes) return false;
+  image = UpgradeImage(std::move(old));
+  return true;
+}
+bool DecodeUpdatePlan(Bytes const& bytes, UpdatePlan& plan) {
+  if (Decode(bytes, plan) && Encode(plan) == bytes) return true;
+  UpdatePlanV2 old{};
+  if (!Decode(bytes, old) || Encode(old) != bytes) return false;
+  plan = UpgradePlan(std::move(old));
+  return true;
+}
+bool DecodeUpdateOffer(Bytes const& bytes, UpdateOffer& offer) {
+  if (Decode(bytes, offer) && Encode(offer) == bytes) return true;
+  OfferV2 old{};
+  if (!Decode(bytes, old) || Encode(old) != bytes) return false;
+  offer = {UpgradePlan(std::move(old.preferred)), old.data_only_remaining};
+  return true;
+}
+bool DecodeResolveRequest(Bytes const& bytes, ResolveRequest& query, unsigned protocol) {
+  if (protocol == kDeliveryProtocol) return Decode(bytes, query);
+  QueryV2 old{};
+  if (protocol != kLegacyDeliveryProtocol || !Decode(bytes, old)) return false;
+  query = {std::move(old.platform), old.current, old.executable, std::move(old.target),
+           std::move(old.installed), std::move(old.received), {}, {}, {}, true};
+  return true;
+}
+Bytes EncodeResolveRequest(ResolveRequest const& query, unsigned protocol) {
+  if (protocol == kDeliveryProtocol) return Encode(query);
+  if (protocol != kLegacyDeliveryProtocol) return {};
+  return Encode(QueryV2{query.platform, query.has_current_supply ? query.current : kLatest,
+                        query.executable, query.target, query.installed, query.received});
+}
+Bytes EncodeUpdatePlan(UpdatePlan const& plan, unsigned protocol) {
+  if (protocol == kDeliveryProtocol) return Encode(plan);
+  if (protocol != kLegacyDeliveryProtocol || plan.image.texture || plan.texture) return {};
+  return Encode(UnprofiledPlan(plan));
+}
+Bytes EncodeUpdateOffer(UpdateOffer const& offer, unsigned protocol) {
+  if (protocol == kDeliveryProtocol) return Encode(offer);
+  if (protocol != kLegacyDeliveryProtocol || offer.preferred.image.texture || offer.preferred.texture) return {};
+  return Encode(OfferV2{UnprofiledPlan(offer.preferred), offer.data_only_remaining});
 }
 bool ValidAppId(std::string_view app) {
   auto letter = [](char c) { return c >= 'a' && c <= 'z'; };

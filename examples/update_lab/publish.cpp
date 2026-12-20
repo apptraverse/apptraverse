@@ -56,6 +56,10 @@ int PublishStore(int argc, char** argv) {
   bool install_files = false;
   for (auto const& [key, value] : options) if (key.ends_with("-bitmap-cache")) install_files = true;
   if (install_files && app.empty()) Fail("bitmap-cache images require --app");
+  auto preset_option = options.find("--device-presets");
+  bool device_presets = preset_option != options.end();
+  if (device_presets && (preset_option->second != "true" || !install_files))
+    Fail("--device-presets true requires a named bitmap-cache application");
   FileLock lock{store / "publisher.lock"};
   if (!lock.acquired()) Fail("publisher already running");
   Catalog catalog{kCatalogFormat, 0, {}, {}, {}, {}};
@@ -65,6 +69,8 @@ int PublishStore(int argc, char** argv) {
     for (auto const& release : published.releases)
       if (release.supply.starts_with("supply-cache/") != install_files)
         Fail("published application uses a different placement policy; choose a new application ID");
+    if (!published.releases.empty() && published.textures.empty() == device_presets)
+      Fail("published application uses a different device preset policy; choose a new application ID");
     catalog.components = published.components;
     catalog.platforms = published.platforms;
   }
@@ -80,6 +86,11 @@ int PublishStore(int argc, char** argv) {
   if (through > 3) Fail("fixture supplies R0 through R3");
   if (!published.releases.empty() && through < published.generation) Fail("cannot remove published releases");
   std::vector<DistilledRelease> releases;
+  struct BuiltTexture {
+    TextureSelection selection;
+    ae::RamDomainStorage graph;
+  };
+  std::map<std::string, BuiltTexture> previous_textures;
   // This prototype permits only an invariant compiled subset across its compatible
   // E0/E1 and data-only releases. This is exactly the input used by `pack seed`.
   ae::RamDomainStorage compiled;
@@ -92,6 +103,45 @@ int PublishStore(int argc, char** argv) {
     if (install_files && (current.embedded.state != compiled.state ||
         current.embedded.object_scopes != compiled.object_scopes))
       Fail("Embedded placement differs from the invariant compiled seed; rebuild with a compatible placement policy");
+    if (device_presets) {
+      auto variants = BuildTexturePresets(n, current.install_file);
+      if (variants.empty()) Fail("cannot build texture presets");
+      auto& selections = catalog.textures[n];
+      std::map<std::string, BuiltTexture> built;
+      for (auto& variant : variants) {
+        auto& selection = variant.selection;
+        if (!ValidAppId(selection.preset) || !selection.resolution || selection.target_resolution ||
+            std::any_of(selections.begin(), selections.end(), [&](auto const& previous) {
+              return previous.preset == selection.preset;
+            }))
+          Fail("invalid or duplicate texture preset " + selection.preset);
+        ae::RamDomainStorage graph;
+        unsigned revision{};
+        if (!ApplyStatePackage(variant.package, graph, revision) || revision != selection.revision)
+          Fail("invalid native texture preset " + selection.preset);
+        selection.component = TextureId(n, selection.preset);
+        auto previous = previous_textures.find(selection.preset);
+        if (previous != previous_textures.end()) {
+          auto const& old = previous->second;
+          auto compatible = selection.format == old.selection.format &&
+              selection.resolution == old.selection.resolution && selection.recipe == old.selection.recipe;
+          if (compatible && selection.revision == old.selection.revision &&
+              graph.state == old.graph.state && graph.object_scopes == old.graph.object_scopes) {
+            selection.component = old.selection.component;
+          } else if (compatible && selection.revision > old.selection.revision) {
+            auto delta = DeltaState(old.graph, graph, old.selection.revision, selection.revision);
+            auto path = dir / "deltas" / ("from-R" + std::to_string(n - 1)) / "presets" /
+                        selection.preset / "texture.ats";
+            record(TextureDeltaId(n - 1, n, selection.preset), path, delta);
+          }
+        }
+        record(selection.component, dir / "presets" / selection.preset / "texture.ats", variant.package);
+        selections.push_back(selection);
+        built.emplace(selection.preset, BuiltTexture{selection, std::move(graph)});
+      }
+      immutable(store / dir / "presets.bin", Encode(selections));
+      previous_textures = std::move(built);
+    }
     // Named demo releases have one compatible object schema across E0 and E1.
     if (!app.empty()) catalog.compatible_executables[n] = {0, 1};
     auto& r = current.definition;
@@ -162,9 +212,10 @@ int PublishStore(int argc, char** argv) {
     catalog.releases.push_back(r);
     releases.push_back(std::move(current));
   }
-  for (auto const& src : releases) for (auto const& dst : releases) {
+  for (std::size_t i = 1; i < releases.size(); ++i) {
+    auto const& src = releases[i - 1];
+    auto const& dst = releases[i];
     auto from = src.definition.id, to = dst.definition.id;
-    if (from + 1 != to && to + 1 != from) continue;
     auto dir = fs::path{"images"} / ("R" + std::to_string(to)) / "deltas" / ("from-R" + std::to_string(from));
     auto base = DeltaState(install_files ? src.install_file : src.embedded,
                            install_files ? dst.install_file : dst.embedded, from, to);
@@ -173,6 +224,7 @@ int PublishStore(int argc, char** argv) {
     for (auto const& lang : dst.definition.languages) {
       auto old = FindLanguage(src.definition, lang.locale);
       if (!old || old->full.empty() || lang.full.empty() || lang.revision == old->revision) continue;
+      if (lang.revision < old->revision) Fail("downloaded resource revision must move forward");
       auto delta = DeltaState(src.downloads.at(lang.locale), dst.downloads.at(lang.locale), old->revision, lang.revision);
       record(DeltaId(old->revision, lang.revision, lang.locale), dir / "downloads" / (lang.locale + ".ats"), delta);
     }

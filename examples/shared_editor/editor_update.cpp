@@ -23,12 +23,27 @@ namespace {
 using namespace update_lab;
 constexpr ae::ObjId kPreferences{0x7e210001}, kTransfer{0x7e210002};
 struct Preferences {
-  InstalledImage installed;
+  InstalledImage installed{};
   std::string locale;
-  UpdatePlan candidate;
+  UpdatePlan candidate{};
   bool candidate_ready{};
   AE_REFLECT_MEMBERS(installed, locale, candidate, candidate_ready)
 };
+// Shared Editor's S0 predates device presets. Keep exactly the published
+// field layout when it uses the updated shared delivery client.
+struct StoredPreferencesV0 {
+  InstalledImageV2 installed{};
+  std::string locale;
+  UpdatePlanV2 candidate{};
+  bool candidate_ready{};
+  AE_REFLECT_MEMBERS(installed, locale, candidate, candidate_ready)
+  Preferences Expand() && {
+    return {UpgradeImage(std::move(installed)), std::move(locale), UpgradePlan(std::move(candidate)), candidate_ready};
+  }
+};
+StoredPreferencesV0 ForStorage(Preferences const& value) {
+  return {UnprofiledImage(value.installed), value.locale, UnprofiledPlan(value.candidate), value.candidate_ready};
+}
 class PreferencesEvent;
 class DesiredLocaleEvent;
 class PreferencesNode : public NodeFor<PreferencesNode> {
@@ -39,8 +54,10 @@ class PreferencesNode : public NodeFor<PreferencesNode> {
   Preferences value;
   std::string desired_locale;
   AE_OBJECT_REFLECT(AE_MMBR(value), AE_MMBR(desired_locale))
-  template<class D> void Load(ae::Version<0>, D& d) { d(base_, value); desired_locale.clear(); }
-  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, value); }
+  template<class D> void Load(ae::Version<0>, D& d) {
+    StoredPreferencesV0 stored; d(base_, stored); value = std::move(stored).Expand(); desired_locale.clear();
+  }
+  template<class D> void Save(ae::Version<0>, D& d) const { auto stored = ForStorage(value); d(base_, stored); }
   template<class D> void Load(ae::Version<1>, D& d) { d(base_, desired_locale); }
   template<class D> void Save(ae::Version<1>, D& d) const { d(base_, desired_locale); }
   void Apply(PreferencesEvent const&);
@@ -53,8 +70,10 @@ class PreferencesEvent : public EventFor<PreferencesNode, PreferencesEvent> {
   explicit PreferencesEvent(ae::ObjProp p) : EventFor{p} {}
   Preferences next;
   AE_OBJECT_REFLECT(AE_MMBR(next))
-  template<class D> void Load(ae::Version<0>, D& d) { d(base_, next); }
-  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, next); }
+  template<class D> void Load(ae::Version<0>, D& d) {
+    StoredPreferencesV0 stored; d(base_, stored); next = std::move(stored).Expand();
+  }
+  template<class D> void Save(ae::Version<0>, D& d) const { auto stored = ForStorage(next); d(base_, stored); }
 };
 void PreferencesNode::Apply(PreferencesEvent const& event) {
   value = event.next; NoteMaterializedChange();
@@ -258,8 +277,14 @@ struct EditorUpdateSession::Impl {
       if (closing.load()) return false;
     return result.get();
   }
+  bool RejectOlderRelease(unsigned release) {
+    if (release >= preferences->value.installed.release.id) return false;
+    status = "Older releases require a retained local installation";
+    Publish();
+    return true;
+  }
   void Request(Intent intent, bool prepared = false) {
-    if (failed || restart) return;
+    if (failed || restart || RejectOlderRelease(intent.release)) return;
     auto state = transfer->state;
     ++state.epoch; state.intent = std::move(intent); state.phase = "queued";
     state.message.clear(); state.requested.clear();
@@ -278,6 +303,7 @@ struct EditorUpdateSession::Impl {
     status = "Checking for updates"; Publish();
   }
   void Activate(UpdatePlan const& plan) {
+    if (RejectOlderRelease(plan.image.release.id)) return;
     auto next = preferences->value;
     next.installed = plan.image;
     next.candidate_ready = false;
@@ -299,6 +325,7 @@ struct EditorUpdateSession::Impl {
     }
     if (result.epoch != transfer->state.epoch || failed) return;
     if (!result.error.empty()) { Error(result.error); return; }
+    if (RejectOlderRelease(result.plan.image.release.id)) return;
     available = result.plan.available;
     if (resume_activation && result.plan.executable == options.executable) {
       resume_activation = false; Activate(result.plan); return;
@@ -495,7 +522,8 @@ void EditorUpdateSession::Resume() {
 void EditorUpdateSession::RestartApply() {
   impl_->Post([this] {
     auto const& next = impl_->preferences->value;
-    if (!next.candidate_ready || next.candidate.executable == impl_->options.executable) return;
+    if (!next.candidate_ready || next.candidate.executable == impl_->options.executable ||
+        impl_->RejectOlderRelease(next.candidate.image.release.id)) return;
     update_lab::Bytes binary;
     if (impl_->options.installation.empty() ||
         !update_lab::ReadFile(update_lab::Cache(impl_->options.profile) / update_lab::FileId(next.candidate.executable_id), binary) ||

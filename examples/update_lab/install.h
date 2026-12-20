@@ -29,6 +29,12 @@ bool ReadInstalled(fs::path const&, InstalledImage&);
 bool WriteInstalled(fs::path const&, InstalledImage const&);
 bool LoadInstallation(fs::path const&, Installation&);
 bool SaveInstallation(fs::path const&, Installation const&);
+bool CreateRollbackFloor(fs::path const& installation, unsigned release);
+bool RememberLocalRelease(fs::path const& installation, InstalledImage const&);
+bool ReadLocalRelease(fs::path const& installation, fs::path const& profile,
+                      unsigned release, InstalledImage&);
+std::vector<unsigned> LocalRollbackReleases(fs::path const& installation, fs::path const& profile, unsigned current);
+bool StageLocalRelease(fs::path const& installation, fs::path const& profile, InstalledImage const&);
 bool SnapshotProfile(fs::path const& installation, fs::path const& profile);
 bool RefreshStagedLocalState(fs::path const& installation, fs::path const& profile);
 bool RestoreProfile(fs::path const& installation, fs::path const& profile);
