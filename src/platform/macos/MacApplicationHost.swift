@@ -197,225 +197,251 @@ private struct MacListScrollLayout: Equatable {
     let typeSize: DynamicTypeSize
 }
 
-private struct MacListRowMeasurement: Equatable {
-    let layout: MacListScrollLayout
-    let frame: CGRect
+private struct MacListScrollGeometry: Equatable {
+    var rows: [UInt64: CGRect] = [:]
+    var offsetMarker: UInt64?
 }
 
-private final class MacListScrollTracking: ObservableObject {
-    private struct Restore {
-        let reader: ScrollViewProxy
-        let row: UInt64
-        let offsetDip: Int32
-        var started = false
-        var adjustedOffset = false
-        var retriedAfterLayout = false
+private struct MacListScrollGeometryKey: PreferenceKey {
+    static let defaultValue = MacListScrollGeometry()
+
+    static func reduce(value: inout MacListScrollGeometry, nextValue: () -> MacListScrollGeometry) {
+        let next = nextValue()
+        value.rows.merge(next.rows) { _, current in current }
+        if let marker = next.offsetMarker { value.offsetMarker = marker }
     }
+}
 
-    private var layout: MacListScrollLayout?
-    private var measuredLayout: MacListScrollLayout?
-    private var frames: [UInt64: CGRect] = [:]
-    private var lastObservation: MacListScrollAnchor?
-    private var pendingRestore: Restore?
-    private var settleRestore: Task<Void, Never>?
-    private var generation: UInt64 = 0
-    private var observationScheduled = false
+private struct MacListOffsetMarker: Hashable {
+    let rowIdentity: UInt64
+}
 
-    func restore(_ reader: ScrollViewProxy, adapter: MacListAdapter,
-                 layout: MacListScrollLayout) {
-        guard let anchor = adapter.scrollAnchor, let first = layout.rows.first,
-              layout.viewport.height > 1 else {
-            reset()
-            return
-        }
-        settleRestore?.cancel()
-        generation &+= 1
-        let request = generation
-        self.layout = layout
-        observationScheduled = false
-        lastObservation = nil
-        let hasTarget = layout.rows.contains(anchor.rowIdentity)
-        pendingRestore = Restore(reader: reader, row: hasTarget ? anchor.rowIdentity : first,
-                                 offsetDip: hasTarget ? anchor.offsetDip : 0)
-        DispatchQueue.main.async { [weak self, weak adapter] in
-            guard let self, let adapter, self.generation == request,
-                  adapter.rowIdentities == layout.rows,
-                  var restore = self.pendingRestore else { return }
-            restore.started = true
-            self.pendingRestore = restore
-            self.scroll(restore, to: .top)
-            self.scheduleObservation(adapter: adapter, layout: layout)
-        }
-    }
+private struct MacRestorableList: View {
+    @ObservedObject var adapter: MacListAdapter
+    let windowMenu: MacWindowContextMenu
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorSchemeContrast) private var contrast
+    @FocusState private var listFocused: Bool
+    @State private var restoreLayout: MacListScrollLayout?
+    @State private var restoreGeneration: UInt64 = 0
+    @State private var restoring = true
+    @State private var waitingForMarker = false
+    @State private var offsetMarker: MacListScrollAnchor?
+    @State private var lastVisibleAnchor: MacListScrollAnchor?
+    @State private var settleTask: Task<Void, Never>?
 
-    func observe(row: UInt64, frame: CGRect?, adapter: MacListAdapter,
-                 layout: MacListScrollLayout) {
-        guard layout.rows == adapter.rowIdentities else { return }
-        if measuredLayout != layout {
-            guard frame != nil else { return }
-            measuredLayout = layout
-            frames.removeAll(keepingCapacity: true)
-        }
-        frames[row] = frame
-        scheduleObservation(adapter: adapter, layout: layout)
-    }
-
-    private func scheduleObservation(adapter: MacListAdapter, layout: MacListScrollLayout) {
-        guard self.layout == layout, !observationScheduled else { return }
-        observationScheduled = true
-        let request = generation
-        DispatchQueue.main.async { [weak self, weak adapter] in
-            guard let self, let adapter, self.generation == request else { return }
-            self.observationScheduled = false
-            guard adapter.rowIdentities == layout.rows else { return }
-            self.consumeObservation(adapter: adapter, layout: layout)
-        }
-    }
-
-    private func consumeObservation(adapter: MacListAdapter, layout: MacListScrollLayout) {
-        let height = layout.viewport.height
-        guard measuredLayout == layout, let anchor = topRow(viewportHeight: height) else { return }
-        if var restore = pendingRestore {
-            guard restore.started else { return }
-            if let targetFrame = frames[restore.row], isVisible(targetFrame, viewportHeight: height) {
-                if !restore.adjustedOffset, restore.offsetDip > 0, height > targetFrame.height + 1 {
-                    restore.adjustedOffset = true
-                    pendingRestore = restore
-                    let offset = min(CGFloat(restore.offsetDip), max(0, targetFrame.height - 1))
-                    // SwiftUI aligns the same unit point in the native row and viewport.
-                    scroll(restore, to: UnitPoint(x: 0.5, y: -offset / (height - targetFrame.height)))
-                    settleNativeRestore(layout)
-                    return
+    var body: some View {
+        GeometryReader { viewport in
+            let layout = MacListScrollLayout(rows: adapter.rowIdentities,
+                                             viewport: viewport.size, typeSize: typeSize)
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(adapter.rows) { row in
+                            rowContent(row)
+                                .background { measurement(for: row) }
+                                .id(row.id)
+                        }
+                    }
                 }
-            } else if !restore.retriedAfterLayout {
-                // A cold List can register its rows after the first scroll request.
-                restore.retriedAfterLayout = true
-                pendingRestore = restore
-                scroll(restore, to: .top)
+                .coordinateSpace(name: adapter.id)
+                .contextMenu { windowMenu }
+                .focusable()
+                .focused($listFocused)
+                .onMoveCommand { moveSelection($0, reader: reader) }
+                .onCommand(NSSelectorFromString("insertNewline:")) {
+                    if let selected = adapter.selection.wrappedValue { adapter.activate(selected) }
+                }
+                .accessibilityElement(children: .contain)
+                .onAppear { restore(reader, layout: layout) }
+                .onChange(of: layout) { restore(reader, layout: $0) }
+                .onPreferenceChange(MacListScrollGeometryKey.self) {
+                    observe($0, reader: reader, layout: layout)
+                }
             }
-            settleNativeRestore(layout)
-            return
         }
-        guard anchor != lastObservation else { return }
-        let previous = lastObservation
-        lastObservation = anchor
-        if previous != nil { adapter.reportScroll(anchor) }
-    }
-
-    private func settleNativeRestore(_ layout: MacListScrollLayout) {
-        settleRestore?.cancel()
-        let request = generation
-        settleRestore = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(120)) }
-            catch { return }
-            guard let self, self.generation == request else { return }
-            // The native list may finish its layout after scrollTo returns.
-            self.lastObservation = self.topRow(viewportHeight: layout.viewport.height)
-            self.pendingRestore = nil
+        .onDisappear {
+            restoreGeneration &+= 1
+            restoreLayout = nil
+            settleTask?.cancel()
         }
     }
 
-    private func scroll(_ restore: Restore, to anchor: UnitPoint) {
+    private func rowContent(_ row: MacListRowSnapshot) -> some View {
+        let selected = adapter.selection.wrappedValue == row.id
+        return Text(row.text)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background {
+                if selected {
+                    Rectangle().fill(Color.accentColor.opacity(listFocused ? 0.24 : 0.14))
+                    if contrast == .increased { Rectangle().strokeBorder(Color.primary, lineWidth: 1) }
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { tap in
+                listFocused = true
+                switch tap {
+                case .first:
+                    adapter.selection.wrappedValue = row.id
+                    adapter.activate(row.id)
+                case .second:
+                    adapter.selection.wrappedValue = row.id
+                }
+            })
+            .accessibilityIdentifier("list-row-\(row.id)")
+            .accessibilityAddTraits(selected ? [.isSelected] : [])
+            .accessibilityAction {
+                listFocused = true
+                adapter.selection.wrappedValue = row.id
+            }
+            .accessibilityAction(named: Text("Open")) { adapter.activate(row.id) }
+    }
+
+    private func moveSelection(_ direction: MoveCommandDirection, reader: ScrollViewProxy) {
+        guard !adapter.rows.isEmpty else { return }
+        let next: Int
+        switch direction {
+        case .up: next = (adapter.selectedRow ?? adapter.rows.count) - 1
+        case .down: next = (adapter.selectedRow ?? -1) + 1
+        default: return
+        }
+        let identity = adapter.rows[min(max(0, next), adapter.rows.count - 1)].id
+        adapter.selection.wrappedValue = identity
+        reader.scrollTo(identity)
+    }
+
+    private func restore(_ reader: ScrollViewProxy, layout: MacListScrollLayout) {
+        settleTask?.cancel()
+        restoreLayout = layout
+        restoreGeneration &+= 1
+        let request = restoreGeneration
+        restoring = true
+        waitingForMarker = false
+        offsetMarker = nil
+        lastVisibleAnchor = nil
+        DispatchQueue.main.async {
+            guard restoreGeneration == request else { return }
+            let anchor = adapter.scrollAnchor
+            if let anchor, layout.rows.contains(anchor.rowIdentity) {
+                if anchor.offsetDip > 0 {
+                    waitingForMarker = true
+                    offsetMarker = anchor
+                }
+                place(anchor.rowIdentity, with: reader)
+            } else if let first = layout.rows.first {
+                // A portable USER import can temporarily omit this device's row.
+                place(first, with: reader)
+            }
+            settleRestore()
+        }
+    }
+
+    private func place(_ id: some Hashable, with reader: ScrollViewProxy) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { restore.reader.scrollTo(restore.row, anchor: anchor) }
+        withTransaction(transaction) { reader.scrollTo(id, anchor: .top) }
     }
 
-    func reset() {
-        settleRestore?.cancel()
-        settleRestore = nil
-        generation &+= 1
-        layout = nil
-        measuredLayout = nil
-        frames = [:]
-        lastObservation = nil
-        pendingRestore = nil
-        observationScheduled = false
+    private func observe(_ geometry: MacListScrollGeometry, reader: ScrollViewProxy,
+                         layout: MacListScrollLayout) {
+        guard restoreLayout == layout, layout.viewport.height > 0 else { return }
+        let viewportHeight = layout.viewport.height
+        let top = geometry.rows
+            .filter { $0.value.minY.isFinite && $0.value.maxY > 0.5 && $0.value.minY < viewportHeight - 0.5 }
+            .min { $0.value.minY < $1.value.minY }
+        let anchor = top.map { row in
+            let offset = min(CGFloat(Int32.max), max(0, -row.value.minY).rounded(.down))
+            return MacListScrollAnchor(rowIdentity: row.key, offsetDip: Int32(offset))
+        }
+        let previous = lastVisibleAnchor
+        lastVisibleAnchor = anchor
+
+        if waitingForMarker, let marker = offsetMarker {
+            if let first = layout.rows.first.flatMap({ geometry.rows[$0] }),
+               let last = layout.rows.last.flatMap({ geometry.rows[$0] }),
+               last.maxY - first.minY <= viewportHeight {
+                waitingForMarker = false
+                offsetMarker = nil
+            } else if geometry.offsetMarker == marker.rowIdentity {
+                waitingForMarker = false
+                let request = restoreGeneration
+                DispatchQueue.main.async {
+                    guard restoreGeneration == request else { return }
+                    place(MacListOffsetMarker(rowIdentity: marker.rowIdentity), with: reader)
+                    settleRestore()
+                }
+                return
+            }
+        }
+        if restoring {
+            settleRestore()
+        } else if let previous, let anchor, previous != anchor {
+            adapter.reportScroll(anchor)
+        }
     }
 
-    private func isVisible(_ frame: CGRect, viewportHeight: CGFloat) -> Bool {
-        !frame.isEmpty && frame.minY.isFinite &&
-            frame.maxY > 0.5 && frame.minY < viewportHeight - 0.5
+    private func settleRestore() {
+        guard !waitingForMarker else { return }
+        settleTask?.cancel()
+        settleTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(120)) }
+            catch { return }
+            restoring = false
+        }
     }
 
-    private func topRow(viewportHeight: CGFloat) -> MacListScrollAnchor? {
-        let visible = frames.filter { isVisible($0.value, viewportHeight: viewportHeight) }
-        guard let first = visible.min(by: { left, right in
-            left.value.minY == right.value.minY ? left.key < right.key : left.value.minY < right.value.minY
-        }) else { return nil }
-        let offset = min(CGFloat(Int32.max), max(0, -first.value.minY).rounded(.down))
-        return MacListScrollAnchor(rowIdentity: first.key, offsetDip: Int32(offset))
+    @ViewBuilder private func measurement(for row: MacListRowSnapshot) -> some View {
+        GeometryReader { item in
+            Color.clear.preference(key: MacListScrollGeometryKey.self,
+                value: MacListScrollGeometry(rows: [row.id: item.frame(in: .named(adapter.id))]))
+            if let marker = offsetMarker, marker.rowIdentity == row.id {
+                // Align an identified point inside the mounted row to the viewport top.
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: min(CGFloat(marker.offsetDip), max(0, item.size.height - 1)))
+                    Color.clear.frame(width: 1, height: 1)
+                        .id(MacListOffsetMarker(rowIdentity: row.id))
+                        .preference(key: MacListScrollGeometryKey.self,
+                                    value: MacListScrollGeometry(offsetMarker: row.id))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
 private struct MacListControl: View {
     @ObservedObject var adapter: MacListAdapter
     let windowMenu: MacWindowContextMenu
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @StateObject private var scroll = MacListScrollTracking()
 
     var body: some View {
         Group {
             if adapter.scrollAnchor != nil {
-                GeometryReader { viewport in
-                    let layout = MacListScrollLayout(rows: adapter.rowIdentities,
-                                                     viewport: viewport.size, typeSize: typeSize)
-                    ScrollViewReader { reader in
-                        list(tracking: layout)
-                            .coordinateSpace(name: adapter.id)
-                            .onAppear { scroll.restore(reader, adapter: adapter, layout: layout) }
-                            .onChange(of: layout) { scroll.restore(reader, adapter: adapter, layout: $0) }
-                            .onDisappear(perform: scroll.reset)
+                MacRestorableList(adapter: adapter, windowMenu: windowMenu)
+            } else {
+                List(selection: adapter.selection) {
+                    ForEach(adapter.rows) { row in
+                        Text(row.text)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .tag(row.id)
+                            .accessibilityIdentifier("list-row-\(row.id)")
+                            .accessibilityAction(named: Text("Open")) { adapter.activate(row.id) }
                     }
                 }
-            } else {
-                list()
+                .contextMenu(forSelectionType: UInt64.self, menu: { _ in windowMenu }) { selection in
+                    if let identity = selection.first { adapter.activate(identity) }
+                }
+                .listStyle(.plain)
             }
         }
+        .accessibilityIdentifier("list-\(adapter.id)")
         .overlay(Rectangle().strokeBorder(.secondary, lineWidth: 1).allowsHitTesting(false))
         .layoutValue(key: AppleControlID.self, value: adapter.controlID)
-    }
-
-    private func list(tracking layout: MacListScrollLayout? = nil) -> some View {
-        List(selection: adapter.selection) {
-            ForEach(adapter.rows) { row in
-                let label = Text(row.text)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .tag(row.id)
-                    .accessibilityIdentifier("list-row-\(row.id)")
-                    .accessibilityAction(named: Text("Open")) { adapter.activate(row.id) }
-                if let layout {
-                    label.listRowBackground(
-                        GeometryReader { geometry in
-                            let measurement = MacListRowMeasurement(layout: layout,
-                                frame: geometry.frame(in: .named(adapter.id)))
-                            Color.clear
-                                .onAppear {
-                                    scroll.observe(row: row.id, frame: measurement.frame,
-                                                   adapter: adapter, layout: measurement.layout)
-                                }
-                                .onChange(of: measurement) {
-                                    scroll.observe(row: row.id, frame: $0.frame,
-                                                   adapter: adapter, layout: $0.layout)
-                                }
-                                .onDisappear {
-                                    scroll.observe(row: row.id, frame: nil, adapter: adapter, layout: layout)
-                                }
-                        }
-                        .allowsHitTesting(false)
-                    )
-                } else {
-                    label
-                }
-            }
-        }
-        .contextMenu(forSelectionType: UInt64.self, menu: { _ in windowMenu }) { selection in
-            if let identity = selection.first { adapter.activate(identity) }
-        }
-        .listStyle(.plain)
-        .accessibilityIdentifier("list-\(adapter.id)")
     }
 }
 
