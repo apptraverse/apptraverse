@@ -1,6 +1,8 @@
 #include <gtk/gtk.h>
 #include <atomic>
 #include <cstdlib>
+#include "apptraverse/desktop_profile.h"
+#include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/linux/linux_presentation_host.h"
 #include "editor_linux_presenter.h"
 #include "editor_ui_session.h"
@@ -40,7 +42,7 @@ struct Application {
 };
 }
 int main(int argc, char** argv) {
-  std::filesystem::path profile = "shared-editor-host", supply,installation,store,health_file,google_python,google_helper;
+  std::filesystem::path profile, installation, store, health_file, google_python, google_helper;
   std::string name = "Host", invite, accounts, mailbox,provider,health_token;
   bool host = true,suppress_health=false;
   for (int i = 1; i < argc; ++i) {
@@ -63,16 +65,29 @@ int main(int argc, char** argv) {
     else if (argument == "--suppress-health") suppress_health=true;
     else if (argument == "--no-action") {}
     else if (argument == "--name" && i + 1 < argc) name = argv[++i];
-    else if (argument == "--distill-only" && i + 1 < argc) supply = argv[++i];
     else return 1;
   }
   if (!gtk_init_check(nullptr, nullptr)) return 1;
+  if (profile.empty()) {
+    auto base = apptraverse::DesktopProfileDirectory("SharedNodeEditor", apptraverse::DesktopProfileKind::User);
+    if (!base) {
+      apptraverse::WriteFatalStderr("Could not resolve the SharedEditor profile directory\n");
+      return 1;
+    }
+    profile = *base / (host ? "host" : "client");
+  }
+  std::error_code profile_error;
+  profile = std::filesystem::absolute(profile, profile_error).lexically_normal();
+  if (profile_error) {
+    apptraverse::WriteFatalStderr("Could not resolve the SharedEditor profile path\n");
+    return 1;
+  }
+  update_lab::FileLock profile_lease{profile / "editor-ui.lock"};
+  if (!profile_lease.acquired()) {
+    apptraverse::WriteFatalStderr("Could not acquire the SharedEditor UI profile lease\n");
+    return 1;
+  }
   gui::EnsureUiRegistration();gui::ConfigureLinuxUi();
-#ifdef APPTRAVERSE_EDITOR_UI_PRODUCER
-  if (!supply.empty()) return gui::ExportUiSupply(supply);
-#else
-  if (!supply.empty()) return 1;
-#endif
   Application application;
   application.health_file=health_file;application.health_token=health_token;application.suppress_health=suppress_health;
   application.updates_configured=!installation.empty()||!store.empty()||!provider.empty();
