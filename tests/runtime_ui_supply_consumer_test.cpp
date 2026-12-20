@@ -109,7 +109,6 @@ int main() {
   auto const& supply =
       apptraverse::embedded_distilled::runtime_ui::kEmbeddedGraph;
   auto const constants = apptraverse::EmbeddedSupplyConstantIdSet(supply);
-  CHECK(constants.size() == 1);
   ae::RamDomainStorage backing_a, backing_b, plain_user, plain_local,
       overridden_user, overridden_local;
   // The independent consumers install the actual header exported by Debug.
@@ -121,7 +120,13 @@ int main() {
   Session(backing_a, plain_user, plain_local, [&](auto& app) {
     definition = app.window->layout_state->definition.id();
     device = app.window->device_state.id();
-    CHECK(constants.contains(definition));
+    std::set<ae::ObjId> expected_constants{definition};
+    if (app.add.is_valid()) {
+      expected_constants.insert(ae::ObjId{demo::kRuntimeEventPrefabsId});
+      expected_constants.insert(ae::ObjId{demo::kAddRuntimeItemEventPrefabId});
+      expected_constants.insert(ae::ObjId{demo::kRemoveRuntimeItemEventPrefabId});
+    }
+    CHECK(constants == expected_constants);
     CHECK(app.window->layout_state->definition->object_scope().is_constant);
     CHECK(!app.window->layout_state->has_override);
     default_padding = app.window->layout_state->EffectiveRoot().padding;

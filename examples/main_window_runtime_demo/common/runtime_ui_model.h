@@ -127,6 +127,34 @@ class RemoveRuntimeItemEvent
   AE_OBJECT_REFLECT(AE_MMBR(item_id))
   ae::ObjId item_id;
 };
+class RuntimeEventPrefabs : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT(
+      "apptraverse::example::runtime_ui::RuntimeEventPrefabs",
+      RuntimeEventPrefabs, ae::Obj, 0)
+
+ protected:
+  RuntimeEventPrefabs() = default;
+
+ public:
+  explicit RuntimeEventPrefabs(ae::ObjProp prop) : Obj{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(add), AE_MMBR(remove))
+  template <class D>
+  void Load(ae::Version<0>, D& d) {
+    d(base_, add, remove);
+  }
+  template <class D>
+  void Save(ae::Version<0>, D& d) const {
+    d(base_, add, remove);
+  }
+  AddRuntimeItemEvent::ptr add;
+  RemoveRuntimeItemEvent::ptr remove;
+};
+// These identities are outside the existing initial graph's ID sequence.
+inline constexpr std::uint32_t kRuntimeEventPrefabsId = 0x792002;
+inline constexpr std::uint32_t kAddRuntimeItemEventPrefabId = 0x792003;
+inline constexpr std::uint32_t kRemoveRuntimeItemEventPrefabId = 0x792004;
+
+RuntimeEventPrefabs::ptr DeclareRuntimeEventPrefabs(ae::Domain& domain);
 ae::ObjId RuntimeApplicationId();
 ui::UiLocalizationString::ptr MakeRuntimeUiLabel(ae::Domain& domain,
                                                  Node& parent,
