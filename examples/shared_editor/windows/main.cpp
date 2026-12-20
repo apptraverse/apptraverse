@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "../update_lab/wire.h"
+#include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/windows/win32_fatal.h"
 #include "apptraverse/platform/windows/win_application_message_host.h"
 #include "apptraverse/platform/windows/win_presentation_host.h"
@@ -27,14 +28,12 @@ bool CopyInvitation(HWND owner,std::string const& value){
 }
 }
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-  gui::EnsureUiRegistration();
-  gui::ConfigureWindowsUi();
   int count{};
   auto** arguments = CommandLineToArgvW(GetCommandLineW(), &count);
   if (!arguments) apptraverse::FatalWin32("Editor arguments", GetLastError());
   bool host = true, valid = true,suppress_health=false;
   std::wstring name = L"Host", invited, accounts, mailbox,provider,health_token;
-  std::filesystem::path profile, supply,installation,store,health_file,google_python,google_helper;
+  std::filesystem::path profile, installation, store, health_file, google_python, google_helper;
   for (int i = 1; i < count; ++i) {
     std::wstring argument = arguments[i];
     if (argument == L"--host") host = true;
@@ -53,22 +52,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     else if ((argument == L"--provider"||argument==L"--update-provider") && i + 1 < count) provider = arguments[++i];
     else if (argument == L"--health-file" && i + 1 < count) health_file = arguments[++i];
     else if (argument == L"--health-token" && i + 1 < count) health_token = arguments[++i];
-    else if (argument == L"--app" && i + 1 < count) valid = std::wstring{arguments[++i]}==L"shared-editor";
+    else if (argument == L"--app" && i + 1 < count) {
+      if (std::wstring{arguments[++i]} != L"shared-editor") valid = false;
+    }
     else if (argument == L"--suppress-health") suppress_health=true;
     else if (argument == L"--no-action") {}
-    else if (argument == L"--distill-only" && i + 1 < count) supply = arguments[++i];
     else valid = false;
   }
   LocalFree(arguments);
   if (!valid) {
-    MessageBoxW(nullptr, L"shared_editor.exe [--host | --client [HOST-ID]] [--name NAME] [--profile PATH]", L"SharedNode Editor", MB_OK);
+    apptraverse::WriteFatalStderr("Invalid SharedEditor command-line argument\n");
     return 1;
   }
-#ifdef APPTRAVERSE_EDITOR_UI_PRODUCER
-  if (!supply.empty()) return gui::ExportUiSupply(supply);
-#else
-  if (!supply.empty()) return 1;
-#endif
+  gui::EnsureUiRegistration();
+  gui::ConfigureWindowsUi();
   if (profile.empty()) {
     PWSTR base{};
     auto result = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &base);
