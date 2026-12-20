@@ -5,6 +5,7 @@
 #include "editor_push.h"
 #include "editor_push_local.h"
 #include "editor_endpoint.h"
+#include "android/native/editor_input_audit.h"
 
 #include <algorithm>
 #include <atomic>
@@ -13,9 +14,11 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 #include <utility>
+#include <variant>
 
 #include "aether-miscpp/serialization/binary_archive.h"
 #include "apptraverse/client_local_state.h"
@@ -389,12 +392,19 @@ struct EditorSession::Impl {
   mutable std::mutex view_mutex;
   EditorView view;
   std::mutex lifecycle_mutex, commands_mutex;
+  struct NativeInput {
+    std::uint64_t revision;
+    std::uint64_t sequence{};
+    std::optional<std::string> text;
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> caret;
+  };
   struct Command {
-    ModelObjectProxy::ModelWork work;
+    std::variant<ModelObjectProxy::ModelWork, NativeInput> work;
     std::function<void()> reject;
   };
   std::deque<Command> commands;
   std::deque<std::function<void()>> local_commands;
+  bool batch_native_input{};
   bool accepting{}, dirty{true}, failed{}, finished{};
   std::atomic<bool> stopping{};
   std::thread thread;
@@ -797,12 +807,17 @@ struct EditorSession::Impl {
   }
 
   void Edit(std::uint64_t observed_revision, std::string const& text, std::uint64_t sequence) {
+    TraceEditorInput("editor-edit", observed_revision, sequence, !failed && document.is_valid());
     edit_sequence = std::max(edit_sequence, sequence);
     dirty = true;
     if (failed || !document.is_valid()) return;
     if (!signed_in && !local_editing_allowed) { Status("Sign in to edit this document"); return; }
     auto found = observations.find(observed_revision);
-    if (found == observations.end()) { Status("Edit observation expired"); return; }
+    if (found == observations.end()) {
+      TraceEditorInput("editor-observation", observed_revision, sequence, false);
+      Status("Edit observation expired");
+      return;
+    }
     std::vector<std::uint32_t> next;
     if (!DecodeTextUtf8(text, next)) { Status("Invalid Unicode text"); return; }
     auto& prior = found->second;
@@ -827,7 +842,10 @@ struct EditorSession::Impl {
     auto const id = event.id();
     undo.push_back(id);
     redo.clear();
-    if (!sync->CommitLocal(document.id(), event)) {
+    TraceEditorInput("editor-commit-start", observed_revision, sequence);
+    bool const committed = sync->CommitLocal(document.id(), event);
+    TraceEditorInput("editor-commit-complete", observed_revision, sequence, committed);
+    if (!committed) {
       Error("Could not commit the edit"); return;
     }
     QueuePushPeers();
@@ -929,6 +947,8 @@ struct EditorSession::Impl {
       // Keep recent value observations for queued native edits. All entries
       // own scalar IDs, never model pointers or historical graph snapshots.
       while (observations.size() > 256) observations.erase(observations.begin());
+      if (next.edit_sequence != 0)
+        TraceEditorInput("editor-publish", next.revision, next.edit_sequence, next.can_undo);
       view = std::move(next);
     }
     if (changed) changed();
@@ -1100,7 +1120,10 @@ struct EditorSession::Impl {
     { std::lock_guard lock{commands_mutex}; pending.swap(commands); }
     for (auto& command : pending) {
       if (failed) { if (command.reject) command.reject(); }
-      else command.work(*domain);
+      else if (auto* input = std::get_if<NativeInput>(&command.work)) {
+        if (input->text) Edit(input->revision, *input->text, input->sequence);
+        if (!failed && input->caret) Move(input->revision, input->caret->first, input->caret->second);
+      } else std::get<ModelObjectProxy::ModelWork>(command.work)(*domain);
     }
   }
   void DrainLocalCommands() {
@@ -1121,6 +1144,25 @@ struct EditorSession::Impl {
       }
     }
     if (reject) reject();
+  }
+  void EnqueueNativeInput(NativeInput input) {
+    std::lock_guard lock{commands_mutex};
+    if (!accepting || stopping.load()) return;
+    auto* tail = commands.empty() ? nullptr : std::get_if<NativeInput>(&commands.back().work);
+    // Each native edit carries the full field value. The latest value for
+    // this observation supersedes its pending prefixes. A new observation or
+    // an ordered command (Undo, checkpoint, etc.) starts a separate batch.
+    if (!tail || tail->revision != input.revision ||
+        (input.text && tail->text && !input.text->starts_with(*tail->text))) {
+      commands.push_back({std::move(input), {}});
+      return;
+    }
+    if (input.text) {
+      tail->text = std::move(input.text);
+      tail->sequence = input.sequence;
+      tail->caret.reset();
+    }
+    if (input.caret) tail->caret = input.caret;
   }
   void RejectCommands() {
     std::deque<Command> pending;
@@ -1425,6 +1467,10 @@ void EditorSession::EnableOfflineAudit() {
   if (impl_->thread.joinable()) std::abort();
   impl_->offline_audit = true;
 }
+void EditorSession::EnableNativeInputBatching() {
+  if (impl_->thread.joinable()) std::abort();
+  impl_->batch_native_input = true;
+}
 void EditorSession::Start() {
   std::lock_guard lock{impl_->lifecycle_mutex};
   if (impl_->thread.joinable()) return;
@@ -1565,12 +1611,21 @@ void EditorSession::JoinRoom(std::string host) {
     owner->Join(host);
   });
 }
-void EditorSession::EditText(std::uint64_t revision, std::string text, std::uint64_t sequence) {
+void EditorSession::EditText(std::uint64_t revision, std::string text,
+                             std::uint64_t sequence, bool native_append) {
+  if (impl_->batch_native_input && native_append) {
+    impl_->EnqueueNativeInput({.revision = revision, .sequence = sequence, .text = std::move(text)});
+    return;
+  }
   impl_->proxy.EnqueueModelWork([owner = impl_.get(), revision, sequence, text = std::move(text)](ae::Domain&) {
     owner->Edit(revision, text, sequence);
   });
 }
 void EditorSession::MoveCaret(std::uint64_t revision, std::uint64_t start, std::uint64_t end) {
+  if (impl_->batch_native_input) {
+    impl_->EnqueueNativeInput({.revision = revision, .caret = std::pair{start, end}});
+    return;
+  }
   impl_->proxy.EnqueueModelWork([owner = impl_.get(), revision, start, end](ae::Domain&) {
     owner->Move(revision, start, end);
   });

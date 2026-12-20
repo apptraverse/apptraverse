@@ -12,6 +12,7 @@ class Session {
           EditorSession::AdaptersFactory adapters = {});
   ~Session();
   void EnableOfflineAudit();
+  void EnableNativeInputBatching();
   void Start();
   void Stop();
   void ConfigureMailbox(std::string service_uid);
