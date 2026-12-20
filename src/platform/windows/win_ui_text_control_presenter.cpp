@@ -22,6 +22,18 @@ std::wstring ReadText(HWND hwnd) {
   return value;
 }
 
+std::wstring NativeEditText(std::string_view utf8) {
+  auto const value = Utf8ToWide(utf8);
+  std::wstring result;
+  result.reserve(value.size());
+  for (std::size_t i = 0; i < value.size(); ++i) {
+    if (value[i] == L'\n' && (i == 0 || value[i - 1] != L'\r'))
+      result.push_back(L'\r');
+    result.push_back(value[i]);
+  }
+  return result;
+}
+
 void PaintPresentationLabel(HWND label, HDC dc, WinDesktopWindowPresenter const& desktop) {
   RECT bounds{};
   if (!GetClientRect(label, &bounds)) return;
@@ -84,8 +96,10 @@ void WinTextControlPresenter::OnLoad() {
   DWORD style = WS_CHILD | (control->visible ? WS_VISIBLE : 0);
   if (kind == UiTextControlKind::kEdit)
     style |= WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP;
-  if (kind == UiTextControlKind::kMultiline)
+  if (kind == UiTextControlKind::kMultiline) {
     style |= WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL;
+    if (!control->read_only) style |= WS_TABSTOP | ES_WANTRETURN;
+  }
   hwnd_ =
       CreateWindowExW(0, type, L"", style, 0, 0, 0, 0, parent,
                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(control_id)),
@@ -113,14 +127,15 @@ void WinTextControlPresenter::OnModelChanged() {
   SetNativeControlStateIfChanged(hwnd_, control->enabled, control->visible);
   if (control->revision >= pending_edit) {
     auto value = control->text;
-    if (control->kind == UiTextControlKind::kMultiline) {
+    auto const multiline = control->kind == UiTextControlKind::kMultiline;
+    if (multiline && !control->rows.empty()) {
       value.clear();
-      for (auto const& row : control->rows) {
-        if (!value.empty()) value += "\r\n";
-        value += row;
+      for (std::size_t i = 0; i < control->rows.size(); ++i) {
+        if (i != 0) value += "\r\n";
+        value += control->rows[i];
       }
     }
-    auto text = Utf8ToWide(value);
+    auto text = multiline ? NativeEditText(value) : Utf8ToWide(value);
     if (ReadText(hwnd_) != text) {
       if (!SetWindowTextW(hwnd_, text.c_str()))
         FatalWin32("SetWindowTextW text control", GetLastError());

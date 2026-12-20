@@ -1,3 +1,26 @@
+## Command Library — Windows Termemo example
+
+The [Command Library](../../examples/termemo/README.md) stores each command
+in an independently authored Markdown file and never executes the text.
+The S0 graph uses typed Event and row prefabs. Device-owned selection,
+search, expanded folders, list anchor, draft and maximization persist
+in LOCAL. The workspace files represent the portable catalog.
+Windows MinSizeRel embeds the BACKING produced by a separate Debug exporter
+and starts without arguments.
+
+Both headless checks passed in Debug and MinSizeRel. A separate Linux
+file-layer run passed under WSL. The existing native Windows text control
+test passed after the shared presenter began reading editable multiline
+text when no transcript rows are supplied.
+
+The native MinSizeRel acceptance used 56 synthetic Markdown files and
+three processes. The new process restored the selected command and the
+top row of the Win32 list, search, a multiline unsaved draft and the normal
+window frame. The following launch restored maximization and returned to
+the saved normal frame. The original Markdown stayed unchanged. The frame
+round trip remained within one physical pixel at the tested display scale.
+The Windows x64 executable was 1,019,392 bytes.
+
 ## S0 canon integration, 2026-12-20
 
 The [integration review](../validation/canon-integration-2026-12-19.md) lists
