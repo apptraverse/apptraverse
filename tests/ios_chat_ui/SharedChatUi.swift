@@ -1,4 +1,6 @@
 import XCTest
+import UIKit
+import Vision
 
 final class SharedChatUi: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "org.apptraverse.SharedNodeChat.ios")
@@ -100,7 +102,9 @@ final class LocalSharedChatUi: XCTestCase {
     }
 
     private func message(_ text: String) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "(identifier == %@ AND value CONTAINS %@) OR label CONTAINS %@",
+            "chat.messages", text, text)).firstMatch
     }
 
     private func capture(_ name: String) {
@@ -197,5 +201,96 @@ final class LocalSharedChatUi: XCTestCase {
         copy.tap()
         XCTAssertTrue(message("Aether ID copied").waitForExistence(timeout: 10), app.debugDescription)
         capture("host-copy")
+    }
+
+    private typealias VisibleRow = (marker: String, top: CGFloat, textHeight: CGFloat)
+
+    private func visibleTranscriptRows() throws -> [VisibleRow] {
+        let image = try XCTUnwrap(control("messages").screenshot().image.cgImage)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.recognitionLanguages = ["en-US"]
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        let height = CGFloat(image.height)
+        let observations = try XCTUnwrap(request.results)
+        return observations.compactMap { observation -> VisibleRow? in
+            guard let text = observation.topCandidates(1).first?.string.lowercased(),
+                  let marker = text.range(of: #"fixture scroll row \d+"#, options: .regularExpression) else {
+                return nil
+            }
+            return (String(text[marker]), (1 - observation.boundingBox.maxY) * height,
+                    observation.boundingBox.height * height)
+        }.sorted { $0.top < $1.top }
+    }
+
+    private func waitForTranscriptRow(_ expected: VisibleRow) -> Bool {
+        let deadline = Date().addingTimeInterval(15)
+        repeat {
+            // Restoration aligns the first visual line. A swipe may have
+            // initially left part of that line clipped at the top.
+            if let rows = try? visibleTranscriptRows(), let restored = rows.first(where: {
+                $0.marker == expected.marker && abs($0.top - expected.top) <= expected.textHeight * 1.5
+            }) {
+                print("Restored visible \(restored.marker) at \(restored.top), expected \(expected.top)")
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        return false
+    }
+
+    private func joinFixture() {
+        let invite = control("invite"), join = control("join")
+        waitUntilEnabled(join)
+        invite.tap()
+        invite.typeText(hostID)
+        join.tap()
+        waitUntilEnabled(control("input"))
+    }
+
+    func testTranscriptScrollBackgroundAndColdRejoin() throws {
+        let finalRow = "fixture scroll row 18"
+        app.launchArguments = ["--client", "--name", "Fixture iPhone Scroll", "--load-only",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["APPTRAVERSE_CHAT_ACCEPTANCE_SCROLL_FIXTURE"] = "1"
+        app.launch()
+        joinFixture()
+        let input = control("input")
+        input.tap()
+        input.typeText("fixture seed scroll history\n")
+        XCTAssertTrue(message(finalRow).waitForExistence(timeout: 30))
+        let transcript = control("messages")
+        let tail = try XCTUnwrap(visibleTranscriptRows().first)
+        var earlier: VisibleRow?
+        for _ in 0..<3 {
+            transcript.swipeDown()
+            if let first = try visibleTranscriptRows().first, first.marker != tail.marker {
+                earlier = first
+                break
+            }
+        }
+        let anchored = try XCTUnwrap(earlier)
+        XCTAssertNotEqual(anchored.marker, tail.marker, "A native swipe must show earlier messages")
+        print("Anchored visible \(anchored.marker) at \(anchored.top), tail showed \(tail.marker)")
+        capture("transcript-anchored")
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15))
+        app.activate()
+        XCTAssertTrue(message(finalRow).waitForExistence(timeout: 20))
+        XCTAssertTrue(waitForTranscriptRow(anchored),
+                      "Background and foreground must preserve the visible transcript")
+        capture("transcript-after-background")
+
+        app.terminate()
+        app.launch()
+        waitUntilEnabled(control("join"))
+        XCTAssertFalse(message(finalRow).exists)
+        capture("transcript-cold-empty")
+        joinFixture()
+        XCTAssertTrue(message(finalRow).waitForExistence(timeout: 30))
+        XCTAssertTrue(waitForTranscriptRow(anchored),
+                      "Rejoining the original peer must restore the visible transcript")
+        capture("transcript-cold-restored")
     }
 }

@@ -14,16 +14,23 @@ HOST_ID = "00000000-0000-4000-8000-000000000001"
 PROBE = "fixture UI: Привет 🌍 你好"
 REPLY = "fixture peer: Здравствуйте 🌎 世界"
 DRAFT = "fixture unsent draft"
+SCROLL_SEED = "fixture seed scroll history"
+SCROLL_APPEND = "fixture append scroll history"
+FINAL_ORIGINAL_ROW = "fixture scroll row 18"
+APPENDED_ROW = "fixture scroll history appended"
 
 
 class NativeChat:
-    def __init__(self, args, role, profile_name=None, light_environment=False):
+    def __init__(self, args, role, profile_name=None, light_environment=False,
+                 transcript_fixture=False):
         self.executable = args.exe
         self.out = args.out
         self.timeout = args.timeout
         self.role = role
         self.profile = self.out / (profile_name or role)
         self.light_environment = light_environment
+        self.transcript_fixture = transcript_fixture
+        self.checkpoint = None
         self.state = {}
 
     async def __aenter__(self):
@@ -31,6 +38,8 @@ class NativeChat:
         environment.pop("APPTRAVERSE_PUSH_SERVICE_UID", None)
         if self.light_environment:
             environment["APPTRAVERSE_CHAT_ACCEPTANCE_APPEARANCE"] = "light"
+        if self.transcript_fixture:
+            environment["APPTRAVERSE_CHAT_ACCEPTANCE_SCROLL_FIXTURE"] = "1"
         self.process = await asyncio.create_subprocess_exec(
             self.executable, f"--{self.role}", "--load-only", "--profile",
             self.profile, "--name", f"Fixture {self.role}",
@@ -61,6 +70,8 @@ class NativeChat:
                 log.write(line)
                 if line.startswith("CHATUI "):
                     self.state = json.loads(line[7:])
+                if line.startswith("CHATCHECKPOINT "):
+                    self.checkpoint = line.split()[1]
 
     async def command(self, action, **values):
         wire = json.dumps(dict(action=action, **values), ensure_ascii=False)
@@ -143,10 +154,94 @@ def draft_is_visible(state):
     return draft_text(state) == DRAFT and DRAFT in state.get("visible_strings", [])
 
 
+def transcript_anchor(state):
+    return state.get("transcriptID", ""), state.get("transcriptOffset", 0)
+
+
+def transcript_contains(state, text):
+    return any(text in message for message in state.get("messages", []))
+
+
+async def verify_transcript_scroll(args):
+    target = dict(profile_name="scroll-client", transcript_fixture=True)
+    async with NativeChat(args, "client", **target) as client:
+        await client.wait("scroll fixture ready to join", lambda state: state.get("join_enabled"))
+        await client.command("join", text=HOST_ID)
+        await client.wait("scroll fixture joined", lambda state: state.get("in_room") and state.get("send_enabled"))
+        await client.command("send", text=SCROLL_SEED)
+
+        def seeded_at_tail(state):
+            viewport = state.get("transcript_viewport", {})
+            return (transcript_contains(state, FINAL_ORIGINAL_ROW) and
+                    viewport.get("extent", 0) > 100 and
+                    viewport["extent"] - viewport["offset"] <= 3 and
+                    not viewport["editable"] and not transcript_anchor(state)[0])
+
+        await client.wait("read-only native transcript follows the populated tail", seeded_at_tail)
+        await client.capture("scroll-tail", args.screenshots)
+        verify_composition(client.state, "client")
+
+        for fraction in ("0.26", "0.31", "0.37", "0.42", "0.48", "0.55"):
+            previous = transcript_anchor(client.state)
+            await client.command("scroll-transcript", fraction=fraction)
+            await client.wait("native scroll publishes a resolved non-tail anchor", lambda state:
+                              state.get("transcriptResolved") and transcript_anchor(state) != previous)
+            anchor = transcript_anchor(client.state)
+            if anchor[1] > 0:
+                break
+        assert anchor[0] and anchor[1] > 0, anchor
+        assert anchor[0] in client.state["messageIDs"]
+        row = client.state["messages"][client.state["messageIDs"].index(anchor[0])]
+        assert 0 < anchor[1] < len(row.encode("utf-8")), anchor
+        prefix = row.encode("utf-8")[:anchor[1]].decode("utf-8")
+        assert len(prefix) < anchor[1], "Anchor must follow multibyte text"
+        native_offset = client.state["transcript_viewport"]["offset"]
+        await client.capture("scroll-anchored", args.screenshots)
+
+        await client.command("send", text=SCROLL_APPEND)
+        await client.wait("append preserves the anchored ID, byte offset and native viewport", lambda state:
+                          transcript_contains(state, APPENDED_ROW) and transcript_anchor(state) == anchor and
+                          state.get("transcriptResolved") and
+                          abs(state["transcript_viewport"]["offset"] - native_offset) <= 20)
+        await client.capture("scroll-after-append", args.screenshots)
+        await client.command("hide")
+        await client.wait("AppKit hides the fixture window", lambda state: state.get("application_hidden"))
+        await client.command("show")
+        await client.wait("AppKit unhide preserves the anchored native viewport", lambda state:
+                          state.get("application_hidden") is False and transcript_anchor(state) == anchor and
+                          abs(state.get("transcript_viewport", {}).get("offset", 0) - native_offset) <= 20)
+        await client.command("checkpoint")
+        await client.wait("native session checkpoints anchored LOCAL", lambda _: client.checkpoint == "PASS")
+
+    client.verify_local_profile()
+    local = (client.profile / "local" / "user.bin").read_bytes()
+    assert FINAL_ORIGINAL_ROW.encode() not in local and APPENDED_ROW.encode() not in local
+    assert (args.out / "scroll-client-fixture-peer" / "replica" / "user.bin").stat().st_size > 0
+
+    async with NativeChat(args, "client", **target) as restarted:
+        await restarted.wait("cold LOCAL preserves unresolved anchor with an empty transcript", lambda state:
+                             state.get("join_enabled") and not state.get("messages") and
+                             transcript_anchor(state) == anchor and not state.get("transcriptResolved"))
+        await restarted.capture("scroll-cold-unresolved", args.screenshots)
+        await restarted.command("join", text=HOST_ID)
+        await restarted.wait("rejoin restores exact anchor when original IDs return", lambda state:
+                             transcript_contains(state, APPENDED_ROW) and transcript_anchor(state) == anchor and
+                             state.get("transcriptResolved") and
+                             abs(state.get("transcript_viewport", {}).get("offset", 0) - native_offset) <= 20)
+        await restarted.capture("scroll-cold-restored", args.screenshots)
+        await restarted.command("scroll-transcript", fraction="1")
+        await restarted.wait("scrolling back to the tail clears the anchor", lambda state:
+                             not transcript_anchor(state)[0] and
+                             state["transcript_viewport"]["extent"] - state["transcript_viewport"]["offset"] <= 3)
+
+
 async def main(args):
     if args.exe.name != "apptraverse_shared_chat_macos_local_acceptance":
         raise RuntimeError("Expected the local macOS acceptance executable")
     args.out.mkdir(parents=True, exist_ok=False)
+    if args.scroll:
+        await verify_transcript_scroll(args)
+        return
     if args.record_only:
         for role in ("client", "host"):
             async with NativeChat(args, role) as chat:
@@ -238,6 +333,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=lambda path: Path(path).resolve(), required=True)
     parser.add_argument("--screenshots", action="store_true")
     parser.add_argument("--record-only", action="store_true")
+    parser.add_argument("--scroll", action="store_true", help="Run the transcript position scenario")
     parser.add_argument("--timeout", type=int, default=120, metavar="SECONDS",
                         help="Time per native observation on a loaded host (default: 120)")
     parser.add_argument("--local-seed-profile", type=lambda path: Path(path).resolve())

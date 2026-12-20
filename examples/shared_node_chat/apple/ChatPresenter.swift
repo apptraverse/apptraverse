@@ -45,6 +45,8 @@ final class ChatPresenter: ObservableObject {
     @Published var status = ""
     @Published var participants: [String] = []
     @Published var messages: [String] = []
+    @Published var transcriptRows: [AppleTranscriptRow] = []
+    @Published var transcriptAnchor = AppleTextScrollAnchor(id: "", utf8Offset: 0)
     @Published var ready = false
     @Published var inRoom = false
     @Published var labels: [String] = []
@@ -54,6 +56,7 @@ final class ChatPresenter: ObservableObject {
     private var applying = false
     private var pendingInput: UInt64 = 0
     private var pendingInvite: UInt64 = 0
+    let transcriptScroll = AppleTranscriptScrollHandle()
     private var consumedCopy: UInt64 = 0
     private var bridge: ATChatBridge!
     private(set) var stopped = false
@@ -67,13 +70,22 @@ final class ChatPresenter: ObservableObject {
     }
     func registerApplePushToken(_ token: String) { bridge.registerApplePushToken(token) }
     func start() -> Bool { bridge.start() }
-    func checkpoint(_ completion: @escaping (Bool) -> Void) { bridge.checkpoint(completion) }
-    func stop() { guard !stopped else { return }; stopped = true; bridge.stop() }
+    func checkpoint(_ completion: @escaping (Bool) -> Void) {
+        transcriptScroll.flushObservation(); bridge.checkpoint(completion)
+    }
+    func stop() {
+        guard !stopped else { return }
+        transcriptScroll.flushObservation(); stopped = true; bridge.stop()
+    }
     func click(_ id: UInt32) {
         let target = bridge.clickControl(id)
         if target != 0 { focusControl = target; focusSequence &+= 1 }
     }
     func accept(_ id: UInt32) { bridge.acceptControl(id) }
+    func observeTranscript(_ anchor: AppleTextScrollAnchor) {
+        guard !stopped else { return }
+        bridge.observeTranscript(anchor.id, offset: anchor.utf8Offset)
+    }
     func join() { click(104) }
     #if os(macOS)
     func observeEnvironment() { bridge.observeEnvironment() }
@@ -106,6 +118,7 @@ final class ChatPresenter: ObservableObject {
     }
     func refresh() {
         guard !stopped else { return }
+        transcriptScroll.flushObservation()
         let value = bridge.snapshot() as! [String: Any]
         guard value["loaded"] as! Bool else { return }
         applying = true
@@ -121,6 +134,10 @@ final class ChatPresenter: ObservableObject {
         labels = value["labels"] as! [String]; title = value["title"] as! String
         uid = value["uid"] as! String; status = value["status"] as! String
         participants = value["participants"] as! [String]; messages = value["messages"] as! [String]
+        let messageIDs = value["messageIDs"] as! [String]
+        transcriptRows = messages.indices.map { AppleTranscriptRow(id: messageIDs[$0], text: messages[$0]) }
+        transcriptAnchor = AppleTextScrollAnchor(id: value["transcriptID"] as! String,
+            utf8Offset: (value["transcriptResolvedOffset"] as! NSNumber).uint32Value)
         ready = value["ready"] as! Bool; inRoom = value["in_room"] as! Bool
         role = (value["host"] as! Bool) ? .host : .client
         x = CGFloat((value["x"] as! NSNumber).doubleValue); y = CGFloat((value["y"] as! NSNumber).doubleValue)
@@ -192,26 +209,19 @@ struct ChatPanel: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private func history(_ slot: ChatSlot, label: ChatSlot, identifier: String,
-                         followsNewMessages: Bool) -> some View {
+    private func participantList(_ slot: ChatSlot, label: ChatSlot, identifier: String) -> some View {
         let control = state(slot)
-        return ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(control.rows.enumerated()), id: \.offset) { index, text in
-                        Text(text).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id(index)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .accessibilityLabel(state(label).text)
-            .accessibilityIdentifier(identifier)
-            .disabled(!control.enabled)
-            .onChange(of: control.rows.count) { count in
-                if followsNewMessages && count > 0 { reader.scrollTo(count - 1, anchor: .bottom) }
-            }
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(control.rows.enumerated()), id: \.offset) { _, text in
+                    Text(text).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityLabel(state(label).text)
+        .accessibilityIdentifier(identifier)
+        .disabled(!control.enabled)
     }
 
     @ViewBuilder
@@ -231,9 +241,13 @@ struct ChatPanel: View {
         case .join: button(slot, identifier: "chat.join")
         case .send: button(slot, identifier: "chat.send")
         case .people:
-            history(slot, label: .peopleLabel, identifier: "chat.participants", followsNewMessages: false)
+            participantList(slot, label: .peopleLabel, identifier: "chat.participants")
         case .messages:
-            history(slot, label: .messagesLabel, identifier: "chat.messages", followsNewMessages: true)
+            AppleReadOnlyTranscript(rows: presenter.transcriptRows, anchor: presenter.transcriptAnchor,
+                label: state(.messagesLabel).text, identifier: "chat.messages", handle: presenter.transcriptScroll) { [weak presenter = presenter] anchor in
+                    presenter?.observeTranscript(anchor)
+                }
+                .disabled(!state(slot).enabled)
         }
     }
 

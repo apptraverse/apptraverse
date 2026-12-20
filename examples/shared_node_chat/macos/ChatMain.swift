@@ -66,7 +66,7 @@ final class ChatHost: ObservableObject {
             }
         }
         let path = profile ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("AppTraverse/SharedNodeChat/" + (role == .host ? "host" : "client")).path
+            .appendingPathComponent("AppTraverse/SharedNodeChat/s0/" + (role == .host ? "host" : "client")).path
         presenter = ChatPresenter(profile: path, name: name, role: role, initialHost: initialHost)
         native = ChatNativeWindow(presenter: presenter)
         presenter.chromeChanged = { [weak self] in self?.native.applyPublication() }

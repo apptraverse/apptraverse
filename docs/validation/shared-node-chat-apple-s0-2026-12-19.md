@@ -1,6 +1,8 @@
 # Apple SharedNode Chat S0 audit
 
 The baseline is AppTraverse `16c18d55c71e931e13c3284232bc6da3bac9fee5`.
+The shared chat model and its matching Apple supply come from the handoff
+`6f51e670bf1268a767abda8d274d9fdd69aeec65`.
 The scope covers the SharedNode example chat on Apple platforms and the
 available Shared Editor targets. The contracts are
 [ApplicationCanon](../architecture/ApplicationCanon.md),
@@ -21,21 +23,29 @@ Transport identities belong to the independent SDK profile used in product
 builds. The socket-free acceptance targets replace the adapter with an
 in-process peer and use synthetic endpoints.
 
-SharedNode Chat exports an empty USER store in this revision, so the
-portable USER transfer case has no payload. The native fixture checks for
-the absence of a persisted chat USER file. The model has no unread state or
-read cursor. The Apple transcript can be scrolled in the native UI, but at
-this baseline the application does not author a persisted scroll-position and
-message-ID root in LOCAL. The current S0 case therefore cannot demonstrate
-scroll restoration after a cold restart. Chat command Events are also still
-created directly in the shared model. Both gaps require changes to the
-shared Chat graph and matching supplies.
+The shared S0 handoff gives portable language preferences an independent
+USER root. The checkpoint fixture copies the USER file from the source
+profile to the destination and retains the destination's own LOCAL file,
+appearance, maximization and transcript position. A profile with no explicit
+or imported language preference has no persisted USER file. The native draft
+and scroll fixtures use that kind of profile. The model has no unread state
+or read cursor.
+
+The transcript and its position Event use the shared LOCAL owner. The anchor
+is a stable message ID and a UTF-8 offset in its displayed row. Cold startup
+leaves the anchor unresolved until the peer returns the same ID. The supplied
+Apple header contains only S0 layers and has SHA-256
+`bbfb3b765bd00a39e03fe27e69dd3b0359ef54a360ad65de40db592ceac554c6`.
+Some shared Event prefab references still bind lazily by ID at runtime.
+Moving those references into the authored graph requires a shared
+serialization and supply update.
 
 The earlier Apple scroll experiment used the shared owner handoff
 `82044fd213a0c01e4f6557ba6d51f7e2641ffc15`. It separates scroll into a
-LOCAL node and sends native observations through an Event. Its Chat schemas
-and compatibility reader differ from the current S0 assignment. That
-experiment has a separate checkout, build evidence and profiles.
+LOCAL node and sends native observations through an Event. Its compatibility
+scheme stays in a separate checkout with its own profiles. The current Apple
+adapter uses the matching S0 handoff and keeps the native byte-offset
+positioning, viewport bounds and single accessibility identifier.
 
 ## Reproducing the checks
 
@@ -55,8 +65,10 @@ cmake --build "$mac_build" --parallel 2 --target \
   apptraverse_shared_editor_session_test
 ctest --test-dir "$mac_build" -C Debug --output-on-failure -R \
   '^apptraverse_shared_(chat_(ui_model|ram)|editor_(model|ui_model|session))_test$'
+"$mac_build/examples/shared_node_chat/macos/apptraverse_shared_chat_ui_checkpoint_local_test" \
+  "$evidence/checkpoint-profile" 180
 cmake --build "$mac_build" --parallel 2 --target apptraverse_shared_chat_macos_local_acceptance
-python3 tests/run_shared_chat_macos_local.py --screenshots \
+python3 tests/run_shared_chat_macos_local.py --screenshots --timeout 300 \
   --exe "$mac_build/examples/shared_node_chat/macos/apptraverse_shared_chat_macos_local_acceptance" \
   --out "$evidence/macos"
 cmake --build "$device_build" --parallel 2 --target apptraverse_shared_chat_ios_local_acceptance

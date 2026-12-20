@@ -4,6 +4,7 @@
 #include <memory>
 #include <mutex>
 #include "android_jni_util.h"
+#include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/android/android_presentation_host.h"
 #include "apptraverse/platform/android/android_ui_bridge.h"
 #include "apptraverse/platform/android/android_ui_list_presenter.h"
@@ -12,18 +13,28 @@
 #include "apptraverse/platform/android/android_ui_text_control_presenter.h"
 #include "apptraverse/platform/android/android_ui_window_presenter.h"
 #include "chat_ui_session.h"
+#ifdef APPTRAVERSE_ANDROID_CHAT_LOCAL_FIXTURE
+#  include "local_chat_fixture.h"
+#endif
 namespace gui = apptraverse::chat::gui;
 using namespace apptraverse::ui::android;
 namespace {
 JavaVM* vm{};
 jclass activity_class{};
-jmethodID enqueue{}, clipboard{};
+jmethodID enqueue{}, clipboard{}, is_finishing{}, content_root{};
 AndroidPresentationHost host;
 std::uint64_t copied{};
+#ifdef APPTRAVERSE_ANDROID_CHAT_LOCAL_FIXTURE
+std::unique_ptr<apptraverse::chat::test::AndroidLocalChatFixture> local_fixture;
+#endif
 std::unique_ptr<gui::Session> session;
+
 void StopOwnedSession(JNIEnv* env) {
   // Presenters still refer to the old owner while their native views unload.
   session.reset();
+#ifdef APPTRAVERSE_ANDROID_CHAT_LOCAL_FIXTURE
+  local_fixture.reset();
+#endif
   copied = 0;
   if (host.content_root) env->DeleteGlobalRef(host.content_root);
   if (host.activity) env->DeleteGlobalRef(host.activity);
@@ -31,11 +42,27 @@ void StopOwnedSession(JNIEnv* env) {
   host.activity = nullptr;
 }
 
+void BindPresentationHost(JNIEnv* env, jobject activity) {
+  auto local_root = CheckedJni(env, "get chat content root", [&] {
+    return env->CallObjectMethod(activity, content_root);
+  });
+  host.activity = CheckedJni(env, "retain chat Activity", [&] {
+    return env->NewGlobalRef(activity);
+  });
+  host.content_root = CheckedJni(env, "retain chat content root", [&] {
+    return env->NewGlobalRef(local_root);
+  });
+  env->DeleteLocalRef(local_root);
+}
+
 void Changed() {
   JNIEnv* env{};
   bool attached = false;
   if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) std::abort();
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+      apptraverse::WriteFatalStderr("fatal: attach Android chat publication thread\n");
+      std::abort();
+    }
     attached = true;
   }
   CheckedJni(env, "queue chat publication",
@@ -48,8 +75,10 @@ Java_com_apptraverse_sharedchat_MainActivity_startNative(
     JNIEnv* env, jobject activity, jstring path, jstring name, jboolean is_host,
     jstring invite, jboolean load_only, jstring push_uid) {
   if (!activity_class) {
-    env->GetJavaVM(&vm);
-    auto cls = env->GetObjectClass(activity);
+    if (env->GetJavaVM(&vm) != JNI_OK) FailJni(env, "get chat JavaVM");
+    auto cls = CheckedJni(env, "get chat Activity class", [&] {
+      return env->GetObjectClass(activity);
+    });
     activity_class = static_cast<jclass>(
         CheckedJni(env, "chat class", [&] { return env->NewGlobalRef(cls); }));
     env->DeleteLocalRef(cls);
@@ -58,87 +87,83 @@ Java_com_apptraverse_sharedchat_MainActivity_startNative(
                                     "()V");
     });
     clipboard = CheckedJni(env, "clipboard method", [&] {
-      return env->GetMethodID(activity_class, "copyUid",
-                              "(Ljava/lang/String;)V");
+      return env->GetMethodID(activity_class, "copyUid", "(Ljava/lang/String;)Z");
+    });
+    is_finishing = CheckedJni(env, "Activity finishing method", [&] {
+      return env->GetMethodID(activity_class, "isFinishing", "()Z");
+    });
+    content_root = CheckedJni(env, "chat content root method", [&] {
+      return env->GetMethodID(activity_class, "contentRoot", "()Landroid/view/ViewGroup;");
     });
     if (!apptraverse::android::RegisterAndroidUiNativeMethods(env))
-      std::abort();
+      FailJni(env, "register chat presenter methods");
     EnsureAndroidUiPresenterRegistration();
     gui::EnsureUiRegistration();
   }
   if (session) {
-    auto cls = env->GetObjectClass(host.activity);
-    auto method = env->GetMethodID(cls, "isFinishing", "()Z");
     bool const finishing = CheckedJni(
         env, "previous chat owner finishing",
-        [&] { return env->CallBooleanMethod(host.activity, method); });
-    env->DeleteLocalRef(cls);
+        [&] { return env->CallBooleanMethod(host.activity, is_finishing); });
     if (finishing) StopOwnedSession(env);
   }
   if (session) {
     auto old_activity = host.activity, old_root = host.content_root;
-    host.activity = env->NewGlobalRef(activity);
-    auto cls = env->GetObjectClass(activity);
-    auto method =
-        env->GetMethodID(cls, "contentRoot", "()Landroid/view/ViewGroup;");
-    auto root = env->CallObjectMethod(activity, method);
-    host.content_root = env->NewGlobalRef(root);
-    env->DeleteLocalRef(root);
-    env->DeleteLocalRef(cls);
+    BindPresentationHost(env, activity);
     session->RemountPresentation();
     env->DeleteGlobalRef(old_activity);
     env->DeleteGlobalRef(old_root);
     return;
   }
-  if (!session) {
-    copied = 0;
-    host.vm = vm;
-    host.activity = env->NewGlobalRef(activity);
-    auto cls = env->GetObjectClass(activity);
-    auto surface =
-        env->GetMethodID(cls, "contentRoot", "()Landroid/view/ViewGroup;");
-    auto root = env->CallObjectMethod(activity, surface);
-    host.content_root = env->NewGlobalRef(root);
-    env->DeleteLocalRef(root);
-    env->DeleteLocalRef(cls);
-    auto environment = CaptureAndroidDeviceEnvironment(env, activity);
-    gui::ConfigureUiFactories(
-        {[](ae::Domain& d) {
-           return AndroidDesktopWindowPresenter::ptr::Create(ae::CreateWith{d});
-         },
-         [](ae::Domain& d) {
-           return AndroidPushButtonPresenter::ptr::Create(ae::CreateWith{d});
-         },
-         [](ae::Domain& d) {
-           return AndroidTextControlPresenter::ptr::Create(ae::CreateWith{d});
-         },
-         [](ae::Domain& d) {
-           return AndroidListContainerPresenter::ptr::Create(ae::CreateWith{d});
-         },
-         [environment](apptraverse::ui::UiDeviceState& state) {
-           state.ObserveEnvironment(
-               environment, apptraverse::ui::UiEnvironmentReason::kStartup);
-         }});
-    session = std::make_unique<gui::Session>(
-        JstringToUtf8(env, path), JstringToUtf8(env, name), is_host,
-        JstringToUtf8(env, invite), Changed, load_only);
-    session->ConfigurePush(JstringToUtf8(env, push_uid));
-    session->Start();
-  }
+  copied = 0;
+  host.vm = vm;
+  BindPresentationHost(env, activity);
+  gui::ConfigureUiFactories(
+      {[](ae::Domain& d) {
+         return AndroidDesktopWindowPresenter::ptr::Create(ae::CreateWith{d});
+       },
+       [](ae::Domain& d) {
+         return AndroidPushButtonPresenter::ptr::Create(ae::CreateWith{d});
+       },
+       [](ae::Domain& d) {
+         return AndroidTextControlPresenter::ptr::Create(ae::CreateWith{d});
+       },
+       [](ae::Domain& d) {
+         return AndroidListContainerPresenter::ptr::Create(ae::CreateWith{d});
+       },
+       [](apptraverse::ui::UiDeviceState&) {}});
+  using apptraverse::chat::ChatSession;
+  std::filesystem::path profile{JstringToUtf8(env, path)};
+  ChatSession::AdaptersFactory adapters;
+#ifdef APPTRAVERSE_ANDROID_CHAT_LOCAL_FIXTURE
+  local_fixture =
+      std::make_unique<apptraverse::chat::test::AndroidLocalChatFixture>(
+          profile / "fixture-peer", is_host, Changed);
+  adapters = local_fixture->UiAdapters();
+#endif
+  session = std::make_unique<gui::Session>(
+      profile / "ui-s0", JstringToUtf8(env, name), is_host,
+      JstringToUtf8(env, invite), Changed, load_only, ChatSession::FlushProfile{},
+      profile / "transport", std::move(adapters));
+  session->PrepareDeviceEnvironment(CaptureAndroidDeviceEnvironment(env, activity));
+  session->ConfigurePush(JstringToUtf8(env, push_uid));
+  session->Start();
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_apptraverse_sharedchat_MainActivity_renderNative(JNIEnv* env,
-                                                          jobject activity,
-                                                          jboolean remount) {
-  if (!session) return;
+                                                          jobject activity) {
+  if (!session || !env->IsSameObject(activity, host.activity)) return;
   session->ApplyPublication(host.presenter_host());
+#ifdef APPTRAVERSE_ANDROID_CHAT_LOCAL_FIXTURE
+  local_fixture->Pump(session->TransportView());
+#endif
   if (auto* model = session->Mirror(); model && model->copy_request != copied) {
     copied = model->copy_request;
     auto text = Utf8ToJstring(env, model->connection.uid);
-    CheckedJni(env, "copy UID",
-               [&] { env->CallVoidMethod(activity, clipboard, text); });
+    bool const copied_uid = CheckedJni(env, "copy UID", [&] {
+      return env->CallBooleanMethod(activity, clipboard, text);
+    });
     env->DeleteLocalRef(text);
-    session->Proxy().Invoke(gui::RootId(), &gui::ChatUi::ClipboardResult, true);
+    session->Proxy().Invoke(gui::RootId(), &gui::ChatUi::ClipboardResult, copied_uid);
   }
 }
 extern "C" JNIEXPORT jboolean JNICALL

@@ -54,24 +54,24 @@ static void ValidatePresentationGraph(ChatUi const& model) {
     }
     seen[role] = true;
   };
-  if (model.native_presenters.size() != model.text_controls.size() + model.action_buttons.size() + 1) {
+  if (model.native.presenters.size() != model.native.text.size() + model.native.actions.size() + 1) {
     apptraverse::WriteFatalStderr("invalid required Apple chat composition\n"); std::abort();
   }
-  for (unsigned i = 0; i < model.text_controls.size(); ++i) {
-    auto const& p = RequirePresenter<UiTextControlPresenter>(model.native_presenters.at(i));
-    if (!p.control || p.control.id() != model.text_controls[i].id()) {
+  for (unsigned i = 0; i < model.native.text.size(); ++i) {
+    auto const& p = RequirePresenter<UiTextControlPresenter>(model.native.presenters.at(i));
+    if (!p.control || p.control.id() != model.native.text[i].id()) {
       apptraverse::WriteFatalStderr("invalid required Apple text binding\n"); std::abort();
     }
-    requireSlot(model.text_controls[i]->role, p.control_id);
+    requireSlot(model.native.text[i]->role, p.control_id);
   }
-  for (unsigned i = 0; i < model.action_buttons.size(); ++i) {
-    auto const& p = RequirePresenter<UiPushButtonPresenter>(model.native_presenters.at(model.text_controls.size() + i));
-    if (!p.button || p.button.id() != model.action_buttons[i].id()) {
+  for (unsigned i = 0; i < model.native.actions.size(); ++i) {
+    auto const& p = RequirePresenter<UiPushButtonPresenter>(model.native.presenters.at(model.native.text.size() + i));
+    if (!p.button || p.button.id() != model.native.actions[i].id()) {
       apptraverse::WriteFatalStderr("invalid required Apple button binding\n"); std::abort();
     }
-    requireSlot(model.action_buttons[i]->action, p.control_id);
+    requireSlot(model.native.actions[i]->action, p.control_id);
   }
-  auto const& p = RequirePresenter<UiListContainerPresenter>(model.native_presenters.back());
+  auto const& p = RequirePresenter<UiListContainerPresenter>(model.native.presenters.back());
   if (!p.container || p.container.id() != model.participants.id()) {
     apptraverse::WriteFatalStderr("invalid required Apple list binding\n"); std::abort();
   }
@@ -81,16 +81,16 @@ static void ValidatePresentationGraph(ChatUi const& model) {
   }
 }
 static apptraverse::ui::UiTextControlPresenter& TextPresenter(ChatUi const& model, unsigned id) {
-  for (unsigned i = 0; i < model.text_controls.size(); ++i) {
-    auto& presenter = PresenterAs<apptraverse::ui::UiTextControlPresenter>(model.native_presenters.at(i));
+  for (unsigned i = 0; i < model.native.text.size(); ++i) {
+    auto& presenter = PresenterAs<apptraverse::ui::UiTextControlPresenter>(model.native.presenters.at(i));
     if (presenter.control_id == id) return presenter;
   }
   apptraverse::WriteFatalStderr("unknown Apple text control\n"); std::abort();
 }
 static apptraverse::ui::UiPushButtonPresenter& ButtonPresenter(ChatUi const& model, unsigned id) {
-  for (unsigned i = 0; i < model.action_buttons.size(); ++i) {
+  for (unsigned i = 0; i < model.native.actions.size(); ++i) {
     auto& presenter = PresenterAs<apptraverse::ui::UiPushButtonPresenter>(
-        model.native_presenters.at(model.text_controls.size() + i));
+        model.native.presenters.at(model.native.text.size() + i));
     if (presenter.control_id == id) return presenter;
   }
   apptraverse::WriteFatalStderr("unknown Apple button control\n"); std::abort();
@@ -225,6 +225,10 @@ static apptraverse::ui::UiLayoutNode CompactLayout(apptraverse::ui::UiLayoutNode
 - (void)join { [self clickControl:104]; }
 - (void)send { [self clickControl:108]; }
 - (void)copyID { [self clickControl:102]; }
+- (void)observeTranscript:(NSString*)messageID offset:(uint32_t)offset {
+  if (!stopped) session->Proxy().Invoke(RootId(), &ChatUi::ObserveTranscriptScroll,
+      TranscriptAnchor{Utf8(messageID), offset});
+}
 - (void)clipboardResult:(BOOL)ok {if(!stopped)session->Proxy().Invoke(RootId(),&ChatUi::ClipboardResult,static_cast<bool>(ok));}
 #if TARGET_OS_OSX
 - (void)observeEnvironment {
@@ -312,19 +316,19 @@ static apptraverse::ui::UiLayoutNode CompactLayout(apptraverse::ui::UiLayoutNode
   auto const diagnostics=session->TransportView();
   NSMutableArray* controls = [NSMutableArray arrayWithCapacity:static_cast<unsigned>(Control::Count)];
   for (unsigned i = 0; i < static_cast<unsigned>(Control::Count); ++i) [controls addObject:NSNull.null];
-  for (unsigned i = 0; i < model->text_controls.size(); ++i) {
-    auto const& presenter = PresenterAs<apptraverse::ui::UiTextControlPresenter>(model->native_presenters.at(i));
-    controls[model->text_controls[i]->role] = TextSnapshot(presenter);
+  for (unsigned i = 0; i < model->native.text.size(); ++i) {
+    auto const& presenter = PresenterAs<apptraverse::ui::UiTextControlPresenter>(model->native.presenters.at(i));
+    controls[model->native.text[i]->role] = TextSnapshot(presenter);
   }
-  for (unsigned i = 0; i < model->action_buttons.size(); ++i) {
+  for (unsigned i = 0; i < model->native.actions.size(); ++i) {
     auto const& presenter = PresenterAs<apptraverse::ui::UiPushButtonPresenter>(
-        model->native_presenters.at(model->text_controls.size() + i));
-    controls[model->action_buttons[i]->action] = @{ @"id":@(presenter.control_id),
+        model->native.presenters.at(model->native.text.size() + i));
+    controls[model->native.actions[i]->action] = @{ @"id":@(presenter.control_id),
       @"text":Text(presenter.button->label->Resolve(model->presenter->locale->language_index())),
       @"rows":@[], @"enabled":@(presenter.button->enabled()), @"visible":@(presenter.button->visible()),
       @"readOnly":@YES, @"revision":@0, @"accessibleLabel":@"" };
   }
-  auto const& list = PresenterAs<apptraverse::ui::UiListContainerPresenter>(model->native_presenters.back());
+  auto const& list = PresenterAs<apptraverse::ui::UiListContainerPresenter>(model->native.presenters.back());
   NSMutableArray* people = [NSMutableArray array];
   for (auto const& row : list.container->rows)
     [people addObject:Text(row->primary_text->Resolve(model->presenter->locale->language_index()))];
@@ -333,7 +337,14 @@ static apptraverse::ui::UiLayoutNode CompactLayout(apptraverse::ui::UiLayoutNode
     @"readOnly":@YES, @"revision":@0, @"accessibleLabel":Text(model->Text(Label::People)) };
   auto const& root = model->layout_state->EffectiveRoot();
   auto const appearance = model->device_state->appearance;
+  NSMutableArray* messageIDs = [NSMutableArray arrayWithCapacity:model->message_ids.size()];
+  for (auto const& id : model->message_ids) [messageIDs addObject:Text(id)];
+  auto const anchor = model->TranscriptScroll();
+  auto const resolved = model->ResolveTranscriptScroll();
   return @{@"loaded":@YES, @"controls":controls,
+    @"messageIDs":messageIDs, @"transcriptID":Text(anchor.message_id),
+    @"transcriptOffset":@(anchor.text_byte_offset), @"transcriptResolved":@(resolved.has_value()),
+    @"transcriptResolvedOffset":@(resolved ? resolved->text_byte_offset : anchor.text_byte_offset),
     @"layout":[[ATAppleWindowLayout alloc] initWithRoot:root],
     @"compactLayout":[[ATAppleWindowLayout alloc] initWithRoot:CompactLayout(root)],
     @"theme":@(static_cast<unsigned>(appearance.theme)), @"softenDark":@(appearance.soften_dark), @"labels":labels, @"title":Text(model->Title()),

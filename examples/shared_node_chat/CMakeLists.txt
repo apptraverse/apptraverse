@@ -1,8 +1,17 @@
-add_library(apptraverse_shared_chat_ui STATIC chat_ui_model.cpp chat_ui_session.cpp chat_ui_supply.cpp)
-target_link_libraries(apptraverse_shared_chat_ui PUBLIC apptraverse_shared_chat_session PRIVATE apptraverse_shared_aether)
-target_include_directories(apptraverse_shared_chat_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(apptraverse_shared_chat_ui PUBLIC
-  "$<$<CONFIG:Debug>:APPTRAVERSE_CHAT_UI_PRODUCER>")
+function(add_shared_chat_ui target)
+  add_library(${target} STATIC ${ARGN} chat_ui_model.cpp chat_ui_session.cpp chat_ui_supply.cpp)
+  target_link_libraries(${target} PUBLIC apptraverse_shared_chat_session)
+  target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_definitions(${target} PUBLIC "$<$<CONFIG:Debug>:APPTRAVERSE_CHAT_UI_PRODUCER>")
+endfunction()
+
+add_shared_chat_ui(apptraverse_shared_chat_ui)
+target_link_libraries(apptraverse_shared_chat_ui PRIVATE apptraverse_shared_aether)
+
+if((WIN32 AND BUILD_TESTING) OR EMSCRIPTEN)
+  add_shared_chat_ui(apptraverse_shared_chat_ui_fixture EXCLUDE_FROM_ALL)
+  target_compile_definitions(apptraverse_shared_chat_ui_fixture PRIVATE APPTRAVERSE_CHAT_UI_LOCAL_ONLY)
+endif()
 if(NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
   add_executable(shared_node_chat_headless main_headless.cpp)
   target_link_libraries(shared_node_chat_headless PRIVATE apptraverse_shared_chat_session apptraverse_shared_aether)
@@ -12,13 +21,21 @@ if(NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
     target_link_libraries(apptraverse_chat_apple_ui_exporter PRIVATE apptraverse)
     target_compile_definitions(apptraverse_chat_apple_ui_exporter PRIVATE
       APPTRAVERSE_CHAT_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
+    if(WIN32)
+      target_sources(apptraverse_chat_apple_ui_exporter PRIVATE chat_windows_presenter.cpp)
+      target_link_libraries(apptraverse_chat_apple_ui_exporter PRIVATE apptraverse_ui_windows)
+    endif()
   endif()
 endif()
 if(BUILD_TESTING AND (WIN32 OR (APPLE AND NOT IOS)) AND
    (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug"))
-  # LOCAL isolation acceptance starts the optional SDK; run it explicitly.
+  # LOCAL isolation acceptance exercises the session with a private profile.
   add_executable(apptraverse_shared_chat_ui_checkpoint_test EXCLUDE_FROM_ALL chat_ui_checkpoint_test.cpp)
-  target_link_libraries(apptraverse_shared_chat_ui_checkpoint_test PRIVATE apptraverse_shared_chat_ui)
+  if(WIN32)
+    target_link_libraries(apptraverse_shared_chat_ui_checkpoint_test PRIVATE apptraverse_shared_chat_ui_fixture)
+  else()
+    target_link_libraries(apptraverse_shared_chat_ui_checkpoint_test PRIVATE apptraverse_shared_chat_ui)
+  endif()
   # The model test owns its Debug producer. Do not build/link a complete SDK
   # runtime merely to exercise deterministic UI state and publication rules.
   add_executable(apptraverse_shared_chat_ui_model_test chat_ui_model_test.cpp chat_ui_model.cpp)
@@ -69,6 +86,10 @@ add_custom_target(apptraverse_generate_chat_ui_supply
 
 # Cloud validation is explicit; normal CTest must not create SDK identities.
 if(BUILD_TESTING)
+  add_executable(apptraverse_shared_chat_win32_local_test EXCLUDE_FROM_ALL
+    ../../tests/shared_chat_win32_local_test.cpp chat_windows_presenter.cpp)
+  target_link_libraries(apptraverse_shared_chat_win32_local_test PRIVATE
+    apptraverse_shared_chat_ui_fixture apptraverse_ui_windows user32 gdi32 oleacc oleaut32 ole32 uuid)
   add_executable(apptraverse_shared_chat_latency_worker EXCLUDE_FROM_ALL
     ../../tests/shared_chat_latency_worker.cpp)
   target_link_libraries(apptraverse_shared_chat_latency_worker PRIVATE

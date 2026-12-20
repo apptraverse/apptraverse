@@ -34,6 +34,7 @@ extension ChatHost {
         let frame = ATChatFrame(content, "chat.messages")
         state["messages_width"] = frame.width
         state["messages_height"] = frame.height
+        state["transcript_viewport"] = ATChatTranscriptViewport(content)
         state["accessibility_content"] = ATChatAccessibilityTree(content)
         state["accessibility_windows"] = NSApp.windows.filter(\.isVisible).map { nativeWindow -> [String: Any] in
             ["title": nativeWindow.title, "controls": ATChatAccessibilityTree(nativeWindow)]
@@ -68,6 +69,14 @@ extension ChatHost {
                     precondition(ATChatPress(content, "chat." + action), "SwiftUI button not accessible: " + action)
                 }
             case "draft": presenter.input = command["text"]!
+            case "scroll-transcript":
+                guard let content, let raw = command["fraction"], let fraction = Double(raw),
+                      (0...1).contains(fraction) else { preconditionFailure("Invalid transcript scroll") }
+                precondition(ATChatScrollTranscript(content, fraction), "Native transcript is unavailable")
+            case "checkpoint":
+                presenter.checkpoint { ok in
+                    print(ok ? "CHATCHECKPOINT PASS" : "CHATCHECKPOINT FAIL"); fflush(stdout)
+                }
             case "hide": NSApp.hide(nil)
             case "show": NSApp.unhideWithoutActivation()
             case "snapshot": presenter.refresh()
