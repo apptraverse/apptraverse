@@ -43,6 +43,7 @@ apptraverse_embed_distilled_supply(
 add_dependencies(linux_minimal_app apptraverse_export_minimal_distilled_graph_linux)
 target_link_libraries(linux_minimal_app PRIVATE
   minimal_app_common
+  apptraverse_desktop_profiles
   apptraverse_ui_linux
   PkgConfig::GTK3
 )
@@ -58,7 +59,7 @@ target_compile_definitions(linux_minimal_app_load_only PRIVATE
   APPTRAVERSE_MINIMAL_APP_USE_EMBEDDED_DISTILL
   "$<$<CONFIG:Debug>:APPTRAVERSE_MINIMAL_LINUX_TEST_HOOKS>")
 target_link_libraries(linux_minimal_app_load_only PRIVATE
-  minimal_app_common apptraverse_ui_linux PkgConfig::GTK3)
+  minimal_app_common apptraverse_desktop_profiles apptraverse_ui_linux PkgConfig::GTK3)
 target_include_directories(linux_minimal_app_load_only PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../common
   "${CMAKE_CURRENT_BINARY_DIR}/generated_distilled/linux_minimal_app")
