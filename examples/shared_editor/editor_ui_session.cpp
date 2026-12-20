@@ -136,9 +136,10 @@ struct Session::Impl {
         runtime.TryPost([this,saved](ae::Domain& domain){
           auto* root=domain.Find(RootId()).as<EditorUi>();
           if(!saved||!Persist(*root)){root->DiagnosticResult("Could not checkpoint before the UI logic fault");return;}
-          auto event=CrashUiLogicEvent::ptr::Create(ae::CreateWith{domain});
-          for(auto const& window:root->device_state->windows)if(window.window_id==RootId())event->width=window.frame_dip.width;
-          event->trigger_width=event->width;
+          std::int32_t width = 0;
+          for (auto const& window : root->device_state->windows)
+            if (window.window_id == RootId()) width = window.frame_dip.width;
+          auto event = MakeUiLogicFaultEvent(*root, width);
           EditorDebugRecord record;record.id=NewEditorDebugId();record.source="native-crash";record.scenario="ui-logic-event";
           record.failure="Intentional UI logic viewport condition";record.target=RootId();
           ByteSink before;SerializeInitialPublication(*root,before);record.before=std::move(before.bytes);
@@ -216,9 +217,8 @@ struct Session::Impl {
     root->AcceptUpdate(std::move(value),std::move(definition));
     if(supply_changed||(!ui_user.is_valid()&&root->release_definition.is_valid()))PresentControlClone(*root);
     if(!root->update.text.empty()){
-      auto caption=ui::SetUiLocalizationSlotUtf8Event::ptr::Create(ae::CreateWith{domain});
-      caption->slot_index=0;caption->utf8=root->update.text.at(UpdateTitle)+" - "+display_name;
-      if(root->presenter->title->Resolve(0)!=caption->utf8)root->presenter->title->Commit(caption);
+      SetLocalizedCaption(*root->presenter->title,
+                          root->update.text.at(UpdateTitle) + " - " + display_name);
     }
     if(editor_deferred&&deployed&&telemetry_owner&&!editor_started)StartEditor(*root);
   }
@@ -304,10 +304,8 @@ struct Session::Impl {
       StartupStage("model-root-loaded");
       PrepareUiDevice(root);
       root.SetImmediateEventCompaction(true);
-      auto title = ui::SetUiLocalizationSlotUtf8Event::ptr::Create(ae::CreateWith{*root.domain});
-      title->slot_index = 0;
-      title->utf8 = "SharedNode Editor - " + display_name;
-      root.presenter->title->Commit(title);
+      SetLocalizedCaption(*root.presenter->title,
+                          "SharedNode Editor - " + display_name);
       root.edit = [this](auto revision, std::string text, auto sequence) { editor.EditText(revision, std::move(text), sequence); };
       root.native_append = [this](auto revision, std::string text, auto sequence) {
         editor.EditText(revision, std::move(text), sequence, true);
