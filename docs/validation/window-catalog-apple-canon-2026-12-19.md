@@ -24,13 +24,26 @@ The iOS Settings prefab has its own supply entry and does not change the
 serialized Settings state.
 
 The later canon clarification in `16c18d55` makes native window state a LOCAL
-responsibility. The shared headless suite already exercises an imported USER
-with a second device's LOCAL preferences in
-`TestUserImportPreservesDormantLocalWindowState`. A shared ownership gap
-remains. macOS reports native stacking at exit through `SetWindowOrderFromObjIds`,
-whose current S0 owner is USER. The common model also owns the open flags and
-legacy viewport command. Their ownership belongs in a coordinated shared
-graph change. The Apple session already routes its native geometry to LOCAL.
+responsibility. On the iPhone-tested baseline `8dd21b96`, native stacking and
+the open flags still had the catalog's USER owner. The shared headless suite
+already combined imported USER with a second device's LOCAL preferences in
+`TestUserImportPreservesDormantLocalWindowState`.
+
+The follow-up shared graph `1e2f48648ede31f47a4f3e91c42df0a7a9af674e`
+and Apple integration `713e0ac59379964d1c982be53a36bccfe4f4e76c` author
+LOCAL presentation root 33. Selection, open windows, stacking and measured
+viewports follow that root. iOS uses the shared typed Settings prefab at
+constant identity 900. The Mac and iOS exporters generate platform-specific
+BACKING for the revised S0 shape.
+
+| Layer | Authored WindowCatalog ownership |
+| --- | --- |
+| USER | Catalog root 1 and portable catalogue entries. |
+| LOCAL | Device root 23 and presentation root 33. The presentation Events materialize selection, visibility, stacking and measured viewports here. |
+| BACKING | The initial graph and lazy Event prefab table 24 with entries 25–32. The iOS exporter also includes Settings prefab 900. |
+
+The macOS header for the revised S0 graph has SHA-256
+`2c29bbaf570ba8fe44e9f5160bd045736bdc0b2cbc3f6df546302c69b87c89ce`.
 
 ## macOS
 
@@ -90,8 +103,8 @@ SHA-256 `38888069ee9ccee91cc8f4041ecd3675cd704d4c10e9d616a356369e966a8fe7`.
 Independent export reproduced it, including the eight common Event prefabs
 and the iOS Settings event prefab.
 
-The dedicated Simulator did not launch the staged fixtures. Its first install
-stalled. After a targeted shutdown, CoreSimulator listed the iOS 17.2 image as
+The dedicated Simulator stopped before launching the staged fixtures. Its first
+install stalled. After a targeted shutdown, CoreSimulator listed the iOS 17.2 image as
 ready and verified but refused to boot the device with runtime match error 401.
 Both acceptance bundles were absent from the Simulator after the attempt.
 
@@ -120,7 +133,7 @@ cmake --build build/ios-device-debug --parallel 2 --target \
 python3 -B build/ios-device-debug/run_catalog_physical_canon.py --device-name Trubadur --execute
 ```
 
-## Desktop and mobile coverage
+## Desktop and mobile coverage at `8dd21b96`
 
 | Backend | Coverage in this review |
 | --- | --- |
@@ -130,3 +143,62 @@ python3 -B build/ios-device-debug/run_catalog_physical_canon.py --device-name Tr
 | Web | Separate backend review. |
 | Android | Separate backend review. |
 | iOS | Simulator and ARM64 builds. Physical Debug, embedded seed and cold acceptance passed. Simulator launch blocked by CoreSimulator. |
+
+## Current split S0 verification
+
+**PASS on macOS.** Native embedded seed and cold restart on `713e0ac5`
+each passed seven checkpoints. The cold run restored the child holder,
+verified both control sets, and captured the rendered 310-point layout and
+the independent child. The load-only application rejected an earlier
+synthetic profile with `unsupported WindowCatalog LOCAL prototype partition`.
+Both copied `user.bin` files retained their SHA-256 fingerprints. The Mac GUI
+slot was released at 19:37 PST on December 19.
+
+**PASS headless on the split S0.** Both CTest targets passed. The WindowCatalog
+suite took 707.68 seconds and the backend lifecycle test took 5.60 seconds.
+The model coverage includes typed clone ownership, replay, cold restart, and
+combinations of donor USER with independently saved receiver LOCAL. The
+executed headless binary has SHA-256
+`92caf225cfdcebe923589648ff94fa0f29155f4f0ceb956646932d0cdcda829a`.
+
+macOS recorded the following image UUIDs during the native runs. The
+confirmation relink preserved both UUIDs. These SHA-256 values are for the
+retained files after that relink. The source commit of both builds is
+`713e0ac59379964d1c982be53a36bccfe4f4e76c`.
+
+| Artifact | Mach-O UUID | SHA-256 after the confirmation relink |
+| --- | --- | --- |
+| `apptraverse_macos_window_catalog_acceptance_load_only` | `0EAE2DDF-7599-3A08-861E-577920631B06` | `f542ef9604715eadd536c118e0f56d2711adf0d4bc2c4dd2a9ba0f9b5adfd156` |
+| `macos_window_catalog_demo_load_only` | `BDFCC48E-8F45-3AF0-90A1-432F32EB6ADD` | `a79be6620dc6766b6352d8ebc19446385242bcf69b62ba4aff08b68cd0ef6e3d` |
+
+**PASS for ARM64 compilation checks.** The iPhoneOS 17.2 Ninja commands for
+the iOS Debug composition, shared iOS bridge and embedded composition all
+passed Clang `-fsyntax-only`. The load-only include trace confirmed the fresh
+iOS header. Independent exports matched byte for byte. The header SHA-256 is
+`08b864c94ed0b70aecbf487d03464713e8cbbba93843b5d76d68358271e79196`.
+The wired device results reported above refer to common graph `8dd21b96`.
+
+```sh
+cmake --build build/macos-debug --parallel 3 --target \
+  apptraverse_window_catalog_headless_test apptraverse_macos_ui_backend_lifecycle_test \
+  apptraverse_macos_window_catalog_acceptance_load_only macos_window_catalog_demo_load_only \
+  apptraverse_export_window_catalog_ios
+ctest --test-dir build/macos-debug --no-tests=error --output-on-failure --timeout 3600 \
+  -R '^(apptraverse_macos_ui_backend_lifecycle_test|apptraverse_window_catalog_headless_test)$'
+```
+
+The current native `--composition-only` seed and `--cold` invocations used
+the same embedded fixture and a fresh profile under
+`build/macos-debug/window-catalog-audit/s0-native.BCWHGZD5`. That directory
+contains the native logs, screenshots, refusal log and exported supplies.
+The original and rewritten ARM64 compiler commands and include trace are
+under `build/ios-device-debug/window-catalog-s0-arm64-syntax.x0m6a0uK`.
+`artifact-identities.txt` records the full source commit, running-image UUIDs
+and preserved file digests. The load-only executable passed the boundary scan
+for graph authoring symbols and fixture switches.
+
+| Remaining native check | Status |
+| --- | --- |
+| macOS menu and F11/Escape dispatch | BLOCKED at key-window acquisition with System Notification Center in the foreground. |
+| iOS Simulator launch | BLOCKED, CoreSimulator runtime error 401. |
+| Apple list scroll restoration | N/A for saved list offsets in the authored controls. Physical iPhone active-page restoration passed. |
