@@ -309,6 +309,9 @@ struct Session::Impl {
       title->utf8 = "SharedNode Editor - " + display_name;
       root.presenter->title->Commit(title);
       root.edit = [this](auto revision, std::string text, auto sequence) { editor.EditText(revision, std::move(text), sequence); };
+      root.native_append = [this](auto revision, std::string text, auto sequence) {
+        editor.EditText(revision, std::move(text), sequence, true);
+      };
       root.caret = [this](auto revision, auto start, auto end) { editor.MoveCaret(revision, start, end); };
       root.join = [this](std::string host_id) { editor.JoinRoom(std::move(host_id)); };
       root.undo = [this] { editor.Undo(); };
@@ -421,6 +424,10 @@ void Session::RemountPresentation() { if (impl_->ui) impl_->ui->RemountPresentat
 void Session::EnableOfflineAudit() {
   if (impl_->started) std::abort();
   impl_->offline_audit = true;
+}
+void Session::EnableNativeInputBatching() {
+  if (impl_->started) std::abort();
+  impl_->editor.EnableNativeInputBatching();
 }
 void Session::Start() {
   if (impl_->started || impl_->stopping.load()) return;

@@ -128,10 +128,22 @@ int main() {
   proxy.Invoke(gui::RootId(), &gui::EditorUi::Action, gui::kUndo);
   proxy.Invoke(gui::RootId(), &gui::EditorUi::Action, gui::kRedo);
   CHECK(edits == 0 && moves == 0 && undos == 0 && redos == 0 && work.size() == 4);
-  for (auto& command : work) command(domain);
+  auto const before_input = root->Generation();
+  work[0](domain);
+  work[1](domain);
+  CHECK(root->Generation() == before_input);
+  work[2](domain);
+  work[3](domain);
   work.clear();
   CHECK(edits == 1 && moves == 1 && undos == 1 && redos == 1);
   CHECK(root->view.text == view.text); // Only authoritative publication changes the projection.
+  auto pending_view = view;
+  pending_view.can_undo = pending_view.can_redo = false;
+  root->Accept(pending_view);
+  root->Action(gui::kUndo);
+  root->Action(gui::kRedo);
+  CHECK(undos == 2 && redos == 2); // Native keyboard intents can precede the acknowledgment.
+  root->Accept(view);
   unsigned authentications{};
   auto google = std::find_if(root->buttons.begin(), root->buttons.end(), [](auto const& button) {
     return button->action == gui::kGoogleLogin;

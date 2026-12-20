@@ -48,6 +48,7 @@ class EditorSession {
   ~EditorSession();
   EditorSession(EditorSession const&) = delete;
   void EnableOfflineAudit();
+  void EnableNativeInputBatching();
   void Start();
   void ConfigureMailbox(std::string service_uid);
   void ConfigurePush(std::string service_uid);
@@ -79,7 +80,8 @@ class EditorSession {
   void JoinRoom(std::string host_uid);
   // revision identifies the exact observed text/AtomIds. Resolve the native
   // text diff against that observation before committing stable-ID Events.
-  void EditText(std::uint64_t revision, std::string text, std::uint64_t sequence = 0);
+  void EditText(std::uint64_t revision, std::string text, std::uint64_t sequence = 0,
+                bool native_append = false);
   void MoveCaret(std::uint64_t revision, std::uint64_t start, std::uint64_t end);
   void Undo();
   void Redo();

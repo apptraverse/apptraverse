@@ -1,4 +1,5 @@
 #include "editor_ui_model.h"
+#include "android/native/editor_input_audit.h"
 #include "editor_ui_user.h"
 #include <cstdlib>
 #include <optional>
@@ -231,29 +232,30 @@ void EditorUi::SubmitCredentials(unsigned mode, std::string password) {
   else authenticate(mode == kRegister, account_input, std::move(password));
 }
 void EditorUi::ReplaceText(std::uint64_t revision, std::string value, std::uint64_t sequence) {
-  auto event = Make(*this, UiAction::Edit);
-  event->revision = revision;
-  event->text = value;
-  event->start = sequence;
-  Commit(event);
+  // The document worker commits the actual text Event. A native input intent
+  // has no materialized UI state until that worker publishes the new view.
+  TraceEditorInput("ui-forward", revision, sequence, view.in_room);
   if (view.in_room) edit(revision, std::move(value), sequence);
+}
+void EditorUi::AppendNativeText(std::uint64_t revision, std::string value, std::uint64_t sequence) {
+  TraceEditorInput("ui-append", revision, sequence, view.in_room);
+  if (view.in_room) native_append(revision, std::move(value), sequence);
 }
 void EditorUi::MoveCaret(std::uint64_t revision, std::uint64_t start,
                          std::uint64_t end) {
-  auto event = Make(*this, UiAction::Caret);
-  event->revision = revision;
-  event->start = start;
-  event->end = end;
-  Commit(event);
   if (view.in_room) caret(revision, start, end);
 }
 void EditorUi::Action(unsigned action) {
+  // Keyboard history commands can arrive ahead of the view that enables the
+  // button. The document worker checks the current history in input order.
+  if (action == kUndo || action == kRedo) {
+    if (view.in_room) (action == kUndo ? undo : redo)();
+    return;
+  }
   auto event = Make(*this, UiAction::Command);
   event->command = action;
   Commit(event);
   if((action>=kCrashModel&&action<=kReplayFault)||action==kCrashDecode){diagnostic_action(action);return;}
-  if (action == kUndo && view.can_undo) undo();
-  if (action == kRedo && view.can_redo) redo();
   if (action == kLogout && view.signed_in) sign_out();
   if(action==kInviteUser&&view.can_invite&&!view.account_busy)invite_user(account_input);
   if(action>=kDownloadLocale&&action<=kRestartApply&&action!=kRelease)

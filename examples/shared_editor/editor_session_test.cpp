@@ -1017,9 +1017,11 @@ void TestRejectsEarlierReplica(std::filesystem::path const& writer) {
   std::filesystem::remove_all(profile);
   std::cout << "PASS earlier native replica rejected, source preserved and no new checkpoint\n";
 }
-void TestOfflineAuditStartsWithoutTransport() {
+void TestOfflineAuditStartsWithoutTransport(bool native_batch = false) {
   auto const profile = std::filesystem::temp_directory_path() /
       ("apptraverse-editor-offline-audit-" + NewEditorDebugId());
+  std::string const input = native_batch ? "A01SaveCurrent" : "offline document";
+  std::string const expected = native_batch ? input + "X" : input;
   auto make_session = [&] {
     auto session = std::make_unique<EditorSession>(profile, "Offline audit",
         [] {}, EditorSession::PrepareProfile{}, EditorSession::FlushProfile{},
@@ -1028,6 +1030,7 @@ void TestOfflineAuditStartsWithoutTransport() {
           return {};
         });
     session->EnableOfflineAudit();
+    if (native_batch) session->EnableNativeInputBatching();
     session->Start();
     Until([&] { return session->View().ready && session->View().in_room; });
     CHECK(!session->View().signed_in && !session->View().can_invite);
@@ -1035,20 +1038,65 @@ void TestOfflineAuditStartsWithoutTransport() {
   };
   {
     auto session = make_session();
-    session->EditText(session->View().revision, "offline document");
-    Until([&] { return session->View().text == "offline document"; });
-    Checkpoint(*session);
+    if (native_batch) {
+      std::promise<void> parked, release;
+      auto gate = release.get_future();
+      session->InspectReplica([&](Document const* document, std::size_t) {
+        CHECK(document);
+        parked.set_value();
+        gate.wait();
+      });
+      CHECK(parked.get_future().wait_for(std::chrono::seconds{15}) ==
+            std::future_status::ready);
+      auto const revision = session->View().revision;
+      for (std::size_t size = 1; size <= input.size(); ++size) {
+        session->EditText(revision, input.substr(0, size), size, true);
+        session->MoveCaret(revision, size, size);
+      }
+      std::promise<EditorView> first_checkpoint, last_checkpoint;
+      session->Checkpoint([&](bool saved) {
+        CHECK(saved);
+        first_checkpoint.set_value(session->View());
+      });
+      session->EditText(revision, expected, expected.size(), true);
+      session->Checkpoint([&](bool saved) {
+        CHECK(saved);
+        last_checkpoint.set_value(session->View());
+      });
+      release.set_value();
+      auto first = first_checkpoint.get_future();
+      auto last = last_checkpoint.get_future();
+      CHECK(first.wait_for(std::chrono::seconds{15}) == std::future_status::ready);
+      CHECK(last.wait_for(std::chrono::seconds{15}) == std::future_status::ready);
+      auto const before = first.get();
+      auto const after = last.get();
+      CHECK(before.text == input && before.edit_sequence == input.size() && before.can_undo);
+      CHECK(after.text == expected && after.edit_sequence == expected.size() && after.can_undo);
+    } else {
+      session->EditText(session->View().revision, input);
+      Until([&] { return session->View().text == input; });
+      Checkpoint(*session);
+    }
   }
   {
     auto session = make_session();
-    CHECK(session->View().text == "offline document");
+    CHECK(session->View().text == expected && session->View().can_undo);
+    if (native_batch) {
+      session->Undo();
+      Until([&] { return session->View().text == input; });
+    }
     session->Undo();
     Until([&] { return session->View().text.empty(); });
     session->Redo();
-    Until([&] { return session->View().text == "offline document"; });
+    Until([&] { return session->View().text == input; });
+    if (native_batch) {
+      session->Redo();
+      Until([&] { return session->View().text == expected; });
+    }
   }
   std::filesystem::remove_all(profile);
-  std::cout << "PASS offline audit without a transport, local edit, cold restore and undo/redo\n";
+  if (native_batch) std::cout << "PASS native input batch, ordered checkpoint, cold restore and undo/redo\n";
+  else std::cout << "PASS offline audit without a transport, local edit, cold restore and undo/redo\n";
 }
 }  // namespace
 
@@ -1058,6 +1106,7 @@ int main(int argc, char** argv) {
     auto const name=std::string{argv[2]};
     if(name=="concurrent") {int const count=argc==4?std::atoi(argv[3]):1;CHECK(count>0&&count<=1000);for(int i=0;i<count;++i)TestStaleNativeObservationAndSelectiveUndo();}
     else if(name=="offline-audit")TestOfflineAuditStartsWithoutTransport();
+    else if(name=="native-input-batch")TestOfflineAuditStartsWithoutTransport(true);
     else if(name=="portable-user")TestPortableUserMergeRetainsDestinationLocal();
     else if(name=="earlier-replica") {CHECK(argc==4);TestRejectsEarlierReplica(std::filesystem::u8path(argv[3]));}
     else if(name=="google")TestTypedWebGoogleRuntimeCallback();
@@ -1066,6 +1115,7 @@ int main(int argc, char** argv) {
     return 0;
   }
   TestOfflineAuditStartsWithoutTransport();
+  TestOfflineAuditStartsWithoutTransport(true);
   TestThreeParticipantsRapidEditsAndCarets();
   TestStaleNativeObservationAndSelectiveUndo();
   TestDurableOfflineRestoreAndJoinSnapshot();
