@@ -61,22 +61,32 @@ def select_device(scratch, selector):
         hardware = device["hardwareProperties"]
         connection = device["connectionProperties"]
         kind = hardware.get("productType") or hardware.get("deviceType", "")
+        wired = connection.get("transportType", "").lower() in {"wired", "usb"}
+        tunnel = connection.get("tunnelState", "").lower()
         if (hardware.get("platform", "").lower() != "ios" or
                 not kind.lower().startswith("iphone") or
                 hardware.get("reality", "physical").lower() != "physical" or
                 connection.get("pairingState", "").lower() != "paired" or
-                connection.get("tunnelState", "").lower() != "connected"):
+                (tunnel != "connected" and not (wired and tunnel == "disconnected"))):
             continue
         selectors = {device["identifier"], hardware["udid"], device["deviceProperties"]["name"]}
         if selector is None:
-            if connection.get("transportType", "").lower() not in {"wired", "usb"}:
+            if not wired:
                 continue
         elif selector.casefold() not in {value.casefold() for value in selectors}:
             continue
         candidates.append(device)
     if len(candidates) != 1:
         raise FixtureError("Expected one reachable USB iPhone or an unambiguous --device selector")
-    return candidates[0]
+    device = candidates[0]
+    # The paired USB record often has an idle tunnel. Request device details
+    # first so CoreDevice establishes the connection without an install.
+    if device["connectionProperties"]["tunnelState"].lower() == "disconnected":
+        details = core(scratch, "Connect paired USB iPhone", "device", "info", "details",
+                       "--device", device["identifier"])
+        if details.get("connectionProperties", {}).get("tunnelState", "").lower() != "connected":
+            raise FixtureError("CoreDevice could not connect to the paired USB iPhone")
+    return device
 
 
 def physical_bundle(app, bundle_id):
@@ -168,6 +178,12 @@ def verify_signature(app):
     return plistlib.loads(run("Read signed fixture entitlements", [
         "codesign", "-d", "--entitlements", ":-", "--xml", str(app),
     ]))
+
+
+def executable_digest(bundle):
+    executable = plistlib.loads((bundle / "Info.plist").read_bytes())["CFBundleExecutable"]
+    with (bundle / executable).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def stage_app(app, scratch, profile_path, entitlements_path, profile, entitlements, redact):
@@ -271,6 +287,11 @@ def execute(args, scratch, evidence):
               entitlements["com.apple.developer.team-identifier"],
               runner_entitlements["com.apple.developer.team-identifier"]}
     staged = stage_app(args.app, scratch, profile_path, entitlements_path, profile, entitlements, redact)
+    evidence["signed_executable_sha256"] = {
+        "app": executable_digest(staged),
+        "runner": executable_digest(runner),
+        "test_bundle": executable_digest(runner / "PlugIns" / "SharedChatUi.xctest"),
+    }
     if installed_fixtures(scratch, device):
         raise FixtureError("An acceptance app or XCTest runner is already installed. Its data was preserved")
 
