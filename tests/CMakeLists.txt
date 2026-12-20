@@ -11,7 +11,7 @@ if(NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
   target_link_libraries(apptraverse_shared_chat_ram_test PRIVATE apptraverse_shared_chat_session)
   add_test(NAME apptraverse_shared_chat_ram_test COMMAND apptraverse_shared_chat_ram_test)
   if(NOT APPTRAVERSE_CHAT_SUPPLY_HEADER)
-    add_executable(apptraverse_shared_chat_embedded_test EXCLUDE_FROM_ALL
+    add_executable(apptraverse_shared_chat_embedded_test
       shared_chat_ram_test.cpp ../src/chat_session.cpp)
     target_link_libraries(apptraverse_shared_chat_embedded_test PRIVATE apptraverse_shared_node)
     target_compile_definitions(apptraverse_shared_chat_embedded_test PRIVATE

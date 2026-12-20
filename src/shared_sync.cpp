@@ -10,7 +10,6 @@
 
 #include "aether-miscpp/serialization/binary_archive.h"
 #include "aether-objects/obj/registry.h"
-#include "apptraverse/closed_event_graph.h"
 #include "apptraverse/runtime_node.h"
 
 namespace apptraverse {
@@ -531,7 +530,14 @@ SharedSyncRuntime::SharedSyncRuntime(ae::Domain& domain,
 
 SharedSyncRuntime::~SharedSyncRuntime() { link_.SetReceiver({}); }
 
-bool SharedSyncRuntime::BindEventOrigin(std::uint32_t type, ae::ObjId id) {
+bool SharedSyncRuntime::BindEventOrigin(std::uint32_t type, ae::ObjId id,
+                                        ae::RamDomainStorage const& backing) {
+  auto const authored = backing.object_scopes.find(id);
+  auto const record = backing.state.find(id);
+  if (authored == backing.object_scopes.end() || !authored->second.is_constant ||
+      record == backing.state.end() || !record->second ||
+      !record->second->contains(type) || !record->second->contains(Event::kClassId))
+    return false;
   auto const scope = storage_.ReadObjectScope(id);
   if (!id.is_valid() || !scope || !scope->is_constant) return false;
   auto const layers = storage_.Enumerate(id);
@@ -539,41 +545,8 @@ bool SharedSyncRuntime::BindEventOrigin(std::uint32_t type, ae::ObjId id) {
   return event_origins_.emplace(type, id).second;
 }
 
-bool SharedSyncRuntime::ResolveEventOrigins(SharedGraphSnapshot& incoming) {
-  if (event_origins_.empty() || incoming.layers.empty()) return true;
-  // A sender cannot define a receiver's BACKING object, even with the same type.
-  for (auto const& [type, origin] : event_origins_) {
-    if (incoming.layers.contains(origin)) return false;
-  }
-  ae::RamDomainStorage scratch;
-  scratch.state = incoming.layers;
-  std::vector<StoredClassChainInfo> chains;
-  if (!ValidateStoredClassChains(scratch, &chains)) return false;
-  ae::DomainGraph supply{&domain_};
-  ae::Domain isolated{scratch};
-  ae::DomainGraph check{&isolated, ae::GraphSerializationScope::NetworkShared};
-  auto const root = scratch.state.find(incoming.root_id);
-  if (root == scratch.state.end() || !root->second) return false;
-  bool const standalone = root->second->contains(Event::kClassId);
-  for (auto const& chain : chains) {
-    auto const bound = event_origins_.find(chain.most_derived_class_id);
-    if (bound == event_origins_.end()) continue;
-    auto const origin = bound->second;
-    auto occurrence = check.LoadRoot(chain.obj_id);
-    if (!occurrence || occurrence->origin_id() != origin) return false;
-    // Standalone Event validation walks its loaded payload only. A complete
-    // node snapshot also checks the closure of unloaded journal references.
-    if (standalone || incoming.layers.contains(origin)) continue;
-    auto prefab = supply.LoadRoot(origin);
-    SharedGraphSnapshot leaf;
-    if (!prefab || prefab->GetClassId() != bound->first ||
-        !CaptureSharedGraph(*prefab, leaf) || leaf.layers.size() != 1 ||
-        !leaf.layers.contains(origin)) return false;
-    incoming.layers.merge(leaf.layers);
-  }
-  // Normal closed-graph validation and import still run. Import reuses the
-  // known constant and never copies its bytes to either writable store.
-  return true;
+bool SharedSyncRuntime::ValidateBoundGraph(SharedGraphSnapshot const& snapshot) const {
+  return ValidateSharedGraphSnapshot(snapshot, 0, event_origins_);
 }
 
 void SharedSyncRuntime::InitializeLocalState(SharedNode& node) {
@@ -817,6 +790,7 @@ bool SharedSyncRuntime::CommitLocal(ae::ObjId node_id, Event::ptr event,
   timestamp_us = stamp.timestamp_us;
   SharedGraphSnapshot frozen;
   if (!CaptureSharedGraph(*event, frozen) ||
+      (!event_origins_.empty() && !ValidateBoundGraph(frozen)) ||
       !CanInsert(*node, frozen, timestamp_us)) {
     return false;
   }
@@ -864,6 +838,7 @@ bool SharedSyncRuntime::AdmitPeer(ae::ObjId node_id, Event::ptr join_event,
   timestamp_us = stamp.timestamp_us;
   SharedGraphSnapshot frozen_join;
   if (!CaptureSharedGraph(*join_event, frozen_join) ||
+      (!event_origins_.empty() && !ValidateBoundGraph(frozen_join)) ||
       !CanInsert(*node, frozen_join, timestamp_us, joining_endpoint)) {
     return false;
   }
@@ -1108,8 +1083,7 @@ void SharedSyncRuntime::OnBytes(std::string const& source,
   }
   SharedSyncMessage message;
   bool accepted = false;
-  if (DeserializeSharedSyncMessage(bytes, message) && source != local_endpoint_ &&
-      ResolveEventOrigins(message.graph)) {
+  if (DeserializeSharedSyncMessage(bytes, message) && source != local_endpoint_) {
     switch (message.kind) {
       case SharedSyncKind::InitialState: accepted = OnInitial(source, message); break;
       case SharedSyncKind::Event: accepted = OnEvent(source, message); break;
@@ -1140,7 +1114,7 @@ bool SharedSyncRuntime::OnInitial(std::string const& source,
        (message.admission.host_endpoint != source ||
         message.admission.joining_endpoint != local_endpoint_)) ||
       !ValidateSharedGraphSnapshot(message.graph,
-                                    expectation->second.class_id)) {
+                                    expectation->second.class_id, event_origins_)) {
     return false;
   }
   // Check topology and exact frozen coverage in an independent native Domain.
@@ -1175,7 +1149,7 @@ bool SharedSyncRuntime::OnInitial(std::string const& source,
     return false;
   }
   ae::Ptr<ae::Obj> imported;
-  if (!ImportSharedGraphNewObjects(message.graph, domain_, storage_, imported)) {
+  if (!ImportSharedGraphNewObjects(message.graph, domain_, storage_, imported, event_origins_)) {
     return false;
   }
   SharedNode::ptr node{&domain_, message.node_id, {}, imported};
@@ -1205,7 +1179,7 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
   // Before initial state (or a missing dependency) no success ACK is sent.
   // The sender's durable pending packet is retried after the prerequisite.
   if (!node.is_valid() || !FindPeer(*node, source).is_valid() ||
-      !ValidateSharedGraphSnapshot(message.graph, Event::kClassId)) {
+      !ValidateSharedGraphSnapshot(message.graph, Event::kClassId, event_origins_)) {
     return false;
   }
   bool const sequenced = message.minor >= 2;
@@ -1287,7 +1261,7 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
     return false;
   }
   ae::Ptr<ae::Obj> imported;
-  if (!ImportSharedGraphNewObjects(message.graph, domain_, storage_, imported)) {
+  if (!ImportSharedGraphNewObjects(message.graph, domain_, storage_, imported, event_origins_)) {
     return false;
   }
   Event::ptr event{&domain_, message.event_id, {}, imported};

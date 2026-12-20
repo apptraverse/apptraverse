@@ -1076,19 +1076,50 @@ void TestEventOriginsUseOnlyReceiverSupply() {
   prefab->text.clear();
   prefab->room_reference = {};
   prefab.Save();
-  CHECK(!pair.b->runtime->BindEventPrefab(prefab));
+  CHECK(!pair.b->runtime->BindEventPrefab(prefab, pair.b->storage));
   prefab->SetObjectScope({{}, {}, true});
   prefab.Save();
-  CHECK(pair.b->runtime->BindEventPrefab(prefab));
+  ae::RamDomainStorage supply;
+  CHECK(!pair.b->runtime->BindEventPrefab(prefab, supply));
+  supply.state.emplace(prefab.id(), pair.b->storage.state.at(prefab.id()));
+  supply.object_scopes.emplace(prefab.id(), prefab->object_scope());
+  CHECK(pair.b->runtime->BindEventPrefab(prefab, supply));
+  auto sender = AppendSyncTextEvent::ptr::Create(
+      ae::CreateWith{*pair.h->domain}.with_id(prefab.id()));
+  sender->text.clear();
+  sender->room_reference = {};
+  sender->SetObjectScope(prefab->object_scope());
+  sender.Save();
+  CHECK(pair.h->runtime->BindEventPrefab(sender, supply));
   auto event = AppendSyncTextEvent::ptr::Create(ae::CreateWith{*pair.h->domain});
-  event->SetOriginId(prefab.id());
   event->text = "|from prefab";
   event->room_reference = {};
+  auto const saved = pair.disk_h.saves;
+  CHECK(!pair.h->runtime->CommitLocal(id, event, 100));
+  CHECK(pair.disk_h.saves == saved && pair.h->Room(id).journal.empty());
+  event->SetOriginId(prefab.id());
   CHECK(pair.h->runtime->CommitLocal(id, event, 100));
   pair.Service(0);
   auto const data = pair.Packet(SharedSyncKind::Event, "H", event.id());
   auto const valid = pair.Decode(data);
   CHECK(!valid.graph.layers.contains(prefab.id()));
+  SharedGraphSnapshot initial;
+  CHECK(CaptureSharedGraph(pair.h->Room(id), initial));
+  CHECK(pair.b->runtime->ValidateBoundGraph(initial));
+  {
+    ae::RamDomainStorage scratch;
+    scratch.state = initial.layers;
+    ae::Domain domain{scratch};
+    ae::DomainGraph read{&domain, ae::GraphSerializationScope::NetworkShared};
+    auto held = read.LoadRoot(id);
+    CHECK(held);
+    auto* room = held.as<SyncRoom>();
+    room->journal.front().event = Event::ptr::Declare(
+        ae::CreateWith{domain}.with_id(prefab.id()));
+    SharedGraphSnapshot invalid;
+    CHECK(CaptureSharedGraph(*room, invalid));
+    CHECK(!pair.b->runtime->ValidateBoundGraph(invalid));
+  }
   CHECK(pair.network.Drop(data.id));
   auto const before = pair.b->storage.state;
   auto reject = [&](SharedSyncMessage invalid) {

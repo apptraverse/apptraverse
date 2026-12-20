@@ -2,6 +2,7 @@
 #define APPTRAVERSE_SHARED_GRAPH_H_
 
 #include <cstdint>
+#include <map>
 #include <vector>
 
 #include "aether-miscpp/reflect/reflect.h"
@@ -36,9 +37,12 @@ bool DeserializeSharedGraph(std::vector<std::uint8_t> const& bytes,
 // Validate native class chains, deserialize all layers in a disposable Domain,
 // and check that serialized references stay within the packet's closed graph.
 // expected_root_base_class_id == 0 accepts any registered root class.
+using SharedEventOrigins = std::map<std::uint32_t, ae::ObjId>;
+
 bool ValidateSharedGraphSnapshot(
     SharedGraphSnapshot const& snapshot,
-    std::uint32_t expected_root_base_class_id = 0);
+    std::uint32_t expected_root_base_class_id = 0,
+    SharedEventOrigins const& origins = {});
 
 // Preserve native object identities. Known loaded/cold objects are reused and
 // their layers are NEVER replaced with potentially stale packet state. All
@@ -49,7 +53,8 @@ bool ValidateSharedGraphSnapshot(
 bool ImportSharedGraphNewObjects(SharedGraphSnapshot const& snapshot,
                                  ae::Domain& domain,
                                  ae::IDomainStorage& storage,
-                                 ae::Ptr<ae::Obj>& out_root);
+                                 ae::Ptr<ae::Obj>& out_root,
+                                 SharedEventOrigins const& origins = {});
 
 }  // namespace apptraverse
 
