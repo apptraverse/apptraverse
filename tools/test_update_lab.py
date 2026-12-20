@@ -137,6 +137,9 @@ def main():
             exe = "update_lab.exe" if path.parent.name == "windows-x64" else "update_lab"
             assert raw == (path.parent / exe).read_bytes(), path
     check(f"{len(packages)} image packages decode as raw LZMA1", True)
+    edges = list(images.glob("R*/deltas/from-R*"))
+    check("published package tree contains only forward edges", edges and
+          all(int(edge.name[6:]) + 1 == int(edge.parent.parent.name[1:]) for edge in edges))
 
     # Offline installation uses the binary and full state of the selected release.
     for revision in range(4):
@@ -183,6 +186,37 @@ def main():
           updated["release"] == 3 and updated["requested"] == expected and updated["installed"] == {"ru": 3})
     check("inactive locale is ready without a new download", host.launch(probe, "--language", "ru", "--store", live)["requested"] == [])
     check("current installation reports zero bytes", host.launch(probe, "--store", live)["offer"] == "R3 / E1 · 0 B")
+
+    # Traversing R1 does not confirm it. A lower release can only be restored
+    # from this installation's own previously used inventory.
+    skipped = host.launch(probe, "--store", run / "no-service", "--release", "1", expected=2)
+    check("unactivated intermediate release is not a rollback point", skipped["release"] == 3 and
+          skipped["phase"] == "error" and not skipped["requested"])
+
+    first_r2 = run / "first-r2-profile"
+    baseline = host.launch(first_r2, "--image", images / "R2", "--note", "first R2",
+                           "--device", "R2-device", "--rate", "32123")
+    later = host.launch(first_r2, "--release", "3", "--rate", "0")
+    check("late clean install has R2 as its forward baseline", baseline["release"] == 2 and
+          later["release"] == 3 and later["requested"] == ["delta/2/3", f"executable/{host.platform}/1"])
+    below_floor = host.launch(first_r2, "--store", run / "no-service", "--release", "1", expected=2)
+    check("rollback below a late first installation is rejected offline", below_floor["release"] == 3 and
+          below_floor["phase"] == "error" and not below_floor["requested"])
+    restored = host.launch(first_r2, "--store", run / "no-service", "--release", "2",
+                           "--note", "edited before rollback", "--rate", "32123")
+    check("late first release is retained and restored offline with current USER and LOCAL",
+          restored["release"] == 2 and restored["executable"] == 0 and restored["ready"] and
+          not restored["requested"] and "local release history" in restored["message"] and
+          restored["note"] == "edited before rollback" and restored["device"] == "R2-device" and
+          restored["rate"] == 32123 and restored["clone_ids"] == later["clone_ids"])
+
+    historical_export = run / "historical-r0.ats"
+    old_user = host.launch(run / "historical-r0-profile", "--note", "imported from R0", "--export", historical_export)
+    imported = host.launch(first_r2, "--store", run / "no-service", "--import", historical_export)
+    check("an older USER export does not lower the device's installed release",
+          imported["release"] == 2 and imported["ready"] and imported["note"] == old_user["note"] and
+          imported["clone_ids"] == old_user["clone_ids"] and imported["device"] == "R2-device" and
+          imported["rate"] == 32123 and not imported["requested"])
 
     # Stop at the real protocol boundary between staging and the launcher's trial.
     trial_profile = run / "offline-trial"
@@ -248,8 +282,9 @@ def main():
     check("S1 preserves existing clone ObjIds", state["clone_ids"] == initial_ids)
     state = host.launch(profile, "--badge-first", "custom S1", "--add-clone")
     check("new clone captures the updated prefab defaults", len(state["clones"]) == 4 and "S1 / prefab R3" in state["clones"][-1])
-    state = host.launch(profile, "--release", "0")
-    check("navigate back to old executable and supply", state["release"] == 0 and state["executable"] == 0)
+    state = host.launch(profile, "--store", run / "no-service", "--release", "0")
+    check("restore previously active executable and supply offline", state["release"] == 0 and
+          state["executable"] == 0 and not state["requested"] and "local release history" in state["message"])
     state = host.launch(profile, "--note", "edited by old executable")
     state = host.launch(profile, "--release", "3", "--language", "de")
     check("unknown S1 layer survives old executable save", "custom S1" in state["clones"][0] and state["note"] == "edited by old executable")

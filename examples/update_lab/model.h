@@ -16,7 +16,8 @@ inline constexpr ae::ObjId kUserId{0x7b100001}, kLocalId{0x7b100002},
     kSupplyId{0x7b100011}, kBootstrapId{0x7b100012},
     kPrefabCatalogId{0x7b100013}, kUserChangedPrefabId{0x7b100014},
     kLocalChangedPrefabId{0x7b100015}, kDownloadChangedPrefabId{0x7b100016},
-    kImageControlId{0x7b400001}, kLocalizedImageControlId{0x7b400002};
+    kImageControlId{0x7b400001}, kLocalizedImageControlId{0x7b400002},
+    kTextureVariantId{0x7b400003};
 class Image : public ae::Obj {
   APPTRAVERSE_NAMED_OBJECT("update_lab::Image", Image, ae::Obj, 0)
  protected:
@@ -39,6 +40,22 @@ class ImageControl : public ae::Obj {
   AE_OBJECT_REFLECT(AE_MMBR(image))
   template<class D> void Load(ae::Version<0>, D& d) { d(base_, image); }
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, image); }
+};
+// An alternative input of Image, stored in the exact preset component.
+class TextureVariant : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT("update_lab::TextureVariant", TextureVariant, ae::Obj, 0)
+ protected:
+  TextureVariant() = default;
+ public:
+  explicit TextureVariant(ae::ObjProp p) : Obj{p} {}
+  ae::ObjId image;
+  unsigned revision{}, width{}, height{}, recipe{};
+  TextureFormat format{TextureFormat::Jpeg};
+  std::vector<Bytes> levels;
+  AE_OBJECT_REFLECT(AE_MMBR(image), AE_MMBR(revision), AE_MMBR(width), AE_MMBR(height),
+      AE_MMBR(recipe), AE_MMBR(format), AE_MMBR(levels))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, image, revision, width, height, recipe, format, levels); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, image, revision, width, height, recipe, format, levels); }
 };
 struct ImageData {
   std::uint32_t id{};
@@ -110,17 +127,22 @@ class SupplyDefinition : public ae::Obj {
 };
 class UserChanged;
 class UserState : public apptraverse::NodeFor<UserState> {
-  APPTRAVERSE_NAMED_OBJECT("update_lab::UserState", UserState, apptraverse::Node, 0)
+  APPTRAVERSE_NAMED_OBJECT("update_lab::UserState", UserState, apptraverse::Node, 1)
  protected:
   UserState() = default;
  public:
   explicit UserState(ae::ObjProp p) : NodeFor{p} {}
   std::string language, note;
   unsigned release;
+  TextureQuality texture_quality{TextureQuality::Auto};
   std::vector<TextObject::ptr> clones;
-  AE_OBJECT_REFLECT(AE_MMBR(language), AE_MMBR(note), AE_MMBR(release), AE_MMBR(clones))
+  AE_OBJECT_REFLECT(AE_MMBR(language), AE_MMBR(note), AE_MMBR(release), AE_MMBR(clones), AE_MMBR(texture_quality))
   template<class D> void Load(ae::Version<0>, D& d) { d(base_, language, note, release, clones); }
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, language, note, release, clones); }
+  template<class D> void Load(ae::Version<1>, D& d) { d(base_, texture_quality); }
+  template<class D> void Save(ae::Version<1>, D& d) const { d(base_, texture_quality); }
+  bool ShouldSaveVersion(ae::Version<0>) const { return true; }
+  bool ShouldSaveVersion(ae::Version<1>) const { return texture_quality != TextureQuality::Auto; }
   void Apply(UserChanged const&);
   void Change(unsigned action, std::string text, unsigned value = 0, TextObject::ptr clone = {});
   ae::ObjPtr<UserChanged> event_prefab;
@@ -235,7 +257,10 @@ struct DistributionView {
 };
 struct BitmapView {
   std::string bitmap, localized_bitmap;
-  AE_REFLECT_MEMBERS(bitmap, localized_bitmap)
+  std::string preset;
+  unsigned resolution{};
+  TextureQuality quality{TextureQuality::Auto};
+  AE_REFLECT_MEMBERS(bitmap, localized_bitmap, preset, resolution, quality)
 };
 struct ViewData {
   std::vector<std::string> text, languages, clones;

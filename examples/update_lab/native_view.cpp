@@ -1,6 +1,7 @@
 #include "native_view.h"
 
 #include <algorithm>
+#include <array>
 
 namespace update_lab {
 namespace {
@@ -38,7 +39,7 @@ std::string ByteCount(std::uint64_t bytes) {
 }
 }  // namespace
 
-UiLayoutNode BuildWindowLayout(bool lifecycle, bool artwork, bool localized_artwork) {
+UiLayoutNode BuildWindowLayout(bool lifecycle, bool artwork, bool localized_artwork, bool texture_quality) {
   std::vector<UiLayoutNode> rows;
   rows.push_back(Control(Slot::Greeting, 0, 32));
   if (lifecycle) rows.push_back(Control(Slot::Installed, 0, 22));
@@ -48,6 +49,7 @@ UiLayoutNode BuildWindowLayout(bool lifecycle, bool artwork, bool localized_artw
     if (localized_artwork) images.push_back(Control(Slot::LocalizedArtwork, 120, 88, 1));
     rows.push_back(Row(std::move(images)));
   }
+  if (texture_quality) rows.push_back(Control(Slot::TextureQuality, 230, 32));
   rows.push_back(Row({Control(Slot::LanguageLabel, 160, 22, 1),
                       Control(Slot::ReleaseLabel, 160, 22, 1)}));
   rows.push_back(Row({Control(Slot::Languages, 160, 88, 1),
@@ -73,6 +75,16 @@ UiLayoutNode BuildWindowLayout(bool lifecycle, bool artwork, bool localized_artw
   auto root = Stack(UiLayoutFlow::kVertical, std::move(rows));
   root.padding = 20;
   return root;
+}
+
+std::string DescribeTextureQuality(ViewData const& data) {
+  static constexpr std::array english{"Auto", "Low", "Medium", "High"};
+  static constexpr std::array russian{"Авто", "Низкая", "Средняя", "Высокая"};
+  auto quality = static_cast<std::size_t>(data.artwork.quality);
+  auto const& labels = data.language == "ru" ? russian : english;
+  auto prefix = data.language == "ru" ? "Детализация " : "Texture quality ";
+  return prefix + std::string{labels.at(quality)} + " · " + data.artwork.preset + " · " +
+      std::to_string(data.artwork.resolution) + " px";
 }
 
 std::string LanguageName(std::string_view locale) {

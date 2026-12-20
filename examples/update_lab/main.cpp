@@ -1,5 +1,6 @@
 #include "session.h"
 #include "install.h"
+#include "bitmap_cache.h"
 #include <chrono>
 #include <iostream>
 #include "apptraverse/noninteractive_crt.h"
@@ -56,6 +57,7 @@ int main(int argc, char** argv) {
 #else
   RegisterModel();
   Options options;
+  options.texture_device = LauncherTextureProfile({});
   for (int n = 1; n < argc; ++n) {
     std::string a = argv[n];
     auto next = [&]() -> std::string { if (n + 1 == argc) Fail("missing option value"); return argv[++n]; };
@@ -77,6 +79,13 @@ int main(int argc, char** argv) {
     else if (a == "--device") options.device = next();
     else if (a == "--rename-first") options.rename = next();
     else if (a == "--badge-first") options.badge = next();
+    else if (a == "--texture-quality") {
+      options.texture_quality = ParseTextureQuality(next());
+      if (!options.texture_quality) Fail("invalid texture quality");
+    } else if (a == "--texture-budget" || a == "--texture-max-size" || a == "--texture-formats") {
+      if (!ApplyTextureProfileOption(options.texture_device, a, next())) Fail("invalid texture device profile");
+      options.texture_profile_override = true;
+    } else if (a == "--texture-on-demand") options.texture_on_demand = true;
     else if (a == "--latest") options.latest = true;
     else if (a == "--data-only") options.data_only = true;
     else if (a == "--release") options.release = std::stoi(next());
@@ -100,7 +109,7 @@ int main(int argc, char** argv) {
   auto helper = ExecutableDirectory() / BitmapHelperName();
   InstalledImage installed;
   if (!options.app.empty() && ReadInstalled(options.profile, installed) &&
-      installed.release.supply.starts_with("supply-cache/") &&
+      installed.release.supply.starts_with("supply-cache/") && !(options.texture_on_demand && installed.texture) &&
       !PrepareBitmapCache(options.profile, installed, helper)) Fail("bitmap cache cold repair failed");
   if (options.data_only && options.broken) Fail("data-only update cannot install a broken executable fixture");
   return options.headless ? RunHeadless(options) : RunNative(options);

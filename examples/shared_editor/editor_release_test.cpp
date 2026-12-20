@@ -67,8 +67,8 @@ int main(int argc, char** argv) {
     CHECK(deployment->registration_parent_uid == parent && deployment->push_uid == push);
     CHECK(definition->deployment.Load().get() == deployment.get());
   }
-  for (unsigned from = 0; from < 3; ++from) for (unsigned to = 0; to < 3; ++to) {
-    if (from + 1 != to && to + 1 != from) continue;
+  for (unsigned to = 1; to < 3; ++to) {
+    auto from = to - 1;
     auto materialized = supplies[from]; unsigned revision = from;
     auto delta = update_lab::DeltaState(supplies[from], supplies[to], from, to);
     CHECK(!delta.empty());
@@ -83,13 +83,13 @@ int main(int argc, char** argv) {
     auto changed = old_ru; unsigned revision = 0;
     CHECK(update_lab::ApplyStatePackage(update_lab::DeltaState(old_ru, new_ru, 0, 2), changed, revision) && revision == 2);
     CHECK(changed.state == new_ru.state && old_ru.state != new_ru.state);
-    CHECK(update_lab::ApplyStatePackage(update_lab::DeltaState(new_ru, old_ru, 2, 0), changed, revision) && revision == 0);
+    CHECK(update_lab::ApplyStatePackage(update_lab::FullState(old_ru, 0), changed, revision) && revision == 0);
     CHECK(changed.state == old_ru.state);
     update_lab::Catalog catalog{update_lab::kCatalogFormat, 2, {}, {}, {{update_lab::Platform(), {0,1,2}}}, {}};
     for (unsigned i = 0; i < 3; ++i) catalog.releases.push_back({i, i == 2 ? 1U : 0U, "supply/" + std::to_string(i),
         {{"en", "", EditorLocaleId("en").id(), 0}, {"ru", update_lab::LanguageId(i == 2 ? 2 : 0, "ru"), EditorLocaleId("ru").id(), i == 2 ? 2U : 0U},
          {"de", update_lab::LanguageId(1, "de"), EditorLocaleId("de").id(), 1}}});
-    for (auto id : {update_lab::DeltaId(1,2), update_lab::DeltaId(2,1), update_lab::DeltaId(0,2,"ru"), update_lab::DeltaId(2,0,"ru")})
+    for (auto id : {update_lab::DeltaId(1,2), update_lab::DeltaId(0,2,"ru")})
       catalog.components.push_back({id, 1, id});
     update_lab::ResolveRequest request{}; request.platform = update_lab::Platform(); request.current = 1; request.executable = 1;
     request.target = {2, "en"}; request.installed = {{"en",0},{"ru",0}};
@@ -99,9 +99,8 @@ int main(int argc, char** argv) {
     request.installed = {{"en",0}};
     CHECK(update_lab::Resolve(catalog, request, plan).empty() && plan.resources.empty());
     request.current = 2; request.executable = 0; request.target = {1,"en"}; request.installed = {{"en",0},{"ru",2}};
-    CHECK(update_lab::Resolve(catalog, request, plan).empty());
-    CHECK(plan.resources.size() == 1 && plan.resources[0].steps == std::vector<std::string>{update_lab::DeltaId(2,0,"ru")});
-    std::cout << "PASS changed RU native forward/reverse resource delta, installed-only optional planner\n";
+    CHECK(update_lab::Resolve(catalog, request, plan).find("retained local installation") != std::string::npos);
+    std::cout << "PASS changed RU native forward delta, installed-only optional planner and local restore boundary\n";
   }
   ae::RamDomainStorage user;
   ae::ObjId document_id, original_edit;
@@ -161,5 +160,5 @@ int main(int argc, char** argv) {
     CHECK(clone->label == "USER override" && clone->badge == "USER S1 override");
     std::cout << "PASS actual S0 prefab clone to R2 S1, origin/inherited layer/USER S0+S1 overrides/rollback\n";
   }
-  std::cout << "PASS R0/E0, R1/E0 locales, R2/E1 linked image; full adjacent forward/reverse native deltas; cold USER S0 text/Unicode/IDs/undo unchanged\n";
+  std::cout << "PASS R0/E0, R1/E0 locales, R2/E1 linked image; full and adjacent forward native deltas; cold USER S0 text/Unicode/IDs/undo unchanged\n";
 }

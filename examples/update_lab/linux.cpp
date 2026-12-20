@@ -100,7 +100,7 @@ class Window {
 
   GtkWidget *scroller{}, *viewport{}, *mount{};
   std::unique_ptr<apptraverse::ApplicationUiSession> ui;
-  std::array<GtkWidget*, static_cast<std::size_t>(Slot::Broken) + 1> controls{};
+  std::array<GtkWidget*, static_cast<std::size_t>(Slot::TextureQuality) + 1> controls{};
   List languages, releases, clones;
   bool initialized{false}, rendering{false};
   guint layout_idle{};
@@ -289,6 +289,10 @@ void Window::Render() {
   SetButton(Get(Slot::Pause), display.pause);
   gtk_widget_set_sensitive(Get(Slot::Pause), display.pause_enabled);
   SetLabel(Get(Slot::Status), display.status);
+  auto quality = Get(Slot::TextureQuality);
+  gtk_widget_set_visible(quality, !data.artwork.preset.empty());
+  if (!data.artwork.preset.empty()) SetButton(quality, DescribeTextureQuality(data));
+  gtk_widget_set_sensitive(quality, !data.restarting);
 
   if (Lifecycle()) {
     auto lifecycle = DescribeLifecycle(data);
@@ -436,6 +440,8 @@ void Window::Create() {
   }
   AccessibleName(Get(Slot::Artwork), "Artwork");
   AccessibleName(Get(Slot::LocalizedArtwork), "Localized artwork");
+  Action(Slot::TextureQuality, "texture-quality");
+  gtk_widget_set_no_show_all(Get(Slot::TextureQuality), TRUE);
   Label(Slot::LanguageLabel);
   Label(Slot::ReleaseLabel);
   AddList(Slot::Languages, languages, GTK_SELECTION_SINGLE);
