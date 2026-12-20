@@ -38,15 +38,18 @@ final class AppTraverseIosUi: XCTestCase {
         return nestedScroll.exists ? nestedScroll : wrapper
     }
 
-    private func catalogScrollPosition(in app: XCUIApplication,
-                                       list: XCUIElement) -> CatalogScrollPosition? {
-        guard list.exists else { return nil }
-        let viewport = list.frame
-        let identifier = NSPredicate(format: "identifier MATCHES %@", "row-[0-9]+")
-        let visible = app.descendants(matching: .any).matching(identifier).allElementsBoundByIndex
-            .map { (row: $0.identifier, frame: $0.frame) }
-            .filter { $0.frame.intersection(viewport).height > 0.5 }
-            .sorted { $0.frame.minY < $1.frame.minY }
+    private func catalogScrollPosition(list: XCUIElement) -> CatalogScrollPosition? {
+        // A lazy list can mount or unmount rows while a gesture decelerates.
+        // Read row and viewport geometry from the same accessibility snapshot.
+        guard let snapshot = try? list.snapshot(), !snapshot.frame.isEmpty else { return nil }
+        let viewport = snapshot.frame
+        func visibleRows(in element: any XCUIElementSnapshot) -> [(row: String, frame: CGRect)] {
+            if element.identifier.hasPrefix("row-"), element.frame.intersection(viewport).height > 0.5 {
+                return [(element.identifier, element.frame)]
+            }
+            return element.children.flatMap(visibleRows(in:))
+        }
+        let visible = visibleRows(in: snapshot).sorted { $0.frame.minY < $1.frame.minY }
         guard let top = visible.first else { return nil }
         var offset = max(0, viewport.minY - top.frame.minY)
         if abs(top.frame.minY - viewport.minY) < 1, let next = visible.dropFirst().first,
@@ -58,14 +61,13 @@ final class AppTraverseIosUi: XCTestCase {
         return CatalogScrollPosition(row: top.row, offset: offset)
     }
 
-    private func waitForCatalogScrollPosition(in app: XCUIApplication, list: XCUIElement,
-                                              timeout: TimeInterval,
+    private func waitForCatalogScrollPosition(list: XCUIElement, timeout: TimeInterval,
                                               accepts: @escaping (CatalogScrollPosition) -> Bool)
         -> CatalogScrollPosition? {
         var previous: CatalogScrollPosition?
         var settled: CatalogScrollPosition?
         let stable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard let position = self.catalogScrollPosition(in: app, list: list),
+            guard let position = self.catalogScrollPosition(list: list),
                   accepts(position) else {
                 previous = nil
                 return false
@@ -80,12 +82,42 @@ final class AppTraverseIosUi: XCTestCase {
         return XCTWaiter.wait(for: [stable], timeout: timeout) == .completed ? settled : nil
     }
 
+    private func launchMountedCatalog(_ app: XCUIApplication, arguments: [String]) -> String {
+        let checkpointID = UUID().uuidString
+        app.launchArguments = arguments + ["--checkpoint-id", checkpointID]
+        print("Mounted catalog \(arguments.joined(separator: " ")) --checkpoint-id \(checkpointID)")
+        app.launch()
+        return checkpointID
+    }
+
+    private func backgroundAndTerminateCatalog(_ app: XCUIApplication, checkpointID: String) {
+        let checkpoint = XCTDarwinNotificationExpectation(
+            notificationName: "org.apptraverse.WindowCatalog.acceptance.checkpoint.\(checkpointID)")
+        let background = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.state == .runningBackground || app.state == .runningBackgroundSuspended
+        }, object: nil)
+        XCUIDevice.shared.press(.home)
+        XCTAssertEqual(XCTWaiter.wait(for: [background], timeout: 15), .completed,
+                       "The app did not reach the system background.")
+        if XCTWaiter.wait(for: [checkpoint], timeout: 15) != .completed {
+            print("Checkpoint notification was not observed. The next launch requires the saved receipt.")
+        }
+        app.terminate()
+        XCTAssertEqual(app.state, .notRunning)
+    }
+
     func testWindowCatalogMountedScrollRestoresAfterColdLaunch() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["APPTRAVERSE_TEST_CATALOG_SCROLL"] == "1",
-                         "Requires the dedicated physical WindowCatalog acceptance app.")
-        let app = XCUIApplication(bundleIdentifier: "org.apptraverse.WindowCatalog.ios.acceptance.debug")
-        app.launchArguments = ["--mounted-scroll", "--run-id", "xcui-scroll-" + UUID().uuidString]
-        app.launch()
+                         "Requires the dedicated embedded WindowCatalog acceptance app.")
+        let bundle = ProcessInfo.processInfo.environment["APPTRAVERSE_TEST_CATALOG_SCROLL_BUNDLE"] ??
+            "org.apptraverse.WindowCatalog.ios.acceptance.debug"
+        XCTAssertTrue(["org.apptraverse.WindowCatalog.ios.acceptance.debug",
+                       "org.apptraverse.WindowCatalog.ios.acceptance.loadonly"].contains(bundle))
+        let app = XCUIApplication(bundleIdentifier: bundle)
+        let recipient = "xcui-scroll-" + UUID().uuidString
+        let donor = "xcui-scroll-" + UUID().uuidString
+        let recipientArguments = ["--mounted-scroll", "--run-id", recipient]
+        let recipientCheckpoint = launchMountedCatalog(app, arguments: recipientArguments)
         defer { app.terminate() }
         assertPage("Window Catalog", in: app)
 
@@ -102,7 +134,7 @@ final class AppTraverseIosUi: XCTestCase {
 
         let list = catalogList(in: app)
         XCTAssertTrue(list.waitForExistence(timeout: 15))
-        let initial = try XCTUnwrap(waitForCatalogScrollPosition(in: app, list: list, timeout: 10) {
+        let initial = try XCTUnwrap(waitForCatalogScrollPosition(list: list, timeout: 10) {
             $0.offset < 1
         }, "The isolated list must start unscrolled.")
         var scrolled: CatalogScrollPosition?
@@ -110,7 +142,7 @@ final class AppTraverseIosUi: XCTestCase {
             let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
             let end = start.withOffset(CGVector(dx: 0, dy: -distance))
             start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
-            scrolled = waitForCatalogScrollPosition(in: app, list: list, timeout: 4) {
+            scrolled = waitForCatalogScrollPosition(list: list, timeout: 4) {
                 $0.offset >= 6 && !$0.matches(initial, tolerance: 2)
             }
             if scrolled != nil { break }
@@ -122,23 +154,61 @@ final class AppTraverseIosUi: XCTestCase {
             $0.add(attachment)
         }
 
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackgroundSuspended, timeout: 30),
-                      "The app did not suspend after reaching the background save boundary.")
-        app.terminate()
-        XCTAssertEqual(app.state, .notRunning)
-        app.launch()
+        backgroundAndTerminateCatalog(app, checkpointID: recipientCheckpoint)
+        let coldCheckpoint = launchMountedCatalog(app, arguments: recipientArguments +
+            ["--require-checkpoint", recipientCheckpoint])
         assertPage("Window Catalog", in: app)
         let restoredList = catalogList(in: app)
-        let restored = try XCTUnwrap(waitForCatalogScrollPosition(in: app, list: restoredList, timeout: 20) {
+        let restored = try XCTUnwrap(waitForCatalogScrollPosition(list: restoredList, timeout: 20) {
             $0.matches(saved, tolerance: 2)
         }, "The cold list did not restore \(saved.row) at \(saved.offset) points. " +
-            "Observed \(String(describing: catalogScrollPosition(in: app, list: restoredList))).")
+            "Observed \(String(describing: catalogScrollPosition(list: restoredList))).")
         XCTContext.runActivity(named: "Cold launch restored \(restored.row), \(restored.offset) points from its top") {
             let attachment = XCTAttachment(screenshot: app.screenshot())
             attachment.lifetime = .keepAlways
             $0.add(attachment)
         }
+
+        backgroundAndTerminateCatalog(app, checkpointID: coldCheckpoint)
+        let donorCheckpoint = launchMountedCatalog(app, arguments: [
+            "--mounted-scroll", "--run-id", donor, "--seed-user-from", recipient,
+            "--require-source-checkpoint", coldCheckpoint,
+        ])
+        assertPage("Window Catalog", in: app)
+        let donorList = catalogList(in: app)
+        let donorInitial = try XCTUnwrap(waitForCatalogScrollPosition(list: donorList, timeout: 20) {
+            $0.matches(initial, tolerance: 2)
+        }, "Copying USER into a fresh donor must preserve the rows and start at the default list position.")
+        XCTAssertFalse(donorInitial.matches(restored, tolerance: 2))
+        let importedTitle = "Window \(rowCount + 1)"
+        app.buttons["Add"].tap()
+        assertPage(importedTitle, in: app)
+        app.swipeUp()
+        assertPage("Window Catalog", in: app)
+        _ = try XCTUnwrap(waitForCatalogScrollPosition(list: catalogList(in: app), timeout: 20) {
+            !$0.matches(restored, tolerance: 2)
+        }, "The donor must have a different mounted scroll position when its USER is saved.")
+        backgroundAndTerminateCatalog(app, checkpointID: donorCheckpoint)
+
+        _ = launchMountedCatalog(app, arguments: recipientArguments + [
+            "--import-user-from", donor, "--require-checkpoint", coldCheckpoint,
+            "--require-source-checkpoint", donorCheckpoint,
+        ])
+        assertPage("Window Catalog", in: app)
+        let importedList = catalogList(in: app)
+        let retained = try XCTUnwrap(waitForCatalogScrollPosition(list: importedList, timeout: 20) {
+            $0.matches(saved, tolerance: 2)
+        }, "Importing donor USER must retain the recipient's mounted list position.")
+        XCTContext.runActivity(named: "Donor USER imported. Recipient retained \(retained.row) at \(retained.offset) points") {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.lifetime = .keepAlways
+            $0.add(attachment)
+        }
+        let importedRow = row(importedTitle, in: app)
+        for _ in 0..<6 where !importedRow.isHittable {
+            importedList.swipeUp()
+        }
+        XCTAssertTrue(importedRow.isHittable, "The added donor row must appear in the recipient's mounted catalog.")
     }
 
     private func brightness(of element: XCUIElement) -> Double? {

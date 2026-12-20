@@ -19,22 +19,22 @@ private struct SavedCatalogScroll: Codable {
 }
 
 private final class CatalogScenario {
+    enum Mode {
+        case full, composition, scroll, focus
+        case accessibility(voiceOverInput: Bool)
+    }
+
     let host: MacApplicationHost
     let directory: URL
     let evidence: URL
     let cold: Bool
-    let compositionOnly: Bool
-    let scrollOnly: Bool
-    let accessibilityOnly: Bool
+    let mode: Mode
 
-    init(directory: URL, evidence: URL, cold: Bool, compositionOnly: Bool, scrollOnly: Bool,
-         accessibilityOnly: Bool) {
+    init(directory: URL, evidence: URL, cold: Bool, mode: Mode) {
         self.directory = directory
         self.evidence = evidence
         self.cold = cold
-        self.compositionOnly = compositionOnly
-        self.scrollOnly = scrollOnly
-        self.accessibilityOnly = accessibilityOnly
+        self.mode = mode
         host = MacApplicationHost {
             ATCreateWindowCatalogApplicationBridge(directory.path, $0)
         }
@@ -146,6 +146,26 @@ private final class CatalogScenario {
         return menu.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title)
     }
 
+    @MainActor private func verifyFocusedCatalogMenus(_ window: NSWindow) async {
+        var previous = ""
+        await wait("the focused catalog owns the native Theme and Language menus") {
+            guard NSApp.isActive && window.isKeyWindow else { return false }
+            let theme = self.menuChoices("Theme") ?? []
+            let language = self.menuChoices("Language") ?? []
+            if theme == ["From system", "Light", "Dark", "Soft dark"] && language == ["English", "Русский"] {
+                return true
+            }
+            let groups = NSApp.mainMenu?.items.flatMap { $0.submenu?.items.map(\.title) ?? [] } ?? []
+            let diagnostic = "Native menu: Theme=\(theme), Language=\(language), groups=\(groups), " +
+                "model=\(self.host.menuGroups.map(\.title)), primaryKey=\(self.host.primaryWindowIsKey)"
+            if diagnostic != previous {
+                print(diagnostic)
+                previous = diagnostic
+            }
+            return false
+        }
+    }
+
     private func catalogControlsMatch(_ labels: [String]) -> Bool {
         guard let main else { return false }
         let buttons = main.buttons.sorted { $0.controlID < $1.controlID }
@@ -163,8 +183,9 @@ private final class CatalogScenario {
         return (files?.allObjects as? [URL] ?? []).filter { $0.lastPathComponent == "user.bin" }
     }
 
-    @MainActor private func wait(_ name: String, until ready: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(18)
+    @MainActor private func wait(_ name: String, timeout: TimeInterval = 18,
+                                 until ready: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
         while !ready() {
             if Date() >= deadline {
                 print("Activation: active=\(NSApp.isActive), policy=\(NSApp.activationPolicy().rawValue), key=\(String(describing: NSApp.keyWindow?.title)), order=\(NSApp.orderedWindows.map(\.title))")
@@ -183,17 +204,21 @@ private final class CatalogScenario {
 
         let snapshot = evidence.appendingPathComponent("catalog.json")
         try! FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
-        if accessibilityOnly {
-            await verifyCatalogAccessibility()
+        switch mode {
+        case let .accessibility(voiceOverInput):
+            await verifyCatalogAccessibility(voiceOverInput: voiceOverInput)
             return
-        }
-        if scrollOnly {
+        case .focus:
+            await verifyNativeFocus()
+            return
+        case .scroll:
             await verifyScrollRestoration()
             return
-        }
-        if compositionOnly {
+        case .composition:
             await verifyWindowComposition()
             return
+        case .full:
+            break
         }
         if cold {
             let saved = try! JSONDecoder().decode(SavedCatalog.self, from: Data(contentsOf: snapshot))
@@ -268,22 +293,7 @@ private final class CatalogScenario {
                 self.catalogControlsMatch(["Add", "Open", "Delete"])
             }
             await focus(window)
-            var previousMenuDiagnostic = ""
-            await wait("the focused catalog owns the native Theme and Language menus") {
-                guard NSApp.isActive && window.isKeyWindow else { return false }
-                let theme = self.menuChoices("Theme") ?? []
-                let language = self.menuChoices("Language") ?? []
-                if theme == ["From system", "Light", "Dark", "Soft dark"] && language == ["English", "Русский"] {
-                    return true
-                }
-                let groups = NSApp.mainMenu?.items.flatMap { $0.submenu?.items.map(\.title) ?? [] } ?? []
-                let diagnostic = "Native menu: Theme=\(theme), Language=\(language), groups=\(groups)"
-                if diagnostic != previousMenuDiagnostic {
-                    print(diagnostic)
-                    previousMenuDiagnostic = diagnostic
-                }
-                return false
-            }
+            await verifyFocusedCatalogMenus(window)
             await wait("main window receives the Windows layout commands") {
                 self.host.contextMenuItems.map(\.title) == [
                     "Layout: Automatic", "Layout: Horizontal", "Layout: Vertical",
@@ -632,7 +642,7 @@ private final class CatalogScenario {
         host.requestStop()
     }
 
-    @MainActor private func verifyCatalogAccessibility() async {
+    @MainActor private func verifyCatalogAccessibility(voiceOverInput: Bool) async {
         await wait("the fresh catalog mounts with its accessible list") {
             self.mounted(self.main) && self.list?.rows.isEmpty == true &&
                 self.catalogControlsMatch(["Add", "Open", "Delete"])
@@ -658,32 +668,94 @@ private final class CatalogScenario {
             accessibilityElement(identifier, in: window) ??
                 window.contentView.flatMap { accessibilityElement(identifier, in: $0) }
         }
-        let openButton = button("Открыть")
-        let usedAX = mountedElement(rowID) != nil
-        if let row = mountedElement(rowID) {
-            precondition((row.accessibilityCustomActions() ?? []).isEmpty)
-            precondition(row.accessibilityPerformPress())
+        let inputTimeout: TimeInterval = voiceOverInput ? 180 : 18
+        if voiceOverInput {
+            await focus(window)
+            print("READY: Enable VoiceOver and activate the row \(list!.rows[0].text) with VO-Space.")
+            fflush(stdout)
         } else {
-            print("BLOCKED: SwiftUI did not expose the catalog row to the in-process AX query.")
-            list!.selection.wrappedValue = list!.rows[0].id
+            await wait("the selected window exposes the first SwiftUI row for native AX Press") {
+                mountedElement(rowID) != nil
+            }
+            let row = mountedElement(rowID)!
+            precondition((row.accessibilityCustomActions() ?? []).isEmpty)
+            let pressed = row.accessibilityPerformPress()
+            precondition(pressed, "The catalog row did not accept native AX Press.")
         }
-        await wait("selection chooses the closed first row without opening it") {
-            self.list?.selectedRow == 0 && self.child(1) == nil && self.child(2) == nil
+        await wait("accessibility input selects the closed first row without opening it", timeout: inputTimeout) {
+            (!voiceOverInput || NSWorkspace.shared.isVoiceOverEnabled) &&
+                self.list?.selectedRow == 0 && self.child(1) == nil && self.child(2) == nil
         }
-        if usedAX {
-            let buttonID = "button-\(openButton.id)"
+        if voiceOverInput {
+            print("READY: Activate the button «Открыть» with VO-Space.")
+            fflush(stdout)
+        } else {
+            let buttonID = "button-\(button("Открыть").id)"
             await wait("the Open button exposes its localized accessibility label") {
                 guard let open = mountedElement(buttonID) else { return false }
                 return open.accessibilityLabel() == "Открыть" || open.accessibilityTitle() == "Открыть"
             }
-            precondition(mountedElement(buttonID)!.accessibilityPerformPress())
-        } else {
-            openButton.click()
+            let pressed = mountedElement(buttonID)!.accessibilityPerformPress()
+            precondition(pressed, "The localized Open button did not accept native AX Press.")
         }
-        await wait("activating the localized Open button mounts the selected child") {
-            self.mounted(self.child(1)) && self.child(2) == nil && self.list?.selectedRow == 0
+        await wait("accessibility activation opens only the selected child", timeout: inputTimeout) {
+            (!voiceOverInput || NSWorkspace.shared.isVoiceOverEnabled) &&
+                self.mounted(self.child(1)) && self.child(2) == nil && self.list?.selectedRow == 0
         }
         captureLayout(window, "catalog-accessibility")
+        host.requestStop()
+    }
+
+    @MainActor private func verifyNativeFocus() async {
+        await wait("the fresh catalog mounts for native focus") {
+            self.mounted(self.main) && self.catalogControlsMatch(["Add", "Open", "Delete"])
+        }
+        let catalog = host.nativeWindows[host.primarySceneID]!
+        await focus(catalog)
+        await verifyFocusedCatalogMenus(catalog)
+        let theme = menuItem("Theme", in: NSApp.mainMenu)!.submenu!
+        guard let index = theme.items.firstIndex(where: {
+            $0.title == "Soft dark" && !$0.isHidden && $0.isEnabled && $0.action != nil
+        }) else {
+            preconditionFailure("The native Theme menu has no Soft dark action.")
+        }
+        theme.performActionForItem(at: index)
+        await wait("the native menu command changes the catalog theme") {
+            self.main?.softenDark == true
+        }
+
+        button("Add").click()
+        await wait("the native focus fixture mounts an independent child") {
+            self.mounted(self.child(1)) && self.childControlsMatch(self.child(1))
+        }
+        let childWindow = host.nativeWindows[child(1)!.sceneID]!
+        await focus(childWindow)
+        await wait("the focused child has no native catalog menu commands") {
+            self.menuItem("Theme", in: NSApp.mainMenu) == nil &&
+                self.menuItem("Language", in: NSApp.mainMenu) == nil
+        }
+        let normalFrame = childWindow.frame
+        pressFullscreenKey("\u{F70E}", code: 103, in: childWindow)
+        await wait("F11 enters fullscreen only in the focused child") {
+            childWindow.isKeyWindow && self.isFullscreen(self.child(1)) && !self.isFullscreen(self.main)
+        }
+        pressFullscreenKey("\u{F70E}", code: 103, in: childWindow)
+        await wait("F11 exits child fullscreen and restores its frame") {
+            !childWindow.styleMask.contains(.fullScreen) && self.child(1)?.nativeFullscreen == false &&
+                self.child(1)?.snapshot?.state.display?.isFullscreen == false &&
+                self.frameMatches(childWindow.frame, normalFrame) && !self.isFullscreen(self.main)
+        }
+        await focus(childWindow)
+        pressFullscreenKey("\u{F70E}", code: 103, in: childWindow)
+        await wait("F11 re-enters native fullscreen") { self.isFullscreen(self.child(1)) }
+        pressFullscreenKey("\u{1B}", code: 53, in: childWindow)
+        await wait("Escape exits child fullscreen and restores its frame") {
+            !childWindow.styleMask.contains(.fullScreen) && self.child(1)?.nativeFullscreen == false &&
+                self.child(1)?.snapshot?.state.display?.isFullscreen == false &&
+                self.frameMatches(childWindow.frame, normalFrame) && !self.isFullscreen(self.main)
+        }
+        await focus(catalog)
+        await verifyFocusedCatalogMenus(catalog)
         host.requestStop()
     }
 
@@ -755,15 +827,24 @@ private struct MacWindowCatalogAcceptance: App {
 
     init() {
         ATRegisterWindowCatalogApplication()
+        let arguments = CommandLine.arguments
         func argument(_ name: String) -> URL {
-            let arguments = CommandLine.arguments
             return URL(fileURLWithPath: arguments[arguments.firstIndex(of: name)! + 1])
         }
+        let mode: CatalogScenario.Mode
+        if arguments.contains("--catalog-accessibility-only") {
+            mode = .accessibility(voiceOverInput: arguments.contains("--voice-over-input"))
+        } else if arguments.contains("--catalog-focus-only") {
+            mode = .focus
+        } else if arguments.contains("--scroll-only") {
+            mode = .scroll
+        } else if arguments.contains("--composition-only") {
+            mode = .composition
+        } else {
+            mode = .full
+        }
         let scenario = CatalogScenario(directory: argument("--state-dir"), evidence: argument("--artifacts"),
-            cold: CommandLine.arguments.contains("--cold"),
-            compositionOnly: CommandLine.arguments.contains("--composition-only"),
-            scrollOnly: CommandLine.arguments.contains("--scroll-only"),
-            accessibilityOnly: CommandLine.arguments.contains("--catalog-accessibility-only"))
+                                       cold: arguments.contains("--cold"), mode: mode)
         _host = StateObject(wrappedValue: scenario.host)
         scenario.host.onFinished = { scenario.verifyShutdown($0) }
         Task { await scenario.run() }
