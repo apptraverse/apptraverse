@@ -5,6 +5,7 @@
 #include "apptraverse/raw_service_router.h"
 #include "apptraverse/push_protocol.h"
 #include "apptraverse/noninteractive_crt.h"
+#include "apptraverse/single_file_user_storage.h"
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -78,6 +79,7 @@ int main(){
   {
     EditorPushLocal local{directory,[]{return true;}};CHECK(local.Open());
     CHECK(local.Pending()&&local.Address()=="private-device-token"&&local.Provider()=="fcm");
+    CHECK(local.Service()=="push"&&!local.Removing());
     CHECK(local.Set("push","fcm","rotated-device-token",false));CHECK(local.Confirm());
   }
   {
@@ -89,6 +91,15 @@ int main(){
   }
   {
     EditorPushLocal local{directory,[]{return true;}};CHECK(local.Open());CHECK(!local.Pending()&&local.Address().empty()&&local.Provider().empty());
+  }
+  ae::RamDomainStorage checkpoint;
+  auto const local_root = ae::ObjId{0x7e000005};
+  CHECK(LoadUserStorageFile(checkpoint, directory));
+  CHECK(checkpoint.state.contains(local_root));
+  auto const scope = checkpoint.ReadObjectScope(local_root);
+  CHECK(scope && scope->root_id == local_root && !scope->is_constant);
+  for (auto const& entry : checkpoint.state) {
+    CHECK(!checkpoint.IsConstantObject(entry.first));
   }
   CHECK(directory.is_absolute()&&std::filesystem::equivalent(directory.parent_path(),temporary)&&directory.filename().string().starts_with("apptraverse-push-local-"));
   std::filesystem::remove_all(directory,error);CHECK(!error);
