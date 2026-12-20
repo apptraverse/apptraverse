@@ -91,6 +91,7 @@ ATMacApplicationBridge* ATCreateWindowCatalogApplicationBridge(
         return application->session.Run(std::move(on_published));
       };
   callbacks.prepare_ui_presenters = [application](ae::Obj& ui_root) {
+    apptraverse::PrepareWindowCatalogPresentation(ui_root);
     apptraverse::WireWindowCatalogMainNativeFrameQueue(
         ui_root, application->session.main_native_frame_queue);
   };
@@ -199,7 +200,7 @@ ATMacApplicationBridge* ATCreateWindowCatalogApplicationBridge(
   callbacks.after_initial = [](ae::Obj& root) {
     auto& catalog = static_cast<apptraverse::WindowCatalog&>(root);
     std::vector<std::uint32_t> ids;
-    for (auto const& window : catalog.persisted.window_order) {
+    for (auto const& window : catalog.WindowOrder()) {
       ids.push_back(window.id().id());
     }
     apptraverse::ui::macos::RestoreMacDesktopZOrder(root, ids);

@@ -1295,7 +1295,7 @@ void ApplyPublishedListSelection(HWND hwnd, bool notify_list_selection_change,
   if (!notify_list_selection_change) {
     return;
   }
-  std::int32_t const desired = container->selection_index;
+  std::int32_t const desired = container->PresentationSelectionIndex();
   LRESULT const current_sel = SendMessageW(hwnd, LB_GETCURSEL, 0, 0);
   if (desired >= 0 && desired < static_cast<std::int32_t>(row_count)) {
     if (current_sel != desired) {
@@ -1451,7 +1451,7 @@ void WinDropDownPresenter::OnModelChanged() {
     Desktop()->RefreshLayout();
   }
 
-  auto const selection = container->selection_index;
+  auto const selection = container->PresentationSelectionIndex();
   if (selection != displayed_model_selection_) {
     if (SendMessageW(hwnd_, CB_GETCURSEL, 0, 0) != selection &&
         SendMessageW(hwnd_, CB_SETCURSEL, selection, 0) == CB_ERR && selection != -1)
@@ -1476,7 +1476,7 @@ bool WinDropDownPresenter::OnCommand(std::uint32_t, std::uint16_t notification) 
     if (dropdown_cancelled_) {
       // Restore from the authoritative mirror even when its selection did not
       // change during the preview. Clock publications must not commit it.
-      auto const selection = container->selection_index;
+      auto const selection = container->PresentationSelectionIndex();
       if (SendMessageW(hwnd_, CB_SETCURSEL, selection, 0) == CB_ERR && selection != -1)
         FatalWin32("CB_SETCURSEL cancelled Ui dropdown", ERROR_INVALID_DATA);
       dropdown_cancelled_ = false;

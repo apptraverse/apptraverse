@@ -2,9 +2,13 @@
 #include <deque>
 #include <cstdlib>
 #include <filesystem>
+#include <iomanip>
+#include <random>
+#include <sstream>
 #include <iostream>
 #include <mutex>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "aether-objects/domain_storage/ram_domain_storage.h"
@@ -61,7 +65,7 @@ namespace {
   } while (false)
 
 void TestTypedCatalogEventPrefabsAndColdRestore() {
-  ae::RamDomainStorage backing, user;
+  ae::RamDomainStorage backing, user, local;
   std::set<ae::ObjId> constants;
   {
     ae::Domain domain{backing};
@@ -73,7 +77,8 @@ void TestTypedCatalogEventPrefabsAndColdRestore() {
   }
   auto const backing_before = backing.state;
   auto const scopes_before = backing.object_scopes;
-  OverlayDomainStorage overlay{user, backing, constants};
+  ClientLocalDomainStorage routed{user, local, backing, CollectClientLocalRoots(backing)};
+  OverlayDomainStorage overlay{routed, backing, constants};
   ae::Domain domain{overlay};
   auto catalog = LoadApplication<WindowCatalog>(domain,
       ae::ObjId{window_catalog_demo::ToObjId(window_catalog_demo::ObjId::Catalog)});
@@ -94,14 +99,17 @@ void TestTypedCatalogEventPrefabsAndColdRestore() {
   CHECK(!domain.Find(prefab_id));
   CHECK(!catalog->event_prefabs.is_loaded());
   PrepareWindowCatalogForRun(*catalog);
-  catalog->SetImmediateEventCompaction(false);
-  catalog->SetJournalRetentionPolicy({});
-  catalog->SetJournalCompactionBlocked(true);
+  auto& presentation = catalog->PresentationState();
+  presentation.SetImmediateEventCompaction(false);
+  presentation.SetJournalRetentionPolicy({});
+  presentation.SetJournalCompactionBlocked(true);
   catalog->SubmitMainClientViewportFromUi(901, 607, 160);
-  CHECK(!catalog->journal.empty());
-  auto const& committed = catalog->journal.back().event;
+  CHECK(!presentation.journal.empty());
+  CHECK(catalog->journal.empty());
+  auto const& committed = presentation.journal.back().event;
   CHECK(committed->GetClassId() == SetWindowCatalogMainClientViewportEvent::kClassId);
   CHECK(committed->origin_id() == prefab_id);
+  CHECK(committed->object_scope().root_id == presentation.obj_id);
   CHECK(!catalog->event_prefabs.is_loaded());
   CHECK(!domain.Find(prefab_id));
   SaveWindowCatalogPersistentSnapshot(*catalog);
@@ -111,10 +119,10 @@ void TestTypedCatalogEventPrefabsAndColdRestore() {
   ae::Domain cold_domain{overlay};
   auto cold = LoadApplication<WindowCatalog>(cold_domain, catalog.id());
   CHECK(!cold->event_prefabs.is_loaded());
-  CHECK(cold->persisted.main_client_viewport.width == 901);
-  CHECK(cold->persisted.main_client_viewport.height == 607);
+  CHECK(cold->MainClientViewport().width == 901);
+  CHECK(cold->MainClientViewport().height == 607);
   cold->SubmitMainClientViewportFromUi(902, 608, 160);
-  CHECK(cold->persisted.main_client_viewport.width == 902);
+  CHECK(cold->MainClientViewport().width == 902);
   CHECK(!cold->event_prefabs.is_loaded());
   CHECK(backing.state == backing_before);
 }
@@ -173,11 +181,18 @@ ui::UiDesktopWindowPresenter& CatalogWindowPresenter(CatalogWindow& window) {
       *CatalogWindowPresented(window).presenter);
 }
 
+std::string NewProfileId() {
+  std::random_device random;
+  std::ostringstream id;
+  id << std::hex << std::setfill('0');
+  for (int i = 0; i != 4; ++i) id << std::setw(8) << random();
+  return id.str();
+}
+
 std::filesystem::path TestDir(char const* name) {
   auto const dir =
-      std::filesystem::temp_directory_path() / "apptraverse_test" / name;
+      std::filesystem::temp_directory_path() / "apptraverse_test" / (std::string{name} + "_" + NewProfileId());
   std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
   std::filesystem::create_directories(dir, ec);
   return dir;
 }
@@ -229,8 +244,8 @@ void ExpectNoSelectionOneRow(WindowCatalog& catalog,
                              ae::ObjId const& expected_window_id) {
   catalog.persisted.list.Load();
   CHECK(catalog.persisted.list->rows.size() == 1);
-  CHECK(catalog.persisted.list->selection_index == -1);
-  CHECK(!catalog.persisted.selected.is_valid());
+  CHECK(catalog.persisted.list->PresentationSelectionIndex() == -1);
+  CHECK(!catalog.SelectedHolder().is_valid());
   WindowHolder* only = AsHolder(catalog.persisted.list->rows[0]);
   CHECK(only->obj_id == expected_holder_id);
   CHECK(only->window.id() == expected_window_id);
@@ -269,14 +284,14 @@ void RunDeleteMatrixScenario(ae::Domain& domain, WindowCatalog& catalog,
   }
   catalog.SubmitSelectionFromUi(static_cast<std::size_t>(select_index));
   catalog.persisted.list.Load();
-  CHECK(catalog.persisted.list->selection_index ==
+  CHECK(catalog.persisted.list->PresentationSelectionIndex() ==
         static_cast<std::int32_t>(select_index));
   catalog.DeleteSelected();
   catalog.persisted.list.Load();
   CHECK(catalog.persisted.list->rows.size() ==
         static_cast<std::size_t>(window_count - 1));
-  CHECK(catalog.persisted.list->selection_index == -1);
-  CHECK(!catalog.persisted.selected.is_valid());
+  CHECK(catalog.persisted.list->PresentationSelectionIndex() == -1);
+  CHECK(!catalog.SelectedHolder().is_valid());
   ExpectChromeOpenDeleteDisabled(catalog);
   // Open without a new selection must not load any child window.
   int loaded_before = 0;
@@ -324,12 +339,30 @@ void TestAddedHolderReplayPreservesInitialLinks() {
   CHECK(holder.primary_text.is_valid());
   CHECK(holder.primary_text.id() == title_id);
   CHECK(holder.window.id() == window_id);
+  // Warm historical hydration retains canonical live references. LOCAL still
+  // owns open membership; a cache retained by replay is not a persisted flag.
+  CHECK(catalog->IsHolderWindowOpen(holder));
+  PrepareWindowCatalogPresentation(*catalog);
   CHECK(holder.window.is_loaded());
   CHECK(CatalogWindowPresented(*holder.window).presenter.id() == presenter_id);
   CHECK(holder.window_number == window_number);
   CHECK(holder.journal.empty());
   CHECK(ui::ResolvePresentedListRowPrimaryText(row, 0) == primary_text);
   CHECK(ResolveWindowCatalogHolderListRowText(holder, *catalog, 0) == row_text);
+
+  // The native persisted holder reference is lazy even while this device's
+  // LOCAL root remembers the window as open. Materialization is explicit.
+  SaveWindowCatalogPersistentSnapshot(*catalog);
+  ae::Domain cold_domain{storage};
+  auto cold = LoadApplication<WindowCatalog>(cold_domain, catalog.id());
+  cold->persisted.list.Load();
+  auto* cold_holder = AsHolder(cold->persisted.list->rows.back());
+  CHECK(cold_holder->window.id() == window_id);
+  CHECK(!cold_holder->window.is_loaded());
+  CHECK(cold->IsHolderWindowOpen(*cold_holder));
+  PrepareWindowCatalogPresentation(*cold);
+  CHECK(cold_holder->window.is_loaded());
+  CHECK(CatalogWindowPresented(*cold_holder->window).presenter.id() == presenter_id);
 }
 
 void TestChildLayoutSupplyOwnershipAcrossReplay() {
@@ -370,7 +403,7 @@ void TestChildLayoutSupplyOwnershipAcrossReplay() {
   CHECK(third->layout_state->definition.Load().get() == cold_definition.get());
 }
 
-void TestSingleCanonicalWindowLayoutPreservesS0Wire() {
+void TestSingleCanonicalWindowLayoutCurrentS0() {
   ae::RamDomainStorage storage;
   ae::Domain domain{storage};
   auto catalog = BuildHeadlessWindowCatalogGraph(domain);
@@ -380,7 +413,6 @@ void TestSingleCanonicalWindowLayoutPreservesS0Wire() {
   auto child = AsHolder(catalog->persisted.list->rows.back())->window;
 
   auto expect_single_edge = [](CatalogWindow& window) {
-    CHECK(&window.layout == &window.layout_state);
     unsigned layout_edges = 0;
     ForEachGraphEdgeObjPtrOn(window, [&](auto const& edge) {
       if (edge.id() == window.layout_state.id()) ++layout_edges;
@@ -391,9 +423,9 @@ void TestSingleCanonicalWindowLayoutPreservesS0Wire() {
   expect_single_edge(*child);
   SaveWindowCatalogPersistentSnapshot(*catalog);
 
-  // Independently write the original CatalogWindow S0 field sequence with
-  // native archives. Existing platform readers still require its final slot.
-  auto expect_legacy_bytes = [&](CatalogWindow& window) {
+  // Independently write the current CatalogWindow S0 field sequence.
+  // Only UiPresentedWindow owns the canonical layout edge.
+  auto expect_current_bytes = [&](CatalogWindow& window) {
     ae::RamDomainStorage legacy;
     ae::DomainQuery const query{window.obj_id, CatalogWindow::kClassId, 0};
     auto writer = legacy.Store(query);
@@ -402,9 +434,7 @@ void TestSingleCanonicalWindowLayoutPreservesS0Wire() {
         .id = window.obj_id, .domain_graph = &graph, .writer = writer.get()}};
     ae::SaveVisitor save{archive};
     auto dnv = ae::VersionNodeVisitor{save};
-    ui::UiLayoutState::ptr legacy_layout = window.layout_state;
-    dnv(window.base_, window.close_button, window.close_button_presenter,
-        legacy_layout);
+    dnv(window.base_, window.close_button, window.close_button_presenter);
     CHECK(save.res);
     auto const committed = writer->Commit();
     CHECK(committed);
@@ -412,8 +442,8 @@ void TestSingleCanonicalWindowLayoutPreservesS0Wire() {
     CHECK(legacy.state.at(window.obj_id)->at(CatalogWindow::kClassId).at(0) ==
           storage.state.at(window.obj_id)->at(CatalogWindow::kClassId).at(0));
   };
-  expect_legacy_bytes(*catalog->persisted.main_window);
-  expect_legacy_bytes(*child);
+  expect_current_bytes(*catalog->persisted.main_window);
+  expect_current_bytes(*child);
 
   ae::Domain cold_domain{storage};
   auto cold = LoadApplication<WindowCatalog>(cold_domain, catalog.id());
@@ -474,7 +504,7 @@ void TestWindowNavigationLoadsLazyListAndSkipsClosedWindows() {
   // Native ordering can still contain a closed window or duplicate/stale IDs.
   catalog->SetWindowOrderFromObjIds(
       {c_id.id(), b_id.id(), 0, a_id.id(), c_id.id(), main_id.id()});
-  auto const& order = catalog->persisted.window_order;
+  auto const& order = catalog->WindowOrder();
   CHECK(order.size() == 3);
   CHECK(order[0].id() == c_id);
   CHECK(order[1].id() == a_id);
@@ -502,7 +532,7 @@ void TestQueuedCatalogActionsKeepRowIdentity() {
   }};
   ByteSink initial;
   SerializeInitialPublication(*catalog, initial);
-  ApplicationUiSession session{initial.bytes, nullptr, proxy};
+  ApplicationUiSession session{initial.bytes, nullptr, proxy, PrepareWindowCatalogPresentation};
   auto& mirror = static_cast<WindowCatalog&>(session.root());
   auto& presenter = ListPresenter(mirror);
   auto drain = [&] {
@@ -519,8 +549,8 @@ void TestQueuedCatalogActionsKeepRowIdentity() {
   catalog->SelectHolder(a);
   catalog->DeleteSelected();  // B moves from index 1 to 0; mirror still shows A,B,C.
   drain();
-  CHECK(catalog->persisted.selected.id() == b.id());
-  CHECK(catalog->persisted.list->selection_index == 0);
+  CHECK(catalog->SelectedHolder().id() == b.id());
+  CHECK(catalog->persisted.list->PresentationSelectionIndex() == 0);
   CHECK(catalog->IsHolderWindowOpen(*b));
   CHECK(!catalog->IsHolderWindowOpen(*c));
   CHECK(mirror.persisted.list->rows.size() == 3);
@@ -530,10 +560,10 @@ void TestQueuedCatalogActionsKeepRowIdentity() {
   catalog->SelectHolder(c);
   catalog->DeleteSelected();
   catalog->SelectHolder(b);
-  auto const generation = catalog->Generation();
+  auto const generation = catalog->PresentationState().Generation();
   drain();  // C is still retained by this test/history, but no longer a list member.
-  CHECK(catalog->Generation() == generation);
-  CHECK(catalog->persisted.selected.id() == b.id());
+  CHECK(catalog->PresentationState().Generation() == generation);
+  CHECK(catalog->SelectedHolder().id() == b.id());
   CHECK(catalog->persisted.list->rows.size() == 1);
   CHECK(!catalog->IsHolderWindowOpen(*c));
 
@@ -569,8 +599,8 @@ void TestHeadlessDeleteClearsSelectionIndexRam() {
   catalog->DeleteSelected();
   catalog->persisted.list.Load();
   CHECK(catalog->persisted.list->rows.size() == 2);
-  CHECK(catalog->persisted.list->selection_index == -1);
-  CHECK(!catalog->persisted.selected.is_valid());
+  CHECK(catalog->persisted.list->PresentationSelectionIndex() == -1);
+  CHECK(!catalog->SelectedHolder().is_valid());
   ExpectChromeOpenDeleteDisabled(*catalog);
 
   // Two rows: select last, delete -> one row, no selection.
@@ -578,8 +608,8 @@ void TestHeadlessDeleteClearsSelectionIndexRam() {
   catalog->DeleteSelected();
   catalog->persisted.list.Load();
   CHECK(catalog->persisted.list->rows.size() == 1);
-  CHECK(catalog->persisted.list->selection_index == -1);
-  CHECK(!catalog->persisted.selected.is_valid());
+  CHECK(catalog->persisted.list->PresentationSelectionIndex() == -1);
+  CHECK(!catalog->SelectedHolder().is_valid());
   ExpectChromeOpenDeleteDisabled(*catalog);
 
   // One row left: select and delete -> empty list.
@@ -587,8 +617,8 @@ void TestHeadlessDeleteClearsSelectionIndexRam() {
   catalog->DeleteSelected();
   catalog->persisted.list.Load();
   CHECK(catalog->persisted.list->rows.empty());
-  CHECK(catalog->persisted.list->selection_index == -1);
-  CHECK(!catalog->persisted.selected.is_valid());
+  CHECK(catalog->persisted.list->PresentationSelectionIndex() == -1);
+  CHECK(!catalog->SelectedHolder().is_valid());
   ExpectChromeOpenDeleteDisabled(*catalog);
 }
 
@@ -623,8 +653,8 @@ void TestHeadlessDeleteSelectionAbPersistAndColdLoad() {
   hooks.persist = [&](WindowCatalog& catalog) -> int {
     catalog.persisted.list.Load();
     CHECK(catalog.persisted.list->rows.size() == 1);
-    CHECK(catalog.persisted.list->selection_index == -1);
-    CHECK(!catalog.persisted.selected.is_valid());
+    CHECK(catalog.persisted.list->PresentationSelectionIndex() == -1);
+    CHECK(!catalog.SelectedHolder().is_valid());
     WindowHolder* b = AsHolder(catalog.persisted.list->rows[0]);
     CHECK(b->obj_id == holder_b_id);
     CHECK(b->window.id() == window_b_id);
@@ -653,7 +683,7 @@ void TestHeadlessDeleteSelectionAbPersistAndColdLoad() {
   WaitPublication(waiter);
   CHECK(waiter.kind == ApplicationPublicationKind::Initial);
   ui_session = std::make_unique<ApplicationUiSession>(waiter.bytes, nullptr,
-                                                      model_proxy);
+                                                      model_proxy, PrepareWindowCatalogPresentation);
   WindowCatalog& ui_catalog =
       static_cast<WindowCatalog&>(ui_session->root());
 
@@ -737,7 +767,7 @@ void TestHeadlessDeleteSelectionAbPersistAndColdLoad() {
   CHECK(waiter_cold.kind == ApplicationPublicationKind::Initial);
   ui_session_cold = std::make_unique<ApplicationUiSession>(waiter_cold.bytes,
                                                            nullptr,
-                                                           model_proxy_cold);
+                                                           model_proxy_cold, PrepareWindowCatalogPresentation);
   WindowCatalog& cold_ui =
       static_cast<WindowCatalog&>(ui_session_cold->root());
 
@@ -982,9 +1012,9 @@ void TestHeadlessCatalogChromeE2e() {
   };
   hooks.persist = [&](WindowCatalog& catalog) -> int {
     catalog.persisted.list.Load();
-    CHECK(catalog.persisted.list->selection_index == 1);
-    CHECK(catalog.persisted.selected.is_valid());
-    CHECK(catalog.persisted.selected.id() == catalog.persisted.list->rows[1].id());
+    CHECK(catalog.persisted.list->PresentationSelectionIndex() == 1);
+    CHECK(catalog.SelectedHolder().is_valid());
+    CHECK(catalog.SelectedHolder().id() == catalog.persisted.list->rows[1].id());
     WindowHolder* row0 = AsHolder(catalog.persisted.list->rows[0]);
     WindowHolder* row1 = AsHolder(catalog.persisted.list->rows[1]);
     row0->window.Load();
@@ -1007,7 +1037,7 @@ void TestHeadlessCatalogChromeE2e() {
     CHECK(!row1->window.is_loaded());
     saved_holder_id = row1->obj_id;
     saved_window_id = row1->window.id();
-    saved_selected_holder_id = catalog.persisted.selected.id();
+    saved_selected_holder_id = catalog.SelectedHolder().id();
     return 0;
   };
 
@@ -1031,12 +1061,12 @@ void TestHeadlessCatalogChromeE2e() {
   WaitPublication(waiter);
   CHECK(waiter.kind == ApplicationPublicationKind::Initial);
   ui_session = std::make_unique<ApplicationUiSession>(waiter.bytes, nullptr,
-                                                      model_proxy);
+                                                      model_proxy, PrepareWindowCatalogPresentation);
   WindowCatalog& ui_catalog =
       static_cast<WindowCatalog&>(ui_session->root());
   CHECK(!ui_catalog.persisted.window_prefab.is_loaded());
   ui_catalog.persisted.list.Load();
-  CHECK(ui_catalog.persisted.list->selection_index == -1);
+  CHECK(ui_catalog.persisted.list->PresentationSelectionIndex() == -1);
   ui_catalog.persisted.buttons.open_button.Load();
   ui_catalog.persisted.buttons.delete_button.Load();
   CHECK(!ui_catalog.persisted.buttons.open_button->enabled());
@@ -1138,9 +1168,9 @@ void TestHeadlessCatalogChromeE2e() {
   ListPresenter(ui_catalog).SubmitListRowSelectionChangedFromUi(1);
   apply_incremental();
   ui_catalog.persisted.list.Load();
-  CHECK(ui_catalog.persisted.list->selection_index == 1);
-  CHECK(ui_catalog.persisted.selected.is_valid());
-  CHECK(ui_catalog.persisted.selected.id() == ui_catalog.persisted.list->rows[1].id());
+  CHECK(ui_catalog.persisted.list->PresentationSelectionIndex() == 1);
+  CHECK(ui_catalog.SelectedHolder().is_valid());
+  CHECK(ui_catalog.SelectedHolder().id() == ui_catalog.persisted.list->rows[1].id());
   ui_catalog.persisted.buttons.open_button.Load();
   ui_catalog.persisted.buttons.delete_button.Load();
   CHECK(ui_catalog.persisted.buttons.open_button->enabled());
@@ -1170,10 +1200,10 @@ void TestHeadlessCatalogChromeE2e() {
     CHECK(AsHolder(row)->primary_text.id() ==
           cold->persisted.texts.list_row_title_format.id());
   }
-  CHECK(cold->persisted.selected.is_valid());
-  CHECK(cold->persisted.selected.id() == saved_selected_holder_id);
+  CHECK(cold->SelectedHolder().is_valid());
+  CHECK(cold->SelectedHolder().id() == saved_selected_holder_id);
   bool const cold_selected_unloaded_at_root_load =
-      !cold->persisted.selected.is_loaded();
+      !cold->PresentationState().selected.is_loaded();
   cold->RefreshChromeButtonEnabledState();
   cold->persisted.buttons.open_button.Load();
   cold->persisted.buttons.delete_button.Load();
@@ -1181,9 +1211,9 @@ void TestHeadlessCatalogChromeE2e() {
   CHECK(cold->persisted.buttons.delete_button->enabled());
   cold->persisted.list.Load();
   CHECK(cold->persisted.list->rows.size() == 2);
-  CHECK(cold->persisted.list->selection_index == 1);
+  CHECK(cold->persisted.list->PresentationSelectionIndex() == 1);
   bool const cold_selected_unloaded_before_prepare =
-      !cold->persisted.selected.is_loaded();
+      !cold->PresentationState().selected.is_loaded();
   CHECK(cold_selected_unloaded_at_root_load == cold_selected_unloaded_before_prepare);
   if (cold_selected_unloaded_before_prepare) {
     cold->OpenSelected();
@@ -1193,16 +1223,16 @@ void TestHeadlessCatalogChromeE2e() {
   PrepareWindowCatalogForRun(*cold);
   CHECK(ResolveWindowCatalogHolderListRowText(
             *AsHolder(cold->persisted.list->rows[0]), *cold, 0) == "Window 1");
-  CHECK(cold->persisted.list->selection_index == 1);
-  CHECK(cold->persisted.selected.is_valid());
-  CHECK(cold->persisted.selected.id() == saved_selected_holder_id);
+  CHECK(cold->persisted.list->PresentationSelectionIndex() == 1);
+  CHECK(cold->SelectedHolder().is_valid());
+  CHECK(cold->SelectedHolder().id() == saved_selected_holder_id);
   cold->persisted.buttons.open_button.Load();
   cold->persisted.buttons.delete_button.Load();
   CHECK(cold->persisted.buttons.open_button->enabled());
   CHECK(cold->persisted.buttons.delete_button->enabled());
   cold->SelectHolder({});
-  CHECK(cold->persisted.list->selection_index == -1);
-  CHECK(!cold->persisted.selected.is_valid());
+  CHECK(cold->persisted.list->PresentationSelectionIndex() == -1);
+  CHECK(!cold->SelectedHolder().is_valid());
   cold->RefreshChromeButtonEnabledState();
   CHECK(!cold->persisted.buttons.open_button->enabled());
   CHECK(!cold->persisted.buttons.delete_button->enabled());
@@ -1344,75 +1374,58 @@ void TestMobileCloseButtonAndAdaptiveLayout() {
   CHECK(window.close_button->label.id() ==
         catalog->persisted.texts.label_close.id());
 
-  // Native viewport reports must change model-space Close layout, not rely on
-  // a platform presenter scaling the original 480px prefab rectangle.
-  auto const original_x = window.x();
-  auto const original_y = window.y();
-  auto const original_restore_w = window.restore_client_width();
-  auto const original_restore_h = window.restore_client_height();
-  catalog->SubmitHolderChildWindowClientSizeFromUi(window.obj_id.id(), 360, 800);
-  CHECK(window.close_button_presenter->layout_x == 12);
-  CHECK(window.close_button_presenter->layout_y == 740);
-  CHECK(window.close_button_presenter->layout_width == 336);
-  CHECK(window.close_button_presenter->layout_height == 48);
-  auto check_child_layout = [&](std::int32_t width, std::int32_t height,
-                                std::int32_t dpi) {
-    CHECK(window.client_width() == width);
-    CHECK(window.client_height() == height);
-    auto const rect = ComputeWindowCatalogChildCloseLayout(width, height, dpi);
-    CHECK(window.close_button_presenter->layout_x == rect.x);
-    CHECK(window.close_button_presenter->layout_y == rect.y);
-    CHECK(window.close_button_presenter->layout_width == rect.width);
-    CHECK(window.close_button_presenter->layout_height == rect.height);
-    CHECK(window.x() == original_x);
-    CHECK(window.y() == original_y);
-    CHECK(window.restore_client_width() == original_restore_w);
-    CHECK(window.restore_client_height() == original_restore_h);
-    CHECK(!window.TakeFrameRequestPendingPublication());
+  // Measured native viewports belong to LOCAL. Persistent presenter rectangles
+  // remain authored semantic data; native presenter tests cover solved pixels.
+  auto child_rectangle = [](ui::UiPushButtonPresenter const& p) {
+    return std::tuple{p.layout_x, p.layout_y, p.layout_width, p.layout_height};
   };
-  check_child_layout(360, 800, 160);
-  catalog->SubmitHolderChildWindowClientSizeFromUi(window.obj_id.id(), 1080, 2400, 480);
-  check_child_layout(1080, 2400, 480);
-  CHECK(window.close_button_presenter->layout_width == 1008);
-  CHECK(window.close_button_presenter->layout_height == 144);
-  CHECK(window.close_button_presenter->layout_y == 2220);
-  catalog->SubmitHolderChildWindowClientSizeFromUi(window.obj_id.id(), 2400, 1080, 480);
-  check_child_layout(2400, 1080, 480);
-  CHECK(window.close_button_presenter->layout_y == 900);
-  // Density changes matter even when viewport dimensions do not change.
-  catalog->SubmitHolderChildWindowClientSizeFromUi(window.obj_id.id(), 2400, 1080, 160);
-  check_child_layout(2400, 1080, 160);
-  CHECK(window.close_button_presenter->layout_height == 48);
-  auto const history_size = window.journal.size();
-  catalog->SubmitHolderChildWindowClientSizeFromUi(window.obj_id.id(), 2400, 1080, 160);
-  CHECK(window.journal.size() == history_size);
-
-  // iOS reports points at dpi160 through the same member-pointer proxy route.
-  // Keep this call explicit: C++ default arguments do not cross Invoke.
+  auto const authored_close = child_rectangle(*window.close_button_presenter);
+  auto const authored_x = window.x();
+  auto const authored_y = window.y();
+  auto const authored_width = window.restore_client_width();
+  auto const authored_height = window.restore_client_height();
+  auto check_viewport = [&](WindowCatalog& cat, CatalogWindow& child,
+                            int width, int height, int dpi) {
+    auto const& saved = cat.PresentationState().child_viewports.front();
+    CHECK(saved.window_id == child.obj_id);
+    CHECK(saved.viewport.width == width);
+    CHECK(saved.viewport.height == height);
+    CHECK(saved.viewport.density_dpi == dpi);
+    CHECK(child_rectangle(*child.close_button_presenter) == authored_close);
+    CHECK(child.x() == authored_x);
+    CHECK(child.y() == authored_y);
+    CHECK(child.restore_client_width() == authored_width);
+    CHECK(child.restore_client_height() == authored_height);
+    CHECK(!child.TakeFrameRequestPendingPublication());
+  };
+  for (auto const& [width, height, dpi] : {
+      std::tuple{360, 800, 160}, std::tuple{1080, 2400, 480},
+      std::tuple{2400, 1080, 480}, std::tuple{2400, 1080, 160},
+      std::tuple{40, 60, 480}}) {
+    catalog->SubmitHolderChildWindowClientSizeFromUi(window.obj_id.id(), width, height, dpi);
+    check_viewport(*catalog, window, width, height, dpi);
+    auto const solved = ComputeWindowCatalogChildCloseLayout(width, height, dpi);
+    CHECK(solved.width > 0 && solved.height > 0);
+    CHECK(solved.x >= 0 && solved.y >= 0);
+    CHECK(solved.x + solved.width <= width);
+    CHECK(solved.y + solved.height <= height);
+  }
   ModelObjectProxy ios_proxy{[&](ModelObjectProxy::ModelWork work) {
     work(*catalog->domain);
   }};
   for (auto const& size : {std::pair{393, 759}, std::pair{759, 393}}) {
-    ios_proxy.Invoke(catalog.id(),
-        &WindowCatalog::SubmitHolderChildWindowClientSizeFromUi,
+    ios_proxy.Invoke(catalog.id(), &WindowCatalog::SubmitHolderChildWindowClientSizeFromUi,
         window.obj_id.id(), std::int32_t{size.first},
         std::int32_t{size.second}, std::int32_t{160});
-    check_child_layout(size.first, size.second, 160);
-    CHECK(window.close_button_presenter->layout_height == 48);
+    check_viewport(*catalog, window, size.first, size.second, 160);
   }
-  catalog->SubmitHolderChildWindowClientSizeFromUi(window.obj_id.id(), 40, 60, 480);
-  check_child_layout(40, 60, 480);
-  auto const& tiny_close = *window.close_button_presenter;
-  CHECK(tiny_close.layout_width > 0 && tiny_close.layout_height > 0);
-  CHECK(tiny_close.layout_x >= 0 && tiny_close.layout_y >= 0);
-  CHECK(tiny_close.layout_x + tiny_close.layout_width <= 40);
-  CHECK(tiny_close.layout_y + tiny_close.layout_height <= 60);
-
   catalog->SubmitHolderChildWindowClientSizeFromUi(window.obj_id.id(), 1080, 2400, 480);
-  CHECK(window.TryReplayFromBase());
-  check_child_layout(1080, 2400, 480);
+  auto const generation = catalog->PresentationState().Generation();
+  catalog->SubmitHolderChildWindowClientSizeFromUi(window.obj_id.id(), 1080, 2400, 480);
+  CHECK(catalog->PresentationState().Generation() == generation);
+  CHECK(catalog->PresentationState().TryReplayFromBase());
+  check_viewport(*catalog, window, 1080, 2400, 480);
 
-  // Close and reopen using the saved Close graph, without repairing its links.
   ae::ObjId const window_id = window.obj_id;
   window.close_button->HandlePushButtonClicked();
   CHECK(!holder->window.is_loaded());
@@ -1422,11 +1435,9 @@ void TestMobileCloseButtonAndAdaptiveLayout() {
   catalog->OpenHolderWindow(*holder);
   CHECK(holder->window.is_loaded());
   CHECK(holder->window.id() == window_id);
-  CHECK(holder->window->close_button.is_loaded());
   CHECK(holder->window->close_button->window.id() == window_id);
   CHECK(holder->window->close_button->catalog.id() == catalog->obj_id);
-  CHECK(holder->window->client_width() == 1080);
-  CHECK(holder->window->close_button_presenter->layout_height == 144);
+  check_viewport(*catalog, *holder->window, 1080, 2400, 480);
 
   SaveWindowCatalogPersistentSnapshot(*catalog);
   ae::Domain cold_domain{storage};
@@ -1440,47 +1451,29 @@ void TestMobileCloseButtonAndAdaptiveLayout() {
   CHECK(cold_window.close_button_presenter->button.id() == cold_window.close_button.id());
   CHECK(cold_window.close_button_presenter->window_presenter.id() ==
         CatalogWindowPresented(cold_window).presenter.id());
-  CHECK(cold_window.client_width() == 1080);
-  CHECK(cold_window.client_height() == 2400);
-  CHECK(cold_window.close_button_presenter->layout_x == 36);
-  CHECK(cold_window.close_button_presenter->layout_y == 2220);
-  CHECK(cold_window.close_button_presenter->layout_width == 1008);
-  CHECK(cold_window.close_button_presenter->layout_height == 144);
+  check_viewport(*cold, cold_window, 1080, 2400, 480);
   cold_window.close_button->HandlePushButtonClicked();
   CHECK(!cold_holder->window.is_loaded());
   CHECK(catalog->IsHolderWindowOpen(*holder));
 
-  // Adaptive main chrome: portrait, then landscape; unchanged size is a no-op.
-  catalog->SubmitMainClientViewportFromUi(360, 800);
-  CHECK(catalog->persisted.main_client_viewport.width == 360);
-  CHECK(catalog->persisted.main_client_viewport.height == 800);
+  auto& add = static_cast<ui::UiPushButtonPresenter&>(
+      *catalog->persisted.presenters.add_button_presenter);
+  auto const authored_add = child_rectangle(add);
+  for (auto const& size : {std::pair{360, 800}, std::pair{800, 360}, std::pair{600, 600}}) {
+    catalog->SubmitMainClientViewportFromUi(size.first, size.second, 160);
+    CHECK(catalog->MainClientViewport().width == size.first);
+    CHECK(catalog->MainClientViewport().height == size.second);
+    CHECK(child_rectangle(add) == authored_add);
+  }
   auto const portrait = ComputeWindowCatalogMainChromeLayout(360, 800);
   CHECK(portrait.list.y < portrait.add.y);
-  CHECK(portrait.add.width == 360 - 2 * 12);
+  CHECK(portrait.add.width == 336);
   CHECK(portrait.add.height >= 48);
-  auto& add_presenter = static_cast<ui::UiPushButtonPresenter&>(
-      *catalog->persisted.presenters.add_button_presenter);
-  CHECK(add_presenter.layout_x == portrait.add.x);
-  CHECK(add_presenter.layout_y == portrait.add.y);
-  CHECK(add_presenter.layout_width == portrait.add.width);
-  CHECK(add_presenter.layout_height == portrait.add.height);
-  auto& list_presenter = static_cast<ui::UiListContainerPresenter&>(
-      *catalog->persisted.presenters.list_presenter);
-  CHECK(list_presenter.layout_width == portrait.list.width);
-  CHECK(list_presenter.layout_height == portrait.list.height);
-
   auto const landscape = ComputeWindowCatalogMainChromeLayout(800, 360, 160);
   CHECK(landscape.list.x < landscape.add.x);
-  catalog->SubmitMainClientViewportFromUi(800, 360);
-  CHECK(add_presenter.layout_x == landscape.add.x);
-  CHECK(list_presenter.layout_width == landscape.list.width);
-  CHECK(list_presenter.layout_height == landscape.list.height);
-
   auto const square = ComputeWindowCatalogMainChromeLayout(600, 600, 160);
   CHECK(square.list.x < square.add.x);
-  catalog->SubmitMainClientViewportFromUi(600, 600);
-  CHECK(list_presenter.layout_x == square.list.x);
-  CHECK(add_presenter.layout_x == square.add.x);
+
 }
 }  // namespace
 }  // namespace apptraverse::test
@@ -1518,9 +1511,9 @@ void TestQueuedCloseClicksRespectWindowLifetime() {
   CHECK(!catalog->IsHolderWindowOpen(*holder));
   CHECK(!domain.Find(id));
   CHECK(!domain.Find(button_id));
-  auto const closed_generation = catalog->Generation();
+  auto const closed_generation = catalog->PresentationState().Generation();
   run_one();
-  CHECK(catalog->Generation() == closed_generation);
+  CHECK(catalog->PresentationState().Generation() == closed_generation);
   CHECK(!domain.Find(id));
 
   catalog->OpenHolderWindow(*holder);
@@ -1540,9 +1533,9 @@ void TestQueuedCloseClicksRespectWindowLifetime() {
   run_one();
   CHECK(domain.Find(id));
   CHECK(!catalog->IsHolderWindowOpen(*holder));
-  auto const retained_generation = catalog->Generation();
+  auto const retained_generation = catalog->PresentationState().Generation();
   run_one();
-  CHECK(catalog->Generation() == retained_generation);
+  CHECK(catalog->PresentationState().Generation() == retained_generation);
   CHECK(!holder->window.is_loaded());
   retained = {};
   CHECK(!domain.Find(id));
@@ -1584,13 +1577,22 @@ void TestQueuedNativeReportsRespectWindowMembership() {
         id.id(), std::int32_t{-1920}, std::int32_t{-200},
         std::int32_t{1920}, std::int32_t{1080});
   };
+  auto const authored_x = holder->window->x();
+  auto const authored_y = holder->window->y();
+  auto const authored_width = holder->window->restore_client_width();
+  catalog->persisted.device_state->ObserveWindow(
+      {id, "fixture-monitor", 96, 96, {-800, -110, 660, 420}},
+      ui::UiEnvironmentReason::kUserWindowChange);
   report(-800);
   drain();
-  CHECK(holder->window->x() == -800);
-  CHECK(holder->window->y() == -110);
-  CHECK(holder->window->restore_client_width() == 660);
-  CHECK(holder->window->close_button_presenter->layout_y ==
-        ComputeWindowCatalogChildCloseLayout(660, 420, 160).y);
+  auto const* placement = catalog->persisted.device_state->PlacementFor(id);
+  CHECK(placement);
+  CHECK(placement->frame_dip == (ui::UiDisplayRect{-800, -110, 660, 420}));
+  CHECK(holder->window->x() == authored_x);
+  CHECK(holder->window->y() == authored_y);
+  CHECK(holder->window->restore_client_width() == authored_width);
+  CHECK(catalog->PresentationState().child_viewports.front().viewport.width == 660);
+  CHECK(catalog->PresentationState().child_viewports.front().viewport.height == 420);
 
   ae::Ptr<CatalogWindow> retained = holder->window.Load();
   report(999);
@@ -1598,8 +1600,10 @@ void TestQueuedNativeReportsRespectWindowMembership() {
   CHECK(!holder->window.is_loaded());
   CHECK(domain.Find(id));  // Mere object existence is not a live-window check.
   drain();
-  CHECK(retained->x() == -800);
-  CHECK(retained->y() == -110);
+  CHECK(retained->x() == authored_x);
+  CHECK(retained->y() == authored_y);
+  CHECK(catalog->persisted.device_state->PlacementFor(id)->frame_dip ==
+        (ui::UiDisplayRect{-800, -110, 660, 420}));
   CHECK(!holder->window.is_loaded());
   retained = {};
   CHECK(!domain.Find(id));
@@ -1616,10 +1620,12 @@ void TestQueuedNativeReportsRespectWindowMembership() {
   proxy.Invoke(catalog.id(), &WindowCatalog::SubmitHolderChildWindowClientSizeFromUi,
       id.id(), std::int32_t{900}, std::int32_t{700}, std::int32_t{160});
   drain();
-  CHECK(holder->window->x() == -800);
-  CHECK(holder->window->y() == -110);
-  CHECK(holder->window->client_width() == 660);
-  CHECK(holder->window->client_height() == 420);
+  CHECK(holder->window->x() == authored_x);
+  CHECK(holder->window->y() == authored_y);
+  CHECK(catalog->persisted.device_state->PlacementFor(id)->frame_dip ==
+        (ui::UiDisplayRect{-800, -110, 660, 420}));
+  CHECK(catalog->PresentationState().child_viewports.front().viewport.width == 660);
+  CHECK(catalog->PresentationState().child_viewports.front().viewport.height == 420);
   CHECK(!catalog->IsHolderWindowOpen(*holder));
   holder->window.Reset();
 
@@ -1672,13 +1678,13 @@ void TestNativeActivationRoutesThroughModelQueue() {
     }
   };
   drain();
-  CHECK(catalog->persisted.window_order.front().id() == first_id);
+  CHECK(catalog->WindowOrder().front().id() == first_id);
   catalog->ClearPendingFocusWindow();
-  auto const generation = catalog->Generation();
+  auto const generation = catalog->PresentationState().Generation();
   presenter->NotifyActivatedFromUi();
   CHECK(queued.size() == 1);  // Native echoes are checked against live model state.
   drain();
-  CHECK(catalog->Generation() == generation);
+  CHECK(catalog->PresentationState().Generation() == generation);
   CHECK(!catalog->pending_focus_window.is_valid());
   // The mirror still shows A when native activation rapidly reports B then A.
   // Filtering the second notification against that mirror would leave B active.
@@ -1717,11 +1723,11 @@ void TestUnifiedWindowOrderLifecycleAndColdRestore() {
   PrepareWindowCatalogForRun(*catalog);
   auto const main_id = catalog->persisted.main_window.id();
   auto expect = [](WindowCatalog& cat, std::vector<ae::ObjId> const& expected) {
-    CHECK(cat.persisted.window_order.size() == expected.size());
+    CHECK(cat.WindowOrder().size() == expected.size());
     CHECK(!expected.empty());
     for (std::size_t i = 0; i < expected.size(); ++i) {
-      CHECK(cat.persisted.window_order[i].id() == expected[i]);
-      CHECK(!cat.persisted.window_order[i].is_loaded());
+      CHECK(cat.WindowOrder()[i].id() == expected[i]);
+      CHECK(!cat.WindowOrder()[i].is_loaded());
     }
     CHECK(cat.ResolveActiveWindow().id() == expected.front());
   };
@@ -1806,7 +1812,7 @@ void TestViewportPreservesPortableState() {
   CHECK(close_presenter.EnabledForPresentation());
   catalog->ActivateWindow(first->window);
   catalog->SubmitHolderChildWindowClientSizeFromUi(first_id.id(), 1080, 2400, 480);
-  CHECK(first->window->client_width() == 1080);
+  CHECK(catalog->PresentationState().child_viewports.front().viewport.width == 1080);
   CHECK(first->window->restore_client_width() == 720);
   CHECK(first->window->x() == -310);
   SaveWindowCatalogPersistentSnapshot(*catalog);
@@ -1829,9 +1835,9 @@ void TestViewportPreservesPortableState() {
   // Native desktop client measurement reflows the shared Close graph without
   // destroying the saved restore geometry or activating a closed window.
   cold->SubmitHolderChildWindowClientSizeFromUi(first_id.id(), 720, 460, 160);
-  CHECK(cold_first->window->client_width() == 720);
+  CHECK(cold->PresentationState().child_viewports.front().viewport.width == 720);
   auto const layout = ComputeWindowCatalogChildCloseLayout(720, 460, 160);
-  CHECK(cold_first->window->close_button_presenter->layout_y == layout.y);
+  CHECK(layout.width > 0 && layout.height > 0);
   CHECK(!cold_second->window.is_loaded());
   PrepareWindowCatalogForRun(*cold);
   CHECK(cold_close.EnabledForPresentation());
@@ -1845,7 +1851,7 @@ void TestViewportPreservesPortableState() {
   CHECK(!cold_first->window.is_loaded());
   CHECK(!cold_domain.Find(first_id));
   CHECK(cold->ResolveActiveWindow().id() == cold->persisted.main_window.id());
-  CHECK(cold->persisted.window_order.size() == 2);
+  CHECK(cold->WindowOrder().size() == 2);
   SaveWindowCatalogPersistentSnapshot(*cold);
   ae::Domain returned_domain{storage};
   auto returned = LoadApplication<WindowCatalog>(returned_domain, cold.id());
@@ -1885,7 +1891,7 @@ int main() {
   apptraverse::test::TestNativeActivationRoutesThroughModelQueue();
   apptraverse::test::TestIndependentSuppliesHaveStableIdentitiesAndBytes();
   apptraverse::test::TestChildLayoutSupplyOwnershipAcrossReplay();
-  apptraverse::test::TestSingleCanonicalWindowLayoutPreservesS0Wire();
+  apptraverse::test::TestSingleCanonicalWindowLayoutCurrentS0();
   apptraverse::test::TestAddedHolderReplayPreservesInitialLinks();
   apptraverse::test::TestWindowNavigationLoadsLazyListAndSkipsClosedWindows();
   apptraverse::test::TestQueuedCatalogActionsKeepRowIdentity();

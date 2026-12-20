@@ -17,7 +17,8 @@
 namespace apptraverse {
 
 WindowCatalogInitialSupply DistillWindowCatalog(
-    std::filesystem::path const& output_directory) {
+    std::filesystem::path const& output_directory,
+    std::vector<ae::ObjId> const& additional_constant_ids) {
   WindowCatalogInitialSupply supply;
   // Never overwrite a previous development run or a user's existing profile.
   for (;;) {
@@ -51,6 +52,8 @@ WindowCatalogInitialSupply DistillWindowCatalog(
     std::abort();
   }
   auto constants = CollectWindowCatalogSupplyConstantIds(*catalog);
+  constants.insert(constants.end(), additional_constant_ids.begin(),
+                   additional_constant_ids.end());
   using window_catalog_demo::ObjId;
   using window_catalog_demo::ToObjId;
   supply.constant_ids.insert(constants.begin(), constants.end());

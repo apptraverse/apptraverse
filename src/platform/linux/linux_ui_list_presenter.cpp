@@ -150,7 +150,7 @@ void LinuxListContainerPresenter::SyncFromMirror() {
   if (added_rows)
     static_cast<LinuxDesktopWindowPresenter*>(window_presenter.operator->())->ApplyNativeAppearance(list_box_);
   if (notify_list_selection_change) {
-    std::int32_t const desired = container->selection_index;
+    std::int32_t const desired = container->PresentationSelectionIndex();
     GtkListBoxRow* const current = gtk_list_box_get_selected_row(box);
     GtkListBoxRow* const target =
         desired == -1

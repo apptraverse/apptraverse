@@ -65,6 +65,7 @@ class CatalogOpenButton : public ui::UiPushButton {
 
   WindowCatalog::ptr catalog;
 
+  bool enabled() const override;
   void HandlePushButtonClicked() override;
 };
 
@@ -93,6 +94,7 @@ class CatalogDeleteButton : public ui::UiPushButton {
 
   WindowCatalog::ptr catalog;
 
+  bool enabled() const override;
   void HandlePushButtonClicked() override;
 };
 

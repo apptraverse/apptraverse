@@ -30,6 +30,7 @@ struct WebApplicationHostCallbacks {
   using RunModel = std::function<int(ApplicationPublishedCallback)>;
 
   RunModel run_model;
+  UiPresentersPrepareHook prepare_ui_presenters;
   std::function<void(ui::web::WebPresentationHost&)> refresh_presentation_host;
   TakePublishedSidecarCallback take_incremental_sidecar;
   std::function<void(ae::Obj& application_root)> after_initial;

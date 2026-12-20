@@ -3,6 +3,7 @@
 #include "window_catalog_list_presenter_mixin.h"
 #include "window_catalog_model.h"
 #include "window_catalog_menu.h"
+#include "window_catalog_event_prefabs.h"
 #include "window_catalog_presenters_ios.h"
 #include "window_catalog_settings_ios.h"
 #include "apptraverse/model_object_proxy.h"
@@ -35,7 +36,7 @@ namespace apptraverse {
 
 void IosCatalogUiState::SetSettingsPresentedFromUi(bool presented) {
   if (settings_presented == presented) return;
-  auto event = SetIosCatalogSettingsPresentedEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneCatalogPrefab(*domain, settings_presented_prefab);
   event->presented = presented;
   CommitLocal(std::move(event));
 }

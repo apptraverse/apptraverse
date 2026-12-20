@@ -90,11 +90,11 @@ std::vector<std::uint32_t> CaptureCatalogDesktopZOrderTopToBottom(
 }
 
 void RestoreCatalogDesktopZOrder(WindowCatalog& catalog) {
-  if (catalog.persisted.window_order.empty()) {
+  if (catalog.WindowOrder().empty()) {
     return;
   }
   std::vector<GtkWidget*> ordered_widgets;
-  for (auto const& window_ref : catalog.persisted.window_order) {
+  for (auto const& window_ref : catalog.WindowOrder()) {
     GtkWidget* const widget =
         GtkForCatalogWindowId(catalog, window_ref.id().id());
     if (widget != nullptr) {

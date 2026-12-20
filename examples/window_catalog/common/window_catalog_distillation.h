@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <set>
+#include <vector>
 
 #include "aether-objects/obj/obj_id.h"
 
@@ -16,7 +17,8 @@ struct WindowCatalogInitialSupply {
 // Debug-only preparation. Each invocation owns a new directory of ordinary
 // object/class/version files; the header is another representation for embedding.
 WindowCatalogInitialSupply DistillWindowCatalog(
-    std::filesystem::path const& output_directory);
+    std::filesystem::path const& output_directory,
+    std::vector<ae::ObjId> const& additional_constant_ids = {});
 
 }  // namespace apptraverse
 

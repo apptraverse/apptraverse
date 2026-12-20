@@ -267,6 +267,7 @@ struct Harness {
 
   UiPresentersPrepareHook PresenterWireHook() {
     return [this](ae::Obj& root) {
+      PrepareWindowCatalogPresentation(root);
       WireWindowCatalogMainNativeFrameQueue(root, main_native_frame_queue);
     };
   }
@@ -431,11 +432,11 @@ void TestNativeAdaptiveChromeResizePath() {
   CHECK(SendMessageW(list0, LB_SETCURSEL, 0, 0) != LB_ERR);
   ae::ObjId const list_id = h.list_presenter_id;
 
-  auto const initial_viewport = h.model_catalog->persisted.main_client_viewport;
+  auto const initial_viewport = h.model_catalog->MainClientViewport();
   h.ResizeClient(900, 500, false);
   ExpectWideChrome(main, 900, 500);
-  CHECK(h.model_catalog->persisted.main_client_viewport.width == initial_viewport.width);
-  CHECK(h.model_catalog->persisted.main_client_viewport.height == initial_viewport.height);
+  CHECK(h.model_catalog->MainClientViewport().width == initial_viewport.width);
+  CHECK(h.model_catalog->MainClientViewport().height == initial_viewport.height);
 
   SetMainClientSize(main, 500, 900, true);
   DispatchPendingWin32Messages();
@@ -462,7 +463,7 @@ void TestNativeAdaptiveChromeResizePath() {
 void TestLocalResizeDoesNotDependOnModelPump() {
   Harness h;
   h.PumpModelAndApply();
-  auto const viewport = h.model_catalog->persisted.main_client_viewport;
+  auto const viewport = h.model_catalog->MainClientViewport();
   auto const layout_generation = h.model_catalog->persisted.main_window->layout_state->Generation();
   auto const window_generation = h.model_catalog->persisted.main_window->Generation();
   auto const restore_width = h.model_catalog->persisted.main_window->restore_client_width();
@@ -475,8 +476,8 @@ void TestLocalResizeDoesNotDependOnModelPump() {
   DispatchPendingWin32Messages();
   // WM_SIZE already placed the controls while the model queue is still pending.
   ExpectTallChrome(h.MainHwnd(), 500, 900);
-  CHECK(h.model_catalog->persisted.main_client_viewport.width == viewport.width);
-  CHECK(h.model_catalog->persisted.main_client_viewport.height == viewport.height);
+  CHECK(h.model_catalog->MainClientViewport().width == viewport.width);
+  CHECK(h.model_catalog->MainClientViewport().height == viewport.height);
   CHECK(h.model_catalog->persisted.main_window->layout_state->Generation() == layout_generation);
   CHECK(add_presenter.layout_x == original[0]);
   CHECK(add_presenter.layout_y == original[1]);
@@ -485,8 +486,8 @@ void TestLocalResizeDoesNotDependOnModelPump() {
   EndInteractive(h.MainHwnd());
   h.PumpModelAndApply();
   ExpectTallChrome(h.MainHwnd(), 500, 900);
-  CHECK(h.model_catalog->persisted.main_client_viewport.width == viewport.width);
-  CHECK(h.model_catalog->persisted.main_client_viewport.height == viewport.height);
+  CHECK(h.model_catalog->MainClientViewport().width == viewport.width);
+  CHECK(h.model_catalog->MainClientViewport().height == viewport.height);
   CHECK(h.model_catalog->persisted.main_window->Generation() == window_generation);
   CHECK(h.model_catalog->persisted.main_window->restore_client_width() == restore_width);
   CHECK(h.model_catalog->persisted.main_window->restore_client_height() == restore_height);
@@ -501,10 +502,6 @@ void TestRuntimeConstraintOverrideAndClear() {
   ExpectWideChrome(h.MainHwnd(), 900, 500);
   auto model_layout = h.model_catalog->persisted.main_window->layout_state;
   auto ui_layout = h.ui_catalog->persisted.main_window->layout_state;
-  CHECK(&h.model_catalog->persisted.main_window->layout ==
-        &h.model_catalog->persisted.main_window->layout_state);
-  CHECK(&h.ui_catalog->persisted.main_window->layout ==
-        &h.ui_catalog->persisted.main_window->layout_state);
   CHECK(model_layout.id() == ui_layout.id());
   CHECK(model_layout.Load().get() != ui_layout.Load().get());
   HWND const original_list = h.ControlHwnd(kListControlId);

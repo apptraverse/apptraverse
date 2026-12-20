@@ -23,6 +23,7 @@ struct AndroidApplicationHostCallbacks {
   using RunModel = std::function<int(ApplicationPublishedCallback)>;
 
   RunModel run_model;
+  UiPresentersPrepareHook prepare_ui_presenters;
   std::function<void(ui::android::AndroidPresentationHost&)> refresh_presentation_host;
   std::function<void(ae::Obj& application_root)> after_initial;
   std::function<void(ae::Obj& application_root)> after_incremental;

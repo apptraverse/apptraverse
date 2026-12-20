@@ -19,12 +19,6 @@ void ReplaceAll(std::string& text, std::string_view needle,
 
 }  // namespace
 
-bool IsWindowCatalogHolderWindowOpen(WindowHolder const& holder) {
-  ae::ObjFlags const flags = holder.window.flags();
-  return (flags & ae::ObjFlags::kUnloaded) == ae::ObjFlags{} &&
-         (flags & ae::ObjFlags::kUnloadedByDefault) == ae::ObjFlags{};
-}
-
 std::string FormatWindowCatalogListRowText(WindowCatalogTexts const& texts,
                                            int language_index,
                                            std::uint32_t window_number,
@@ -44,7 +38,7 @@ std::string ResolveWindowCatalogHolderListRowText(WindowHolder const& holder,
                                                 int language_index) {
   return FormatWindowCatalogListRowText(
       catalog.persisted.texts, language_index, holder.window_number,
-      IsWindowCatalogHolderWindowOpen(holder));
+      catalog.IsHolderWindowOpen(holder));
 }
 
 std::string ResolveWindowCatalogListRowPrimaryText(

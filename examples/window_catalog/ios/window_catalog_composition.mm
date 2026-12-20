@@ -71,6 +71,7 @@ struct CatalogProfile {
         apptraverse::SaveDistilledRoot(*catalog);
         auto ids = apptraverse::CollectWindowCatalogSupplyConstantIds(*catalog);
         constants.insert(ids.begin(), ids.end());
+        constants.insert(ae::ObjId{apptraverse::kIosCatalogSettingsPresentedPrefabId});
       }
 #else
       auto const& graph = apptraverse::embedded_distilled::window_catalog::kEmbeddedGraph;
@@ -79,6 +80,7 @@ struct CatalogProfile {
       if (!apptraverse::LoadUserStorageFile(user, directory)) return 1;
       if (!apptraverse::LoadUserStorageFile(local, directory / "local")) return 1;
 #endif
+      if (!apptraverse::ValidateWindowCatalogPersistedPartitions(user, local)) return 1;
       prepared = true;
     }
     apptraverse::ApplicationModelSessionHooks<apptraverse::WindowCatalog> hooks;
@@ -128,6 +130,7 @@ struct CatalogProfile {
     (id<ATIosApplicationBridgeDelegate>)delegate {
   auto profile = _profile;
   apptraverse::ui::ios::IosApplicationBridgeCallbacks callbacks;
+  callbacks.prepare_ui_presenters = apptraverse::PrepareWindowCatalogPresentation;
   callbacks.run_model = [profile](apptraverse::ApplicationModelRuntime& runtime,
                                  apptraverse::ApplicationPublishedCallback published,
                                  apptraverse::ui::UiDeviceEnvironment const& environment) {
