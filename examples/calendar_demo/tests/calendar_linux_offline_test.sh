@@ -56,9 +56,10 @@ start_calendar
 await_calendar 'status=Google Calendar connected'
 observation=$APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE
 await_dropdown_names() {
-  local language=$1 theme=$2 horizon=$3 events=$4 attempt
+  local language=$1 theme=$2 horizon=$3 events=$4 title=$5 attempt
   for ((attempt=0; attempt<80; ++attempt)); do
-    if grep -Fqx "dropdown-name-108=$language" "$observation" &&
+    if grep -Fqx "header-title=$title" "$observation" &&
+       grep -Fqx "dropdown-name-108=$language" "$observation" &&
        grep -Fqx "dropdown-name-109=$theme" "$observation" &&
        grep -Fqx "dropdown-name-110=$horizon" "$observation" &&
        grep -Fqx "dropdown-name-111=$events" "$observation"; then
@@ -71,11 +72,11 @@ await_dropdown_names() {
   return 1
 }
 
-await_dropdown_names Language Theme Horizon Events
+await_dropdown_names Language Theme Horizon Events 'Google Calendar'
 printf language-ru >"$APPTRAVERSE_CALENDAR_FIXTURE_ACTION_FILE"
-await_dropdown_names Язык Тема Период События
+await_dropdown_names Язык Тема Период События 'Календарь Google'
 printf language-en >"$APPTRAVERSE_CALENDAR_FIXTURE_ACTION_FILE"
-await_dropdown_names Language Theme Horizon Events
+await_dropdown_names Language Theme Horizon Events 'Google Calendar'
 
 if grep -qx 'tray-available=false' "$observation"; then
   grep -qx 'header-menu=true' "$observation"

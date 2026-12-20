@@ -101,7 +101,7 @@ class CalendarShell {
     gtk_widget_unrealize(main_);
     gtk_window_set_titlebar(GTK_WINDOW(main_), header);
     gtk_widget_show(main_);
-    g_signal_connect(main_, "notify::title", G_CALLBACK(TitleChanged), header);
+    // GtkWindow synchronizes its GtkHeaderBar title in both directions.
     g_signal_connect(main_, "window-state-event", G_CALLBACK(WindowState), this);
     g_signal_connect(widget_, "window-state-event", G_CALLBACK(WindowState), this);
     tray_ = gtk_status_icon_new_from_icon_name("x-office-calendar");
@@ -190,9 +190,6 @@ class CalendarShell {
     } else Action(CalendarWindowAction::ShowCalendar);
   }
   static void Activate(GtkStatusIcon*, gpointer data) { static_cast<CalendarShell*>(data)->ShowMain(); }
-  static void TitleChanged(GObject* window, GParamSpec*, gpointer header) {
-    gtk_header_bar_set_title(GTK_HEADER_BAR(header), gtk_window_get_title(GTK_WINDOW(window)));
-  }
   static void HeaderMenu(GtkButton* button, gpointer data) {
     auto& self = *static_cast<CalendarShell*>(data);
     auto* menu = self.CreateMenu();
@@ -324,6 +321,8 @@ class CalendarShell {
       }
     }
     g_key_file_set_integer(state, "Calendar", "rows", rows);
+    auto* header = GTK_HEADER_BAR(gtk_window_get_titlebar(GTK_WINDOW(main_)));
+    g_key_file_set_string(state, "Calendar", "header-title", gtk_header_bar_get_title(header));
     g_key_file_set_integer(state, "Calendar", "top-row", top);
     g_key_file_set_double(state, "Calendar", "scroll-offset", offset);
     for (auto const& label : kCalendarDropdownLabels) {
