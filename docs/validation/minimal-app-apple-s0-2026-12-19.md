@@ -118,3 +118,33 @@ ctest --test-dir build/macos-debug --no-tests=error --timeout 3600 --parallel 2 
 The model test took 68.17 seconds. The disk round trip took 13.83 seconds.
 The local build and CTest logs are under
 `build/macos-debug/minimal-s0-20261219`.
+
+**PASS, physical iPhone with iOS 18.5 over USB.** The signed arm64 Debug
+fixture used the newly embedded S0 supply. The seed scenario exercised the
+main screen, Detail, and Apply. A new process restored the `Applied` title
+and the disabled Apply button. Both result files contain `PASS`. The test
+bundle was removed and its absence confirmed. Captures and result files are
+under `build/ios-device-debug/minimal-s0-sign.wbbl3s9c`.
+
+**PASS, macOS x86_64 native fixture build.** The Debug fixture with embedded
+S0 is staged at
+`build/macos-debug/minimal-s0-20261219/minimal-macos-embedded-acceptance`.
+The interactive macOS rerun remained pending while Remote App held the GUI
+slot. The macOS native passes earlier in this report apply to the original
+fixture revision.
+
+```sh
+cmake --build build/macos-debug --parallel 2 --target \
+  apptraverse_export_minimal_distilled_graph_ios
+cmake -S . -B build/ios-device-debug -DAPPTRAVERSE_MINIMAL_APPLE_DEBUG_FRESH=OFF
+cmake --build build/ios-device-debug --parallel 2 --target apptraverse_ios_minimal_app_acceptance
+python3 build/macos-debug/minimal-s0-20261219/stage-iphone-fixture.py \
+  "$PWD/build/ios-device-debug" \
+  "$PWD/build/ios-device-debug/examples/minimal_app/ios/apptraverse_ios_minimal_app_acceptance.app" \
+  Trubadur
+cmake -S . -B build/macos-debug -DAPPTRAVERSE_MINIMAL_APPLE_DEBUG_FRESH=OFF
+cmake --build build/macos-debug --parallel 1 --target apptraverse_macos_minimal_app_acceptance
+```
+
+The local signing and acceptance wrapper uses the existing dedicated test
+profile. The normal fresh Debug option was restored in both build caches.
