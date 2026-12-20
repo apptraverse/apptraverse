@@ -6,28 +6,37 @@
 #include "window_catalog_linux_application.h"
 #include "apptraverse/desktop_profile.h"
 #include "apptraverse/noninteractive_crt.h"
-#if defined(APPTRAVERSE_WINDOW_CATALOG_DEBUG_BOOTSTRAP)
-#include "window_catalog_distillation.h"
-#endif
 
 int main(int argc, char** argv) {
   apptraverse::EnableNoninteractiveCrt();
-  apptraverse::EnsureWindowCatalogGraphRegistration();
   std::filesystem::path state_dir, local_state_dir, local_seed_dir;
   for (int i = 1; i < argc; ++i) {
-    std::string_view arg{argv[i]};
-#if defined(APPTRAVERSE_WINDOW_CATALOG_DEBUG_BOOTSTRAP)
-    // Supply preparation uses this Debug application without starting GTK.
-    if (arg == "--distill-only" && i + 1 < argc) {
-      apptraverse::DistillWindowCatalog(std::filesystem::absolute(argv[++i]));
-      return 0;
+    std::string_view const arg{argv[i]};
+    if (arg != "--state-dir" && arg != "--local-seed-dir") {
+      apptraverse::WriteFatalStderr("fatal: unknown WindowCatalog argument: ");
+      apptraverse::WriteFatalStderr(argv[i]);
+      apptraverse::WriteFatalStderr("\n");
+      return 2;
     }
-#endif
-    if (arg == "--local-seed-dir" && i + 1 < argc) local_seed_dir = argv[++i];
-    if (arg == "--state-dir" && i + 1 < argc) {
+    if (i + 1 == argc || std::string_view{argv[i + 1]}.empty() ||
+        std::string_view{argv[i + 1]}.starts_with("--")) {
+      apptraverse::WriteFatalStderr("fatal: missing directory after ");
+      apptraverse::WriteFatalStderr(argv[i]);
+      apptraverse::WriteFatalStderr("\n");
+      return 2;
+    }
+    if (arg == "--state-dir") {
       state_dir = argv[++i];
+    } else {
+#if defined(APPTRAVERSE_WINDOW_CATALOG_DEBUG_BOOTSTRAP)
+      apptraverse::WriteFatalStderr("fatal: --local-seed-dir requires the load-only build\n");
+      return 2;
+#else
+      local_seed_dir = argv[++i];
+#endif
     }
   }
+  apptraverse::EnsureWindowCatalogGraphRegistration();
   if (state_dir.empty()) {
     auto profile = apptraverse::ResolveDesktopProfile("WindowCatalog");
     if (!profile) {
