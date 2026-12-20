@@ -42,8 +42,38 @@ Linux uses the same process scripts with native binaries, `--linux-bin <bin>`
 for the classic matrix, and Xvfb for the GTK interaction. For the TLS test use
 `python3 tools/test_update_lab_publish_https.py --publisher <update_lab_pack> --device-presets`.
 
+## Verification
+
+| Check | Windows x64 Debug | Linux x64 Debug, Ubuntu WSL |
+| --- | --- | --- |
+| Classic lifecycle processes | 44/44 | 44/44 |
+| Installed Bitmap processes | 16/16 | 16/16 |
+| Device preset processes | 12/12 | 13/13, including automatic JPEG reselection after a change in capabilities |
+| State and Bitmap unit binaries | 2/2 | 2/2 |
+| Actual native interaction | Win32 language, pause and resume, EXE replacement, local return and the new detail button | GTK3/X11 under Xvfb, detail button, EXE replacement, local return and target-local frame after import and restart |
+| HTTPS publication | PowerShell publisher, loopback TLS and Windows packer | Loopback TLS and Linux packer |
+
+Windows also passed the four affected Shared Editor regression checks for
+legacy release data, current releases, executable update state, and bitmap
+helpers. The Windows R3/E1 launcher test selected prepared BC1 at 96 px using
+the actual D3D11 probe. The same image chose compact JPEG at 96 px with an
+explicit JPEG-only profile.
+
+The cross-platform R2 round trip transferred USER Windows → Linux → Windows.
+The note, clone identities, and High detail preference survived both imports.
+Linux retained its own device name, rate, and effective 96 px output. Windows
+retained its distinct LOCAL values and effective 240 px output.
+
+Windows final process evidence is under `build/win-canon/wf/`, including
+`preset/results.json` and the `cross2/` snapshots. Linux evidence is under
+`~/update-lab-canon-evidence/device-presets.iSRhuI/`, including
+`preset-final/results.json` and `gtk-final/results.json`.
+
 The publication checks used isolated local stores. No live publisher was
-deployed for these checks. The GTK hardware path was unavailable under WSL/Xvfb,
+deployed and the cloud transport was outside the isolated run. The GTK hardware path was unavailable under WSL/Xvfb,
 so automatic Linux checks exercised the JPEG fallback and other tests selected
 the BC1-capable fixture explicitly. Direct drawing of compressed textures is a
 separate renderer integration from UpdateLab's native Bitmap preview.
+One Windows bootstrap attempt with an unusually deep profile path reached
+the legacy Win32 path limit when writing a preset artifact. The same bootstrap
+passed in a shorter isolated directory.
