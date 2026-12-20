@@ -20,6 +20,127 @@ final class AppTraverseIosUi: XCTestCase {
             format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "row-", label)).firstMatch
     }
 
+    private struct CatalogScrollPosition {
+        let row: String
+        let offset: CGFloat
+
+        func matches(_ other: Self, tolerance: CGFloat) -> Bool {
+            row == other.row && abs(offset - other.offset) <= tolerance
+        }
+    }
+
+    private func catalogList(in app: XCUIApplication) -> XCUIElement {
+        let identifier = NSPredicate(format: "identifier MATCHES %@", "list-[0-9]+")
+        let scroll = app.scrollViews.matching(identifier).firstMatch
+        if scroll.exists { return scroll }
+        let wrapper = app.descendants(matching: .any).matching(identifier).firstMatch
+        let nestedScroll = wrapper.scrollViews.firstMatch
+        return nestedScroll.exists ? nestedScroll : wrapper
+    }
+
+    private func catalogScrollPosition(in app: XCUIApplication,
+                                       list: XCUIElement) -> CatalogScrollPosition? {
+        guard list.exists else { return nil }
+        let viewport = list.frame
+        let identifier = NSPredicate(format: "identifier MATCHES %@", "row-[0-9]+")
+        let visible = app.descendants(matching: .any).matching(identifier).allElementsBoundByIndex
+            .map { (row: $0.identifier, frame: $0.frame) }
+            .filter { $0.frame.intersection(viewport).height > 0.5 }
+            .sorted { $0.frame.minY < $1.frame.minY }
+        guard let top = visible.first else { return nil }
+        var offset = max(0, viewport.minY - top.frame.minY)
+        if abs(top.frame.minY - viewport.minY) < 1, let next = visible.dropFirst().first,
+           next.frame.minY >= viewport.minY, next.frame.maxY <= viewport.maxY {
+            // The accessibility frame can be clipped to the list viewport.
+            // Catalog rows in this fixture have identical one-line heights.
+            offset = max(offset, next.frame.height - top.frame.height)
+        }
+        return CatalogScrollPosition(row: top.row, offset: offset)
+    }
+
+    private func waitForCatalogScrollPosition(in app: XCUIApplication, list: XCUIElement,
+                                              timeout: TimeInterval,
+                                              accepts: @escaping (CatalogScrollPosition) -> Bool)
+        -> CatalogScrollPosition? {
+        var previous: CatalogScrollPosition?
+        var settled: CatalogScrollPosition?
+        let stable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard let position = self.catalogScrollPosition(in: app, list: list),
+                  accepts(position) else {
+                previous = nil
+                return false
+            }
+            defer { previous = position }
+            if let previous, previous.matches(position, tolerance: 0.5) {
+                settled = position
+                return true
+            }
+            return false
+        }, object: nil)
+        return XCTWaiter.wait(for: [stable], timeout: timeout) == .completed ? settled : nil
+    }
+
+    func testWindowCatalogMountedScrollRestoresAfterColdLaunch() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["APPTRAVERSE_TEST_CATALOG_SCROLL"] == "1",
+                         "Requires the dedicated physical WindowCatalog acceptance app.")
+        let app = XCUIApplication(bundleIdentifier: "org.apptraverse.WindowCatalog.ios.acceptance.debug")
+        app.launchArguments = ["--mounted-scroll", "--run-id", "xcui-scroll-" + UUID().uuidString]
+        app.launch()
+        defer { app.terminate() }
+        assertPage("Window Catalog", in: app)
+
+        // Each Add opens a new page. Revisit the catalog by sending its normal
+        // navigation gesture. Seed more rows than fit on a full-height screen.
+        let rowHeight: CGFloat = 44
+        let rowCount = Int((app.frame.height / rowHeight).rounded(.up)) + 5
+        for number in 1...rowCount {
+            app.buttons["Add"].tap()
+            assertPage("Window \(number)", in: app)
+            app.swipeUp()
+            assertPage("Window Catalog", in: app)
+        }
+
+        let list = catalogList(in: app)
+        XCTAssertTrue(list.waitForExistence(timeout: 15))
+        let initial = try XCTUnwrap(waitForCatalogScrollPosition(in: app, list: list, timeout: 10) {
+            $0.offset < 1
+        }, "The isolated list must start unscrolled.")
+        var scrolled: CatalogScrollPosition?
+        for distance: CGFloat in [109, 31, -29, 53] {
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            let end = start.withOffset(CGVector(dx: 0, dy: -distance))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
+            scrolled = waitForCatalogScrollPosition(in: app, list: list, timeout: 4) {
+                $0.offset >= 6 && !$0.matches(initial, tolerance: 2)
+            }
+            if scrolled != nil { break }
+        }
+        let saved = try XCTUnwrap(scrolled, "A real drag must leave a partially visible top row.")
+        XCTContext.runActivity(named: "Scrolled to \(saved.row), \(saved.offset) points from its top") {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.lifetime = .keepAlways
+            $0.add(attachment)
+        }
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackgroundSuspended, timeout: 30),
+                      "The app did not suspend after reaching the background save boundary.")
+        app.terminate()
+        XCTAssertEqual(app.state, .notRunning)
+        app.launch()
+        assertPage("Window Catalog", in: app)
+        let restoredList = catalogList(in: app)
+        let restored = try XCTUnwrap(waitForCatalogScrollPosition(in: app, list: restoredList, timeout: 20) {
+            $0.matches(saved, tolerance: 2)
+        }, "The cold list did not restore \(saved.row) at \(saved.offset) points. " +
+            "Observed \(String(describing: catalogScrollPosition(in: app, list: restoredList))).")
+        XCTContext.runActivity(named: "Cold launch restored \(restored.row), \(restored.offset) points from its top") {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.lifetime = .keepAlways
+            $0.add(attachment)
+        }
+    }
+
     private func brightness(of element: XCUIElement) -> Double? {
         let png = element.screenshot().pngRepresentation
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),

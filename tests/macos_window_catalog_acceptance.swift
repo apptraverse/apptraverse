@@ -10,18 +10,27 @@ private struct SavedCatalog: Codable {
     let childFrame: CGRect
 }
 
+private struct SavedCatalogScroll: Codable {
+    let rows: [UInt64]
+    let rowIdentity: UInt64
+    let nativeOffset: CGFloat
+    let modelOffset: Int32
+}
+
 private final class CatalogScenario {
     let host: MacApplicationHost
     let directory: URL
     let evidence: URL
     let cold: Bool
     let compositionOnly: Bool
+    let scrollOnly: Bool
 
-    init(directory: URL, evidence: URL, cold: Bool, compositionOnly: Bool) {
+    init(directory: URL, evidence: URL, cold: Bool, compositionOnly: Bool, scrollOnly: Bool) {
         self.directory = directory
         self.evidence = evidence
         self.cold = cold
         self.compositionOnly = compositionOnly
+        self.scrollOnly = scrollOnly
         host = MacApplicationHost {
             ATCreateWindowCatalogApplicationBridge(directory.path, $0)
         }
@@ -80,13 +89,17 @@ private final class CatalogScenario {
 
     private func select(_ id: UInt64) { list!.selection.wrappedValue = id }
 
-    private func clickRow(_ row: Int, count: Int = 1) {
+    private func nativeList(in window: NSWindow) -> NSTableView? {
         func table(in view: NSView) -> NSTableView? {
             if let table = view as? NSTableView { return table }
             return view.subviews.lazy.compactMap(table(in:)).first
         }
+        return window.contentView.flatMap(table(in:))
+    }
+
+    private func clickRow(_ row: Int, count: Int = 1) {
         let window = host.nativeWindows[host.primarySceneID]!
-        let listView = table(in: window.contentView!)!
+        let listView = nativeList(in: window)!
         let rowFrame = listView.rect(ofRow: row)
         precondition(!rowFrame.isEmpty)
         let point = listView.convert(NSPoint(x: rowFrame.maxX - 12, y: rowFrame.midY), to: nil)
@@ -164,6 +177,10 @@ private final class CatalogScenario {
 
         let snapshot = evidence.appendingPathComponent("catalog.json")
         try! FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+        if scrollOnly {
+            await verifyScrollRestoration()
+            return
+        }
         if compositionOnly {
             await verifyWindowComposition()
             return
@@ -475,6 +492,110 @@ private final class CatalogScenario {
         }
     }
 
+    private func nativeScrollPosition(_ table: NSTableView) -> (rowIdentity: UInt64, offset: CGFloat)? {
+        guard let rows = list?.rows, table.numberOfRows == rows.count else { return nil }
+        let viewport = table.visibleRect
+        guard !viewport.isEmpty, table.isFlipped else { return nil }
+        for index in rows.indices {
+            let frame = table.rect(ofRow: index)
+            if frame.maxY > viewport.minY + 0.5 && frame.minY < viewport.maxY {
+                return (rows[index].id, max(0, viewport.minY - frame.minY))
+            }
+        }
+        return nil
+    }
+
+    private func sendScrollWheel(_ pixels: Int32, to table: NSTableView) {
+        let scrollView = table.enclosingScrollView!
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                            wheel1: pixels, wheel2: 0, wheel3: 0)!
+        // Feed the mounted native scroll view the wheel event directly. The fixture
+        // does not move the global cursor or write the clip view or model offset.
+        scrollView.scrollWheel(with: NSEvent(cgEvent: event)!)
+    }
+
+    @MainActor private func verifyScrollRestoration() async {
+        let file = evidence.appendingPathComponent("catalog-scroll.json")
+        let rowCount = 26
+        await wait("native scroll catalog mounts with the LOCAL projection") {
+            self.mounted(self.main) && self.list?.scrollAnchor != nil
+        }
+        let window = host.nativeWindows[host.primarySceneID]!
+        if cold {
+            let saved = try! JSONDecoder().decode(SavedCatalogScroll.self, from: Data(contentsOf: file))
+            await wait("cold catalog restores row identities and the nonzero LOCAL scroll anchor") {
+                self.list?.rows.map(\.id) == saved.rows && self.list?.scrollAnchor ==
+                    MacListScrollAnchor(rowIdentity: saved.rowIdentity, offsetDip: saved.modelOffset)
+            }
+            var lastPosition: String?
+            var stableSince: Date?
+            await wait("cold native list restores the same partially visible row and clip offset") {
+                guard let table = self.nativeList(in: window),
+                      let position = self.nativeScrollPosition(table) else { return false }
+                let diagnostic = "Cold native scroll row=\(position.rowIdentity) offset=\(position.offset)"
+                if diagnostic != lastPosition {
+                    print(diagnostic)
+                    lastPosition = diagnostic
+                }
+                guard position.rowIdentity == saved.rowIdentity,
+                      abs(position.offset - saved.nativeOffset) <= 2 else {
+                    stableSince = nil
+                    return false
+                }
+                if stableSince == nil { stableSince = Date() }
+                return Date().timeIntervalSince(stableSince!) >= 0.3
+            }
+            captureLayout(window, "scroll-cold")
+        } else {
+            precondition(list!.rows.isEmpty)
+            for number in 1...rowCount {
+                button("Add").click()
+                await wait("scroll fixture opens row \(number)") {
+                    self.list?.rows.count == number && self.mounted(self.child(number))
+                }
+                close(child(number)!)
+                await wait("scroll fixture retains closed row \(number)") {
+                    self.child(number) == nil && self.list?.rows.count == number
+                }
+            }
+            await focus(window)
+            await wait("SwiftUI hosts an overflowing native table") {
+                guard let table = self.nativeList(in: window), table.numberOfRows == rowCount else { return false }
+                return table.rect(ofRow: rowCount - 1).maxY - table.rect(ofRow: 0).minY > table.visibleRect.height + 24
+            }
+            let table = nativeList(in: window)!
+            try! await Task.sleep(for: .milliseconds(250))
+            sendScrollWheel(2_048, to: table)
+            await wait("native wheel reaches the first row before the test scroll") {
+                guard let position = self.nativeScrollPosition(table) else { return false }
+                return position.rowIdentity == self.list?.rows.first?.id && position.offset <= 1
+            }
+            var position: (rowIdentity: UInt64, offset: CGFloat)?
+            let wheelDeltas: [Int32] = [107, 5, 7, 11, 13]
+            for pixels in wheelDeltas {
+                sendScrollWheel(-pixels, to: table)
+                try! await Task.sleep(for: .milliseconds(150))
+                if let visible = nativeScrollPosition(table),
+                   visible.rowIdentity != list!.rows.first?.id, visible.offset >= 3 {
+                    position = visible
+                    break
+                }
+            }
+            guard let position else { preconditionFailure("Native wheel did not leave a partially visible row") }
+            print("Seed native scroll row=\(position.rowIdentity) offset=\(position.offset)")
+            await wait("native wheel publishes a nonzero LOCAL anchor for the rendered row") {
+                guard let anchor = self.list?.scrollAnchor else { return false }
+                return anchor.rowIdentity == position.rowIdentity && anchor.offsetDip > 0 &&
+                    abs(CGFloat(anchor.offsetDip) - position.offset) <= 2
+            }
+            let saved = SavedCatalogScroll(rows: list!.rows.map(\.id), rowIdentity: position.rowIdentity,
+                                           nativeOffset: position.offset, modelOffset: list!.scrollAnchor!.offsetDip)
+            try! JSONEncoder().encode(saved).write(to: file)
+            captureLayout(window, "scroll-seed")
+        }
+        host.requestStop()
+    }
+
     @MainActor private func verifyWindowComposition() async {
         await wait("the native catalog mounts with its own list and actions") {
             self.mounted(self.main) && self.catalogControlsMatch(["Add", "Open", "Delete"])
@@ -549,7 +670,8 @@ private struct MacWindowCatalogAcceptance: App {
         }
         let scenario = CatalogScenario(directory: argument("--state-dir"), evidence: argument("--artifacts"),
             cold: CommandLine.arguments.contains("--cold"),
-            compositionOnly: CommandLine.arguments.contains("--composition-only"))
+            compositionOnly: CommandLine.arguments.contains("--composition-only"),
+            scrollOnly: CommandLine.arguments.contains("--scroll-only"))
         _host = StateObject(wrappedValue: scenario.host)
         scenario.host.onFinished = { scenario.verifyShutdown($0) }
         Task { await scenario.run() }
