@@ -18,6 +18,7 @@
 #include <utility>
 
 #include "aether-miscpp/serialization/binary_archive.h"
+#include "apptraverse/client_local_state.h"
 #include "apptraverse/distilled_domain_export.h"
 #include "apptraverse/model_object_proxy.h"
 #include "apptraverse/object_clone.h"
@@ -32,9 +33,9 @@ namespace apptraverse::example::shared_editor {
 namespace {
 constexpr ae::ObjId kSessionId{0x7e000001};
 class SessionStateEvent;
-class SessionRoot : public NodeFor<SessionRoot> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::SessionRoot",
-                           SessionRoot, Node, 1)
+class SessionRoot : public NodeFor<SessionRoot, ClientLocalState> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::EditorReplicaLocal",
+                           SessionRoot, ClientLocalState, 0)
  protected:
   SessionRoot() = default;
  public:
@@ -44,22 +45,16 @@ class SessionRoot : public NodeFor<SessionRoot> {
                     AE_MMBR(account_token), AE_MMBR(account_email), AE_MMBR(invitation))
   template <typename Dnv>
   void Load(ae::Version<0>, Dnv& d) {
-    d(base_, endpoint, document, joining_host, expected, undo, redo);
-    account_token.clear(); account_email.clear(); invitation.clear();
-    legacy_accountless = true;
-  }
-  template <typename Dnv>
-  void Load(ae::Version<1>, Dnv& d) {
     d(base_, endpoint, document, joining_host, expected, undo, redo,
        account_token, account_email, invitation);
-    legacy_accountless = account_token.empty() && account_email.empty();
   }
   template <typename Dnv>
-  void Save(ae::Version<1>, Dnv& d) const {
+  void Save(ae::Version<0>, Dnv& d) const {
     d(base_, endpoint, document, joining_host, expected, undo, redo,
        account_token, account_email, invitation);
   }
   void Apply(SessionStateEvent const& event);
+  using ClientLocalState::CommitLocal;
   std::string endpoint, joining_host;
   Document::ptr document;
   ae::ObjId expected;
@@ -67,11 +62,10 @@ class SessionRoot : public NodeFor<SessionRoot> {
   // Private endpoint-bound replica state; never included in EditorView or
   // portable document export. Credentials arrive through runtime capability.
   std::string account_token, account_email, invitation;
-  bool legacy_accountless{};  // Runtime interpretation of an older local root.
 };
 class SessionStateEvent : public EventFor<SessionRoot, SessionStateEvent> {
-  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::SessionStateEvent",
-                           SessionStateEvent, Event, 1)
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::EditorReplicaLocalEvent",
+                           SessionStateEvent, Event, 0)
  protected:
   SessionStateEvent() = default;
  public:
@@ -81,16 +75,11 @@ class SessionStateEvent : public EventFor<SessionRoot, SessionStateEvent> {
                     AE_MMBR(account_email), AE_MMBR(invitation))
   template <typename Dnv>
   void Load(ae::Version<0>, Dnv& d) {
-    d(base_, document, joining_host, expected, undo, redo);
-    account_token.clear(); account_email.clear(); invitation.clear();
-  }
-  template <typename Dnv>
-  void Load(ae::Version<1>, Dnv& d) {
     d(base_, document, joining_host, expected, undo, redo,
        account_token, account_email, invitation);
   }
   template <typename Dnv>
-  void Save(ae::Version<1>, Dnv& d) const {
+  void Save(ae::Version<0>, Dnv& d) const {
     d(base_, document, joining_host, expected, undo, redo,
        account_token, account_email, invitation);
   }
@@ -109,6 +98,83 @@ void SessionRoot::Apply(SessionStateEvent const& event) {
 }
 APPTRAVERSE_REGISTER(SessionRoot);
 APPTRAVERSE_REGISTER(SessionStateEvent);
+
+bool MarkNodeHistory(Node& node, ae::ObjectScope scope) {
+  node.SetObjectScope(scope);
+  if (node.base.is_valid()) {
+    auto base = node.base.Load();
+    if (!base) return false;
+    base->SetObjectScope(scope);
+  }
+  for (auto& record : node.journal) {
+    auto event = record.event.Load();
+    if (!event) return false;
+    event->SetObjectScope(scope);
+  }
+  return true;
+}
+
+// SharedSync's delivery nodes are reached through a LOCAL edge on Document.
+// Assign their history to the replica's installation scope as well. The
+// descriptor linked by a peer still belongs to the portable document graph.
+bool MarkDeliveryHistory(SharedNodeLocalState& delivery, ae::ObjectScope scope) {
+  if (!MarkNodeHistory(delivery, scope)) return false;
+  for (auto& record : delivery.journal) {
+    auto event = record.event.Load();
+    if (event && event->GetClassId() == AddSharedPeerStateEvent::kClassId) {
+      auto peer = static_cast<AddSharedPeerStateEvent&>(*event).peer.Load();
+      if (!peer || !MarkNodeHistory(*peer, scope)) return false;
+    }
+  }
+  return true;
+}
+
+bool MarkDocumentUser(Document& document) {
+  auto const scope = ae::ObjectScope{document.obj_id, {}, false};
+  if (!MarkNodeHistory(document, scope)) return false;
+  for (auto& link : document.links) {
+    auto descriptor = link.Load();
+    if (!descriptor || !MarkNodeHistory(*descriptor, scope)) return false;
+  }
+  auto base = document.base.Load();
+  if (!base || base->GetClassId() != Document::kClassId) return false;
+  for (auto& link : base.as<Document>()->links) {
+    auto descriptor = link.Load();
+    if (!descriptor || !MarkNodeHistory(*descriptor, scope)) return false;
+  }
+  return true;
+}
+
+bool MarkDocumentDeliveryLocal(Document& document, ae::ObjectScope scope) {
+  auto delivery = document.local_state.Load();
+  if (!delivery || !MarkDeliveryHistory(*delivery, scope)) return false;
+  for (auto& link : delivery->peers) {
+    auto peer = link.Load();
+    if (!peer || !MarkNodeHistory(*peer, scope)) return false;
+  }
+  if (delivery->base.is_valid()) {
+    auto base = delivery->base.Load();
+    if (!base || base->GetClassId() != SharedNodeLocalState::kClassId) return false;
+    for (auto& link : base.as<SharedNodeLocalState>()->peers) {
+      auto peer = link.Load();
+      if (!peer || !MarkNodeHistory(*peer, scope)) return false;
+    }
+  }
+  return true;
+}
+
+void SplitReplicaCheckpoint(ae::RamDomainStorage& checkpoint,
+                            ae::RamDomainStorage& user,
+                            ae::RamDomainStorage& local) {
+  user = {};
+  local = {};
+  for (auto& [id, layers] : checkpoint.state) {
+    auto scope = checkpoint.ReadObjectScope(id);
+    auto& destination = scope && scope->root_id == kSessionId ? local : user;
+    destination.state.emplace(id, std::move(layers));
+    if (scope) destination.object_scopes.emplace(id, *scope);
+  }
+}
 
 class SessionEventPrefabs final : public ae::Obj {
   APPTRAVERSE_NAMED_OBJECT(
@@ -302,7 +368,7 @@ struct EditorSession::Impl {
   std::uint64_t telemetry_generation{},next_enrollment{};
   bool enrollment_busy{},telemetry_enrolled{};
   std::string invitation, admission_grant, public_invite;
-  bool signed_in{}, account_busy{}, creating{}, claiming{}, legacy_local{}, account_validated{};
+  bool signed_in{}, account_busy{}, creating{}, claiming{}, local_editing_allowed{}, account_validated{};
   bool offline_audit{};
   std::set<std::string> pending_admissions;
   EditorAccountsFactory accounts_factory;
@@ -333,7 +399,8 @@ struct EditorSession::Impl {
   std::atomic<bool> stopping{};
   std::thread thread;
   ModelObjectProxy proxy;
-  ae::RamDomainStorage storage, backing;
+  ae::RamDomainStorage user_storage, local_storage, backing;
+  std::unique_ptr<ClientLocalDomainStorage> ownership_storage;
   std::unique_ptr<OverlayDomainStorage> model_storage;
   std::unique_ptr<ae::Domain> domain;
   SessionEventPrefabs::ptr prefabs;
@@ -398,15 +465,22 @@ struct EditorSession::Impl {
       event->expected = expected; event->undo = undo; event->redo = redo;
       event->account_token = account_token; event->account_email = account_email;
       event->invitation = invitation;
-      root->Commit(std::move(event));
+      root->CommitLocal(std::move(event));
     }
+    if (document.is_valid() &&
+        (!MarkDocumentUser(*document) ||
+         !MarkDocumentDeliveryLocal(*document, root->object_scope())))
+      return false;
+    // Both durable ownership layers must move forward together before a
+    // received Event is acknowledged. This native file is a private checkpoint.
     ae::RamDomainStorage checkpoint;
     SavePersistedObjectGraphToRam(*root, checkpoint);
-    if (!SaveUserStorageFile(checkpoint, replica_store)) return false;
+    if (!SaveUserStorageFile(checkpoint, EditorReplicaCheckpointDirectory(replica_store)))
+      return false;
     // A browser's native file write reaches MEMFS first. SharedSync's durable
     // acceptance/ACK must wait for the supplied asynchronous IDBFS completion.
     if (flush && !flush()) return false;
-    storage = std::move(checkpoint);
+    SplitReplicaCheckpoint(checkpoint, user_storage, local_storage);
     EDITOR_TELE_INFO(EditorReplicaCheckpoint,"Replica checkpoint accepted");
     return true;
   }
@@ -458,7 +532,7 @@ struct EditorSession::Impl {
           account_busy = false;
           if (!result.ok) { account_status = result.error; dirty = true; return; }
           account_token = std::move(result.value); account_email = email;
-          signed_in = account_validated = true; legacy_local = false; account_status = "Signed in";
+          signed_in = account_validated = true; local_editing_allowed = false; account_status = "Signed in";
           if (!Persist()) Error("Could not store account session");
           BindAuthorizedLink();
           dirty = true;
@@ -470,7 +544,7 @@ struct EditorSession::Impl {
     if(google_options.cancel_interactive)google_options.cancel_interactive();
     std::fill(account_token.begin(), account_token.end(), '\0');
     account_token.clear(); signed_in = account_validated = false;
-    legacy_local = false;
+    local_editing_allowed = false;
     if (deferred) deferred->Bind(nullptr);
     account_status = "Signed out"; public_invite.clear();
     if (!Persist()) Error("Could not store account sign-out");
@@ -549,7 +623,7 @@ struct EditorSession::Impl {
                         dirty = true; return;
                       }
                       account_token = token; account_email = std::move(identity.value);
-                      signed_in = account_validated = true; legacy_local = false;
+                      signed_in = account_validated = true; local_editing_allowed = false;
                       account_status = link_account ? "Google account linked" : "Signed in";
                       if (!Persist()) Error("Could not store Google account session");
                       BindAuthorizedLink(); dirty = true;
@@ -726,7 +800,7 @@ struct EditorSession::Impl {
     edit_sequence = std::max(edit_sequence, sequence);
     dirty = true;
     if (failed || !document.is_valid()) return;
-    if (!signed_in && !legacy_local) { Status("Sign in to edit this document"); return; }
+    if (!signed_in && !local_editing_allowed) { Status("Sign in to edit this document"); return; }
     auto found = observations.find(observed_revision);
     if (found == observations.end()) { Status("Edit observation expired"); return; }
     std::vector<std::uint32_t> next;
@@ -789,7 +863,7 @@ struct EditorSession::Impl {
     dirty = true;
   }
   void Toggle(bool enabled) {
-    if (!document.is_valid() || failed || (!signed_in && !legacy_local)) return;
+    if (!document.is_valid() || failed || (!signed_in && !local_editing_allowed)) return;
     auto& source = enabled ? redo : undo;
     auto& destination = enabled ? undo : redo;
     if (source.empty()) return;
@@ -1075,9 +1149,16 @@ struct EditorSession::Impl {
     deferred->Bind(&sync_link);
   }
   bool LoadLocal() {
-    if (!LoadUserStorageFile(storage, replica_store)) return false;
+    ae::RamDomainStorage checkpoint;
+    if (!LoadUserStorageFile(checkpoint, EditorReplicaCheckpointDirectory(replica_store)))
+      return false;
+    auto const has_checkpoint = !checkpoint.state.empty();
+    SplitReplicaCheckpoint(checkpoint, user_storage, local_storage);
+    if (has_checkpoint && !local_storage.state.contains(kSessionId)) return false;
     AuthorSessionEventPrefabs(backing);
-    model_storage = std::make_unique<OverlayDomainStorage>(storage, backing,
+    ownership_storage = std::make_unique<ClientLocalDomainStorage>(
+        user_storage, local_storage, backing, std::set<ae::ObjId>{kSessionId});
+    model_storage = std::make_unique<OverlayDomainStorage>(*ownership_storage, backing,
         CollectStoredObjectIds(backing));
     domain = std::make_unique<ae::Domain>(*model_storage);
     ae::DomainGraph graph{domain.get()};
@@ -1086,7 +1167,7 @@ struct EditorSession::Impl {
       return false;
     prefabs = SessionEventPrefabs::ptr{domain.get(), kSessionPrefabs, {},
                                      std::move(supply)};
-    if (!storage.state.empty()) {
+    if (has_checkpoint) {
       auto held = graph.LoadRoot(kSessionId);
       if (!held || held->GetClassId() != SessionRoot::kClassId) return false;
       root = SessionRoot::ptr{domain.get(), kSessionId, {}, held};
@@ -1098,7 +1179,6 @@ struct EditorSession::Impl {
       invitation = root->invitation;
       root->SetImmediateEventCompaction(true);
       signed_in = !account_token.empty();
-      legacy_local = document.is_valid() && root->legacy_accountless;
       account_status = signed_in ? "Local account session restored" : "Sign in to collaborate";
       InitializeSync();
     }
@@ -1134,7 +1214,7 @@ struct EditorSession::Impl {
       Observe();
       sync->RegisterNode(document);
     }
-    legacy_local = true;
+    local_editing_allowed = true;
     account_status = "Accounts and collaboration disabled";
     Status("Offline audit - local document");
     return Persist();
@@ -1159,7 +1239,7 @@ struct EditorSession::Impl {
           account_email = result.value; account_status = "Signed in"; BindAuthorizedLink();
         } else {
           if (result.error == "Sign in required") signed_in = false;
-          legacy_local = document.is_valid();
+          local_editing_allowed = document.is_valid();
           if (deferred) deferred->Bind(nullptr);
           account_status = "Account validation unavailable; local replica retained";
         }
@@ -1224,14 +1304,14 @@ struct EditorSession::Impl {
     EDITOR_TELE_INFO(EditorWorkerStarted,"Editor worker started");
     dirty = true;
     status = "Connecting...";
-    storage = {};
+    user_storage = {}; local_storage = {};
     profile_lock.reset(); replica_lock.reset();
     if (replica_store.empty()) replica_store = profile / "replica";
     observations.clear(); undo.clear(); redo.clear(); carets.clear();
     offers.clear(); admitted_requests.clear(); sent_caret.clear();
     pending_admissions.clear(); account_busy = creating = claiming = false;
     google_pending = false; cancel_google.store(false); ++google_generation;
-    account_token.clear(); account_email.clear(); signed_in = legacy_local = account_validated = false;
+    account_token.clear(); account_email.clear(); signed_in = local_editing_allowed = account_validated = false;
     local_uid.clear(); networking_ready = false;
     next_connection = 0; retry_delay = 250000;
     admission_grant.clear(); invitation.clear(); public_invite.clear();
@@ -1241,6 +1321,7 @@ struct EditorSession::Impl {
     incarnation = ae::ObjId::GenerateUnique();
     join_request = ae::ObjId::GenerateUnique();
     EnsureEditorRegistration();
+    EnsureClientLocalStateRegistration();
     if (name.size() > 256 || (prepare && !prepare())) {
       Error("Could not prepare the editor profile"); Publish(); return;
     }
@@ -1255,7 +1336,17 @@ struct EditorSession::Impl {
       Error("Editor profile or replica is already open"); Publish();
       profile_lock.reset(); replica_lock.reset(); return;
     }
-    if (!LoadLocal()) { Error("Could not load the native editor replica"); Publish(); return; }
+    auto const earlier_replica = std::filesystem::exists(replica_store / "user.bin", error);
+    if (earlier_replica) {
+      Error("Unsupported editor replica format");
+      Publish();
+      return;
+    }
+    if (error || !LoadLocal()) {
+      Error("Could not load the native editor replica");
+      Publish();
+      return;
+    }
     push_local=std::make_unique<EditorPushLocal>(profile/"local"/"push",flush);
     if(!push_local->Open()){Error("Could not load private push LOCAL");Publish();return;}
     if (offline_audit && !InitializeOfflineAudit()) {
@@ -1316,7 +1407,7 @@ struct EditorSession::Impl {
     if (document.is_valid()) document->ClearMaterializedChangeNotifier();
     DetachNetwork(); sync.reset(); deferred.reset(); document.Reset(); root.Reset();
     prefabs.Reset();
-    domain.reset(); model_storage.reset();
+    domain.reset(); model_storage.reset(); ownership_storage.reset();
     backing = {};
     push_local.reset();
     profile_lock.reset(); replica_lock.reset();

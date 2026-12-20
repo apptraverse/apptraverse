@@ -87,7 +87,10 @@ int main(int argc,char** argv){
         !(*identity==EditorEndpointIdentity::Operator&&std::filesystem::is_directory(EditorEndpointSdkPath(profile),error))){
       std::cerr<<"Use the application profile root, not its sdk/ui child\n";return 2;
     }
-    if(!args.contains("--identity")&&std::filesystem::is_regular_file(profile/"replica"/"user.bin",error)){
+    auto const replica=profile/"replica";
+    if(!args.contains("--identity")&&
+        (std::filesystem::is_regular_file(EditorReplicaCheckpointDirectory(replica)/"user.bin",error)||
+         std::filesystem::is_regular_file(replica/"user.bin",error))){
       std::cerr<<"Existing device profile requires explicit --identity gui, headless or operator\n";return 2;
     }
     profile_lock=std::make_unique<update_lab::FileLock>(EditorEndpointLockPath(profile));

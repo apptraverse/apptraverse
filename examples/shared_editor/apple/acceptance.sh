@@ -29,7 +29,7 @@ try:
     value["startup_stages"]=list(dict.fromkeys(stage for stage in re.findall(r"EditorStartup ([a-z-]+)",text) if stage in stages))
 except OSError:value["reason"]="No loaded UI projection"
 if sys.argv[4]:
-    profile=pathlib.Path(sys.argv[4]);value["profile_files"]={name:(profile/name).is_file() for name in (".editor.lock","editor-session.lock","replica/user.bin","local/installed.bin","ui/local/user.bin","ui/user.bin","local/debug/ingress-0.atd","local/debug/ingress-1.atd","local/debug/ingress-2.atd","local/debug/ingress-3.atd")}
+    profile=pathlib.Path(sys.argv[4]);value["profile_files"]={name:(profile/name).is_file() for name in (".editor.lock","editor-session.lock","replica/user.bin","replica/local/checkpoint/user.bin","local/installed.bin","ui/local/user.bin","ui/user.bin","local/debug/ingress-0.atd","local/debug/ingress-1.atd","local/debug/ingress-2.atd","local/debug/ingress-3.atd")}
 try:
     sample=pathlib.Path(sys.argv[5]).read_text(errors="replace")[:1048576]
     value["sample_frame_tokens"]=[token for token in ("ATEditorBridge","ApplyPublication","ProcessTelemetryOwner","AetherApp","RunClientLocalApplicationModelSession","ModelRuntime","dispatch","pthread","future","SwiftUI","RunLoop") if token in sample]
