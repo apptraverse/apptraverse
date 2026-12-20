@@ -342,13 +342,6 @@ void CheckRestoredView(ae::RamDomainStorage& user, ae::RamDomainStorage& local,
 void RunSessionWithoutNativeWindows() {
   ae::RamDomainStorage user, local, backing;
   BuildCalendarSupply(backing);
-  // Earlier LOCAL snapshots reference these supplied historical base IDs.
-  // Reusing an ID for a different graph can corrupt an otherwise valid load.
-  auto const preferences_base = backing.ReadObjectScope(ae::ObjId{2103});
-  auto const view_base = backing.ReadObjectScope(ae::ObjId{2104});
-  Check(preferences_base && preferences_base->root_id == ae::ObjId{2034} &&
-            view_base && view_base->root_id == ae::ObjId{2040},
-        "Calendar supply preserves historical LOCAL object identities");
 
   ApplicationModelRuntime runtime;
   ModelObjectProxy proxy{[&runtime](auto work) { runtime.Post(std::move(work)); }};
@@ -485,10 +478,12 @@ void RunSessionWithoutNativeWindows() {
         "private calendar snapshots and decisions remain outside persisted USER and LOCAL");
   CheckRestoredView(user, local, backing, 0);
 
-  // A previous profile had only the widget horizon and scroll position in S0.
   auto& view_layers = local.state.at(view_id)->at(CalendarViewState::kClassId);
-  Check(view_layers.contains(0) && view_layers.erase(1) == 1, "construct a saved S0-only profile");
-  CheckRestoredView(user, local, backing, kDefaultCalendarPeriodIndex);
+  Check(view_layers.size() == 1 && view_layers.contains(0) && ValidateCalendarPartitions(user, local),
+        "period, horizon and scroll share the single S0 view layer");
+  view_layers.emplace(1, view_layers.at(0));
+  Check(!ValidateCalendarPartitions(user, local) && view_layers.contains(1),
+        "unsupported view layers are rejected without rewriting the profile");
 }
 
 void RunPersistentOfflineCalendar() {
@@ -594,6 +589,85 @@ void RunPersistentOfflineCalendar() {
   Check(app->user_state->meetings.empty(), "a late successful reply cannot repopulate USER during logout");
 }
 
+void RunCalendarPartitionTransfer() {
+  using namespace std::chrono;
+  auto const now = floor<seconds>(system_clock::now()).time_since_epoch().count();
+  ae::RamDomainStorage backing, user_a, local_a, user_b, local_b;
+  BuildCalendarSupply(backing);
+  auto const supply_constants = CollectCalendarSupplyConstantIds(backing);
+  auto const local_roots = CollectClientLocalRoots(backing);
+  auto run = [&](ae::RamDomainStorage& user, ae::RamDomainStorage& local, auto action) {
+    Check(ValidateCalendarPartitions(user, local), "open valid Calendar S0 partitions");
+    ClientLocalDomainStorage partitions{user, local, backing, local_roots};
+    OverlayDomainStorage overlay{partitions, backing, supply_constants};
+    ae::Domain domain{overlay};
+    auto app = LoadApplication<CalendarApplication>(domain, kCalendarRootId);
+    app->Prepare([](CalendarCommand) { Check(false, "transfer performs no network I/O"); });
+    action(*app);
+    auto save = [&](auto const& root) {
+      auto const result = ae::DomainGraph{&domain}.SaveRoot(root.cached(), root.id());
+      Check(result.IsOk(), "checkpoint the current model root");
+    };
+    save(app->user_state);
+    save(app->local.preferences);
+    save(app->local.view);
+    save(app->main_window->device_state);
+    Check(user.state.contains(kCalendarUserStateId) &&
+              local.state.contains(app->local.view.id()) &&
+              local.state.contains(app->local.preferences.id()) &&
+              ValidateCalendarPartitions(user, local), "each writable root belongs to exactly one layer");
+  };
+  auto seed = [&](CalendarApplication& app, bool donor) {
+    app.SetPreference(CalendarSetting::Period, donor ? 1 : 3);
+    app.SetPreference(CalendarSetting::PinWidget, donor ? 0 : 1);
+    app.ReceiveAt({CalendarStatus::Ready,
+        {{"first", donor ? "Source" : "Destination", {}, now - 100, now + 60, false},
+         {"middle", "Middle", {}, now + 300, now + 500, false},
+         {"anchor", "Meeting to keep visible", {}, now + 600, now + 800, false}},
+        false, "fixture"}, now);
+    app.SetListTop(donor ? 1 : 2);
+  };
+  run(user_a, local_a, [&](CalendarApplication& app) { seed(app, true); });
+  run(user_b, local_b, [&](CalendarApplication& app) { seed(app, false); });
+  Check(!ValidateCalendarPartitions(local_b, user_a) && !ValidateCalendarPartitions(user_a, user_a),
+        "reject swapped or overlapping writable owners");
+  auto cold = [](ae::RamDomainStorage& source, ae::RamDomainStorage& destination) {
+    std::vector<std::uint8_t> bytes;
+    Check(SerializeUserStorage(source, bytes) && DeserializeUserStorage(destination, bytes),
+          "roundtrip native profile bytes");
+  };
+  ae::RamDomainStorage transferred, recipient;
+  cold(user_a, transferred);
+  cold(local_b, recipient);
+  run(transferred, recipient, [&](CalendarApplication& app) {
+    app.ReceiveAt({CalendarStatus::Offline, {}, false, "fixture"}, now + 10);
+    Check(app.session.meetings.size() == 3 && app.session.meetings.front().title == "Source" &&
+              app.local.preferences->value.pinned && app.local.view->period_index == 3 &&
+              app.local.view->top_row == 2, "USER A restores with the period, pin and scroll of LOCAL B");
+    auto const anchor = app.local.view->top_meeting;
+    app.AdvanceClockAt(now + 60);
+    Check(!anchor.empty() && app.local.view->top_row == 1 &&
+              app.local.view->top_meeting == anchor && app.session.meetings.at(1).id == "anchor",
+          "expiration keeps the same first visible meeting through a LOCAL Event");
+  });
+  ae::RamDomainStorage restarted_user, restarted_local;
+  cold(transferred, restarted_user);
+  cold(recipient, restarted_local);
+  run(restarted_user, restarted_local, [&](CalendarApplication& app) {
+    app.ReceiveAt({CalendarStatus::Offline, {}, false, "fixture"}, now + 61);
+    Check(app.local.view->top_row == 1 && app.session.meetings.size() == 2,
+          "offline restart preserves the adjusted anchor and expired USER state");
+    app.ReceiveAt({CalendarStatus::Ready,
+        {{"new", "Inserted", {}, now + 100, now + 120, false},
+         {"middle", "Middle", {}, now + 300, now + 500, false},
+         {"anchor", "Renamed", {}, now + 600, now + 800, false}}, false, "fixture"}, now + 62);
+    Check(app.local.view->top_row == 2, "insertion before a renamed meeting restores its identity");
+    app.ReceiveAt({CalendarStatus::Disconnected, {}, true}, now + 63);
+    Check(app.local.view->top_meeting.empty() && app.local.view->top_row == 0,
+          "clearing account data also clears the device scroll referent");
+  });
+}
+
 void RunAuthoredPrefabInstances() {
   ae::RamDomainStorage backing, user;
   BuildCalendarSupply(backing);
@@ -665,5 +739,6 @@ int main() {
   RunNativeSnapshotAndDecisionReplay();
   RunSessionWithoutNativeWindows();
   RunPersistentOfflineCalendar();
+  RunCalendarPartitionTransfer();
   return EXIT_SUCCESS;
 }

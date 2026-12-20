@@ -310,6 +310,10 @@ int RunCalendar(DesktopProfileDirectories const& profile) {
       WriteFatalStderr("Could not load Calendar device state\n");
       return;
     }
+    if (!ValidateCalendarPartitions(user, local)) {
+      WriteFatalStderr("Invalid Calendar S0 USER or LOCAL partition\n");
+      return;
+    }
 #endif
     ApplicationModelSessionHooks<CalendarApplication> hooks;
     hooks.prepare = [&service, &startup_environment](CalendarApplication& root) {
@@ -406,7 +410,7 @@ int wmain() {
     return 1;
   }
 #elif !defined(APPTRAVERSE_CALENDAR_DEBUG_SUPPLY)
-  auto standard_profile = ResolveDesktopProfile("CalendarPrototype");
+  auto standard_profile = ResolveDesktopProfile(kCalendarProfileName);
   if (!standard_profile) {
     WriteFatalStderr("Could not resolve Calendar's Windows application data folder\n");
     return 1;

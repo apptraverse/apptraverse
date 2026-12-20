@@ -153,6 +153,7 @@ void BuildMacCalendarSupply(ae::RamDomainStorage& storage) {
   app->local.view = CalendarViewState::ptr::Create(ae::CreateWith{domain});
   app->local.view->horizon_index = 2;
   app->local.view->top_row = 0;
+  app->local.view->top_meeting.clear();
   app->local.view->period_index = kDefaultCalendarPeriodIndex;
 
   auto locale = ui::UiLocaleSettings::ptr::Create(ae::CreateWith{domain});

@@ -22,7 +22,9 @@ the [UI component canon](../../docs/architecture/UIComponentCanon.md), and the
   snapshot. Losing a required graph or platform resource fails the dependent
   session at its boundary.
 - USER contains the calendar snapshot. LOCAL contains settings and window
-  placement. The desktop profile API resolves native directories. OAuth
+  placement. The current supply uses the CalendarS0 profile on each desktop.
+  Earlier experimental profiles remain outside this application's load path.
+  The desktop profile API resolves native directories. OAuth
   credentials use the operating system's credential store. The shipping
   applications load embedded backing produced by separate distillation tools.
 
@@ -33,7 +35,10 @@ the [UI component canon](../../docs/architecture/UIComponentCanon.md), and the
 - Windows and GTK use AppTraverse window, text, list, and selection presenters
   with application-owned desktop integration. macOS uses SwiftUI with native
   window and menu integration. The Google transport on macOS uses URLSession.
-- The calendar list saves its first visible row index. Window restoration uses
+- The calendar list stores its first visible index and meeting occurrence in
+  LOCAL. When earlier rows expire or appear, a view Event keeps the meeting in
+  place. The list follows its beginning when the user scrolls to the top.
+  Window restoration uses
   device-local geometry and monitor state on platforms that expose them.
   On Wayland, the compositor controls absolute position and stacking.
 - Native verification covers the implementation's appearance, placement, and
@@ -44,7 +49,9 @@ the [UI component canon](../../docs/architecture/UIComponentCanon.md), and the
 
 Run the calendar tests with CTest using the `calendar_headless` and
 `calendar_native` labels. The headless tests exercise the production model and
-provider boundaries. Native fixtures use isolated profiles and synthetic
+provider boundaries. The desktop model test restores one profile's USER with
+another profile's LOCAL, expires an earlier meeting offline, and checks a
+second cold restart. Native fixtures use isolated profiles and synthetic
 events to test UI and cold restoration. Build and verify the shipping
 `MinSizeRel` executable or app bundle separately. See the
 [build instructions](README.md).

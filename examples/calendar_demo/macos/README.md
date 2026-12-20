@@ -28,7 +28,7 @@ cmake --build build/macos-minsize --target macos_calendar_demo
 
 Launch the MinSizeRel application without arguments. On quit it saves
 `user.bin` and `local/user.bin` under
-`~/Library/Application Support/AppTraverse/Calendar`.
+`~/Library/Application Support/AppTraverse/CalendarS0`.
 The saved calendar remains available offline. The model expires meetings
 and updates USER through its native events.
 
