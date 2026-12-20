@@ -237,6 +237,10 @@ public final class AppTraverseAndroidUi {
         if (text instanceof android.widget.EditText && a >= 0 && z >= 0)
           ((android.widget.EditText) text)
               .setSelection(Math.min(a, value.length()), Math.min(z, value.length()));
+        // A fixed-size label can redraw wrapped text without invalidating
+        // Android's measurement cache. The constraint layout needs its new height.
+        if (!(text instanceof android.widget.EditText))
+          text.requestLayout();
       }
       text.setEnabled(enabled);
       text.setVisibility(visible ? View.VISIBLE : View.GONE);
