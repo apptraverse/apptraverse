@@ -1894,6 +1894,7 @@ void TestSnapshotTreeLocalSession() {
           app.NotifyAuxiliaryCloseFromUi(MinimalAuxiliaryWindowId().id());
         }
         app.SubmitViewport(state.width, 400, 160, false);
+        CHECK(app.PresentationState().TryReplayFromBase());
         device.SetAppearance({state.theme, true});
         device.ObserveWindow({window.obj_id, "snapshot-monitor", 144, 144,
                               {20, 40, state.width, 400}},
@@ -1913,7 +1914,10 @@ void TestSnapshotTreeLocalSession() {
         user, local, owned.graph, runtime,
         [&](ApplicationPublicationKind kind) {
           CHECK(kind == ApplicationPublicationKind::Initial);
-          CHECK(!runtime.TakePublishedCopy().empty());
+          auto const bytes = runtime.TakePublishedCopy();
+          CHECK(!bytes.empty());
+          CHECK(InitialPublicationPayloadContainsObject(bytes, MinimalAuxiliaryWindowId()) ==
+                state.detail_open);
           published = true;
           runtime.NotifyPublicationConsumed();
           runtime.RequestStop();
