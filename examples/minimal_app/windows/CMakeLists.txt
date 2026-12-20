@@ -36,9 +36,8 @@ endif()
 add_custom_target(apptraverse_minimal_app_embedded_supply DEPENDS "${_minimal_embed_header}")
 set(APPTRAVERSE_MINIMAL_APP_EMBED_INCLUDE_DIR "${_minimal_embed_dir}" CACHE INTERNAL "")
 
-# Keep the generated header on the embedded session target. In a
-# multi-config generator CMake otherwise adds the header's order dependency
-# to the ordinary application in Debug too.
+# Share the embedded model session across the restore fixture and shipping
+# consumer. The executable entry point does not include a generated header.
 add_library(minimal_app_windows_embedded_session STATIC EXCLUDE_FROM_ALL
   minimal_app_model_session.cpp "${_minimal_embed_header}")
 target_include_directories(minimal_app_windows_embedded_session PRIVATE "${_minimal_embed_dir}")
