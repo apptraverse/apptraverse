@@ -148,15 +148,17 @@ Java_com_apptraverse_sharedchat_MainActivity_startNative(
   session->ConfigurePush(JstringToUtf8(env, push_uid));
   session->Start();
 }
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jint JNICALL
 Java_com_apptraverse_sharedchat_MainActivity_renderNative(JNIEnv* env,
                                                           jobject activity) {
-  if (!session || !env->IsSameObject(activity, host.activity)) return;
+  if (!session || !env->IsSameObject(activity, host.activity)) return -1;
   session->ApplyPublication(host.presenter_host());
 #ifdef APPTRAVERSE_ANDROID_CHAT_LOCAL_FIXTURE
   local_fixture->Pump(session->TransportView());
 #endif
-  if (auto* model = session->Mirror(); model && model->copy_request != copied) {
+  auto const* model = session->Mirror();
+  if (!model) return -1;
+  if (model->copy_request != copied) {
     copied = model->copy_request;
     auto text = Utf8ToJstring(env, model->connection.uid);
     bool const copied_uid = CheckedJni(env, "copy UID", [&] {
@@ -165,6 +167,7 @@ Java_com_apptraverse_sharedchat_MainActivity_renderNative(JNIEnv* env,
     env->DeleteLocalRef(text);
     session->Proxy().Invoke(gui::RootId(), &gui::ChatUi::ClipboardResult, copied_uid);
   }
+  return model->presenter->locale->language_index();
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_apptraverse_sharedchat_MainActivity_checkpointNative(

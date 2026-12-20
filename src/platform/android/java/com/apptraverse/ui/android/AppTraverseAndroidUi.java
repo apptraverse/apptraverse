@@ -127,21 +127,24 @@ public final class AppTraverseAndroidUi {
     ((ClientMount) client).release();
   }
 
+  public static boolean hasVisibleClient(ViewGroup root) {
+    return visibleClient(root) != null;
+  }
+
   /** Native menu commands use the same presenter/proxy/Event path as controls. */
-  public static void populateAppearanceMenu(ViewGroup root, Menu menu) {
+  public static void populateAppearanceMenu(ViewGroup root, Menu menu, String[] labels) {
     ClientMount client = visibleClient(root);
     if (client == null) return; // The loading screen has no native presenter yet.
-    String[] names = {"Auto theme", "Light theme", "Dark theme"};
-    for (int i = 0; i < names.length; ++i) {
+    for (int i = 0; i < 3; ++i) {
       final int mode = i;
-      menu.add(1, 100 + i, i, names[i]).setCheckable(true).setChecked(client.mode == i)
+      menu.add(1, 100 + i, i, labels[i]).setCheckable(true).setChecked(client.mode == i)
           .setOnMenuItemClickListener(item -> {
             nativeOnAppearanceChanged(client.nativePresenter, mode, client.soften);
             return true;
           });
     }
     menu.setGroupCheckable(1, true, true);
-    menu.add(0, 103, 3, "Soften dark theme").setCheckable(true).setChecked(client.soften)
+    menu.add(0, 103, 3, labels[3]).setCheckable(true).setChecked(client.soften)
         .setOnMenuItemClickListener(item -> {
           nativeOnAppearanceChanged(client.nativePresenter, client.mode, !client.soften);
           return true;
@@ -234,6 +237,10 @@ public final class AppTraverseAndroidUi {
         if (text instanceof android.widget.EditText && a >= 0 && z >= 0)
           ((android.widget.EditText) text)
               .setSelection(Math.min(a, value.length()), Math.min(z, value.length()));
+        // A fixed-size label can redraw wrapped text without invalidating
+        // Android's measurement cache. The constraint layout needs its new height.
+        if (!(text instanceof android.widget.EditText))
+          text.requestLayout();
       }
       text.setEnabled(enabled);
       text.setVisibility(visible ? View.VISIBLE : View.GONE);
@@ -456,8 +463,13 @@ public final class AppTraverseAndroidUi {
           View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
       int offset = i * 5;
       result[offset] = (Integer) child.getTag();
-      result[offset + 1] =
-          child instanceof Button ? child.getMinimumWidth() : minimumTextWidth(child);
+      // Use the Android-measured label (including all-caps, font scaling and
+      // padding) as the visible button's minimum so layout cannot split it.
+      boolean button = child instanceof Button;
+      int minimumWidth = button ? child.getMinimumWidth() : minimumTextWidth(child);
+      if (button && child.getVisibility() == View.VISIBLE)
+        minimumWidth = Math.max(minimumWidth, child.getMeasuredWidth());
+      result[offset + 1] = minimumWidth;
       result[offset + 2] = child instanceof android.widget.EditText
           ? Math.max(child.getMinimumHeight(),
                 ((TextView) child).getLineHeight() + child.getPaddingTop()
@@ -465,7 +477,7 @@ public final class AppTraverseAndroidUi {
           : child instanceof TextView
           ? Math.max(child.getMinimumHeight(), child.getMeasuredHeight())
           : 0;
-      result[offset + 3] = child instanceof Button ? child.getMeasuredWidth() : 0;
+      result[offset + 3] = button ? child.getMeasuredWidth() : 0;
       result[offset + 4] = result[offset + 2];
     }
     return result;

@@ -18,10 +18,15 @@ public final class MainActivity extends Activity
     System.loadLibrary("shared_chat_android");
   }
   private static final Handler UI = new Handler(Looper.getMainLooper());
+  // Indexed by the active UiLanguage published by the chat model.
+  private static final String[][] APPEARANCE_LABELS = {
+      {"Auto theme", "Light theme", "Dark theme", "Soften dark theme"},
+      {"Системная тема", "Светлая тема", "Тёмная тема", "Смягчить тёмную тему"},
+  };
   private static WeakReference<MainActivity> current = new WeakReference<>(null);
   private static boolean queued;
   private FrameLayout surface;
-  private boolean menuReady;
+  private int appearanceMenuLanguage = -1;
   private int presentedTheme;
   private boolean mountedDark;
   private boolean themeRecreationPosted;
@@ -34,7 +39,7 @@ public final class MainActivity extends Activity
   }
   private native void startNative(String path, String name, boolean host, String invite,
       boolean loadOnly, String pushServiceUid);
-  private native void renderNative();
+  private native int renderNative();
   private native boolean checkpointNative();
   private native void stopNative();
 
@@ -46,13 +51,8 @@ public final class MainActivity extends Activity
       UI.post(() -> {
         queued = false;
         MainActivity activity = current.get();
-        if (activity != null) {
-          activity.renderNative();
-          if (!activity.menuReady) {
-            activity.menuReady = true;
-            activity.invalidateOptionsMenu();
-          }
-        }
+        if (activity != null)
+          activity.render();
       });
     });
   }
@@ -81,7 +81,17 @@ public final class MainActivity extends Activity
         getIntent().getBooleanExtra("host", true), invite,
         getIntent().getBooleanExtra("loadOnly", false), BuildConfig.PUSH_SERVICE_UID);
     PushSetup.start(this);
-    renderNative();
+    render();
+  }
+
+  private void render() {
+    int language = renderNative();
+    if (!AppTraverseAndroidUi.hasVisibleClient(surface))
+      language = -1;
+    if (appearanceMenuLanguage != language) {
+      appearanceMenuLanguage = language;
+      invalidateOptionsMenu();
+    }
   }
   public android.view.ViewGroup contentRoot() {
     return surface;
@@ -122,14 +132,15 @@ public final class MainActivity extends Activity
   }
   @Override
   public boolean onCreateOptionsMenu(android.view.Menu menu) {
-    AppTraverseAndroidUi.populateAppearanceMenu(surface, menu);
+    if (appearanceMenuLanguage >= 0)
+      AppTraverseAndroidUi.populateAppearanceMenu(
+          surface, menu, APPEARANCE_LABELS[appearanceMenuLanguage]);
     return true;
   }
   @Override
   public boolean onPrepareOptionsMenu(android.view.Menu menu) {
     menu.clear();
-    AppTraverseAndroidUi.populateAppearanceMenu(surface, menu);
-    return true;
+    return onCreateOptionsMenu(menu);
   }
   @Override
   protected void onResume() {
