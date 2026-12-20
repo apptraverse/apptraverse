@@ -31,6 +31,14 @@ Main Window Runtime and Dynamic Objects use independent supply exporters.
 Both examples passed the Windows consumer and native tests. All three
 examples now resolve default state paths through the desktop profile API.
 
+On macOS the mounted WindowCatalog restored the same row and offset after
+restart. A localized Open action opened the selected window. The physical
+iPhone launched the isolated fixture, but XCTest could not enable automation
+for the scroll gesture. Shared Editor now registers its embedded load-only
+test on Darwin. That test and the model test passed. The earlier full
+UI-model timeout remains open. The integration review links the Apple
+evidence for both examples.
+
 ## Calendar — application and UI canon conformance, 2026-12-19
 
 The three desktop supplies author typed lazy references to Calendar Event and
@@ -4217,7 +4225,7 @@ Happy path и семантические инварианты — сейчас; 
 | Scoped links Local vs NetworkShared | [`object_link.h`](../../include/apptraverse/object_link.h) Serializer + `NodeVisitor<LocalPtr>` | `apptraverse_closed_event_graph_test`, `apptraverse_shared_node_foundation_test` (Debug) | **KEEP** |
 | USER-over-BACKING, const discard, 0-byte Event | [`overlay_domain_storage.cpp`](../../src/overlay_domain_storage.cpp) `BackingComparedStorageWriter`, `SupplyConstantDiscardWriter` | `apptraverse_overlay_domain_storage_test` (Debug) | **KEEP** |
 | `force_materialize` для historical base | [`node.h`](../../include/apptraverse/node.h) `Save(V0)`; patch `force-materialize`; overlay `Store` | `apptraverse_model_persistence_test`, compaction matrices | **KEEP** |
-| `ShouldSaveVersion` до writer | CPM [`aether-objects-should-save-version.patch`](../../cmake/patches/aether-objects-should-save-version.patch); fixture `PrefabWindow::ShouldSaveVersion` | dynamic layer roundtrip, overlay (Debug) | **KEEP** (lib patch + fixture hook) |
+| `ShouldSaveVersion` до writer | CPM [`aether-objects-should-save-version.patch`](https://github.com/apptraverse/apptraverse/blob/ce4f1a3618d0c911f63ef6e91a1a6582462e1f62/cmake/patches/aether-objects-should-save-version.patch); fixture `PrefabWindow::ShouldSaveVersion` | dynamic layer roundtrip, overlay (Debug) | **KEEP** (lib patch + fixture hook) |
 | `Node::base`, journal, replay | [`node.h`](../../include/apptraverse/node.h) `ReplayFromBase` / `CompactJournalInto` | `apptraverse_model_persistence_test`, compaction roundtrip | **KEEP** |
 | Compaction guard **11B.2** | `CanCompactStoredObjectVersions`, `EventFor::CanCompactStoredState` | `apptraverse_prefab_old_exe_compaction_guard_matrix` | **KEEP** |
 | Штатный wire слоёв supply | [`distilled_supply_package.cpp`](../../src/distilled_supply_package.cpp), [`distilled_domain_export.cpp`](../../src/distilled_domain_export.cpp) | lifecycle matrix, supply split/equivalence, lazy/surfaces embedded matrices | **KEEP** |
@@ -4255,7 +4263,7 @@ Happy path и семантические инварианты — сейчас; 
 
 ## 12R.2a — базовый Obj/S1 origin facet (**PASS**, code)
 
-**Patch:** [`aether-objects-origin-facet.patch`](../../cmake/patches/aether-objects-origin-facet.patch) (`obj.h` / `obj.cpp` / `domain.h`), подключён в `cmake/aether_version.cmake` + root `CMakeLists.txt`.
+**Patch:** [`aether-objects-origin-facet.patch`](https://github.com/apptraverse/apptraverse/blob/ead8e61d8265be722887ab0e4779bd80fb74e017/cmake/patches/aether-objects-origin-facet.patch) (`obj.h` / `obj.cpp` / `domain.h`), подключён в `cmake/aether_version.cmake` + root `CMakeLists.txt`.
 
 **Семантика API:**
 

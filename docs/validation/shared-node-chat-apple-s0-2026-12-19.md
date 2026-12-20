@@ -262,6 +262,19 @@ synthetic portable USER transfer and destination LOCAL retention. The
 headless UI-model test failed by timeout after 1,200.62 seconds. Its sampled
 thread was executing model work in the account action scenario.
 
+The follow-up at `f1a831cb` adds the existing load-only case to CTest on
+Darwin. The macOS Debug build ran the embedded UI-model path directly in
+2.04 seconds and through CTest in 1.19 seconds. The separate headless model
+test passed in 1.31 seconds. This run used the supply shipped with the
+editor. The full UI-model test remains registered separately. Its earlier
+timeout is unresolved. The session test and native UI were outside this
+follow-up.
+
+```sh
+ctest --test-dir "$mac_build" -C Debug --output-on-failure -R \
+  '^apptraverse_shared_editor_(model|ui_load_only)_test$'
+```
+
 ## Backend matrix
 
 | Platform | Supported Chat UI in this source | Exercised in this audit |

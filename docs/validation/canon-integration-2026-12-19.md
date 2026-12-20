@@ -61,8 +61,13 @@ portable snapshots.
   BACKING. It imports larger and smaller USER graphs without rewriting
   the recipient's LOCAL archive. Missing windows are filtered from the
   presented order. Their stored references can become active again.
-  See the [Apple checks](window-catalog-apple-canon-2026-12-19.md) for
-  the primary catalog.
+  On macOS, the mounted catalog restored a 112 pt scroll position with
+  16 pt of the same row above the viewport. The Russian Open button
+  opened the selected window. Dispatching the row's AX Press action
+  remained unverified. On the physical iPhone 11 Pro, the isolated
+  application launched. Both XCTest attempts timed out while enabling
+  automation before the first gesture. See the
+  [Apple checks](window-catalog-apple-canon-2026-12-19.md).
 - **MinimalApp.** The exporter, embedded test, headless transfer and native
   Windows acceptance exercise the separate Main and Detail compositions.
   On a physical Galaxy A01, the ARM32 load-only fixture at `f37ad43a`
@@ -93,9 +98,10 @@ portable snapshots.
 - **Shared Editor.** The editor uses authored origins for document, title,
   UI fault, session, push, mailbox and updater Events. The headless scenarios
   exercise restore and prevent redelivery of acknowledged messages.
-  The Apple toolchain lacks the SwiftUI TextSelection API required by the
-  native editor. Its headless checks and the native SDK limitation are
-  recorded in the Apple report.
+  On macOS the embedded load-only and model tests passed separately.
+  The earlier full UI-model timeout remains open. The installed SDKs
+  lack the SwiftUI TextSelection API required by the native editor.
+  See the [Apple report](shared-node-chat-apple-s0-2026-12-19.md#shared-editor-availability).
 - **UpdateLab.** The [device preset report](update-lab-device-presets-2026-12-19.md)
   covers the two supported desktop targets. Windows and Linux each passed
   44 lifecycle processes, 16 installed bitmap processes and two unit binaries.
@@ -122,6 +128,7 @@ portable snapshots.
 | `3f8c50fa` | Galaxy A01, updated ARM32 MinimalApp with the original supply | Immediate selection, Apply, reopen and cold restore passed |
 | `0f2afb21` | Surface UI two-profile headless test on Windows and Linux, Win32 and GTK native cold restart, WebAssembly in Chrome | Passed on all three backends |
 | `282d0b29` | Main Window Runtime and Dynamic Objects on Windows, including exporters, consumers, prefabs and native restart | 6/6 |
+| `f1a831cb` | macOS Debug Shared Editor, embedded UI load-only and headless model CTest targets | 2/2 |
 
 Surface UI uses the standard desktop profile directories. In an isolated
 Linux session, two launches without arguments restored the same 579 by 391
