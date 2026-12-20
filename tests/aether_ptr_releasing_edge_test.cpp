@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <iostream>
+#include <utility>
 
 #include "aether-miscpp/reflect/reflect.h"
 #include "aether-objects/ptr/ptr.h"
@@ -55,6 +56,26 @@ void TestReleasingMemberEdge(bool second_owner_edge, bool external_keepalive) {
   owner = {};
   Check(owners_destroyed == 1, "owner is destroyed exactly once");
 }
+
+void TestLargeCycleWithDuplicateBackEdges() {
+  constexpr int kNodeCount = 96;
+  int destroyed = 0;
+  auto root = ae::MakePtr<Node>(destroyed);
+  auto tail = root;
+  for (int i = 1; i < kNodeCount; ++i) {
+    tail->child = ae::MakePtr<Node>(destroyed);
+    auto child = tail->child;
+    tail = std::move(child);
+  }
+  tail->child = root;
+  tail->owner = root;
+  auto keepalive = root->child;
+  tail = {};
+  root = {};
+  Check(destroyed == 0, "an external child reference must retain the cycle");
+  keepalive = {};
+  Check(destroyed == kNodeCount, "the whole cycle must be collected exactly once");
+}
 }  // namespace
 
 int main() {
@@ -62,5 +83,6 @@ int main() {
   TestReleasingMemberEdge(true, false);
   TestReleasingMemberEdge(false, true);
   TestReleasingMemberEdge(true, true);
+  TestLargeCycleWithDuplicateBackEdges();
   std::cout << "AETHER_PTR_RELEASING_EDGE ok\n";
 }
