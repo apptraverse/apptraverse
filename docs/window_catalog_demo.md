@@ -1,5 +1,8 @@
 # Window catalog demo
 
+For current build and supply instructions, see the [WindowCatalog development guide](window_catalog_build.md).
+The unified-branch notes below document the earlier profile and executable contract.
+
 **Ветка:** **`integration/unified-application`**. **План:** [versioning/PLAN.md §P0–P6](versioning/PLAN.md#активный-план-мультиплатформенный-windowcatalog-p0p6). **Канон:** [architecture/AppTraverse_Architecture_RU.md](architecture/AppTraverse_Architecture_RU.md). **Прогресс:** [versioning/PROGRESS.md](versioning/PROGRESS.md).
 
 Windows catalog host: main window (ListBox + Add/Open/Delete + EN/RU), lazy child `CatalogWindow` per `WindowHolder`, persistence under `{exe_dir}/surfaces_catalog_v0_state` (override `--state-dir`).

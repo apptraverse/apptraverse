@@ -374,10 +374,14 @@ WindowCatalog::ptr BuildWindowCatalogGraph(
   ae::DomainGraph distill_save{&prefab_domain};
   ae::Ptr<ui::UiDesktopWindowPresenter> window_prefab_presenter_body =
       window_prefab_presenter.Load();
-  if (!distill_save.SaveRoot(window_prefab_body, window_prefab_id).IsOk() ||
-      !distill_save
+  if (!distill_save.SaveRoot(window_prefab_body, window_prefab_id).IsOk()) {
+    WriteFatalStderr("fatal: cannot save WindowCatalog child window prefab\n");
+    std::abort();
+  }
+  if (!distill_save
            .SaveRoot(window_prefab_presenter_body, window_prefab_presenter_id)
            .IsOk()) {
+    WriteFatalStderr("fatal: cannot save WindowCatalog child window presenter prefab\n");
     std::abort();
   }
   catalog->persisted.window_prefab = CatalogWindow::ptr::Declare(

@@ -33,9 +33,10 @@ recipe is tied to the measured v143 toolset. The prior measured executable was
 607,744 bytes; a new toolchain/source/supply requires a new measurement.
 
 Run from the repository root in that x86 developer PowerShell. Prepare both
-matching supplies with the existing Debug `*_load_only` targets: they build
-the ordinary Debug producers and invoke their `--distill-only` modes. The root
-consumer configure needs both headers even when only WindowCatalog is built.
+matching supplies with the existing Debug `*_load_only` targets. The
+WindowCatalog target depends on `apptraverse_window_catalog_embedded_supply`,
+which runs `win32_window_catalog_supply_exporter`. The root consumer configure
+needs both headers even when only WindowCatalog is built.
 Reuse an existing matching x86 Debug build and its headers when available;
 reuse the existing CPM dependency cache with `-DCPM_SOURCE_CACHE=...` when needed.
 The optional `APPTRAVERSE_BUILD_EVOLUTION_TESTS=OFF` keeps this build focused.
