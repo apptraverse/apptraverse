@@ -8,6 +8,7 @@
 #include <map>
 #include "apptraverse/application_ui_session.h"
 #include "apptraverse/application_model_session.h"
+#include "apptraverse/client_local_state.h"
 #include "apptraverse/embedded_distilled_domain.h"
 #include "apptraverse/distilled_domain_export.h"
 #include "apptraverse/runtime_node.h"
@@ -42,6 +43,50 @@ static void VerifyNativeAssociations(gui::EditorUi const& app) {
   }
   for(unsigned id=gui::kUid;id<=gui::kGoogleLogin;++id)CHECK(controls.contains(id));
 }
+
+static std::vector<std::uint8_t> SaveDeviceProfile(
+    ae::RamDomainStorage& backing, ui::UiWindowEnvironment const& observation,
+    ui::UiAppearancePreferences appearance) {
+  ae::RamDomainStorage user, local;
+  auto const local_roots = CollectClientLocalRoots(backing);
+  ClientLocalDomainStorage routed{user, local, backing, local_roots};
+  OverlayDomainStorage overlay{routed, backing};
+  ae::Domain model{overlay};
+  auto app = LoadApplication<gui::EditorUi>(model, gui::RootId());
+  auto device = app->device_state;
+  device.Load();
+  CHECK(local_roots == std::set<ae::ObjId>{device.id()});
+
+  ui::UiDeviceEnvironment environment;
+  environment.monitors = {{observation.monitor_key, {-1400, 0, 1400, 920},
+      {-1400, 0, 1400, 880}, true, 0, 60}};
+  device->ObserveEnvironment(environment, ui::UiEnvironmentReason::kStartup);
+  device->ObserveWindow(observation, ui::UiEnvironmentReason::kUserWindowChange);
+  device->SetAppearance(appearance);
+  CHECK(!device->journal.empty());
+  CHECK(device->TryReplayFromBase());
+  CHECK(device->appearance == appearance);
+  auto const* placement = device->PlacementFor(app.id());
+  CHECK(placement && placement->frame_dip == observation.frame_dip);
+  CHECK(placement->preferred_monitor == observation.monitor_key);
+  CHECK(app->x() == 0 && app->y() == 0 && app->client_width() == 900 &&
+        app->client_height() == 620);
+
+  ae::DomainGraph graph{&model, ae::GraphSerializationScope::LocalPersistent};
+  CHECK(graph.SaveRoot(device.cached(), device.id()).IsOk());
+  CHECK(user.state.empty() && local.state.contains(device.id()));
+  for (auto const& [id, layers] : local.state) {
+    auto const scope = local.ReadObjectScope(id);
+    CHECK(scope && scope->root_id == device.id());
+  }
+  for (auto const& entry : device->journal) {
+    CHECK(local.state.contains(entry.event.id()));
+  }
+  std::vector<std::uint8_t> bytes;
+  CHECK(SerializeUserStorage(local, bytes));
+  return bytes;
+}
+
 int main() {
   EnableNoninteractiveCrt();
   gui::EnsureUiRegistration();
@@ -83,10 +128,22 @@ int main() {
   proxy.Invoke(gui::RootId(), &gui::EditorUi::Action, gui::kUndo);
   proxy.Invoke(gui::RootId(), &gui::EditorUi::Action, gui::kRedo);
   CHECK(edits == 0 && moves == 0 && undos == 0 && redos == 0 && work.size() == 4);
-  for (auto& command : work) command(domain);
+  auto const before_input = root->Generation();
+  work[0](domain);
+  work[1](domain);
+  CHECK(root->Generation() == before_input);
+  work[2](domain);
+  work[3](domain);
   work.clear();
   CHECK(edits == 1 && moves == 1 && undos == 1 && redos == 1);
   CHECK(root->view.text == view.text); // Only authoritative publication changes the projection.
+  auto pending_view = view;
+  pending_view.can_undo = pending_view.can_redo = false;
+  root->Accept(pending_view);
+  root->Action(gui::kUndo);
+  root->Action(gui::kRedo);
+  CHECK(undos == 2 && redos == 2); // Native keyboard intents can precede the acknowledgment.
+  root->Accept(view);
   unsigned authentications{};
   auto google = std::find_if(root->buttons.begin(), root->buttons.end(), [](auto const& button) {
     return button->action == gui::kGoogleLogin;
@@ -180,7 +237,7 @@ int main() {
     view.text = "remote update";view.revision = 43;root->Accept(view);
     ByteSink incremental;SerializeStructuralNodePublication(*root, incremental, PublicationObjectSource::CanonicalGraph);
     ui_session.ApplyStructural(incremental.bytes);
-    CHECK(mirror.view == view && edits == 1 && moves == 1 && undos == 1 && redos == 1);
+    CHECK(mirror.view == view && edits == 1 && moves == 1 && undos == 2 && redos == 2);
     std::vector<std::uint8_t> checkpoint;CHECK(InitialCheckpointFromStructuralRoot(incremental.bytes,gui::RootId(),checkpoint));
     ApplicationUiSession cold_checkpoint{checkpoint,nullptr,proxy,nullptr,false};
     CHECK(static_cast<gui::EditorUi const&>(cold_checkpoint.root()).view==view);
@@ -272,9 +329,31 @@ int main() {
     CHECK(own.state.contains(gui::UiUserRootId())&&own.state.contains(clone.id()));
     CHECK(!own.state.contains(gui::RootId())&&!own.state.contains(editor::kEditorControlPrefabId));
     std::vector<std::uint8_t> portable;CHECK(SerializeUserStorage(own,portable));
-    ae::RamDomainStorage restored,latest;CHECK(DeserializeUserStorage(restored,portable));gui::BuildUiBacking(latest);
-    OverlayDomainStorage cold_overlay{restored,latest,CollectStoredObjectIds(latest)};ae::Domain cold{cold_overlay};
+
+    ae::RamDomainStorage restored, latest, originating_local, receiving_local;
+    CHECK(DeserializeUserStorage(restored, portable));
+    gui::BuildUiBacking(latest);
+    ui::UiWindowEnvironment const original{gui::RootId(), "original-display", 96, 96,
+        {30, 45, 720, 540}};
+    ui::UiWindowEnvironment const destination{gui::RootId(), "receiving-display", 144, 144,
+        {-25, 16, 610, 488}};
+    ui::UiAppearancePreferences const receiving_appearance{ui::UiThemeMode::kDark, true};
+    auto const original_bytes = SaveDeviceProfile(latest, original, {ui::UiThemeMode::kLight, false});
+    auto const destination_bytes = SaveDeviceProfile(latest, destination, receiving_appearance);
+    CHECK(DeserializeUserStorage(originating_local, original_bytes));
+    CHECK(DeserializeUserStorage(receiving_local, destination_bytes));
+    auto const local_roots = CollectClientLocalRoots(latest);
+    for (auto const& [id, layers] : originating_local.state) CHECK(!restored.state.contains(id));
+    for (auto const& [id, layers] : receiving_local.state) CHECK(!restored.state.contains(id));
+    ClientLocalDomainStorage cold_routed{restored, receiving_local, latest, local_roots};
+    OverlayDomainStorage cold_overlay{cold_routed, latest};
+    ae::Domain cold{cold_overlay};
     auto cold_app=LoadApplication<gui::EditorUi>(cold,gui::RootId());
+    cold_app->device_state.Load();
+    auto const* restored_placement = cold_app->device_state->PlacementFor(gui::RootId());
+    CHECK(restored_placement && restored_placement->frame_dip == destination.frame_dip);
+    CHECK(restored_placement->preferred_monitor == destination.monitor_key);
+    CHECK(cold_app->device_state->appearance == receiving_appearance);
     auto r2=editor::BuildEditorRelease(2,APPTRAVERSE_EDITOR_TEST_ASSETS);CHECK(SerializeNativeStorage(r2,bytes));editor::ReleaseDefinition::ptr cold_release;
     CHECK(editor::AdoptEditorReleaseSupply(latest,cold,bytes,cold_release));
     auto cold_prefs=LoadApplication<gui::EditorUiUserRoot>(cold,gui::UiUserRootId());

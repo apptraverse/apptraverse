@@ -11,6 +11,7 @@
 #include "apptraverse/platform/android/android_ui_window_presenter.h"
 #include "apptraverse/platform/android/android_ui_list_presenter.h"
 #include "editor_android_presenter.h"
+#include "editor_input_audit.h"
 #include "editor_ui_session.h"
 namespace gui=apptraverse::example::shared_editor::gui;
 using namespace apptraverse::ui::android;
@@ -69,7 +70,7 @@ void Changed(){
 }
 }
 extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity_startNative(
-    JNIEnv* env,jobject activity,jstring path,jstring name,jboolean is_host,jstring invite,jstring mailbox,jstring accounts,jstring update_provider,jstring update_store){
+    JNIEnv* env,jobject activity,jstring path,jstring name,jboolean is_host,jstring invite,jstring mailbox,jstring accounts,jstring update_provider,jstring update_store,jboolean offline_audit){
   if(!activity_class){
     env->GetJavaVM(&vm);auto cls=env->GetObjectClass(activity);activity_class=static_cast<jclass>(env->NewGlobalRef(cls));
     enqueue=env->GetStaticMethodID(cls,"enqueuePublication","()V");env->DeleteLocalRef(cls);
@@ -92,6 +93,14 @@ extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity
       [](ae::Domain& d){return gui::CreateAndroidLogo(d);},
       [](ae::Domain& d){return gui::EditorAndroidChoice::ptr::Create(ae::CreateWith{d});}});
   session=std::make_unique<gui::Session>(JstringToUtf8(env,path),JstringToUtf8(env,name),is_host,JstringToUtf8(env,invite),Changed);
+  session->EnableNativeInputBatching();
+  apptraverse::example::shared_editor::editor_input_audit.store(offline_audit,
+                                                               std::memory_order_relaxed);
+  if (offline_audit) {
+    session->EnableOfflineAudit();
+    session->Start();
+    return;
+  }
   apptraverse::example::shared_editor::GoogleBrowserOptions google;
   // Credential Manager requests an ID token for the authority's server/web
   // audience, with the exact one-use authority nonce. No mobile secret exists.
@@ -138,9 +147,12 @@ extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_com_apptraverse_sharededitor_MainActivity_checkpointNative(JNIEnv*,jobject){
   if(!session)return true;
+  apptraverse::example::shared_editor::TraceEditorInput("checkpoint-start");
   std::mutex mutex;std::condition_variable ready;bool done=false,ok=false;
   session->Checkpoint([&](bool result){std::lock_guard lock(mutex);ok=result;done=true;ready.notify_one();});
-  std::unique_lock lock(mutex);ready.wait(lock,[&]{return done;});return ok;
+  std::unique_lock lock(mutex);ready.wait(lock,[&]{return done;});
+  apptraverse::example::shared_editor::TraceEditorInput("checkpoint-complete",0,0,ok);
+  return ok;
 }
 extern "C" JNIEXPORT void JNICALL Java_com_apptraverse_sharededitor_MainActivity_stopNative(JNIEnv* env,jobject){
   session.reset();if(host.content_root)env->DeleteGlobalRef(host.content_root);if(host.activity)env->DeleteGlobalRef(host.activity);

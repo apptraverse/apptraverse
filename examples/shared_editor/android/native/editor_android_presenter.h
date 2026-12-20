@@ -18,6 +18,7 @@ class EditorAndroidPresenter : public ui::UiTextControlPresenter {
   void Command(unsigned action);
  private:
   jobject view_{};
+  std::string native_text_;
   std::uint64_t shown_revision_{}, edit_sequence_{};
 };
 ui::UiTextControlPresenter::ptr CreateAndroidCredentials(ae::Domain& domain);

@@ -1,4 +1,5 @@
 #include "editor_session.h"
+#include "editor_endpoint.h"
 #include "editor_push_local.h"
 #include "editor_mailbox.h"
 #include "editor_transfer.h"
@@ -13,6 +14,7 @@
 #include <future>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <source_location>
 #include <map>
 #include <mutex>
@@ -22,6 +24,7 @@
 #include <utility>
 
 #include "apptraverse/noninteractive_crt.h"
+#include "apptraverse/single_file_user_storage.h"
 #include "apptraverse/telemetry.h"
 #include "apptraverse/application_model_runtime.h"
 #include "aether-tele/raw/decode.h"
@@ -520,7 +523,7 @@ void TestDurableOfflineRestoreAndJoinSnapshot() {
   CHECK(fixture.a->View().text == "base");
   fixture.b->Stop();
   fixture.b.reset();
-  CHECK(std::filesystem::is_regular_file(fixture.directory / "B/replica/user.bin"));
+  CHECK(std::filesystem::is_regular_file(EditorReplicaCheckpointDirectory(fixture.directory / "B/replica") / "user.bin"));
   fixture.b = fixture.Make("B", "Bob");
   fixture.b->Start();
   Until([&] { return fixture.b->View().ready && fixture.b->View().in_room; });
@@ -682,7 +685,7 @@ void TestFailedRecipientCheckpointDoesNotConfirmDelivery() {
   Until([&] { return fixture.ServiceStats().pending == 0; });
   // An empty directory at the writer's exact temporary-file path forces the
   // actual native save to fail on every backend, without altering user.bin.
-  auto const obstruction = fixture.directory / "B/replica/user.bin.pending";
+  auto const obstruction = EditorReplicaCheckpointDirectory(fixture.directory / "B/replica") / "user.bin.pending";
   CHECK(std::filesystem::create_directory(obstruction));
   fixture.a->EditText(fixture.a->View().revision, "durable base changed");
   Checkpoint(*fixture.a);
@@ -728,7 +731,38 @@ void TestPortableUserMergeRetainsDestinationLocal() {
   EditorUserTransfer user;
   std::string error;
   CHECK(ReadEditorUser(portable, user, error));
-  CHECK(!user.document.layers.contains(ae::ObjId{0x7e000001}));  // No private SessionRoot.
+  auto const replica_local = ae::ObjId{0x7e000001};
+  CHECK(!user.document.layers.contains(replica_local));
+  for (auto const& [id, layers] : user.document.layers) {
+    CHECK(layers && !layers->contains(SharedNodeLocalState::kClassId) &&
+          !layers->contains(SharedPeerState::kClassId));
+  }
+  {
+    ae::RamDomainStorage checkpoint;
+    CHECK(LoadUserStorageFile(checkpoint,
+        EditorReplicaCheckpointDirectory(fixture.directory / "B/replica")));
+    CHECK(checkpoint.state.contains(replica_local));
+    bool saw_delivery = false, saw_peer = false, saw_document = false;
+    for (auto const& [id, layers] : checkpoint.state) {
+      if (!layers) continue;
+      auto const scope = checkpoint.ReadObjectScope(id);
+      auto const local = scope && scope->root_id == replica_local;
+      if (id == replica_local) CHECK(local);
+      if (layers->contains(SharedNodeLocalState::kClassId)) {
+        CHECK(local);
+        saw_delivery = true;
+      }
+      if (layers->contains(SharedPeerState::kClassId)) {
+        CHECK(local);
+        saw_peer = true;
+      }
+      if (layers->contains(Document::kClassId)) {
+        CHECK(!local && scope && scope->root_id.is_valid());
+        saw_document = true;
+      }
+    }
+    CHECK(saw_document && saw_delivery && saw_peer);
+  }
   {
     ae::RamDomainStorage storage; storage.state = user.document.layers;
     ae::Domain domain{storage};
@@ -949,44 +983,120 @@ void WriteLegacyProfile(std::filesystem::path const& executable,
   CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 #endif
 }
-void TestPreAccountNativeMigration(std::filesystem::path const& writer) {
+void TestRejectsEarlierReplica(std::filesystem::path const& writer) {
   auto const base = std::filesystem::absolute(std::filesystem::temp_directory_path());
-  auto const profile = base / ("apptraverse-editor-session-migration-" + std::to_string(
+  auto const profile = base / ("apptraverse-editor-session-reject-earlier-" + std::to_string(
       std::chrono::steady_clock::now().time_since_epoch().count()));
   CHECK(profile.is_absolute() && std::filesystem::equivalent(profile.parent_path(), base));
   CHECK(!std::filesystem::exists(profile));
-  WriteLegacyProfile(writer, profile / "replica");
-  Hub hub;
-  hub.dormant.insert("A");
+  auto const replica = profile / "replica";
+  WriteLegacyProfile(writer, replica);
+  auto const file = replica / "user.bin";
+  auto read = [&] {
+    std::ifstream input(file, std::ios::binary);
+    CHECK(input.good());
+    return std::string{std::istreambuf_iterator<char>{input}, {}};
+  };
+  auto const original = read();
+  CHECK(!original.empty());
   {
-    EditorSession session{profile, "Legacy owner", {}, {}, {}, [&](auto const&) {
-      return ConnectionAdapters{std::make_unique<Transport>(hub, "A"),
-                                  std::make_unique<Presence>()};
-    }};
+    EditorSession session{profile, "Earlier editor", {}, {}, {},
+        [](auto const&) -> ConnectionAdapters {
+          CHECK(false && "Unsupported replica attempted to construct a transport");
+          return {};
+        }};
     session.Start();
-    Until([&] { return session.View().ready && session.View().in_room; });
-    CHECK(session.View().text == "legacy \xF0\x9F\x8C\x8D");
-    CHECK(!session.View().signed_in);
-    session.EditText(session.View().revision, "legacy \xF0\x9F\x8C\x8D updated");
-    Checkpoint(session);
-    CHECK(session.View().text == "legacy \xF0\x9F\x8C\x8D updated");
-    session.Stop();
-    session.Start();
-    Until([&] { return session.View().ready && session.View().in_room; });
-    CHECK(session.View().text == "legacy \xF0\x9F\x8C\x8D updated");
-    session.Undo(); Checkpoint(session);
-    CHECK(session.View().text == "legacy \xF0\x9F\x8C\x8D");
-    session.Redo(); Checkpoint(session);
-    CHECK(session.View().text == "legacy \xF0\x9F\x8C\x8D updated");
-    session.CreateInvite("new@example.test"); Checkpoint(session);
-    CHECK(session.View().invite.empty());  // Explicit account reauth for sharing.
-    CHECK(hub.inbox.empty());
+    Until([&] { return session.View().status == "Unsupported editor replica format"; });
+    CHECK(!session.View().ready);
     session.Stop();
   }
+  CHECK(read() == original);
+  CHECK(!std::filesystem::exists(EditorReplicaCheckpointDirectory(replica) / "user.bin"));
   CHECK(profile.is_absolute() && std::filesystem::equivalent(profile.parent_path(), base));
-  CHECK(profile.filename().string().starts_with("apptraverse-editor-session-migration-"));
+  CHECK(profile.filename().string().starts_with("apptraverse-editor-session-reject-earlier-"));
   std::filesystem::remove_all(profile);
-  std::cout << "PASS actual S0 writer to S1 reader, Unicode/undo cold restore and sharing reauth\n";
+  std::cout << "PASS earlier native replica rejected, source preserved and no new checkpoint\n";
+}
+void TestOfflineAuditStartsWithoutTransport(bool native_batch = false) {
+  auto const profile = std::filesystem::temp_directory_path() /
+      ("apptraverse-editor-offline-audit-" + NewEditorDebugId());
+  std::string const input = native_batch ? "A01SaveCurrent" : "offline document";
+  std::string const expected = native_batch ? input + "X" : input;
+  auto make_session = [&] {
+    auto session = std::make_unique<EditorSession>(profile, "Offline audit",
+        [] {}, EditorSession::PrepareProfile{}, EditorSession::FlushProfile{},
+        [](auto const&) -> ConnectionAdapters {
+          CHECK(false && "Offline audit attempted to construct a transport");
+          return {};
+        });
+    session->EnableOfflineAudit();
+    if (native_batch) session->EnableNativeInputBatching();
+    session->Start();
+    Until([&] { return session->View().ready && session->View().in_room; });
+    CHECK(!session->View().signed_in && !session->View().can_invite);
+    return session;
+  };
+  {
+    auto session = make_session();
+    if (native_batch) {
+      std::promise<void> parked, release;
+      auto gate = release.get_future();
+      session->InspectReplica([&](Document const* document, std::size_t) {
+        CHECK(document);
+        parked.set_value();
+        gate.wait();
+      });
+      CHECK(parked.get_future().wait_for(std::chrono::seconds{15}) ==
+            std::future_status::ready);
+      auto const revision = session->View().revision;
+      for (std::size_t size = 1; size <= input.size(); ++size) {
+        session->EditText(revision, input.substr(0, size), size, true);
+        session->MoveCaret(revision, size, size);
+      }
+      std::promise<EditorView> first_checkpoint, last_checkpoint;
+      session->Checkpoint([&](bool saved) {
+        CHECK(saved);
+        first_checkpoint.set_value(session->View());
+      });
+      session->EditText(revision, expected, expected.size(), true);
+      session->Checkpoint([&](bool saved) {
+        CHECK(saved);
+        last_checkpoint.set_value(session->View());
+      });
+      release.set_value();
+      auto first = first_checkpoint.get_future();
+      auto last = last_checkpoint.get_future();
+      CHECK(first.wait_for(std::chrono::seconds{15}) == std::future_status::ready);
+      CHECK(last.wait_for(std::chrono::seconds{15}) == std::future_status::ready);
+      auto const before = first.get();
+      auto const after = last.get();
+      CHECK(before.text == input && before.edit_sequence == input.size() && before.can_undo);
+      CHECK(after.text == expected && after.edit_sequence == expected.size() && after.can_undo);
+    } else {
+      session->EditText(session->View().revision, input);
+      Until([&] { return session->View().text == input; });
+      Checkpoint(*session);
+    }
+  }
+  {
+    auto session = make_session();
+    CHECK(session->View().text == expected && session->View().can_undo);
+    if (native_batch) {
+      session->Undo();
+      Until([&] { return session->View().text == input; });
+    }
+    session->Undo();
+    Until([&] { return session->View().text.empty(); });
+    session->Redo();
+    Until([&] { return session->View().text == input; });
+    if (native_batch) {
+      session->Redo();
+      Until([&] { return session->View().text == expected; });
+    }
+  }
+  std::filesystem::remove_all(profile);
+  if (native_batch) std::cout << "PASS native input batch, ordered checkpoint, cold restore and undo/redo\n";
+  else std::cout << "PASS offline audit without a transport, local edit, cold restore and undo/redo\n";
 }
 }  // namespace
 
@@ -995,11 +1105,17 @@ int main(int argc, char** argv) {
   if(argc>=3&&std::string{argv[1]}=="--case") {
     auto const name=std::string{argv[2]};
     if(name=="concurrent") {int const count=argc==4?std::atoi(argv[3]):1;CHECK(count>0&&count<=1000);for(int i=0;i<count;++i)TestStaleNativeObservationAndSelectiveUndo();}
+    else if(name=="offline-audit")TestOfflineAuditStartsWithoutTransport();
+    else if(name=="native-input-batch")TestOfflineAuditStartsWithoutTransport(true);
+    else if(name=="portable-user")TestPortableUserMergeRetainsDestinationLocal();
+    else if(name=="earlier-replica") {CHECK(argc==4);TestRejectsEarlierReplica(std::filesystem::u8path(argv[3]));}
     else if(name=="google")TestTypedWebGoogleRuntimeCallback();
     else if(name=="telemetry")TestNativeEnrollmentAndSeparateApplicationTelemetry();
     else CHECK(false);
     return 0;
   }
+  TestOfflineAuditStartsWithoutTransport();
+  TestOfflineAuditStartsWithoutTransport(true);
   TestThreeParticipantsRapidEditsAndCarets();
   TestStaleNativeObservationAndSelectiveUndo();
   TestDurableOfflineRestoreAndJoinSnapshot();
@@ -1014,6 +1130,6 @@ int main(int argc, char** argv) {
   TestDiagnosticRetriesWhileDocumentIdle();
   TestNativeEnrollmentAndSeparateApplicationTelemetry();
   TestTypedWebGoogleRuntimeCallback();
-  if (argc == 2) TestPreAccountNativeMigration(std::filesystem::u8path(argv[1]));
+  if (argc == 2) TestRejectsEarlierReplica(std::filesystem::u8path(argv[1]));
   std::cout << "PASS shared editor worker/transport session regression suite\n";
 }

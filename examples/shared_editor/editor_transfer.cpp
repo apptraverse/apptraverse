@@ -1,4 +1,5 @@
 #include "editor_transfer.h"
+#include "editor_endpoint.h"
 #include <algorithm>
 #include <set>
 
@@ -89,6 +90,8 @@ bool ExportEditorUser(Document const& document, std::filesystem::path const& dir
                       std::string& error) {
   error.clear();
   if (!document.local_state.is_valid()) return Fail(error, "Document LOCAL is not initialized");
+  if (std::filesystem::exists(EditorReplicaCheckpointDirectory(directory) / "user.bin"))
+    return Fail(error, "Export destination is an editor replica");
   if (std::filesystem::exists(directory / "user.bin")) {
     EditorUserTransfer previous;
     std::string ignored;

@@ -1,4 +1,5 @@
 #include "editor_android_presenter.h"
+#include "editor_input_audit.h"
 #include "android_jni_util.h"
 #include "apptraverse/model_object_proxy.h"
 #include "apptraverse/platform/android/android_ui_window_presenter.h"
@@ -83,7 +84,13 @@ void EditorAndroidPresenter::OnModelChanged() {
   auto accessible=Utf8ToJstring(env,model.accessible_label);auto set_name=env->GetMethodID(cls,"setContentDescription","(Ljava/lang/CharSequence;)V");
   CheckedJni(env,"localize document field",[&]{env->CallVoidMethod(view_,set_name,accessible);});env->DeleteLocalRef(accessible);
   bool apply=model.document.edit_sequence>=edit_sequence_;
-  if(apply){shown_revision_=model.document.revision;edit_sequence_=model.document.edit_sequence;}
+  if (apply) {
+    shown_revision_ = model.document.revision;
+    edit_sequence_ = model.document.edit_sequence;
+    native_text_ = model.text;
+  }
+  if (model.document.edit_sequence != 0)
+    TraceEditorInput("view-ack", model.document.revision, model.document.edit_sequence, apply);
   auto value=Utf8ToJstring(env,model.text);
   auto method=env->GetMethodID(cls,"sync","(Ljava/lang/String;ZZ)V");
   CheckedJni(env,"sync editor text",[&]{env->CallVoidMethod(view_,method,value,static_cast<jboolean>(apply),static_cast<jboolean>(model.enabled));});
@@ -103,7 +110,14 @@ void EditorAndroidPresenter::OnModelChanged() {
 }
 void EditorAndroidPresenter::Edited(std::string text){
   auto const& model=static_cast<EditorText const&>(*control);
-  model_proxy->Invoke(model.owner.id(),&EditorUi::ReplaceText,shown_revision_,std::move(text),++edit_sequence_);
+  auto const sequence = ++edit_sequence_;
+  TraceEditorInput("jni-edit", shown_revision_, sequence);
+  // Whole-field replacement can touch several spans of the CRDT. Only a
+  // verified append to the previous native value may join a pending batch.
+  bool const append = text.size() > native_text_.size() && text.starts_with(native_text_);
+  native_text_ = text;
+  model_proxy->Invoke(model.owner.id(), append ? &EditorUi::AppendNativeText : &EditorUi::ReplaceText,
+                      shown_revision_, std::move(text), sequence);
 }
 void EditorAndroidPresenter::Selection(std::uint64_t start,std::uint64_t end){
   auto const& model=static_cast<EditorText const&>(*control);

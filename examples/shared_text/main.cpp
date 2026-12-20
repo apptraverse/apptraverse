@@ -23,6 +23,7 @@
 
 #include "apptraverse/aether_connection.h"
 #include "apptraverse/chat_session.h"
+#include "profile_lease.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -157,10 +158,31 @@ void ReportPeers(ChatView const& view, std::map<std::string, ParticipantView>& p
 }
 
 int Run(fs::path const& profile, bool host, std::string name, std::string host_uid) {
-  fs::create_directories(profile);
+  std::error_code error;
+  bool const old_profile = fs::exists(profile / "replica" / "user.bin", error);
+  if (error || old_profile) {
+    std::cerr << (error ? "Cannot inspect replica profile: " + error.message()
+                        : "This profile belongs to an earlier experiment. Choose a new profile.")
+              << '\n';
+    return 1;
+  }
+  fs::create_directories(profile, error);
+  if (error) {
+    std::cerr << "Cannot create profile: " << error.message() << '\n';
+    return 1;
+  }
+  shared_text::ProfileLease lease{profile / "session.lock", error};
+  if (error) {
+    std::cerr << "Cannot acquire profile: " << error.message() << '\n';
+    return 1;
+  }
   auto const control = profile / "control";
-  if (!fs::create_directory(control)) {
-    std::cerr << "Profile already has a control directory\n";
+  // Only the lease holder may reset this directory. Never replay commands
+  // queued for a process that has since exited.
+  fs::remove_all(control, error);
+  if (!error) fs::create_directory(control, error);
+  if (error) {
+    std::cerr << "Cannot prepare session control: " << error.message() << '\n';
     return 1;
   }
   struct Cleanup {
@@ -201,6 +223,11 @@ int Run(fs::path const& profile, bool host, std::string name, std::string host_u
     if (!view.status.empty() && view.status != last_status) {
       last_status = view.status;
       std::cerr << last_status << '\n';
+    }
+    if (view.status_code == apptraverse::chat::ChatStatus::OpenProfileFailed ||
+        view.status_code == apptraverse::chat::ChatStatus::InitializationFailed) {
+      session.Stop();
+      return 1;
     }
     if (view.ready && !started) {
       started = true;
