@@ -1,9 +1,31 @@
 #pragma once
 
+#include <string>
+#include <vector>
 #include "apptraverse/platform/windows/win_ui_presenters.h"
 #include "apptraverse/platform/windows/win_ui_text_control_presenter.h"
 
 namespace apptraverse::chat {
+
+namespace gui {
+class ChatUi;
+}
+
+class WinChatTranscript {
+ public:
+  ~WinChatTranscript();
+  void Apply(gui::ChatUi const& model, ModelObjectProxy& proxy);
+
+ private:
+  static LRESULT CALLBACK OnMessage(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+  void Capture();
+  HWND control_{};
+  gui::ChatUi const* model_{};
+  ModelObjectProxy* proxy_{};
+  std::vector<std::string> message_ids_;
+  std::vector<int> message_starts_;
+  bool restore_{true};
+};
 
 class SetChatWindowMaximized;
 
@@ -89,5 +111,8 @@ class ChatParticipantsPresenter
 };
 
 void EnsureChatWindowsPresenterRegistration();
+void ConfigureChatWindowsPresentation(
+    ui::UiLanguage language,
+    std::optional<ui::UiAppearancePreferences> appearance = {});
 
 }  // namespace apptraverse::chat

@@ -1,6 +1,8 @@
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
-#if TARGET_OS_IOS
+#if TARGET_OS_OSX
+#import "apptraverse/platform/macos/ATMacApplicationBridge.h"
+#else
 #import "apptraverse/platform/ios/ATIosApplicationBridge.h"
 #endif
 NS_ASSUME_NONNULL_BEGIN
@@ -16,11 +18,17 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)join;
 - (void)send;
 - (void)copyID;
+- (uint64_t)editControl:(uint32_t)controlID text:(NSString*)text;
+- (void)acceptControl:(uint32_t)controlID;
+- (uint32_t)clickControl:(uint32_t)controlID;
+- (void)observeTranscript:(NSString*)messageID offset:(uint32_t)offset;
 - (void)clipboardResult:(BOOL)success;
 #if TARGET_OS_OSX
 - (void)observeEnvironment;
 - (void)observeWindow:(id)window commit:(BOOL)commit;
 - (BOOL)applyWindowPlacement:(id)window;
+- (BOOL)applyWindowMode:(id)window;
+- (void)observeWindowMode:(id)window;
 - (void)resetWindowPlacement;
 #else
 - (void)observeMobileSettings:(ATIosDeviceSettings)settings;

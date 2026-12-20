@@ -1,7 +1,7 @@
 -keepclassmembers class com.apptraverse.sharedchat.MainActivity {
     public static void enqueuePublication();
     android.view.ViewGroup contentRoot();
-    void copyUid(java.lang.String);
+    boolean copyUid(java.lang.String);
     native <methods>;
 }
 

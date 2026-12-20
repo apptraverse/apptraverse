@@ -9,6 +9,7 @@
 
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/web/web_ui_dom_em.h"
+#include "apptraverse/platform/web/web_presentation_host.h"
 #include "apptraverse/platform/web/web_ui_window_presenter.h"
 #include "apptraverse/ui/ui_localization_string.h"
 
@@ -43,9 +44,15 @@ EM_JS(void, ApptraverseSetPushButtonLayout, (emscripten::EM_VAL button, int x,
 });
 
 EM_JS(void, ApptraverseBindPushButtonClick, (emscripten::EM_VAL button,
-                                             void* self), {
+                                             void* self, int flush_edits), {
   var el = Emval.toValue(Number(button));
   var fn = function(ev) {
+    if (flush_edits) {
+      for (const input of el.parentElement.querySelectorAll('input, textarea')) {
+        const edits = input.__apptraverseTextEdits;
+        if (edits) edits.flush(true);
+      }
+    }
     var id=Module['_ApptraverseWebUiPushButtonClicked'](self);
     if(id){var target=el.parentElement.querySelector('[data-apptraverse-control-id="'+id+'"]');if(target)target.focus();}
   };
@@ -94,7 +101,9 @@ void WebPushButtonPresenter::OnLoad() {
   dom_refs_ = new WebPushButtonDomRefs();
   dom_refs_->button_element =
       ApptraverseCreatePushButtonElement(static_cast<int>(control_id));
-  ApptraverseBindPushButtonClick(dom_refs_->button_element, this);
+  auto const* host = static_cast<WebPresentationHost const*>(presentation_host);
+  ApptraverseBindPushButtonClick(dom_refs_->button_element, this,
+                               host->coalesce_native_text_edits);
   AppendDomChild(parent, dom_refs_->button_element);
   SyncFromMirror();
   desktop->RegisterChildControl(dom_refs_->button_element, control_id);

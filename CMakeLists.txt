@@ -346,6 +346,7 @@ if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 
   add_library(apptraverse_ui_macos_swift STATIC
     src/platform/apple/AppleConstraintLayout.swift
+    src/platform/apple/AppleReadOnlyTranscript.swift
     src/platform/macos/MacApplicationHost.swift
     src/platform/macos/MacNativeWindow.swift)
   set_target_properties(apptraverse_ui_macos_swift PROPERTIES
@@ -414,6 +415,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
 
   add_library(apptraverse_ui_ios_swift STATIC
     src/platform/apple/AppleConstraintLayout.swift
+    src/platform/apple/AppleReadOnlyTranscript.swift
     src/platform/ios/IosApplicationHost.swift
     src/platform/ios/IosSuspensionAssertion.swift)
   set_target_properties(apptraverse_ui_ios_swift PROPERTIES

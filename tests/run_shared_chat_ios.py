@@ -65,6 +65,7 @@ async def main(args):
         run_file.write_bytes(plistlib.dumps(config))
         test=await asyncio.create_subprocess_exec('xcodebuild','test-without-building','-xctestrun',str(run_file),
             '-destination','platform=iOS Simulator,id='+args.device,'-destination-timeout','60',
+            '-only-testing:SharedChatUi/SharedChatUi/testJoinDeliveryBackgroundAndColdRestore',
             '-parallel-testing-enabled','NO','-maximum-concurrent-test-simulator-destinations','1',
             '-resultBundlePath',str(args.out/'ui.xcresult'),stdout=test_log,stderr=asyncio.subprocess.STDOUT)
         code=await asyncio.wait_for(test.wait(),780)

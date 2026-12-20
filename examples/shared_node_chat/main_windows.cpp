@@ -12,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -61,44 +62,8 @@ bool CopyClipboard(HWND hwnd, std::string const& utf8) {
   }
   return copied;
 }
-void InstallPresenters(ui::UiLanguage language,
-                       ui::UiAppearancePreferences appearance) {
-  ui::windows::EnsureWinControlPresenterRegistration();
-  EnsureChatWindowsPresenterRegistration();
-  ui::windows::EnsureWinProcessDpiAwareness();
-  ui::windows::WinUiEnvironment environment{nullptr};
-  auto baseline = environment.snapshot();
-  gui::UiFactories factories;
-  factories.create_window = [](ae::Domain& d) {
-    auto window = ChatDesktopWindowPresenter::ptr::Create(ae::CreateWith{d});
-    window->show_state = ChatWindowState::ptr::Create(
-        ae::CreateWith{d}.with_id(ae::ObjId{9499}));
-    return window;
-  };
-  factories.create_button = [](ae::Domain& d) {
-    return ui::windows::WinPushButtonPresenter::ptr::Create(ae::CreateWith{d});
-  };
-  factories.create_text = [](ae::Domain& d) {
-    return ui::windows::WinTextControlPresenter::ptr::Create(ae::CreateWith{d});
-  };
-  factories.create_list = [](ae::Domain& d) {
-    return ChatParticipantsPresenter::ptr::Create(ae::CreateWith{d});
-  };
-  factories.startup_language = language;
-  factories.prepare_device = [baseline, appearance](ui::UiDeviceState& device) {
-    device.SetAppearance(appearance);
-    device.ObserveEnvironment(baseline, ui::UiEnvironmentReason::kStartup);
-  };
-  gui::ConfigureUiFactories(std::move(factories));
-}
 std::filesystem::path DefaultProfile(bool host, std::error_code& error) {
   auto directory = host ? L"shared-chat-host-state" : L"shared-chat-client-state";
-  std::filesystem::path legacy{directory};
-  std::error_code probe;
-  if (std::filesystem::is_directory(legacy / "transport" / "sdk", probe) ||
-      std::filesystem::is_regular_file(legacy / "local" / "user.bin", probe))
-    return std::filesystem::absolute(legacy, error);
-
   PWSTR path{};
   auto result = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &path);
   if (FAILED(result)) {
@@ -107,7 +72,7 @@ std::filesystem::path DefaultProfile(bool host, std::error_code& error) {
   }
   std::filesystem::path base{path};
   CoTaskMemFree(path);
-  return base / L"AppTraverse" / L"SharedNodeChat" / directory;
+  return base / L"AppTraverse" / L"SharedNodeChat" / L"s0" / directory;
 }
 
 std::wstring ProfileMutex(std::filesystem::path const& profile) {
@@ -129,7 +94,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   gui::EnsureUiRegistration();
   namespace ui = apptraverse::ui;
   auto language = SystemLanguage();
-  ui::UiAppearancePreferences appearance{ui::UiThemeMode::kAuto, false};
+  std::optional<std::optional<ui::UiLanguage>> language_preference;
+  std::optional<ui::UiAppearancePreferences> appearance;
   int argc = 0;
   auto* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (!argv) {
@@ -149,27 +115,32 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
       std::wstring const value = argv[++i];
       if (arg == L"--theme") {
         if (value == L"system")
-          appearance = {ui::UiThemeMode::kAuto, false};
+          appearance = ui::UiAppearancePreferences{ui::UiThemeMode::kAuto, false};
         else if (value == L"light")
-          appearance = {ui::UiThemeMode::kLight, false};
+          appearance = ui::UiAppearancePreferences{ui::UiThemeMode::kLight, false};
         else if (value == L"dark" || value == L"soft-dark")
-          appearance = {ui::UiThemeMode::kDark, value == L"soft-dark"};
+          appearance = ui::UiAppearancePreferences{ui::UiThemeMode::kDark,
+                                                   value == L"soft-dark"};
         else
           valid = false;
       } else {
-        if (value == L"system")
+        if (value == L"system") {
           language = SystemLanguage();
-        else if (value == L"en")
+          language_preference.emplace(std::nullopt);
+        } else if (value == L"en") {
           language = ui::UiLanguage::kEnglish;
-        else if (value == L"ru")
+          language_preference.emplace(language);
+        } else if (value == L"ru") {
           language = ui::UiLanguage::kRussian;
-        else
+          language_preference.emplace(language);
+        } else {
           valid = false;
+        }
       }
       continue;
     }
     if (arg == L"--load-only")
-      continue;  // Older launchers explicitly requested the profile's LOCAL.
+      continue;  // Windows reopens the selected profile in every build.
     if (arg == L"--distill-only" && i + 1 < argc) {
       distill_output = argv[++i];
       continue;
@@ -202,7 +173,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     MessageBoxW(nullptr, help.c_str(), caption, MB_OK | MB_ICONERROR);
     return 1;
   }
-  InstallPresenters(language, appearance);
+  ConfigureChatWindowsPresentation(language, appearance);
   if (!distill_output.empty()) {
 #ifdef APPTRAVERSE_CHAT_UI_PRODUCER
     return gui::ExportUiSupply(distill_output);
@@ -246,12 +217,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     apptraverse::FatalWin32("CreateEventW chat lifecycle", GetLastError());
   std::unique_ptr<gui::Session> session;
   apptraverse::ui::windows::WinPresentationHost presentation;
+  WinChatTranscript transcript;
   std::uint64_t last_copy{};
   bool stopping = false;
   auto refresh = [&] {
     if (!session || stopping || !session->ApplyPublication(&presentation))
       return;
     auto const* mirror = session->Mirror();
+    transcript.Apply(*mirror, session->Proxy());
     if (mirror->copy_request != last_copy) {
       last_copy = mirror->copy_request;
       auto copied =
@@ -280,7 +253,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         messages.NotifyPublished(
             apptraverse::ApplicationPublicationKind::Incremental);
       },
-      true);  // Reuse this profile's window placement in Debug and Release.
+      true);
+  if (language_preference)
+    session->SetStartupLanguagePreference(*language_preference);
   // The common message host owns native keyboard/navigation and publication
   // wakeups. ChatSession owns the network/model worker and emits no UI timer.
   messages.StartModelThread([&] {
