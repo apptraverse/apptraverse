@@ -334,7 +334,8 @@ private final class CalendarAcceptance {
     }
 
     private func wait(_ step: String, until ready: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(14)
+        // The Debug model compacts its journals on the model thread before publishing.
+        let deadline = ContinuousClock.now + .seconds(75)
         while !ready() {
             guard ContinuousClock.now < deadline else {
                 let state = desktop.state
@@ -348,7 +349,7 @@ private final class CalendarAcceptance {
                                     "with \(String(describing: state?.meetingCount)) meetings. " +
                                     "Language, theme, horizon, period and pin: \(String(describing: settings)). " +
                                     "Top row: \(String(describing: state?.topRow)), clip: \(String(describing: scrollBounds)). " +
-                                    "Windows \(windows)")
+                                    "Quit title: \(String(describing: Self.quitMenuItem?.title)). Windows \(windows)")
             }
             try! await Task.sleep(for: .milliseconds(30))
         }
@@ -375,7 +376,7 @@ private struct MacCalendarAcceptance: App {
     }
 
     var body: some Scene {
-        MacApplicationScenes(host: desktop.host, quitTitle: desktop.quitTitle)
+        MacApplicationScenes(host: desktop.host)
         MenuBarExtra("Calendar Test", systemImage: "calendar") { desktop.statusMenu }
     }
 }

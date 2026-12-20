@@ -335,12 +335,11 @@ private struct MacWindowScene: View {
 
 private struct MacApplicationCommands: Commands {
     @ObservedObject var host: MacApplicationHost
-    let quitTitle: String
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {}
         CommandGroup(replacing: .appTermination) {
-            Button(quitTitle, action: host.requestStop)
+            Button(host.quitTitle, action: host.requestStop)
                 .keyboardShortcut("q", modifiers: .command)
         }
         CommandGroup(after: .appSettings) {
@@ -366,11 +365,9 @@ private struct MacApplicationCommands: Commands {
 public struct MacApplicationScenes: Scene {
     fileprivate static let windowGroupID = "apptraverse-window"
     @ObservedObject private var host: MacApplicationHost
-    private let quitTitle: String
 
-    public init(host: MacApplicationHost, quitTitle: String = "Quit AppTraverse") {
+    public init(host: MacApplicationHost) {
         self.host = host
-        self.quitTitle = quitTitle
         MacNativeWindows.disableTabbing()
     }
 
@@ -382,7 +379,7 @@ public struct MacApplicationScenes: Scene {
         }
         .defaultSize(width: 680, height: 500)
         .windowResizability(.contentSize)
-        .commands { MacApplicationCommands(host: host, quitTitle: quitTitle) }
+        .commands { MacApplicationCommands(host: host) }
     }
 }
 
@@ -403,6 +400,7 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
     @Published private(set) var menuGroups: [ATMacMenuGroupState] = []
     @Published private(set) var primaryWindowIsKey = false
     @Published private(set) var contextMenuItems: [ATMacMenuItemState] = []
+    @Published private(set) var quitTitle = "Quit AppTraverse"
     private(set) var buttons: [UInt64: MacButtonAdapter] = [:]
     private(set) var lists: [UInt64: MacListAdapter] = [:]
     let nativeWindows = MacNativeWindows()
@@ -424,6 +422,11 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
         windows[parent]!.pendingCustom[token] = MacCustomContent(
             id: token, controlID: order, overlayControlID: overlayControl, view: view)
     }
+
+    public func setQuitTitle(_ title: String) {
+        if quitTitle != title { quitTitle = title }
+    }
+
     public func setWindowContentFit(maximumWidth: CGFloat, token: UInt64) {
         precondition(maximumWidth.isFinite && maximumWidth > 0)
         windows[token]!.contentFitMaximumWidth = maximumWidth
