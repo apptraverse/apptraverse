@@ -68,28 +68,23 @@ void WireMinimalAppControlContext(MinimalApplication& application,
 }
 
 void MinimalAuxiliaryOpenerButton::HandlePushButtonClicked() {
-  auto event = MinimalOpenAuxiliaryWindowEvent::ptr::Create(
-      ae::CreateWith{*domain});
-  application->Commit(std::move(event));
+  application->OpenAuxiliaryWindow();
 }
 
 void MinimalApplyButton::HandlePushButtonClicked() {
   {
-    auto title_event = ui::SetUiLocalizationSlotUtf8Event::ptr::Create(
-        ae::CreateWith{*domain});
+    auto title_event = CloneMinimalEvent(*domain, &MinimalEventPrefabs::title);
     title_event->slot_index = 0;
     title_event->utf8 = "Applied";
     window_title->Commit(std::move(title_event));
   }
   {
-    auto selection_event = ui::SetUiListSelectionEvent::ptr::Create(
-        ae::CreateWith{*domain});
+    auto selection_event = CloneMinimalEvent(*domain, &MinimalEventPrefabs::selection);
     selection_event->selection_index = -1;
     row_list->Commit(std::move(selection_event));
   }
   {
-    auto enabled_event = ui::SetUiPushButtonEnabledEvent::ptr::Create(
-        ae::CreateWith{*domain});
+    auto enabled_event = CloneMinimalEvent(*domain, &MinimalEventPrefabs::button_enabled);
     enabled_event->enabled = false;
     Commit(std::move(enabled_event));
   }
@@ -98,17 +93,14 @@ void MinimalApplyButton::HandlePushButtonClicked() {
 void MinimalAppList::HandleListRowActivated(std::size_t row_index) {
   char const* text =
       row_index == 0 ? "Activated Row A" : "Activated Row B";
-  auto title_event = ui::SetUiLocalizationSlotUtf8Event::ptr::Create(
-      ae::CreateWith{*domain});
+  auto title_event = CloneMinimalEvent(*domain, &MinimalEventPrefabs::title);
   title_event->slot_index = 0;
   title_event->utf8 = text;
   window_title->Commit(std::move(title_event));
 }
 
 void MinimalAuxiliaryCloserButton::HandlePushButtonClicked() {
-  auto event = MinimalCloseAuxiliaryWindowEvent::ptr::Create(
-      ae::CreateWith{*domain});
-  application->Commit(std::move(event));
+  application->NotifyAuxiliaryCloseFromUi(MinimalAuxiliaryWindowId().id());
 }
 
 void MinimalAuxiliaryCloserButton::QueueClickFromUi(

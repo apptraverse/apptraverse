@@ -22,7 +22,6 @@
 #include "minimal_app_prepare.h"
 #include "minimal_app_web_graph.h"
 #include "minimal_app_web_registration.h"
-#include "minimal_app_window_events.h"
 #include "minimal_application.h"
 
 namespace apptraverse::test {
@@ -38,8 +37,6 @@ namespace {
 
 using example::minimal::BuildWebMinimalApplicationGraph;
 using example::minimal::MinimalApplication;
-using example::minimal::MinimalCloseAuxiliaryWindowEvent;
-using example::minimal::MinimalOpenAuxiliaryWindowEvent;
 
 EM_JS(int, ApptraverseCountEmvalHandles, (), {
   return Module.count_emval_handles();
@@ -231,9 +228,7 @@ bool RunWebPresenterLifecycleTest() {
   {
     ApplicationUiSession session(initial_bytes, &host, proxy);
     AssertMountSingleMainWindow();
-    auto open = MinimalOpenAuxiliaryWindowEvent::ptr::Create(
-        ae::CreateWith{model_domain});
-    model_root->Commit(std::move(open));
+    model_root->OpenAuxiliaryWindow();
     PumpDeferred(deferred, model_domain);
     structural_open = SerializeStructural(*model_root);
     session.ApplyStructural(structural_open);
@@ -253,9 +248,7 @@ bool RunWebPresenterLifecycleTest() {
     ApplicationUiSession session(initial_bytes, &host, proxy);
     session.ApplyStructural(structural_open);
     AssertMountDualWindows();
-    auto close = MinimalCloseAuxiliaryWindowEvent::ptr::Create(
-        ae::CreateWith{model_domain});
-    model_root->Commit(std::move(close));
+    model_root->NotifyAuxiliaryCloseFromUi(model_root->auxiliary.window.id().id());
     PumpDeferred(deferred, model_domain);
     structural_close = SerializeStructural(*model_root);
     session.ApplyStructural(structural_close);

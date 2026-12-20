@@ -71,7 +71,7 @@ std::string ReadTitleFromUserProfile(DirectoryDomainStorage& storage,
       domain, example::minimal::MinimalApplicationRootId());
   if (open_auxiliary_for_presenter_path) {
     example::minimal::PrepareMinimalApplicationForRun(*app);
-    app->OpenAuxiliaryWindowImpl();
+    app->OpenAuxiliaryWindow();
     return ResolveAuxTitleViaPresenter(*app);
   }
   return ResolveAuxTitleViaCloser(*app);
@@ -104,8 +104,8 @@ void RunRoundTrip() {
     auto app = LoadApplication<example::minimal::MinimalApplication>(
         domain, example::minimal::MinimalApplicationRootId());
     example::minimal::PrepareMinimalApplicationForRun(*app);
-    app->OpenAuxiliaryWindowImpl();
-    CHECK(app->auxiliary_presented_open);
+    app->OpenAuxiliaryWindow();
+    CHECK(app->AuxiliaryIsOpen());
     CHECK(ResolveAuxTitleViaPresenter(*app) == kBaselineTitleUtf8);
 
     app->auxiliary.window.Load();
@@ -123,9 +123,9 @@ void RunRoundTrip() {
     CHECK(ResolveAuxTitleViaCloser(*app) == kProbeTitleUtf8);
     CHECK(instrumented.SnapshotStats().store_calls == 0);
 
-    app->CloseAuxiliaryWindowImpl();
+    app->NotifyAuxiliaryCloseFromUi(app->auxiliary.window.id().id());
     CHECK(instrumented.SnapshotStats().store_calls > 0);
-    CHECK(!app->auxiliary_presented_open);
+    CHECK(!app->AuxiliaryIsOpen());
     CHECK(app->auxiliary.window.is_valid());
     CHECK(!app->auxiliary.window.is_loaded());
   }
@@ -140,7 +140,7 @@ void RunRoundTrip() {
     ae::Domain domain{storage};
     auto app = LoadApplication<example::minimal::MinimalApplication>(
         domain, example::minimal::MinimalApplicationRootId());
-    CHECK(!app->auxiliary_presented_open);
+    CHECK(!app->AuxiliaryIsOpen());
     CHECK(app->auxiliary.window.is_valid());
     CHECK(!app->auxiliary.window.is_loaded());
     CHECK(app->auxiliary.window.id() == window_id);

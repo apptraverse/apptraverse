@@ -4,6 +4,7 @@
 
 #include "minimal_app_window_lifecycle.h"
 
+#include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/ui/ui_presented_window_lifecycle.h"
 #include "apptraverse/ui/ui_window_presenter.h"
 
@@ -52,9 +53,34 @@ void MaterializeOpenAuxiliaryLocalizedContent(MinimalApplication& application,
                                   language_index);
 }
 
+bool HasCurrentRoot(ae::RamDomainStorage const& storage, ae::ObjId root, std::uint32_t type) {
+  if (storage.state.empty() && storage.object_scopes.empty()) return true;
+  auto const object = storage.state.find(root);
+  if (object == storage.state.end() || !object->second) return false;
+  auto const layer = object->second->find(type);
+  return layer != object->second->end() && layer->second.size() == 1 &&
+         layer->second.contains(0);
+}
+
 }  // namespace
 
+bool ValidateMinimalAppPersistedPartitions(ae::RamDomainStorage const& user,
+                                           ae::RamDomainStorage const& local) {
+  if (user.state.contains(MinimalPresentationStateId()) ||
+      !HasCurrentRoot(user, MinimalApplicationRootId(), MinimalApplication::kClassId)) {
+    WriteFatalStderr("fatal: unsupported MinimalApp USER partition; preserve it and use a fresh S0 profile\n");
+    return false;
+  }
+  if (local.state.contains(MinimalApplicationRootId()) ||
+      !HasCurrentRoot(local, MinimalPresentationStateId(), MinimalPresentationState::kClassId)) {
+    WriteFatalStderr("fatal: unsupported MinimalApp LOCAL partition; preserve it and use a fresh S0 profile\n");
+    return false;
+  }
+  return true;
+}
+
 void PrepareMinimalApplicationForRun(MinimalApplication& application) {
+  auto const detail_open = application.AuxiliaryIsOpen();
   ui::LoadPresentedWindow(application.main_window);
   application.apply_button.Load();
   application.row_list.Load();
@@ -68,14 +94,14 @@ void PrepareMinimalApplicationForRun(MinimalApplication& application) {
   MaterializeMainWindowLocalizedContent(application, language_index);
 
 #if !defined(__EMSCRIPTEN__)
-  if (application.auxiliary_presented_open) {
+  if (detail_open) {
     application.LoadAuxiliaryPresentation();
     MaterializeOpenAuxiliaryLocalizedContent(application, language_index);
   } else {
     SealAuxiliaryWindowClosed(application);
   }
 #else
-  if (application.auxiliary_presented_open) {
+  if (detail_open) {
     application.LoadAuxiliaryPresentation();
     MaterializeOpenAuxiliaryLocalizedContent(application, language_index);
   }

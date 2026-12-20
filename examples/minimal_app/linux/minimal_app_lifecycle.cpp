@@ -15,6 +15,7 @@
 #include "apptraverse/distill.h"
 #include "apptraverse/overlay_domain_storage.h"
 #include "minimal_app_graph_linux.h"
+#include "minimal_app_window_events.h"
 #else
 #include "apptraverse/embedded_application_model_session.h"
 #include "embedded_distilled_minimal_app_supply.h"
@@ -56,6 +57,8 @@ int RunMinimalApplicationModel(
                          : "MINIMAL_APP_LOADED_FROM_EMBEDDED_BACKING\n");
 #endif
 
+  if (!ValidateMinimalAppPersistedPartitions(user, local)) return 1;
+
   ApplicationModelSessionHooks<MinimalApplication> hooks;
   hooks.prepare = [environment](MinimalApplication& application) {
     PrepareMinimalApplicationForRun(application);
@@ -67,8 +70,9 @@ int RunMinimalApplicationModel(
     return SaveUserStorageFile(user, state_dir) && SaveUserStorageFile(local, state_dir / "local") ? 0 : 1;
   };
 #ifdef APPTRAVERSE_DEBUG_FRESH_START
-  return RunClientLocalApplicationModelSession(user, local, backing, {}, MinimalApplicationRootId(), runtime,
-                                    std::move(on_published), hooks);
+  return RunClientLocalApplicationModelSession(user, local, backing,
+      MinimalSupplyConstantIdSet(), MinimalApplicationRootId(), runtime,
+      std::move(on_published), hooks);
 #else
   return RunEmbeddedApplicationModelSession(
       user, local, embedded_distilled::minimal::kEmbeddedGraph, runtime,

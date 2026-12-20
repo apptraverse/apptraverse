@@ -1,8 +1,10 @@
 #include "minimal_app_graph_builder.h"
 
 #include "minimal_app_controls.h"
+#include "minimal_app_window_events.h"
 #include "minimal_app_window_lifecycle.h"
 
+#include "apptraverse/distill.h"
 #include "apptraverse/node.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/ui/ui_desktop_window.h"
@@ -36,19 +38,71 @@ struct MinimalWindowPanelGraph {
   MinimalWindowPanelPresenters presenters;
 };
 
+template<class T>
+void SaveConstant(T& object) {
+  auto scope = object.object_scope();
+  scope.is_constant = true;
+  object.SetObjectScope(scope);
+  SaveDistilledRoot(object);
+}
+
+template<class T>
+void SaveLazyEventPrefab(ae::ObjPtr<T>& prefab) {
+  SaveConstant(*prefab);
+  prefab.SetFlags(prefab.flags() | ae::ObjFlags::kUnloadedByDefault);
+  prefab.Reset();
+}
+
+void BuildMinimalEventPrefabs(ae::Domain& domain) {
+  using namespace minimal_event_prefab_ids;
+  auto create = [&domain](ae::ObjId::Type id) {
+    return ae::CreateWith{domain}.with_id(id);
+  };
+  auto table = MinimalEventPrefabs::ptr::Create(create(kTable));
+  table->open_detail =
+      MinimalOpenAuxiliaryWindowEvent::ptr::Create(create(kOpenDetail));
+  table->close_detail =
+      MinimalCloseAuxiliaryWindowEvent::ptr::Create(create(kCloseDetail));
+  table->viewport = MinimalViewportEvent::ptr::Create(create(kViewport));
+  table->viewport->width = 0;
+  table->viewport->height = 0;
+  table->viewport->dpi = 160;
+  table->viewport->requires_single_page = false;
+  table->desktop_environment = MinimalDesktopEnvironmentEvent::ptr::Create(
+      create(kDesktopEnvironment));
+  table->desktop_environment->dpi = 160;
+  table->title = ui::SetUiLocalizationSlotUtf8Event::ptr::Create(create(kTitle));
+  table->title->slot_index = 0;
+  table->title->utf8.clear();
+  table->selection = ui::SetUiListSelectionEvent::ptr::Create(create(kSelection));
+  table->selection->selection_index = -1;
+  table->button_enabled =
+      ui::SetUiPushButtonEnabledEvent::ptr::Create(create(kButtonEnabled));
+  table->button_enabled->enabled = false;
+
+  SaveLazyEventPrefab(table->open_detail);
+  SaveLazyEventPrefab(table->close_detail);
+  SaveLazyEventPrefab(table->viewport);
+  SaveLazyEventPrefab(table->desktop_environment);
+  SaveLazyEventPrefab(table->title);
+  SaveLazyEventPrefab(table->selection);
+  SaveLazyEventPrefab(table->button_enabled);
+  SaveConstant(*table);
+}
+
 MinimalWindowPanelGraph ComposeMinimalWindowPanel(
     ae::Domain& domain, Node& parent,
     ui::UiLocalizationString::ptr title,
     ui::UiLocaleSettings::ptr locale, ui::UiDeviceState::ptr device,
     MinimalPresenterFactories const& factories,
     MinimalWindowPanelIds const& ids, char const* row_a_utf8,
-    char const* row_b_utf8, std::int32_t layout_apply_y) {
+    char const* row_b_utf8, std::int32_t layout_apply_y, std::int32_t x,
+    std::int32_t y, std::int32_t width, std::int32_t height) {
   MinimalWindowPanelGraph panel;
-  auto window = MinimalWindow::ptr::Create(
+  panel.window = ui::UiDesktopWindow::ptr::Create(
       ae::CreateWith{domain}.with_id(ids.window_id));
-  window->application = MinimalApplication::ptr::MakeFromThis(static_cast<MinimalApplication*>(&parent));
-  panel.window = window;
-  panel.window->BootstrapFrame(100, 100, 800, 600);
+  panel.window->BootstrapFrame(
+      x, y, width, height, ui::UiDesktopWindow::InitialPlacement::Explicit);
   panel.window_presenter = factories.create_window(domain, ids.window_presenter_id);
   auto definition = ui::UiLayoutDefinition::ptr::Create(ae::CreateWith{domain});
   definition->root.flow = ui::UiLayoutFlow::kVertical;
@@ -128,25 +182,12 @@ MinimalWindowPanelGraph ComposeMinimalWindowPanel(
   return panel;
 }
 
-void CommitInitialFrame(ui::UiDesktopWindow& window, ae::Domain& domain,
-                        std::int32_t x, std::int32_t y, std::int32_t cw,
-                        std::int32_t ch) {
-  auto frame = ui::SetUiDesktopWindowFrameEvent::ptr::Create(
-      ae::CreateWith{domain});
-  frame->x = x;
-  frame->y = y;
-  frame->client_width = cw;
-  frame->client_height = ch;
-  window.Commit(std::move(frame));
-}
-
 }  // namespace
 
 MinimalApplication::ptr BuildMinimalApplicationGraph(
     ae::Domain& domain, MinimalPresenterFactories const& factories) {
   auto application = MinimalApplication::ptr::Create(
       ae::CreateWith{domain}.with_id(MinimalApplicationRootId()));
-  application->viewport = {640, 480, 160, false, false};
   auto device = ui::UiDeviceState::ptr::Create(ae::CreateWith{domain});
   device->Bootstrap({ui::UiThemeMode::kAuto, false}, ui::UiDeviceEnvironment{});
   InitializeRuntimeNode(*device, *application);
@@ -175,7 +216,7 @@ MinimalApplication::ptr BuildMinimalApplicationGraph(
   };
   MinimalWindowPanelGraph main_panel = ComposeMinimalWindowPanel(
       domain, *application, title, locale, device, factories, main_ids, "Row A",
-      "Row B", 8);
+      "Row B", 8, 120, 80, 640, 480);
   application->main_window = main_panel.window;
   application->apply_button = main_panel.apply_button;
   application->row_list = main_panel.row_list;
@@ -223,7 +264,7 @@ MinimalApplication::ptr BuildMinimalApplicationGraph(
   };
   MinimalWindowPanelGraph aux_panel = ComposeMinimalWindowPanel(
       domain, *application, aux_title, locale, device, factories, aux_ids, "Detail A",
-      "Detail B", 40);
+      "Detail B", 40, 280, 120, 480, 360);
   application->auxiliary.window = aux_panel.window;
   application->auxiliary.apply_button = aux_panel.apply_button;
   application->auxiliary.row_list = aux_panel.row_list;
@@ -252,13 +293,17 @@ MinimalApplication::ptr BuildMinimalApplicationGraph(
   closer_presenter->control_id = kMinimalAuxiliaryCloserControlId;
   application->auxiliary.presenters.closer = closer_presenter;
 
-  application->auxiliary_presented_open = false;
+  auto presentation = MinimalPresentationState::ptr::Create(
+      ae::CreateWith{domain}.with_id(MinimalPresentationStateId()));
+  presentation->detail_open = false;
+  presentation->viewport = {0, 0, 160, false, false};
+  InitializeRuntimeNode(*presentation);
+  application->presentation_state = presentation;
+  SaveDistilledRoot(*presentation);
+
   InitializeRuntimeNode(*application);
-
-  CommitInitialFrame(*main_panel.window, domain, 120, 80, 640, 480);
-  CommitInitialFrame(*aux_panel.window, domain, 280, 120, 480, 360);
-
   SealAuxiliaryWindowClosed(*application);
+  BuildMinimalEventPrefabs(domain);
 
   return application;
 }

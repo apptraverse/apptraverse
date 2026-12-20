@@ -66,7 +66,7 @@ void MinimalNativeRuntime::ApplyPagePresentation(ae::Obj& root) {
     ui::android::CheckedJni(env, "page visibility", [&] { env->CallStaticVoidMethod(cls,visibility,mount,visible ? JNI_TRUE : JNI_FALSE); });
   };
   show(*application.main_window);
-  if (application.auxiliary_presented_open) show(*application.auxiliary.window);
+  if (application.AuxiliaryIsOpen()) show(*application.auxiliary.window);
   env->DeleteLocalRef(cls);
 }
 

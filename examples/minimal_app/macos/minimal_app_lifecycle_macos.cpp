@@ -8,6 +8,7 @@
 #if defined(APPTRAVERSE_MINIMAL_APPLE_DEBUG_FRESH)
 #include "apptraverse/distill.h"
 #include "minimal_app_graph_macos.h"
+#include "minimal_app_window_events.h"
 #else
 #include "embedded_distilled_minimal_app_macos_supply.h"
 #endif
@@ -33,6 +34,8 @@ int RunMacMinimalApplicationModel(
     return 1;
   }
 #endif
+  if (!ValidateMinimalAppPersistedPartitions(user, local)) return 1;
+
   ApplicationModelSessionHooks<MinimalApplication> hooks;
   hooks.prepare = [&environment](MinimalApplication& application) {
     PrepareMinimalApplicationForRun(application);
@@ -56,8 +59,9 @@ int RunMacMinimalApplicationModel(
     FinalizeDistilledGraph(*application);
     SaveDistilledRoot(*application);
   }
-  return RunClientLocalApplicationModelSession(user, local, backing, {},
-      MinimalApplicationRootId(), runtime, std::move(on_published), hooks);
+  return RunClientLocalApplicationModelSession(user, local, backing,
+      MinimalSupplyConstantIdSet(), MinimalApplicationRootId(), runtime,
+      std::move(on_published), hooks);
 #else
   return RunEmbeddedApplicationModelSession(
       user, local, embedded_distilled::minimal::kEmbeddedGraph, runtime,
