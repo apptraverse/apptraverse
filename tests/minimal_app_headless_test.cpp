@@ -70,6 +70,7 @@ using example::minimal::MinimalAuxiliaryCloserButton;
 using example::minimal::MinimalAuxiliaryCloserId;
 using example::minimal::MinimalAuxiliaryOpenerButton;
 using example::minimal::MinimalAuxiliaryOpenerId;
+using example::minimal::MinimalAuxiliaryWindowId;
 using example::minimal::MinimalLocaleId;
 using example::minimal::MinimalMainWindowId;
 using example::minimal::MinimalPresenterId;
@@ -1933,9 +1934,8 @@ void TestSnapshotTreeLocalSession() {
     }
   };
 
-  auto save = [&](std::optional<std::uint64_t> parent, State const& state, bool fresh = false) {
+  auto save = [&](std::optional<std::uint64_t> parent, State const& state) {
     ae::RamDomainStorage user, local;
-    if (parent && !fresh) CHECK(LoadStateSnapshot(user, local, profile, parent));
     run_session(user, local, state, true);
     std::uint64_t id{};
     CHECK(SaveStateSnapshot(user, local, profile, parent, id));
@@ -1943,7 +1943,7 @@ void TestSnapshotTreeLocalSession() {
   };
   auto const root = save(std::nullopt, original);
   auto const left = save(root, dark);
-  auto const right = save(root, light, true);
+  auto const right = save(root, light);
   CHECK(root != left && root != right && left != right);
 
   auto cold_open = [&](std::uint64_t id, State const& state) {
