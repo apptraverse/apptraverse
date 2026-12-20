@@ -1074,8 +1074,9 @@ gboolean PollListScroll(gpointer data) {
   }
   if (save) {
     if (poll->stage == 0) {
+      // The mirror can publish all rows before GTK measures its new content.
       if (gtk_adjustment_get_upper(adjustment) <= gtk_adjustment_get_page_size(adjustment))
-        FailCc("fatal: GTK scroll fixture list does not overflow\n");
+        return G_SOURCE_CONTINUE;
       if (++poll->quiet < 5) return G_SOURCE_CONTINUE;
       EmitNativeWheel(viewport);
       poll->stage = 1; return G_SOURCE_CONTINUE;
