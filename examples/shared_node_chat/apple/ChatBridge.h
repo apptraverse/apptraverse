@@ -27,6 +27,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)observeEnvironment;
 - (void)observeWindow:(id)window commit:(BOOL)commit;
 - (BOOL)applyWindowPlacement:(id)window;
+- (BOOL)applyWindowMode:(id)window;
+- (void)observeWindowMode:(id)window;
 - (void)resetWindowPlacement;
 #else
 - (void)observeMobileSettings:(ATIosDeviceSettings)settings;

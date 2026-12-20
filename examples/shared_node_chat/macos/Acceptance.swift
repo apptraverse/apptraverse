@@ -42,6 +42,7 @@ extension ChatHost {
         state["dark_appearance"] = content.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         state["application_dark_appearance"] = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         state["application_hidden"] = NSApp.isHidden
+        state["native_zoomed"] = window?.isZoomed
         if let frame = window?.frame {
             state["window_frame"] = [frame.minX, frame.minY, frame.width, frame.height]
         }
@@ -85,6 +86,17 @@ extension ChatHost {
                 precondition(ATChatPress(content, "chat.copy"), "SwiftUI Copy button is inaccessible")
             case "appearance":
                 NSApp.appearance = NSAppearance(named: command["mode"] == "dark" ? .darkAqua : .aqua)
+            case "normal-frame":
+                guard let window, let screen = window.screen else { preconditionFailure("Missing native screen") }
+                // Keep this fixture rectangle inside the work area so cold
+                // comparison is independent of normal-placement clamping.
+                window.setFrame(screen.visibleFrame.insetBy(dx: screen.visibleFrame.width * 0.2,
+                    dy: screen.visibleFrame.height * 0.2), display: true)
+                native.report(commit: true)
+            case "zoom":
+                guard let window, !window.isMiniaturized,
+                      !window.styleMask.contains(.fullScreen) else { preconditionFailure("Zoom requires a normal desktop window") }
+                window.performZoom(nil)
             case "resize":
                 guard let window else { preconditionFailure("Missing chat window") }
                 var frame = window.frame

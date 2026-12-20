@@ -134,6 +134,9 @@ static apptraverse::ui::UiLayoutNode CompactLayout(apptraverse::ui::UiLayoutNode
 #if TARGET_OS_OSX
   std::uint64_t placementRevision;
   bool ownInitialPlacement;
+  std::optional<bool> observedMaximized;
+  bool modeApplied;
+  std::uint64_t modePlacementRevision;
 #else
   std::optional<apptraverse::ui::UiDeviceEnvironment> mobileEnvironment;
   std::optional<apptraverse::ui::UiDeviceEnvironment> submittedMobileEnvironment;
@@ -275,7 +278,37 @@ static apptraverse::ui::UiLayoutNode CompactLayout(apptraverse::ui::UiLayoutNode
     placementRevision = placement->revision;
   return YES;
 }
-- (void)resetWindowPlacement { placementRevision = 0; ownInitialPlacement = false; }
+- (BOOL)applyWindowMode:(id)native {
+  NSWindow* window = native;
+  auto const* model = session->Mirror();
+  if (stopped || !model || window.isMiniaturized ||
+      (window.styleMask & NSWindowStyleMaskFullScreen)) return NO;
+  // Placement's existing YES return means handled, not settled. Never zoom
+  // until the published normal rectangle has actually been applied.
+  auto const* placement = model->device_state->PlacementFor(RootId());
+  if (placement && (placement->resolution == apptraverse::ui::UiMonitorResolution::kUnavailable ||
+                    placementRevision != placement->revision)) return NO;
+  // This native window is the sole live writer. Boolean equality cannot
+  // acknowledge an observation (zoom/unzoom can ABA before publication).
+  // Replay only on attach/resume or a newly applied placement epoch.
+  if (modeApplied && modePlacementRevision == placementRevision) return YES;
+  bool const wanted = observedMaximized.value_or(model->WindowMaximized());
+  if (window.isZoomed != wanted) [window zoom:nil];
+  bool const applied = window.isZoomed == wanted;
+  if (applied) { modeApplied = true; modePlacementRevision = placementRevision; }
+  return applied;
+}
+- (void)observeWindowMode:(id)native {
+  NSWindow* window = native;
+  auto const* model = session->Mirror();
+  if (stopped || !model || window.isMiniaturized || window.inLiveResize ||
+      (window.styleMask & NSWindowStyleMaskFullScreen)) return;
+  bool const value = window.isZoomed;
+  if (value == observedMaximized.value_or(model->WindowMaximized())) return;
+  observedMaximized = value;
+  session->Proxy().Invoke(RootId(), &ChatUi::ObserveWindowMaximized, value);
+}
+- (void)resetWindowPlacement { placementRevision = 0; ownInitialPlacement = false; modeApplied = false; }
 #else
 - (void)observeMobileSettings:(ATIosDeviceSettings)settings {
   if (stopped) return;
@@ -342,6 +375,9 @@ static apptraverse::ui::UiLayoutNode CompactLayout(apptraverse::ui::UiLayoutNode
   auto const anchor = model->TranscriptScroll();
   auto const resolved = model->ResolveTranscriptScroll();
   return @{@"loaded":@YES, @"controls":controls,
+#if TARGET_OS_OSX
+    @"windowMaximized":@(model->WindowMaximized()),
+#endif
     @"messageIDs":messageIDs, @"transcriptID":Text(anchor.message_id),
     @"transcriptOffset":@(anchor.text_byte_offset), @"transcriptResolved":@(resolved.has_value()),
     @"transcriptResolvedOffset":@(resolved ? resolved->text_byte_offset : anchor.text_byte_offset),

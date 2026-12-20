@@ -112,6 +112,8 @@ final class ChatNativeWindow {
     private var appearanceObservation: NSKeyValueObservation?
     private var applying = false
     private var placed = false
+    private var restoringMode = true
+    private var reportQueued = false
     private var moveStart: NSRect?
     private var resizeStart: NSRect?
     private var mouseUpMonitor: Any?
@@ -125,7 +127,7 @@ final class ChatNativeWindow {
         if let monitor = mouseUpMonitor { NSEvent.removeMonitor(monitor) }
         mouseUpMonitor = nil
         moveStart = nil; resizeStart = nil
-        placed = false
+        placed = false; restoringMode = true
         presenter.resetWindowPlacement()
         self.window = window
         window.tabbingMode = .disallowed
@@ -140,7 +142,7 @@ final class ChatNativeWindow {
         }
         observe(NSWindow.willStartLiveResizeNotification, window) { $0.resizeStart = $0.window?.frame }
         observe(NSWindow.didResizeNotification, window) { boundary in
-            if boundary.window?.inLiveResize == false { boundary.report(commit: false) }
+            if boundary.window?.inLiveResize == false { boundary.queueSettledReport() }
         }
         observe(NSWindow.didEndLiveResizeNotification, window) { boundary in
             let changed = boundary.resizeStart.map { $0 != boundary.window?.frame } == true
@@ -149,7 +151,7 @@ final class ChatNativeWindow {
         }
         observe(NSWindow.didDeminiaturizeNotification, window) { $0.finishInteraction(commit: false) }
         for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {
-            observe(name, window) { $0.fullscreenTransition = true }
+            observe(name, window) { $0.fullscreenTransition = true; $0.restoringMode = true }
         }
         for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
             observe(name, window) { boundary in
@@ -176,6 +178,9 @@ final class ChatNativeWindow {
         guard let window, !presenter.controls.isEmpty, !applying, moveStart == nil,
               !window.inLiveResize, !window.isMiniaturized, !fullscreenTransition,
               !window.styleMask.contains(.fullScreen) else { return }
+        // Flush a completed native action before an unrelated publication can
+        // replay the previous mode over the user's zoom/unzoom.
+        if reportQueued && !restoringMode { reportQueued = false; report(commit: false) }
         applying = true
         let local = presenter.applyWindowPlacement(window)
         if !placed && !local {
@@ -186,6 +191,7 @@ final class ChatNativeWindow {
                     y: NSScreen.screens[0].frame.maxY - presenter.y - outer.height))
             }
         }
+        restoringMode = !presenter.applyWindowMode(window)
         let first = !placed
         placed = true
         applying = false
@@ -198,8 +204,21 @@ final class ChatNativeWindow {
             #endif
         }
     }
+    private func queueSettledReport() {
+        guard !applying, !reportQueued else { return }
+        reportQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.reportQueued = false
+            self.report(commit: false)
+        }
+    }
     func report(commit: Bool) {
         guard placed, !applying, !fullscreenTransition, let window else { return }
+        if !restoringMode, !window.inLiveResize, resizeStart == nil,
+           !window.isMiniaturized, !window.styleMask.contains(.fullScreen) {
+            presenter.observeWindowMode(window)
+        }
         presenter.observeWindow(window, commit: commit)
     }
     func raise() {
