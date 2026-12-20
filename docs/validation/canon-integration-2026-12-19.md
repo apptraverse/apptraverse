@@ -55,9 +55,14 @@ portable snapshots.
   commands waiting when the application closes.
 - **WindowCatalog and Surface UI.** A list anchor records the row and the
   offset on the device. The optional Surface test checks both supplied graph
-  variants. A cloned topology Event keeps its own origin and joins the
-  application's writable scope. The test replays the journal, reopens the
-  profile and verifies unchanged BACKING. See the [Apple checks](window-catalog-apple-canon-2026-12-19.md).
+  variants. Add and Remove affect the USER topology. The active window,
+  native stacking order and their Events belong to a separate LOCAL root.
+  The test replays both journals, reopens the profile and verifies unchanged
+  BACKING. It imports larger and smaller USER graphs without rewriting
+  the recipient's LOCAL archive. Missing windows are filtered from the
+  presented order. Their stored references can become active again.
+  See the [Apple checks](window-catalog-apple-canon-2026-12-19.md) for
+  the primary catalog.
 - **MinimalApp.** The exporter, embedded test, headless transfer and native
   Windows acceptance exercise the separate Main and Detail compositions.
   On a physical Galaxy A01, the ARM32 load-only fixture at `f37ad43a`
@@ -113,7 +118,22 @@ portable snapshots.
 | `08c92335` | GTK WindowCatalog with a native scroll, cold restart, missing row and restored USER | All five launches passed |
 | `81227374` | MinimalApp after the Detail fix, Windows headless, export and native acceptance | 3/3 |
 | `81227374` | MinimalApp Linux headless, disk round trip, plus five GTK lifecycle launches | 2/2 and 5/5 |
+| `81227374` | MinimalApp in WSL Chromium with WebAssembly, separate profiles and a direct Playwright launch | 7/7 phases and browser smoke passed |
 | `3f8c50fa` | Galaxy A01, updated ARM32 MinimalApp with the original supply | Immediate selection, Apply, reopen and cold restore passed |
+| `0f2afb21` | Surface UI two-profile headless test on Windows and Linux, Win32 and GTK native cold restart, WebAssembly in Chrome | Passed on all three backends |
+| `282d0b29` | Main Window Runtime and Dynamic Objects on Windows, including exporters, consumers, prefabs and native restart | 6/6 |
+
+Surface UI uses the standard desktop profile directories. In an isolated
+Linux session, two launches without arguments restored the same 579 by 391
+client area at (179, 156). USER was in the XDG data directory and LOCAL in
+the XDG state directory. The X11 test used Openbox and `GDK_BACKEND=x11`.
+The Chrome test exercised tab selection, window removal, translation, narrow
+layout, persistence through IDBFS and shutdown with no retained handles.
+
+Main Window Runtime and Dynamic Objects use separate Debug exporter programs.
+The native applications resolve the standard desktop profile by default.
+Both Debug applications and both load-only executables rejected
+`--distill-only` with exit code 2 and produced no output directory.
 
 The GTK catalog retained the row at index 8 and its 7-pixel offset. Replacing
 USER with a smaller catalog left the device's anchor dormant. Restoring the
@@ -129,6 +149,11 @@ Android test retained row A, the disabled button and both archive hashes
 across the cold launch. The Web regression ran under Chromium and the
 headless negative control timed out waiting for a publication on the
 original code. The fixed model published the selection immediately.
+The browser smoke covered three reloads, detached controls, shutdown and
+release of the remaining Emval handles. A separate Windows Playwright run
+attached to the WSL browser over CDP intermittently stalled at
+`loading-workers` during rapid reload. The direct Linux Playwright run
+completed with the same Chromium executable and Wasm module.
 
 ## WindowCatalog on Web and Android
 

@@ -25,6 +25,12 @@ pixel for pixel. MinimalApp now publishes lazy Detail control changes through
 the model runtime. Follow-up Windows, Linux, Chromium and physical Android
 checks are recorded in the integration review.
 
+Surface UI now keeps activation and stacking on a separate LOCAL node.
+The two-profile regression and native Win32, GTK and Chrome checks passed.
+Main Window Runtime and Dynamic Objects use independent supply exporters.
+Both examples passed the Windows consumer and native tests. All three
+examples now resolve default state paths through the desktop profile API.
+
 ## Calendar — application and UI canon conformance, 2026-12-19
 
 The three desktop supplies author typed lazy references to Calendar Event and
