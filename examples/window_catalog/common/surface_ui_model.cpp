@@ -1,8 +1,11 @@
 #include "surface_ui_model.h"
 #include <algorithm>
+#include <cstdlib>
 #include "apptraverse/model_object_proxy.h"
 #include "apptraverse/application_persistence.h"
 #include "apptraverse/runtime_node.h"
+#include "apptraverse/object_clone.h"
+#include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/ui/ui_presented_window_composition.h"
 #include "apptraverse/ui/ui_presented_window_lifecycle.h"
 namespace apptraverse::example::surface_ui {
@@ -14,6 +17,32 @@ APPTRAVERSE_REGISTER(AddSurfaceUiEvent);
 APPTRAVERSE_REGISTER(RemoveSurfaceUiEvent);
 APPTRAVERSE_REGISTER(SelectSurfaceUiEvent);
 APPTRAVERSE_REGISTER(OrderSurfaceUiEvent);
+APPTRAVERSE_REGISTER(SurfaceEventPrefabs);
+template<class T>
+ae::ObjPtr<T> CloneSurfaceEvent(SurfaceApplication& app,
+    ae::ObjPtr<T> SurfaceEventPrefabs::* member) {
+  // Copies own temporary lazy materialization. Neither the application's
+  // runtime binding nor the immutable BACKING event is edited or retained.
+  auto bundle = app.event_prefabs;
+  auto loaded_bundle = bundle.Load();
+  if (!loaded_bundle) {
+    WriteFatalStderr("fatal: Surface event-prefab bundle load failed\n");
+    std::abort();
+  }
+  auto prefab = (*loaded_bundle).*member;
+  auto source = prefab.Load();
+  if (!source) {
+    WriteFatalStderr("fatal: Surface typed event prefab load failed\n");
+    std::abort();
+  }
+  auto clone = CloneCanonicalRoot(*source->domain, *source, *app.domain,
+      {.stable_origin = prefab.id()});
+  if (!clone) {
+    WriteFatalStderr("fatal: Surface typed event prefab Clone failed\n");
+    std::abort();
+  }
+  return ae::ObjPtr<T>{clone.root};
+}
 ui::UiLocalizationString::ptr Label(ae::Domain& d, Node& parent, std::string en, std::string ru, int language) {
   auto label = ui::UiLocalizationString::ptr::Create(ae::CreateWith{d});
   for (auto const& value : {en, ru}) {
@@ -70,6 +99,11 @@ SurfaceWindow::ptr MakeSurfaceWindow(SurfaceApplication& app, std::uint32_t numb
   return NewWindow(app, number);
 }
 ae::ObjId ApplicationId() { return ae::ObjId{0x793001}; }
+void BindSurfaceEventPrefabs(SurfaceApplication& app) {
+  app.event_prefabs = SurfaceEventPrefabs::ptr::Declare(
+      ae::CreateWith{*app.domain}.with_id(kSurfaceEventPrefabsId)
+          .with_flags(ae::ObjFlags::kUnloadedByDefault | ae::ObjFlags::kUnloaded));
+}
 void EnsureSurfaceUiRegistration() { (void)&g_apptraverse_registrar_SurfaceApplication; }
 void SurfaceAction::HandlePushButtonClicked() {
   application->PerformAction(window_id, role);
@@ -104,7 +138,7 @@ void SurfaceApplication::Apply(SelectSurfaceUiEvent const& e) {
 }
 void SurfaceApplication::Apply(OrderSurfaceUiEvent const& e) { order = e.ids; NoteMaterializedChange(); }
 void SurfaceApplication::Add() {
-  auto event = AddSurfaceUiEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneSurfaceEvent(*this, &SurfaceEventPrefabs::add);
   event->window = NewWindow(*this, next_number);
   auto focus = event->window.id();
   Commit(event);
@@ -112,7 +146,7 @@ void SurfaceApplication::Add() {
 }
 void SurfaceApplication::Remove(ae::ObjId id) {
   if (!HasWindow(*this, id)) return;
-  auto event = RemoveSurfaceUiEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneSurfaceEvent(*this, &SurfaceEventPrefabs::remove);
   event->window_id = id;
   Commit(event);
   focus_request = current;
@@ -120,7 +154,7 @@ void SurfaceApplication::Remove(ae::ObjId id) {
 }
 void SurfaceApplication::Select(ae::ObjId id) {
   if (!HasWindow(*this, id) || current == id) return;
-  auto event = SelectSurfaceUiEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneSurfaceEvent(*this, &SurfaceEventPrefabs::select);
   event->window_id = id;
   Commit(event);
 }
@@ -133,7 +167,7 @@ void SurfaceApplication::SetOrder(std::vector<std::uint32_t> ids) {
   for (auto const& w : windows)
     if (std::find(complete.begin(), complete.end(), w.id()) == complete.end()) complete.push_back(w.id());
   if (order == complete) return;
-  auto event = OrderSurfaceUiEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneSurfaceEvent(*this, &SurfaceEventPrefabs::order);
   event->ids = std::move(complete);
   Commit(event);
 }
