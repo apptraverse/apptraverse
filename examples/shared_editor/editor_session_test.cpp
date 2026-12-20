@@ -757,7 +757,7 @@ void TestPortableUserMergeRetainsDestinationLocal() {
         CHECK(CaptureSharedGraph(*event, changed_event));
         auto rejected = user.document;
         rejected.layers.at(record.event.id()) = changed_event.layers.at(record.event.id());
-        CHECK(!ResolveEditorUserEventOrigins(rejected));
+        CHECK(!ValidateEditorUserGraph(rejected));
       }
     }
     CHECK(checked_edit);

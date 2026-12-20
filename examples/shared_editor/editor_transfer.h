@@ -10,8 +10,9 @@ struct EditorUserTransfer {
   std::vector<SharedEventStamp> authors;
   std::uint64_t checkpoint_us{};
 };
-// Resolve clone origins in a disposable copy using the editor's S0 BACKING.
-bool ResolveEditorUserEventOrigins(SharedGraphSnapshot&);
+// Check origin references against the matching S0 supply without inserting
+// BACKING objects into the portable USER graph.
+bool ValidateEditorUserGraph(SharedGraphSnapshot const&);
 // Ordinary native compressed user.bin, containing the portable document graph
 // and shared authorship metadata. No SessionRoot, SDK/account secret or LOCAL
 // delivery subtree is exported. These functions never open a network adapter.
