@@ -17,6 +17,14 @@ graph from the installation's delivery ledger at one durable commit.
 Tests transferred the room while retaining the receiver's delivery identity
 and rejected incorrect ownership without overwriting the input file.
 
+The three native calendar lists followed the same meeting after an offline
+restart and a refresh that swapped two identically labelled meetings.
+The WindowCatalog Android presenter reapplies the LOCAL anchor after native
+row measurement. Two Galaxy A01 cold runs matched the pre-exit viewport
+pixel for pixel. MinimalApp now publishes lazy Detail control changes through
+the model runtime. Follow-up Windows, Linux, Chromium and physical Android
+checks are recorded in the integration review.
+
 ## Calendar — application and UI canon conformance, 2026-12-19
 
 The three desktop supplies author typed lazy references to Calendar Event and

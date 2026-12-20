@@ -45,6 +45,14 @@ portable snapshots.
   every label in place. Both native lists move to index 3 to keep the same
   meeting at the top. GTK also verifies the published identifier and checks
   that clock ticks leave the pixel offset alone.
+- **Calendar on macOS.** At `c9f6254c` three headless checks and two native
+  scenarios passed. The cold offline test kept the same meeting as its index
+  changed from 4 to 3. The SwiftUI scroll offset changed from 108 to 81 pt.
+  Disconnecting shrank the widget from 420 by 279 pt to 250 by 156 pt.
+  Reconnecting expanded it again without scrollbars or window displacement.
+  Quit worked in both languages. The test used one display at 2x scale.
+  The clock bridge coalesces pending ticks to bound the number of model
+  commands waiting when the application closes.
 - **WindowCatalog and Surface UI.** A list anchor records the row and the
   offset on the device. The optional Surface test checks both supplied graph
   variants. A cloned topology Event keeps its own origin and joins the
@@ -60,6 +68,10 @@ portable snapshots.
   In Chromium, transferring USER into a profile with Detail closed kept the
   recipient's LOCAL bytes unchanged across import. A new browser process
   displayed the transferred title with Detail still closed.
+  A separate Web regression revealed that a selection in a newly opened
+  Detail sometimes appeared only after an unrelated resize. The application
+  now attaches the model notification callback to newly loaded Detail
+  controls reached through the application root.
   The [distillation report](minimal-app-distillation-2026-12-19.md) and
   [Apple results](minimal-app-apple-s0-2026-12-19.md) specify the entry points
   and native coverage.
@@ -99,12 +111,24 @@ portable snapshots.
 | `8101dd1b` | Linux x64 Debug under WSL, selected headless and GTK tests on Xvfb with Openbox | 73/73 |
 | `08c92335` | Windows Debug Shared Chat UI model, two-profile checkpoint and two native local peers | All three passed |
 | `08c92335` | GTK WindowCatalog with a native scroll, cold restart, missing row and restored USER | All five launches passed |
+| `81227374` | MinimalApp after the Detail fix, Windows headless, export and native acceptance | 3/3 |
+| `81227374` | MinimalApp Linux headless, disk round trip, plus five GTK lifecycle launches | 2/2 and 5/5 |
+| `3f8c50fa` | Galaxy A01, updated ARM32 MinimalApp with the original supply | Immediate selection, Apply, reopen and cold restore passed |
 
 The GTK catalog retained the row at index 8 and its 7-pixel offset. Replacing
 USER with a smaller catalog left the device's anchor dormant. Restoring the
 original USER brought the row back to the same offset. The test compared
 USER bytes before and after scrolling and checked that importing USER left
 the recipient's LOCAL file intact.
+
+In a separate X11 run the GTK Detail window responded to row B activation.
+Apply cleared selection and disabled the button. Reopening Detail retained
+the applied state. After activating row A and closing the main window, a
+cold launch restored both windows with the expected titles. The corresponding
+Android test retained row A, the disabled button and both archive hashes
+across the cold launch. The Web regression ran under Chromium and the
+headless negative control timed out waiting for a publication on the
+original code. The fixed model published the selection immediately.
 
 ## WindowCatalog on Web and Android
 
