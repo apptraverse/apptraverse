@@ -100,6 +100,9 @@ typedef struct {
 @property(nonatomic, readonly) NSArray<ATIosListRowState*>* rows;
 @property(nonatomic, readonly) NSInteger selectedRow;
 @property(nonatomic, readonly) uint32_t controlID;
+@property(nonatomic, readonly) BOOL restoresScroll;
+@property(nonatomic, readonly) uint64_t scrollRowIdentity;
+@property(nonatomic, readonly) int32_t scrollOffsetDip;
 @end
 
 @interface ATIosApplicationBridge : NSObject
@@ -118,6 +121,10 @@ typedef struct {
 - (void)submitSettingsPresented:(BOOL)presented;
 - (void)selectListRow:(NSInteger)row token:(uint64_t)token;
 - (void)activateListRow:(NSInteger)row token:(uint64_t)token;
+- (void)reportListScrollRowIdentity:(uint64_t)identity
+                           offsetDip:(int32_t)offsetDip
+                               token:(uint64_t)token
+    NS_SWIFT_NAME(reportListScrollRowIdentity(_:offsetDip:token:));
 - (void)submitViewportWidth:(double)width height:(double)height;
 - (void)submitMobileSwipe:(NSInteger)delta;
 - (void)submitMobilePage:(uint64_t)token;

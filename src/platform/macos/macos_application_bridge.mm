@@ -159,17 +159,23 @@ class MacNativeViews final
     [owner_.delegate bridge:owner_ unloadButton:Token(presenter)];
   }
   void LoadListContainer(MacListContainerPresenter& presenter) override {
-    [owner_.delegate bridge:owner_ loadList:Token(presenter)];
+    auto const token = Token(presenter);
+    lists_.insert(token);
+    [owner_.delegate bridge:owner_ loadList:token];
   }
   void SyncListContainer(MacListContainerPresenter& presenter) override {
     [owner_.delegate bridge:owner_ syncList:Token(presenter)];
   }
   void UnloadListContainer(MacListContainerPresenter& presenter) override {
-    [owner_.delegate bridge:owner_ unloadList:Token(presenter)];
+    auto const token = Token(presenter);
+    lists_.erase(token);
+    [owner_.delegate bridge:owner_ unloadList:token];
   }
+  bool HasList(std::uint64_t token) const { return lists_.contains(token); }
 
  private:
   __unsafe_unretained ATMacApplicationBridge* owner_;
+  std::set<std::uint64_t> lists_;
 };
 
 }  // namespace
@@ -283,19 +289,28 @@ class MacNativeViews final
 - (instancetype)initWithParentToken:(uint64_t)parentToken
                                rows:(NSArray<ATMacListRowState*>*)rows
                         selectedRow:(NSInteger)selectedRow
-                     controlID:(uint32_t)controlID;
+                          controlID:(uint32_t)controlID
+                     restoresScroll:(BOOL)restoresScroll
+                  scrollRowIdentity:(uint64_t)scrollRowIdentity
+                    scrollOffsetDip:(int32_t)scrollOffsetDip;
 @end
 
 @implementation ATMacListState
 - (instancetype)initWithParentToken:(uint64_t)parentToken
                                rows:(NSArray<ATMacListRowState*>*)rows
                         selectedRow:(NSInteger)selectedRow
-                     controlID:(uint32_t)controlID {
+                          controlID:(uint32_t)controlID
+                     restoresScroll:(BOOL)restoresScroll
+                  scrollRowIdentity:(uint64_t)scrollRowIdentity
+                    scrollOffsetDip:(int32_t)scrollOffsetDip {
   if ((self = [super init])) {
     _parentToken = parentToken;
     _rows = rows;
     _selectedRow = selectedRow;
     _controlID = controlID;
+    _restoresScroll = restoresScroll;
+    _scrollRowIdentity = scrollRowIdentity;
+    _scrollOffsetDip = scrollOffsetDip;
   }
   return self;
 }
@@ -453,11 +468,15 @@ class MacNativeViews final
                                    text:ToNSString(presenter.ResolveListRowPrimaryText(
                                             row, language_index))]];
   }
+  auto const anchor = presenter.PresentationScrollAnchor();
   return [[ATMacListState alloc]
       initWithParentToken:Token(*presenter.window_presenter)
                      rows:rows
               selectedRow:presenter.container->PresentationSelectionIndex()
-                 controlID:presenter.control_id];
+                controlID:presenter.control_id
+           restoresScroll:anchor.has_value()
+        scrollRowIdentity:anchor ? anchor->row_id.id() : 0
+          scrollOffsetDip:anchor ? anchor->offset_dip : 0];
 }
 
 - (void)executeMenuGroup:(NSUInteger)group item:(NSUInteger)item {
@@ -494,6 +513,18 @@ class MacNativeViews final
   if (_stopping) return;
   FromToken<MacListContainerPresenter>(token)
       .SubmitListRowActivatedFromUi(static_cast<std::size_t>(row));
+}
+
+- (void)reportListScrollRowIdentity:(uint64_t)rowIdentity
+                          offsetDip:(int32_t)offsetDip
+                              token:(uint64_t)token {
+  if (_stopping || !_nativeViews || !_nativeViews->HasList(token) ||
+      rowIdentity > std::numeric_limits<ae::ObjId::Type>::max() ||
+      offsetDip < 0 || (rowIdentity == 0 && offsetDip != 0)) {
+    return;
+  }
+  FromToken<MacListContainerPresenter>(token).SubmitListScrollFromUi({
+      ae::ObjId{static_cast<ae::ObjId::Type>(rowIdentity)}, offsetDip});
 }
 
 - (void)bindNativeWindow:(id)window token:(uint64_t)token
