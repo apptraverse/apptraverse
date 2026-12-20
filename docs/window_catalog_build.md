@@ -20,13 +20,13 @@ font, colors, measured sizes and window-local layout caches are never saved as
 layout overrides. Use a new `--state-dir` for this S0 development schema and pair
 USER with its matching supply; older experimental profiles are preserved.
 
-The main-window menu also selects Auto/System dark/System light and toggles
-Soften dark theme. These are ordinary `UiDeviceState` objects marked
+The main-window Theme menu offers From system, Light, Dark and Soft dark.
+These settings are stored on ordinary `UiDeviceState` objects marked
 `ClientLocalState`, persisted with native object serialization in
 `<profile>/local/user.bin`. `<profile>/user.bin` contains portable state.
 No INI is read or written. Preferences now belong to the profile rather than all
-WindowCatalog instances of a Windows account. Auto follows OS colors; forced
-modes use native light colors or the backend's dark palette. Soften uses graphite
+WindowCatalog instances of a Windows account. From system follows OS colors;
+the other choices use the platform's light colors or dark palette. Soft dark uses graphite
 (#202020/#2B2B2B); High Contrast overrides appearance preferences.
 
 The local graph also stores the previous OS environment and window/monitor
@@ -41,11 +41,32 @@ An existing destination LOCAL is retained, even when a seed is supplied.
 Normal Debug deliberately starts fresh; use `win32_window_catalog_demo_load_only`
 for restart/persistence checks.
 
-The active CMake graph builds `win32_window_catalog_demo`, its load-only binary,
-and their UI/model tests. **P1.1** (see [versioning/PLAN.md](versioning/PLAN.md))
-will **remove** SharedNode/replication sources still linked into core, legacy chat
-demos, and Æther network client fetch — full deletion, not optional OFF.
-Historical multi-platform Surfaces ports remain in tree for **P4** reuse.
+## Desktop Debug and embedded supply
+
+| Platform | Ordinary Debug | Cold-start test consumer | Debug supply exporter |
+| --- | --- | --- | --- |
+| Windows | `win32_window_catalog_demo` | `win32_window_catalog_demo_load_only` | `win32_window_catalog_supply_exporter` |
+| Linux GTK | `linux_window_catalog_demo` | `linux_window_catalog_demo_load_only` | `linux_window_catalog_supply_exporter` |
+
+Build `apptraverse_window_catalog_embedded_supply` in Debug to generate
+`examples/window_catalog/generated_distilled/embedded_distilled_window_catalog_supply.h`
+in the build tree. Each cold-start consumer also depends on that target. The
+standalone exporter accepts one positional output directory and can run without
+a graphical session. For a non-Debug build, point
+`APPTRAVERSE_WINDOW_CATALOG_DEBUG_SUPPLY_HEADER` to the matching header for that
+platform. The non-Debug application loads the embedded supply.
+
+Use `--state-dir <directory>` to isolate a profile. The cold-start consumer and
+non-Debug application also accept `--local-seed-dir <directory>` for a new LOCAL.
+The ordinary Debug application constructs a fresh graph in memory and allocates
+a separate `debug-run-*` profile directory on each launch.
+
+The opt-in historical Surface UI (`APPTRAVERSE_BUILD_LEGACY_EXAMPLES=ON`) has
+separate Debug exporters `apptraverse_export_surface_ui_windows`,
+`apptraverse_export_surface_ui_windows_v1` and `apptraverse_export_surface_ui_linux`.
+They accept one positional output directory and produce
+`embedded_surface_ui_supply.h`. The Surface UI's Debug `--load-only` argument
+uses the matching embedded supply, including the separate Windows v1 supply.
 
 All AppTraverse-owned serialized classes have one current schema, v0, retaining
 ClassId. The previous development formats are deliberately unsupported. Use a

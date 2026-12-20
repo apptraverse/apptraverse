@@ -1,7 +1,9 @@
 #include "surface_ui_session.h"
 #include "apptraverse/distill.h"
 #include "apptraverse/runtime_node.h"
+#if defined(APPTRAVERSE_SURFACE_UI_EXPORTER)
 #include "apptraverse/distilled_domain_export.h"
+#endif
 namespace apptraverse::example::surface_ui {
 SurfaceApplication::ptr BuildSurfaceUi(ae::Domain& d, SurfaceFactories factories, bool v1) {
   ae::Domain::ObjectIdSequence ids{d, ae::ObjId{1000}, ae::ObjId{9999}};
@@ -50,6 +52,7 @@ void MakeSurfaceSupply(ae::RamDomainStorage& backing, SurfaceFactories factories
   FinalizeDistilledGraph(*app);
   SaveDistilledRoot(*app);
 }
+#if defined(APPTRAVERSE_SURFACE_UI_EXPORTER)
 bool ExportSurfaceSupply(std::filesystem::path const& directory, SurfaceFactories factories, bool v1) {
   ae::RamDomainStorage backing;
   MakeSurfaceSupply(backing, std::move(factories), v1);
@@ -58,4 +61,5 @@ bool ExportSurfaceSupply(std::filesystem::path const& directory, SurfaceFactorie
       "surface_ui", "APPTRAVERSE_EMBEDDED_SURFACE_UI_SUPPLY_H_", ApplicationId(), {constants.begin(), constants.end()}, backing,
       CollectStoredObjectIds(backing));
 }
+#endif
 }

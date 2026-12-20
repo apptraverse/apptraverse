@@ -8,7 +8,7 @@ or building another application tree. The probe directory is reused on reruns.
 import argparse
 import json
 from pathlib import Path
-import subprocess
+import re
 from fixture_process import run_fixture
 
 
@@ -47,6 +47,9 @@ def main():
         'dependencies=$<TARGET_PROPERTY:win32_window_catalog_demo,MANUALLY_ADDED_DEPENDENCIES>\n'
         'consumer_definitions=$<TARGET_PROPERTY:win32_window_catalog_demo_load_only,COMPILE_DEFINITIONS>\n'
         'consumer_dependencies=$<TARGET_PROPERTY:win32_window_catalog_demo_load_only,MANUALLY_ADDED_DEPENDENCIES>\n'
+        'exporter_sources=$<TARGET_PROPERTY:win32_window_catalog_supply_exporter,SOURCES>\n'
+        'exporter_links=$<TARGET_PROPERTY:win32_window_catalog_supply_exporter,LINK_LIBRARIES>\n'
+        'exporter_dependencies=$<TARGET_PROPERTY:win32_window_catalog_supply_exporter,MANUALLY_ADDED_DEPENDENCIES>\n'
         'configurations=${CMAKE_CONFIGURATION_TYPES}\n")\n', encoding="utf-8")
     binary = work / "build"
     command = [args.cmake, "-S", str(fixture), "-B", str(binary),
@@ -64,13 +67,33 @@ def main():
     embedded = "APPTRAVERSE_WINDOW_CATALOG_USE_EMBEDDED_DISTILL"
     assert required in report["definitions"], report
     assert embedded not in report["definitions"], report
-    assert "window_catalog_distillation.cpp" in report["sources"], report
+    assert "window_catalog_distillation.cpp" not in report["sources"], report
+    assert "window_catalog_supply_main.cpp" not in report["sources"], report
     assert "apptraverse_window_catalog_embedded_supply" not in report["dependencies"], report
     assert embedded in report["consumer_definitions"], report
     assert "APPTRAVERSE_WINDOW_CATALOG_LOAD_ONLY" in report["consumer_definitions"], report
     assert "apptraverse_window_catalog_embedded_supply" in report["consumer_dependencies"], report
+    assert "window_catalog_supply_main.cpp" in report["exporter_sources"], report
+    assert "window_catalog_distillation.cpp" in report["exporter_sources"], report
+    assert "window_catalog_window_catalog" in report["exporter_links"], report
+    assert "win32_window_catalog_demo" not in report["exporter_dependencies"], report
     assert report["configurations"] == "Debug", report
-    print("WINDOW_CATALOG_DEBUG_PRESET ok fresh_bootstrap=1 load_only_consumer=1")
+
+    # The generated build rule must run the separate producer and depend on its
+    # executable, so rebuilding it refreshes the matching embedded header. The
+    # GUI executable and the configure-only supplied placeholder are unrelated.
+    ninja = (binary / "CMakeFiles/impl-Debug.ninja").read_text(encoding="utf-8")
+    supply_rule = re.search(
+        r"^build [^\n]*embedded_distilled_window_catalog_supply\.h[^\n]*: CUSTOM_COMMAND[^\n]*\n"
+        r"(?:[ \t]+[^\n]*\n)*", ninja, re.MULTILINE)
+    assert supply_rule, "Missing WindowCatalog supply producer rule"
+    rule = supply_rule.group(0)
+    assert "win32_window_catalog_supply_exporter" in rule.splitlines()[0], rule
+    assert re.search(r"COMMAND = [^\n]*win32_window_catalog_supply_exporter", rule), rule
+    assert "win32_window_catalog_demo" not in rule, rule
+    assert "--distill-only" not in rule, rule
+    assert "prepared_supply.h" not in rule, rule
+    print("WINDOW_CATALOG_DEBUG_PRESET ok fresh_bootstrap=1 separate_exporter=1 load_only_consumer=1")
 
 
 if __name__ == "__main__":

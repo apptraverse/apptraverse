@@ -12,7 +12,7 @@ struct SurfaceSession {
   std::filesystem::path local_seed_dir;
   ui::UiDeviceEnvironment environment;
   ae::ObjId pending_focus_for_ui;
-  bool load_only = false; // Explicit matching-supply cold run in a Debug producer.
+  bool load_only = false; // Explicit embedded matching-supply cold run in Debug.
   int Run(ApplicationPublishedCallback);
 };
 std::set<ae::ObjId> SurfaceSupplyConstants(ae::RamDomainStorage const&);

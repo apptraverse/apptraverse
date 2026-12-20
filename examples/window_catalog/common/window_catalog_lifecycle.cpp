@@ -59,7 +59,7 @@ int WindowCatalogModelSession::Run(
 
 #if defined(APPTRAVERSE_WINDOW_CATALOG_DEBUG_BOOTSTRAP)
   // Ordinary Debug constructs the current supply in RAM. Only lifecycle
-  // checkpointing writes USER; explicit --distill-only owns supply export.
+  // checkpointing writes USER; the dedicated exporter owns supply export.
   state_dir /= "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
   if (!local_state_dir.empty()) local_state_dir /= state_dir.filename();
   state_dir /= "user";
@@ -101,6 +101,23 @@ int WindowCatalogModelSession::Run(
     return 1;
   }
   if (!local_exists && !local_seed_dir.empty()) {
+    auto const seed_file = local_seed_dir / "user.bin";
+    std::error_code seed_status_error;
+    bool const seed_exists = std::filesystem::exists(seed_file, seed_status_error);
+    if (seed_status_error) {
+      WriteFatalStderr("fatal: cannot inspect initial LOCAL seed file: ");
+      WriteFatalStderr(seed_file.string().c_str());
+      WriteFatalStderr(": ");
+      WriteFatalStderr(seed_status_error.message().c_str());
+      WriteFatalStderr("\n");
+      return 1;
+    }
+    if (!seed_exists) {
+      WriteFatalStderr("fatal: initial LOCAL seed file does not exist: ");
+      WriteFatalStderr(seed_file.string().c_str());
+      WriteFatalStderr("\n");
+      return 1;
+    }
     ae::RamDomainStorage seed;
     if (!LoadUserStorageFile(seed, local_seed_dir)) {
       WriteFatalStderr("fatal: cannot load initial LOCAL object state\n");
