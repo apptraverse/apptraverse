@@ -141,7 +141,7 @@ cmake --build build/ios-device-debug --parallel 2 --target apptraverse_ios_minim
 python3 build/macos-debug/minimal-s0-20261219/stage-iphone-fixture.py \
   "$PWD/build/ios-device-debug" \
   "$PWD/build/ios-device-debug/examples/minimal_app/ios/apptraverse_ios_minimal_app_acceptance.app" \
-  Trubadur
+  "$DEVICE_NAME"
 cmake -S . -B build/macos-debug -DAPPTRAVERSE_MINIMAL_APPLE_DEBUG_FRESH=OFF
 cmake --build build/macos-debug --parallel 1 --target apptraverse_macos_minimal_app_acceptance
 ```

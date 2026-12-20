@@ -52,6 +52,14 @@ portable snapshots.
   profile and verifies unchanged BACKING. See the [Apple checks](window-catalog-apple-canon-2026-12-19.md).
 - **MinimalApp.** The exporter, embedded test, headless transfer and native
   Windows acceptance exercise the separate Main and Detail compositions.
+  On a physical Galaxy A01, the ARM32 load-only fixture at `f37ad43a`
+  retained the Applied title and disabled Apply button after a cold restart.
+  An isolated third profile combined that USER with a different LOCAL that
+  had Detail open. The new process restored Detail first. Closing it exposed
+  the transferred Applied title. The source archives remained untouched.
+  In Chromium, transferring USER into a profile with Detail closed kept the
+  recipient's LOCAL bytes unchanged across import. A new browser process
+  displayed the transferred title with Detail still closed.
   The [distillation report](minimal-app-distillation-2026-12-19.md) and
   [Apple results](minimal-app-apple-s0-2026-12-19.md) specify the entry points
   and native coverage.
