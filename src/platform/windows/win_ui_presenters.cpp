@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <limits>
 #include "apptraverse/model_object_proxy.h"
@@ -1231,8 +1232,72 @@ void WinListContainerPresenter::OnLoad() {
   }
   EnableWindow(hwnd_, TRUE);
   SetUserData(hwnd_, this);
+  if (PresentationScrollAnchor() && !SetWindowSubclass(hwnd_, ListSubclassProc, 1,
+                         reinterpret_cast<DWORD_PTR>(this))) {
+    FatalWin32("SetWindowSubclass Ui list", GetLastError());
+  }
   desktop->RegisterChildControl(hwnd_, control_id);
   SyncFromMirror();
+}
+
+LRESULT CALLBACK WinListContainerPresenter::ListSubclassProc(
+    HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR subclass_id,
+    DWORD_PTR context) {
+  auto& self = *reinterpret_cast<WinListContainerPresenter*>(context);
+  if (message == WM_NCDESTROY)
+    RemoveWindowSubclass(hwnd, ListSubclassProc, subclass_id);
+  LRESULT const result = DefSubclassProc(hwnd, message, wparam, lparam);
+  if (self.syncing_scroll_ || message == WM_NCDESTROY) return result;
+  if (message == WM_SIZE) {
+    self.RestoreInitialScroll();
+    self.RememberNativeScroll();
+  }
+  // Observe after the native control processes input, including keyboard
+  // selection/autofocus and its captured mouse-drag autoscroll timer.
+  if (message == WM_VSCROLL || message == WM_MOUSEWHEEL ||
+      message == WM_KEYDOWN || message == WM_LBUTTONDOWN ||
+      message == WM_LBUTTONUP || message == WM_LBUTTONDBLCLK ||
+      (message == WM_MOUSEMOVE && (wparam & MK_LBUTTON)) ||
+      (message == WM_TIMER && GetCapture() == hwnd))
+    self.ObserveNativeScroll();
+  return result;
+}
+
+void WinListContainerPresenter::RestoreInitialScroll() {
+  if (restored_scroll_ || native_row_ids_.empty()) return;
+  RECT client{};
+  if (!GetClientRect(hwnd_, &client) || client.bottom <= client.top) return;
+  auto const anchor = PresentationScrollAnchor();
+  restored_scroll_ = true;
+  if (!anchor) return;
+  auto const found = std::find(native_row_ids_.begin(), native_row_ids_.end(),
+                               anchor->row_id);
+  if (!anchor->row_id.is_valid() || found != native_row_ids_.end()) {
+    auto const index = found == native_row_ids_.end()
+        ? 0 : std::distance(native_row_ids_.begin(), found);
+    if (SendMessageW(hwnd_, LB_SETTOPINDEX, static_cast<WPARAM>(index), 0) == LB_ERR)
+      FatalWin32("LB_SETTOPINDEX Ui list initial", ERROR_INVALID_DATA);
+  }
+  // An imported USER may not contain the LOCAL referent. Native fallback
+  // stays presentation-only until the next genuine user scroll.
+  RememberNativeScroll();
+}
+
+void WinListContainerPresenter::RememberNativeScroll() {
+  if (!PresentationScrollAnchor()) return;
+  LRESULT const top = SendMessageW(hwnd_, LB_GETTOPINDEX, 0, 0);
+  if (top >= 0 && top < static_cast<LRESULT>(native_row_ids_.size()))
+    last_native_scroll_ = UiListScrollAnchor{native_row_ids_[top], 0};
+}
+
+void WinListContainerPresenter::ObserveNativeScroll() {
+  if (!restored_scroll_ || !PresentationScrollAnchor()) return;
+  LRESULT const top = SendMessageW(hwnd_, LB_GETTOPINDEX, 0, 0);
+  if (top < 0 || top >= static_cast<LRESULT>(native_row_ids_.size())) return;
+  UiListScrollAnchor const anchor{native_row_ids_[top], 0};
+  if (last_native_scroll_ == anchor) return;
+  last_native_scroll_ = anchor;
+  SubmitListScrollFromUi(anchor);
 }
 
 bool WinListContainerPresenter::OnCommand(std::uint32_t command_id,
@@ -1320,6 +1385,7 @@ void RestoreListSelection(HWND hwnd, LRESULT selection) {
 void RestoreListTop(HWND hwnd, LRESULT previous_top, std::size_t row_count) {
   if (previous_top < 0 || row_count == 0) return;
   auto const top = std::min(previous_top, static_cast<LRESULT>(row_count - 1));
+  if (SendMessageW(hwnd, LB_GETTOPINDEX, 0, 0) == top) return;
   if (SendMessageW(hwnd, LB_SETTOPINDEX, static_cast<WPARAM>(top), 0) == LB_ERR) {
     FatalWin32("LB_SETTOPINDEX Ui list", ERROR_INVALID_DATA);
   }
@@ -1332,11 +1398,34 @@ std::string WinListContainerPresenter::ResolveAccessibleName(int language_index)
 }
 
 void WinListContainerPresenter::SyncFromMirror() {
+  syncing_scroll_ = true;
+  LRESULT const previous_top = SendMessageW(hwnd_, LB_GETTOPINDEX, 0, 0);
+  std::optional<ae::ObjId> previous_row;
+  if (previous_top >= 0 && previous_top < static_cast<LRESULT>(native_row_ids_.size()))
+    previous_row = native_row_ids_[previous_top];
+  std::vector<ae::ObjId> desired_ids;
+  for (auto const& row : container->rows) desired_ids.push_back(row.id());
+  bool preserve_native_top = native_row_ids_ != desired_ids;
   auto const apply_layout = [this] {
     ui::UiControlLayout const layout = window_presenter->ResolveChildLayout(
         {layout_x, layout_y, layout_width, layout_height, control_id});
     ApplyListLayoutFromMirror(hwnd_, layout.x, layout.y, layout.width, layout.height);
     Desktop()->RefreshLayout();
+  };
+  auto const finish = [&] {
+    native_row_ids_ = std::move(desired_ids);
+    if (restored_scroll_ && preserve_native_top) {
+      auto const found = previous_row
+          ? std::find(native_row_ids_.begin(), native_row_ids_.end(), *previous_row)
+          : native_row_ids_.end();
+      LRESULT const top = found == native_row_ids_.end() ? previous_top
+          : std::distance(native_row_ids_.begin(), found);
+      RestoreListTop(hwnd_, top, native_row_ids_.size());
+    }
+    apply_layout();
+    RestoreInitialScroll();
+    RememberNativeScroll();
+    syncing_scroll_ = false;
   };
   int const language_index = window_presenter->locale->language_index();
   auto const accessible_title = ResolveAccessibleName(language_index);
@@ -1354,15 +1443,15 @@ void WinListContainerPresenter::SyncFromMirror() {
   }
 
   std::vector<std::wstring> const current = ReadListBoxStrings(hwnd_);
+  preserve_native_top = preserve_native_top || current != desired;
   if (current == desired) {
     ApplyPublishedListSelection(hwnd_, notify_list_selection_change,
                                 container.operator->(), desired.size());
-    apply_layout();
+    finish();
     return;
   }
 
   LRESULT const previous_sel = SendMessageW(hwnd_, LB_GETCURSEL, 0, 0);
-  LRESULT const previous_top = SendMessageW(hwnd_, LB_GETTOPINDEX, 0, 0);
 
   if (current.size() == desired.size()) {
     for (std::size_t i = 0; i < desired.size(); ++i) {
@@ -1384,8 +1473,7 @@ void WinListContainerPresenter::SyncFromMirror() {
                previous_sel < static_cast<LRESULT>(desired.size())) {
       RestoreListSelection(hwnd_, previous_sel);
     }
-    RestoreListTop(hwnd_, previous_top, desired.size());
-    apply_layout();
+    finish();
     return;
   }
 
@@ -1403,8 +1491,7 @@ void WinListContainerPresenter::SyncFromMirror() {
              previous_sel < static_cast<LRESULT>(desired.size())) {
     RestoreListSelection(hwnd_, previous_sel);
   }
-  RestoreListTop(hwnd_, previous_top, desired.size());
-  apply_layout();
+  finish();
 }
 
 void WinListContainerPresenter::OnModelChanged() { SyncFromMirror(); }
@@ -1413,10 +1500,14 @@ void WinListContainerPresenter::OnUnload() {
   Desktop()->UnregisterChildControl(hwnd_);
   accessible_name_.Clear(hwnd_);
   SetUserData(hwnd_, nullptr);
+  RemoveWindowSubclass(hwnd_, ListSubclassProc, 1);
   if (DestroyWindow(hwnd_) == 0) {
     FatalWin32("DestroyWindow Ui list", GetLastError());
   }
   hwnd_ = nullptr;
+  native_row_ids_.clear();
+  restored_scroll_ = false;
+  last_native_scroll_.reset();
 }
 
 WinDesktopWindowPresenter* WinDropDownPresenter::Desktop() const {

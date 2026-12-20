@@ -16,6 +16,16 @@ class WindowCatalogListPresenterMixin : public BaseListPresenter {
 
   WindowCatalog::ptr catalog;
 
+  std::optional<ui::UiListScrollAnchor> PresentationScrollAnchor() const override {
+    catalog.Load();
+    return catalog->PresentationState().list_scroll_anchor;
+  }
+
+  void SubmitListScrollFromUi(ui::UiListScrollAnchor anchor) override {
+    this->model_proxy->Invoke(catalog.id(), &WindowCatalog::SubmitListScrollFromUi,
+                              anchor);
+  }
+
   std::string ResolveListRowPrimaryText(ui::UiListRow::ptr const& row,
                                        int language_index) const override {
     catalog.Load();

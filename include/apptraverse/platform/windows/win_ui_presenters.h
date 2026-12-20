@@ -281,6 +281,15 @@ class WinListContainerPresenter : public UiListContainerPresenter {
 
   HWND hwnd_;
   WinAccessibleName accessible_name_;
+  static LRESULT CALLBACK ListSubclassProc(HWND, UINT, WPARAM, LPARAM,
+                                          UINT_PTR, DWORD_PTR);
+  void RestoreInitialScroll();
+  void RememberNativeScroll();
+  void ObserveNativeScroll();
+  std::vector<ae::ObjId> native_row_ids_;
+  bool syncing_scroll_{false};
+  bool restored_scroll_{false};
+  std::optional<UiListScrollAnchor> last_native_scroll_;
 
 };
 

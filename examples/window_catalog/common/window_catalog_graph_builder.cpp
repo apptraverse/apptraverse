@@ -62,6 +62,8 @@ void BuildEventPrefabs(WindowCatalog& catalog) {
   p.fullscreen = SetCatalogWindowFullscreenEvent::ptr::Create(create(ObjId::FullscreenEventPrefab));
   p.fullscreen->window_id = {};
   p.fullscreen->fullscreen = false;
+  p.list_scroll = SetWindowCatalogListScrollEvent::ptr::Create(create(ObjId::ListScrollEventPrefab));
+  p.list_scroll->anchor = {{}, 0};
   SaveEventPrefab(p.add);
   SaveEventPrefab(p.remove);
   SaveEventPrefab(p.selection);
@@ -70,6 +72,7 @@ void BuildEventPrefabs(WindowCatalog& catalog) {
   SaveEventPrefab(p.main_viewport);
   SaveEventPrefab(p.child_viewport);
   SaveEventPrefab(p.fullscreen);
+  SaveEventPrefab(p.list_scroll);
   auto scope = p.object_scope();
   scope.is_constant = true;
   p.SetObjectScope(scope);
@@ -206,6 +209,7 @@ WindowCatalog::ptr BuildWindowCatalogGraph(
   presentation->window_order.clear();
   presentation->main_client_viewport = {kMainClientWidth, kMainClientHeight, 160};
   presentation->child_viewports.clear();
+  presentation->list_scroll_anchor = {{}, 0};
   catalog->persisted.presentation_state = presentation;
 
   catalog->persisted.device_state = options.create_device

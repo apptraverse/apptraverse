@@ -59,6 +59,15 @@ class UiDesktopWindowPresenter : public UiWindowPresenter {
   virtual void ApplyRequestedFrameFromMirror() {}
 };
 
+// Stable row identity and nonnegative logical-pixel offset within that row.
+// Invalid row + zero denotes the supported fresh/top position.
+struct UiListScrollAnchor {
+  ae::ObjId row_id;
+  std::int32_t offset_dip;
+  AE_REFLECT_MEMBERS(row_id, offset_dip)
+  bool operator==(UiListScrollAnchor const&) const = default;
+};
+
 class UiListContainerPresenter : public Presenter {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::ui::UiListContainerPresenter",
                            UiListContainerPresenter, Presenter, 0)
@@ -103,6 +112,13 @@ class UiListContainerPresenter : public Presenter {
   // Submit* in app adapters such as WindowCatalog; do not mutate mirror here).
   virtual void SubmitListRowActivatedFromUi(std::size_t row_index);
   virtual void SubmitListRowSelectionChangedFromUi(std::size_t row_index);
+
+  // Opt-in restoration. Native adapters must not report their restoration or
+  // temporary missing-row fallback as a new user scroll.
+  virtual std::optional<UiListScrollAnchor> PresentationScrollAnchor() const {
+    return std::nullopt;
+  }
+  virtual void SubmitListScrollFromUi(UiListScrollAnchor) {}
 
   virtual void OnListRowActivated(std::size_t row_index);
   virtual void OnListRowSelectionChanged(std::size_t row_index);
