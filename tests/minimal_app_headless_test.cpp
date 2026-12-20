@@ -914,24 +914,27 @@ void TestMinimalAppAuxiliaryCloseOpenHeadless() {
 }
 
 void TestMinimalAppLazyDetailPublishesThroughModelRuntime() {
-  ae::RamDomainStorage storage;
-  ae::Domain domain{storage};
-  auto model_app = BuildHeadlessMinimalApplicationGraph(domain);
-  PrepareMinimalApplicationForRun(*model_app);
+  auto const supply = DistillHeadlessMinimalAppEmbeddedGraph();
+  ae::RamDomainStorage user;
+  ae::RamDomainStorage local;
   ApplicationModelRuntime runtime;
   PublicationWaiter waiter;
+  int session_result = 1;
+  ApplicationModelSessionHooks<MinimalApplication> hooks;
+  hooks.prepare = PrepareMinimalApplicationForRun;
   ModelObjectProxy proxy{[&](ModelObjectProxy::ModelWork work) {
     runtime.Post(std::move(work));
   }};
   std::thread worker{[&] {
-    runtime.Run(domain, *model_app, [&](ApplicationPublicationKind kind) {
+    session_result = RunEmbeddedApplicationModelSession(
+        user, local, supply.graph, runtime, [&](ApplicationPublicationKind kind) {
       {
         std::lock_guard<std::mutex> lock{waiter.mu};
         waiter.kind = kind;
         ++waiter.pending;
       }
       waiter.cv.notify_one();
-    });
+    }, hooks);
   }};
   auto next_publication = [&] {
     std::unique_lock<std::mutex> lock{waiter.mu};
@@ -965,6 +968,7 @@ void TestMinimalAppLazyDetailPublishesThroughModelRuntime() {
   UiAuxiliaryOpenerPresenter(ui_app).NotifyClickedFromUi();
   apply_incremental();
   CHECK(ui_app.AuxiliaryIsOpen());
+  CHECK(ui_app.auxiliary.apply_button->enabled());
   UiAuxiliaryRowListPresenter(ui_app).SubmitListRowSelectionChangedFromUi(1);
   apply_incremental();
   CHECK(UiAuxiliaryRowList(ui_app).selection_index == 1);
@@ -972,6 +976,7 @@ void TestMinimalAppLazyDetailPublishesThroughModelRuntime() {
   apply_incremental();
   CHECK(AuxiliaryWindowTitleMirror(ui_app).Resolve(0) == "Applied");
   CHECK(UiAuxiliaryRowList(ui_app).selection_index == -1);
+  CHECK(!ui_app.auxiliary.apply_button->enabled());
 
   UiAuxiliaryCloserPresenter(ui_app).NotifyClickedFromUi();
   UiAuxiliaryCloserPresenter(ui_app).NotifyClickedFromUi();
@@ -980,12 +985,14 @@ void TestMinimalAppLazyDetailPublishesThroughModelRuntime() {
   UiAuxiliaryOpenerPresenter(ui_app).NotifyClickedFromUi();
   apply_incremental();
   CHECK(ui_app.AuxiliaryIsOpen());
+  CHECK(!ui_app.auxiliary.apply_button->enabled());
   UiAuxiliaryRowListPresenter(ui_app).SubmitListRowSelectionChangedFromUi(0);
   apply_incremental();
   CHECK(UiAuxiliaryRowList(ui_app).selection_index == 0);
 
   runtime.RequestStop();
   worker.join();
+  CHECK(session_result == 0);
 }
 
 void TestMinimalAppAuxiliaryCloseEmbeddedUserShutdownColdLoad() {

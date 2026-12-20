@@ -63,17 +63,19 @@ void MinimalApplication::OpenAuxiliaryWindow() {
   }
   presentation.CommitPresentation(CloneMinimalEvent(*domain, &MinimalEventPrefabs::open_detail));
   LoadAuxiliaryPresentation();
-  // Lazy-loaded Nodes were absent when ApplicationModelRuntime subscribed the
-  // initial graph. Inherit its notifier and compaction policy before input.
+  // The application holds the Detail controls alongside the window. Include
+  // those newly loaded Nodes when attaching them to the model runtime.
   std::vector<Node*> nodes;
-  CollectLiveReachableNodes(*auxiliary.window, nodes);
+  CollectLiveReachableNodes(*this, nodes);
   std::vector<ae::Ptr<ae::Obj>> keepalive;
   keepalive.reserve(nodes.size());
   for (Node* node : nodes) {
     keepalive.push_back(domain->Find(node->obj_id));
   }
   for (Node* node : nodes) {
-    node->CopyMaterializedChangeNotifierFrom(*this);
+    if (!node->HasMaterializedChangeNotifier()) {
+      node->CopyMaterializedChangeNotifierFrom(*this);
+    }
   }
   NoteMaterializedChange();
 }
