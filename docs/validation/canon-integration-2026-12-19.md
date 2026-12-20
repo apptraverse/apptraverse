@@ -37,6 +37,14 @@ portable snapshots.
   These test meetings are synthetic. The Windows MSAA and GTK ATK checks
   read the four picker names in English, Russian and English again. The GTK
   check also verifies the visible header after each switch.
+- **Identical calendar rows.** In the Win32 and GTK offline tests, the
+  provider returns 24 meetings. Two adjacent meetings have different
+  identities and identical labels and times. The test scrolls to index 4,
+  exits, starts offline and verifies that index 4 is still at the top.
+  Pressing the native Refresh button swaps the two identities while leaving
+  every label in place. Both native lists move to index 3 to keep the same
+  meeting at the top. GTK also verifies the published identifier and checks
+  that clock ticks leave the pixel offset alone.
 - **WindowCatalog and Surface UI.** A list anchor records the row and the
   offset on the device. The optional Surface test checks both supplied graph
   variants. A cloned topology Event keeps its own origin and joins the
@@ -53,8 +61,8 @@ portable snapshots.
   prefabs have rejection tests. The opt-in room replica stores portable
   room objects and the device delivery ledger under distinct owners in one
   atomic checkpoint. A transfer uses only room-owned records. The Windows
-  list presenter owns its
-  accessibility registration through teardown. The [native and Web report](shared-chat-english-canon-2026-12-19.md)
+  list presenter owns its accessibility registration through teardown.
+  The [native and Web report](shared-chat-english-canon-2026-12-19.md)
   and [Apple report](shared-node-chat-apple-s0-2026-12-19.md) distinguish
   local peers, physical devices and unsupported automation.
 - **Shared Editor.** The editor uses authored origins for document, title,
@@ -78,9 +86,9 @@ portable snapshots.
 
 | Revision | Configuration and coverage | Result |
 | --- | --- | --- |
-| `c8e7f9bb` | Windows x64 Debug, selected headless and Win32 CTest targets | 25/25 |
-| `08c92335` | Windows x64 MinSizeRel, Calendar headless and Win32, embedded ChatSession and SharedSync | 10/10 |
-| `c8e7f9bb` | Linux x64 Debug under WSL, selected headless and GTK tests on Xvfb with Openbox | 73/73 |
+| `8101dd1b` | Windows x64 Debug, selected headless and Win32 CTest targets | 25/25 |
+| `8101dd1b` | Windows x64 MinSizeRel, Calendar headless and Win32, embedded ChatSession and SharedSync | 10/10 |
+| `8101dd1b` | Linux x64 Debug under WSL, selected headless and GTK tests on Xvfb with Openbox | 73/73 |
 | `08c92335` | Windows Debug Shared Chat UI model, two-profile checkpoint and two native local peers | All three passed |
 | `08c92335` | GTK WindowCatalog with a native scroll, cold restart, missing row and restored USER | All five launches passed |
 
@@ -89,6 +97,27 @@ USER with a smaller catalog left the device's anchor dormant. Restoring the
 original USER brought the row back to the same offset. The test compared
 USER bytes before and after scrolling and checked that importing USER left
 the recipient's LOCAL file intact.
+
+## WindowCatalog on Web and Android
+
+The Chromium WebAssembly test reopened the catalog in a new browser process.
+The top row retained its 12-pixel offset. Scroll changed LOCAL and left
+USER byte-identical. The missing-row test restored the original anchor
+after returning the original USER.
+
+On a physical Galaxy A01, a cold start originally restored a scroll offset
+against the preliminary 129-pixel row height. The final layout used 91 pixels.
+The presenter now reapplies the anchor when native measurement changes
+before the first user input. With `6a62dd8e` the selected row index 8 and
+45 DIP offset resolved to 818 pixels. A second run rebuilt the Android Java
+sources at `4db8a133` with the same verified ARM32 WindowCatalog native
+library from `f4ec413b`. Both runs used an isolated 60-row USER, a native
+swipe, background save, process stop and cold restart. The 654 by 861 pixel
+list area excluding the scrollbar matched exactly before and after each
+restart. On the profile from the earlier failing run, the same row returned
+within one physical pixel of its original position after DIP rounding.
+
+## Test configuration
 
 The selected suites use separate Debug and MinSizeRel build directories.
 The desktop checks enable `BUILD_TESTING`, `APPTRAVERSE_BUILD_EXAMPLES` and
