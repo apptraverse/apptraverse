@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from playwright.sync_api import expect, sync_playwright
-from wasm_window_catalog_browser_smoke import ACTIVE, MAIN, ROWS, control, load, main_page, shutdown, snapshot
+from wasm_window_catalog_browser_smoke import ACTIVE, MAIN, ROWS, child_page, control, load, main_page, shutdown, snapshot
 
 LIST = MAIN + ' .apptraverse-list'
 ANCHOR = """() => {
@@ -78,7 +78,12 @@ def seed(page, url, artifacts):
     for number in range(1, 41):
         main_page(page)
         control(page, 5002).click()
-        expect(page.locator(ROWS)).to_have_count(number)
+        expect(page.locator(ROWS)).to_have_count(number, timeout=15000)
+        child_page(page, f'Window {number}')
+        # Population is setup, not a many-open-window performance benchmark.
+        page.locator(ACTIVE + ' button').click()
+        ready(page)
+        expect(page.locator(ROWS).nth(number - 1)).to_have_text(f'Window {number} (Closed)')
         if number == 2:
             main_page(page)
             reload(page)
@@ -87,6 +92,7 @@ def seed(page, url, artifacts):
     main_page(page)
     # Deliberately keep selection separate from the scroll referent.
     page.locator(ROWS).nth(1).click()
+    expect(page.locator(ROWS).nth(1)).to_have_attribute('aria-selected', 'true')
     box = page.locator(LIST).bounding_box()
     assert box and box['height'] > 0
     row_height = page.locator(ROWS).first.evaluate('row => row.getBoundingClientRect().height')
