@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "apptraverse/application_model_runtime.h"
 #include "apptraverse/desktop_profile.h"
@@ -160,7 +161,7 @@ class CalendarShell {
     if (reminder_.TryDeliver([this](std::string const& title) { return Notify(title); }))
       proxy_.Invoke(kCalendarRootId, &CalendarApplication::AcknowledgeReminder, reminder_.displayed_sequence());
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
-    ObserveFixture();
+    ObserveFixture(app);
 #endif
   }
 
@@ -293,13 +294,17 @@ class CalendarShell {
       gtk_widget_get_allocation(GTK_WIDGET(row), &bounds);
       gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroll)),
                                bounds.y + 3.0);
+    } else if (action == "refresh") {
+      auto* refresh = FindControl(main_, "apptraverse-control-103");
+      if (GTK_IS_BUTTON(refresh) && gtk_widget_is_sensitive(refresh))
+        gtk_button_clicked(GTK_BUTTON(refresh));
     }
   }
   static gboolean FixtureRefresh(gpointer data) {
     static_cast<CalendarShell*>(data)->Command(CalendarCommand::Refresh);
     return G_SOURCE_CONTINUE;
   }
-  void ObserveFixture() {
+  void ObserveFixture(CalendarApplication const& app) {
     auto const* file = std::getenv("APPTRAVERSE_CALENDAR_FIXTURE_OBSERVATION_FILE");
     if (!file || !*file) return;
     auto* state = g_key_file_new();
@@ -309,6 +314,7 @@ class CalendarShell {
     int rows = 0;
     int top = -1;
     double offset = 0;
+    std::vector<char const*> labels;
     if (list && GTK_IS_BIN(list)) {
       auto* child = gtk_bin_get_child(GTK_BIN(list));
       if (GTK_IS_VIEWPORT(child)) child = gtk_bin_get_child(GTK_BIN(child));
@@ -318,6 +324,12 @@ class CalendarShell {
         offset = gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(list)));
         auto* row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(child), static_cast<int>(offset));
         if (row) top = gtk_list_box_row_get_index(row);
+        for (int index = 0; index < rows; ++index) {
+          auto* entry = gtk_list_box_get_row_at_index(GTK_LIST_BOX(child), index);
+          if (!entry) break;
+          auto* label = gtk_bin_get_child(GTK_BIN(entry));
+          if (GTK_IS_LABEL(label)) labels.push_back(gtk_label_get_text(GTK_LABEL(label)));
+        }
       }
     }
     g_key_file_set_integer(state, "Calendar", "rows", rows);
@@ -325,6 +337,13 @@ class CalendarShell {
     g_key_file_set_string(state, "Calendar", "header-title", gtk_header_bar_get_title(header));
     g_key_file_set_integer(state, "Calendar", "top-row", top);
     g_key_file_set_double(state, "Calendar", "scroll-offset", offset);
+    g_key_file_set_integer(state, "Calendar", "model-top-row", app.local.view->top_row);
+    g_key_file_set_string(state, "Calendar", "top-meeting", app.local.view->top_meeting.c_str());
+    if (rows > 4 && labels.size() == static_cast<std::size_t>(rows)) {
+      g_key_file_set_string_list(state, "Calendar", "row-labels", labels.data(), labels.size());
+      g_key_file_set_boolean(state, "Calendar", "rows-3-and-4-same-label",
+          g_strcmp0(labels[3], labels[4]) == 0);
+    }
     for (auto const& label : kCalendarDropdownLabels) {
       auto const id = std::to_string(label.control);
       auto* combo = FindControl(main_, ("apptraverse-control-" + id).c_str());

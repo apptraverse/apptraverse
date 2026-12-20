@@ -36,6 +36,7 @@ void LinuxPushButtonPresenter::OnLoad() {
   if (button_ == nullptr) {
     FatalLinux("gtk_button_new_with_label");
   }
+  gtk_widget_set_name(button_, ("apptraverse-control-" + std::to_string(control_id)).c_str());
   gtk_widget_set_size_request(button_, layout.width, layout.height);
   gtk_fixed_put(GTK_FIXED(parent), button_, layout.x, layout.y);
   clicked_handler_ =

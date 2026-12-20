@@ -2,6 +2,8 @@
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
 #include "tests/calendar_fixture_events.h"
 #include <filesystem>
+#include <fstream>
+#include <optional>
 #endif
 
 #include <algorithm>
@@ -119,8 +121,18 @@ bool FixtureRealGoogle() {
   return Environment("APPTRAVERSE_CALENDAR_FIXTURE_REAL_GOOGLE") == "1";
 }
 
-std::vector<CalendarEvent> FixtureEvents() {
-  auto const now = UnixNow();
+std::optional<std::int64_t> FixtureReorderTime() {
+  auto const path = Environment("APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE");
+  if (path.empty()) return std::nullopt;
+  // Both processes build the same rows, even if the cold start crosses midnight.
+  std::ifstream input{path + ".reorder"};
+  std::int64_t epoch;
+  if (!(input >> epoch)) return std::nullopt;
+  return epoch;
+}
+
+std::vector<CalendarEvent> FixtureEvents(std::optional<std::int64_t> reorder_time) {
+  auto const now = reorder_time.value_or(UnixNow());
   auto const day_seconds = std::chrono::seconds{std::chrono::days{1}}.count();
   auto const wall_clock = static_cast<std::time_t>(now);
   std::tm local{};
@@ -134,13 +146,21 @@ std::vector<CalendarEvent> FixtureEvents() {
       std::chrono::day{static_cast<unsigned>(local.tm_mday)};
   auto const midnight = std::chrono::duration_cast<std::chrono::seconds>(
       std::chrono::sys_days{local_date}.time_since_epoch()).count();
-  std::vector<CalendarEvent> events{{"focus-day", "Focus day", {}, midnight, midnight + day_seconds, true},
-          {"team-sync", kLongFixtureTitle, {}, now + 75, now + 1875, false},
+  auto const sync_start = now + (reorder_time ? 600 : 75);
+  auto const focus_end = midnight + (reorder_time ? 2 : 1) * day_seconds;
+  std::vector<CalendarEvent> events{{"focus-day", "Focus day", {}, midnight, focus_end, true},
+          {"team-sync", kLongFixtureTitle, {}, sync_start, sync_start + 1800, false},
           {"design-review", "Design review", {}, now + 7200, now + 9000, false}};
   for (std::size_t i = events.size(); i < kFixtureEventCount; ++i) {
     auto const start = now + static_cast<std::int64_t>(i) * 7200;
     auto const serial = std::to_string(i - 2);
     events.push_back({"session-" + serial, "Session " + serial, {}, start, start + 1800, false});
+  }
+  if (reorder_time) {
+    // Rows 3 and 4 render identically and retain distinct meeting identities.
+    events[4].title = events[3].title;
+    events[4].start_unix_seconds = events[3].start_unix_seconds;
+    events[4].end_unix_seconds = events[3].end_unix_seconds;
   }
   return events;
 }
@@ -309,9 +329,16 @@ class CalendarService::Impl {
       return;
     }
     if (!FixtureRealGoogle()) {
-      if (snapshot_.status != CalendarStatus::Ready) snapshot_.events = FixtureEvents();
-      if (snapshot_.status == CalendarStatus::Offline)
-        snapshot_.events.front().title = "Focus day after reconnect";
+      if (snapshot_.status != CalendarStatus::Ready) {
+        auto const reorder_time = FixtureReorderTime();
+        snapshot_.events = FixtureEvents(reorder_time);
+        if (snapshot_.status == CalendarStatus::Offline) {
+          if (reorder_time)
+            std::swap(snapshot_.events[3], snapshot_.events[4]);
+          else
+            snapshot_.events.front().title = "Focus day after reconnect";
+        }
+      }
       Publish(CalendarStatus::Ready);
       return;
     }
