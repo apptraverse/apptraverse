@@ -163,6 +163,29 @@ struct EmbeddedCatalogSession {
   }
 };
 
+void RunSnapshotVisitsEachLayerOnce() {
+  auto const profile = TestUserDir("snapshot_layers");
+  EmbeddedCatalogSession session{profile, true};
+  auto catalog = LoadApplication<WindowCatalog>(*session.domain, CatalogId());
+  PrepareWindowCatalogForRun(*catalog);
+  catalog->EnableLocalWindowLifecycle();
+  for (int row = 0; row != 4; ++row) {
+    catalog->AddWindow();
+  }
+  catalog->SubmitListScrollFromUi({catalog->persisted.list->rows[2].id(), 11});
+
+  auto const before_reference = session.instrumented->SnapshotStats();
+  ae::DomainGraph one_walk{session.domain.get()};
+  CHECK(one_walk.SaveRoot(catalog.cached(), CatalogId()).IsOk());
+  auto const before_snapshot = session.instrumented->SnapshotStats();
+  auto const layers = StoreDelta(before_snapshot, before_reference);
+  CHECK(layers != 0);
+
+  SaveWindowCatalogPersistentSnapshot(*catalog);
+  CHECK(StoreDelta(session.instrumented->SnapshotStats(), before_snapshot) == layers);
+  std::filesystem::remove_all(profile);
+}
+
 void VerifyClosedChildFromRam(
     ae::RamDomainStorage& user, ae::RamDomainStorage& local,
     ae::ObjId const& holder_id,
@@ -665,6 +688,7 @@ void RunTwoDeviceFileTransferAndSameBuildRestart(bool compact) {
 
 int main() {
   apptraverse::EnsureWindowCatalogGraphRegistration();
+  apptraverse::test::RunSnapshotVisitsEachLayerOnce();
   apptraverse::test::RunBoundaryScenario();
   apptraverse::test::RunExistingUserNoWriteUntilBoundary();
   apptraverse::test::RunSessionIsolation();

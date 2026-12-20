@@ -2,6 +2,8 @@
 #include "window_catalog_event_prefabs.h"
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
+#include <map>
 #include <unordered_set>
 #include "window_catalog_chrome_layout.h"
 #include "window_catalog_ids.h"
@@ -84,17 +86,36 @@ void UnloadCatalogWindow(CatalogWindow::ptr& window) {
 }
 
 void SaveWindowCatalogPersistentSnapshotImpl(WindowCatalog& catalog) {
-  if (catalog.persisted.main_window.is_loaded()) {
-    ui::SavePresentedWindow(catalog.persisted.main_window);
-  }
   for (auto const& row : catalog.persisted.list->rows) {
     auto* holder = static_cast<WindowHolder*>(&*row);
     if (holder->window.is_loaded()) {
       CanonicalizeCatalogPresenterReference(*holder->window);
-      ui::SavePresentedWindow(holder->window);
     }
   }
-  WindowCatalog::ptr::MakeFromThis(&catalog).Save();
+
+  // Loaded windows and their controls can lead back to the catalog. Keep a
+  // single set of visited layers per owning domain for the entire snapshot.
+  std::map<ae::Domain*, ae::DomainGraph> graphs;
+  auto const save = [&graphs](auto const& object) {
+    auto* domain = object.domain();
+    auto& graph = graphs.try_emplace(domain, domain).first->second;
+    if (graph.SaveRoot(object.cached(), object.id()).IsErr()) {
+      WriteFatalStderr("cannot serialize WindowCatalog persistent snapshot\n");
+      std::abort();
+    }
+  };
+  // The catalog saves its historical base before following presentation
+  // links. Start there so visiting a live window cannot preempt base writes.
+  save(WindowCatalog::ptr::MakeFromThis(&catalog));
+  if (catalog.persisted.main_window.is_loaded()) {
+    save(catalog.persisted.main_window);
+  }
+  for (auto const& row : catalog.persisted.list->rows) {
+    auto const& holder = static_cast<WindowHolder const&>(*row);
+    if (holder.window.is_loaded()) {
+      save(holder.window);
+    }
+  }
 }
 }  // namespace
 

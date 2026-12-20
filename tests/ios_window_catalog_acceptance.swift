@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import SwiftUI
 import UIKit
@@ -486,28 +487,269 @@ private final class Acceptance {
     }
 }
 
+private func profileArgument(_ name: String, in arguments: [String]) -> String? {
+    guard let index = arguments.firstIndex(of: name) else { return nil }
+    require(arguments.indices.contains(index + 1), "missing value for \(name)")
+    return arguments[index + 1]
+}
+
+private func isMountedScrollRun(_ runID: String) -> Bool {
+    let prefix = "xcui-scroll-"
+    return runID.hasPrefix(prefix) &&
+        UUID(uuidString: String(runID.dropFirst(prefix.count))) != nil
+}
+
+private func transferMountedScrollUser(from source: URL, to destination: URL, seed: Bool) throws {
+    let sourceUser = try Data(contentsOf: source.appendingPathComponent("user.bin"))
+    let sourceLocal = try Data(contentsOf: source.appendingPathComponent("local/user.bin"))
+    let destinationUser = destination.appendingPathComponent("user.bin")
+    let destinationLocal = destination.appendingPathComponent("local/user.bin")
+    require(!sourceUser.isEmpty && !sourceLocal.isEmpty, "source profile was not saved")
+
+    if seed {
+        let files = FileManager.default
+        require(!files.fileExists(atPath: destination.deletingLastPathComponent().path),
+                "the donor test run must start fresh")
+        try files.createDirectory(at: destination, withIntermediateDirectories: true)
+        try sourceUser.write(to: destinationUser, options: .atomic)
+        return
+    }
+
+    let previousUser = try Data(contentsOf: destinationUser)
+    let previousLocal = try Data(contentsOf: destinationLocal)
+    require(!previousUser.isEmpty && !previousLocal.isEmpty, "recipient profile was not saved")
+    require(sourceUser != previousUser, "the donor USER must contain a portable change")
+    require(sourceLocal != previousLocal, "the donor profile must own distinct LOCAL state")
+    try sourceUser.write(to: destinationUser, options: .atomic)
+    let retainedLocal = try Data(contentsOf: destinationLocal)
+    require(retainedLocal == previousLocal, "USER import changed the recipient LOCAL file")
+    print("PASS: imported donor USER with byte-identical recipient LOCAL before model startup")
+    fflush(stdout)
+}
+
+private func checkpointReceipt(in root: URL, id: UUID) -> URL {
+    root.appendingPathComponent("checkpoint-\(id.uuidString)")
+}
+
+private func requireSavedCheckpoint(_ token: String?, in root: URL) throws {
+    guard let token else { return }
+    guard let id = UUID(uuidString: token) else { fatalError("Invalid required checkpoint ID") }
+    let receipt = try Data(contentsOf: checkpointReceipt(in: root, id: id))
+    require(receipt == Data(id.uuidString.utf8), "Unexpected background checkpoint receipt")
+}
+
+private final class MountedScrollCheckpoint {
+    private let id: UUID
+    private let root: URL
+    private let host: IosApplicationHost
+    private let suspension = IosSuspensionAssertion()
+    private var observers: [NSObjectProtocol] = []
+    private var diagnostics: [String] = []
+    private var attempt: UUID?
+    private var didPost = false
+    private var lastPolledState: String?
+
+    init(id: UUID, root: URL, host: IosApplicationHost, mode: String) {
+        self.id = id
+        self.root = root
+        self.host = host
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        } catch {
+            fatalError("Could not create the checkpoint diagnostic directory: \(error)")
+        }
+        record("init mounted-scroll \(mode)")
+
+        let center = NotificationCenter.default
+        let transitions: [(Notification.Name, String, Bool)] = [
+            (UIApplication.willResignActiveNotification, "UIApplication.willResignActive", false),
+            (UIScene.willDeactivateNotification, "UIScene.willDeactivate", false),
+            (UIApplication.didEnterBackgroundNotification, "UIApplication.didEnterBackground", false),
+            (UIScene.didEnterBackgroundNotification, "UIScene.didEnterBackground", false),
+            (UIApplication.didBecomeActiveNotification, "UIApplication.didBecomeActive", true),
+            (UIScene.didActivateNotification, "UIScene.didActivate", true),
+        ]
+        for (name, event, becameActive) in transitions {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.record(event)
+                if becameActive {
+                    if self.attempt != nil { self.finish("reactivated") }
+                } else {
+                    self.startAttempt(trigger: event)
+                }
+            })
+        }
+    }
+
+    deinit {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func didMount() { record("mounted") }
+
+    private func stateDescription() -> String {
+        let app = UIApplication.shared
+        let scenes = app.connectedScenes.map { $0.activationState.rawValue }.sorted()
+        let result = host.lastBackgroundSaveExitCode().map { String($0) } ?? "nil"
+        return "app=\(app.applicationState.rawValue) scenes=\(scenes) " +
+            "host.active=\(host.applicationActive) host.running=\(host.isRunning) save=\(result)"
+    }
+
+    private func record(_ event: String) {
+        guard diagnostics.count < 48 else { return }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        diagnostics.append("\(uptime) \(event) \(stateDescription())\n")
+        let file = checkpointReceipt(in: root, id: id).appendingPathExtension("log")
+        do {
+            try Data(diagnostics.joined().utf8).write(to: file, options: .atomic)
+        } catch {
+            print("Could not write checkpoint diagnostics: \(error)")
+            fflush(stdout)
+        }
+    }
+
+    private func startAttempt(trigger: String) {
+        guard !didPost, attempt == nil, host.isRunning else { return }
+        let token = UUID()
+        attempt = token
+        lastPolledState = nil
+        record("start \(trigger)")
+        suspension.begin()
+        poll(token, deadline: ProcessInfo.processInfo.systemUptime + 12)
+    }
+
+    private func poll(_ token: UUID, deadline: TimeInterval) {
+        guard attempt == token else { return }
+        let state = stateDescription()
+        if state != lastPolledState {
+            lastPolledState = state
+            record("poll")
+        }
+        let status = host.lastBackgroundSaveExitCode()
+        if UIApplication.shared.applicationState == .background,
+           !host.applicationActive, let status {
+            if status == 0 && host.isRunning {
+                acknowledgeSave()
+                finish(didPost ? "saved" : "receipt-error")
+            } else {
+                print("iOS mounted scroll background save failed: code \(status), running \(host.isRunning)")
+                fflush(stdout)
+                finish("save-error")
+            }
+            return
+        }
+        guard ProcessInfo.processInfo.systemUptime < deadline else {
+            print("iOS mounted scroll timed out waiting for an actual background save")
+            fflush(stdout)
+            finish("timeout")
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            self?.poll(token, deadline: deadline)
+        }
+    }
+
+    private func acknowledgeSave() {
+        let profile = root.appendingPathComponent("profile", isDirectory: true)
+        do {
+            var sizes: [Int] = []
+            for path in ["user.bin", "local/user.bin"] {
+                let file = profile.appendingPathComponent(path)
+                let attributes = try file.resourceValues(forKeys: [.fileSizeKey])
+                let size = attributes.fileSize ?? 0
+                require(size > 0, "Empty background store \(path)")
+                sizes.append(size)
+            }
+            try Data(id.uuidString.utf8).write(to: checkpointReceipt(in: root, id: id), options: .atomic)
+            record("receipt-written USER=\(sizes[0]) LOCAL=\(sizes[1])")
+            let name = "org.apptraverse.WindowCatalog.acceptance.checkpoint." + id.uuidString
+            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                CFNotificationName(rawValue: name as CFString), nil, nil, true)
+            didPost = true
+            print("IOS_MOUNTED_SCROLL_BACKGROUND_SAVED \(id.uuidString)")
+        } catch {
+            print("Could not record actual background checkpoint: \(error)")
+        }
+        fflush(stdout)
+    }
+
+    private func finish(_ outcome: String) {
+        attempt = nil
+        record("finish \(outcome)")
+        suspension.end()
+    }
+}
+
 @main
 private struct IosAcceptanceApp: App {
     @StateObject private var host: IosApplicationHost
     private let scenario: Acceptance?
+    private let checkpoint: MountedScrollCheckpoint?
     init() {
         ATRegisterWindowCatalogIosApplication()
         let arguments = CommandLine.arguments
-        let runIndex = arguments.firstIndex(of: "--run-id")!
-        let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("WindowCatalogAcceptance/" + arguments[runIndex + 1])
-        let application = ATWindowCatalogIosApplication(userDirectory: root.appendingPathComponent("profile").path)
+        let runIDCharacters = CharacterSet(
+            charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        guard let runID = profileArgument("--run-id", in: arguments),
+              !runID.isEmpty, runID.rangeOfCharacter(from: runIDCharacters.inverted) == nil
+        else { fatalError("Invalid acceptance run ID") }
+        let runs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WindowCatalogAcceptance", isDirectory: true)
+        let root = runs.appendingPathComponent(runID, isDirectory: true)
+        let profile = root.appendingPathComponent("profile", isDirectory: true)
+        let mountedScroll = arguments.contains("--mounted-scroll")
+        let seedFrom = profileArgument("--seed-user-from", in: arguments)
+        let importFrom = profileArgument("--import-user-from", in: arguments)
+        let requiredCheckpoint = profileArgument("--require-checkpoint", in: arguments)
+        let requiredSourceCheckpoint = profileArgument("--require-source-checkpoint", in: arguments)
+        if requiredCheckpoint != nil || requiredSourceCheckpoint != nil {
+            require(mountedScroll && isMountedScrollRun(runID), "Checkpoint verification requires a mounted scroll run")
+        }
+        require(seedFrom == nil || importFrom == nil, "expected one USER transfer operation")
+        do {
+            try requireSavedCheckpoint(requiredCheckpoint, in: root)
+            if let sourceRun = seedFrom ?? importFrom {
+                require(mountedScroll && isMountedScrollRun(runID) && isMountedScrollRun(sourceRun) &&
+                        runID.caseInsensitiveCompare(sourceRun) != .orderedSame,
+                        "USER transfer requires two distinct mounted scroll test runs")
+                let sourceRoot = runs.appendingPathComponent(sourceRun, isDirectory: true)
+                try requireSavedCheckpoint(requiredSourceCheckpoint, in: sourceRoot)
+                let source = sourceRoot.appendingPathComponent("profile", isDirectory: true)
+                try transferMountedScrollUser(from: source, to: profile, seed: seedFrom != nil)
+            } else {
+                require(requiredSourceCheckpoint == nil, "Source checkpoint requires a USER transfer")
+            }
+        } catch {
+            fatalError("Could not prepare the mounted scroll test profile: \(error)")
+        }
+        let application = ATWindowCatalogIosApplication(userDirectory: profile.path)
         let host = IosApplicationHost { delegate in application.makeBridge(delegate) }
         _host = StateObject(wrappedValue: host)
-        // The XCTest drives this mode through the mounted controls. Keep the
-        // same isolated run directory on its second process launch.
-        scenario = arguments.contains("--mounted-scroll") ? nil : Acceptance(
+        if let token = profileArgument("--checkpoint-id", in: arguments) {
+            guard mountedScroll, isMountedScrollRun(runID), let id = UUID(uuidString: token) else {
+                fatalError("A checkpoint ID requires an isolated mounted scroll test run and a UUID")
+            }
+            let mode = seedFrom != nil ? "donor" : importFrom != nil ? "import" :
+                requiredCheckpoint != nil ? "cold" : "fresh"
+            checkpoint = MountedScrollCheckpoint(id: id, root: root, host: host, mode: mode)
+        } else {
+            checkpoint = nil
+        }
+        // XCTest drives mounted scroll directly through the rendered controls.
+        scenario = mountedScroll ? nil : Acceptance(
             root: root, cold: arguments.contains("--cold"),
             osBackground: arguments.contains("--os-background"), host: host)
     }
     var body: some Scene {
         WindowGroup {
-            IosApplicationRootView(host: host, usesMaterialAppearance: true).onAppear { scenario?.start() }
+            IosApplicationRootView(host: host, usesMaterialAppearance: true)
+                .onAppear {
+                    checkpoint?.didMount()
+                    scenario?.start()
+                }
         }
     }
 }
