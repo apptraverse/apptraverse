@@ -43,7 +43,7 @@ class Session {
   // GUI thread only: consume publication, then activate/update standard
   // presenters.
   bool ApplyPublication(Presentation& host);
-  bool ApplyPublication(void* native_host);
+  bool ApplyPublication(void* native_host, bool mount_initial_presentation = true);
   void RemountPresentation();
   ChatUi const* Mirror() const;
   // Runtime transport diagnostics are value copies, never serialized UI state.

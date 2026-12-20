@@ -270,6 +270,9 @@ class WinListContainerPresenter : public UiListContainerPresenter {
 
   bool HandleListNotification(std::uint16_t notification_code);
 
+ protected:
+  virtual std::string ResolveAccessibleName(int language_index) const;
+
  private:
 
   void SyncFromMirror();

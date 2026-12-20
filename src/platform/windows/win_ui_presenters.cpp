@@ -1327,6 +1327,10 @@ void RestoreListTop(HWND hwnd, LRESULT previous_top, std::size_t row_count) {
 
 }  // namespace
 
+std::string WinListContainerPresenter::ResolveAccessibleName(int language_index) const {
+  return window_presenter->ResolvePresentedWindowTitle(language_index);
+}
+
 void WinListContainerPresenter::SyncFromMirror() {
   auto const apply_layout = [this] {
     ui::UiControlLayout const layout = window_presenter->ResolveChildLayout(
@@ -1335,8 +1339,7 @@ void WinListContainerPresenter::SyncFromMirror() {
     Desktop()->RefreshLayout();
   };
   int const language_index = window_presenter->locale->language_index();
-  auto const accessible_title =
-      window_presenter->ResolvePresentedWindowTitle(language_index);
+  auto const accessible_title = ResolveAccessibleName(language_index);
   if (accessible_title.empty()) {
     accessible_name_.Clear(hwnd_);
   } else {

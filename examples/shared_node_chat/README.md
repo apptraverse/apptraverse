@@ -13,6 +13,25 @@ The window uses the same native controls, font/DPI measurements, accessibility
 notifications and constraint solver as WindowCatalog. Each profile restores
 the normal window rectangle, preferred monitor and maximized state.
 
+## Offline Windows verification
+
+For a Debug build with `BUILD_TESTING=ON`, enable
+`APPTRAVERSE_BUILD_WIN32_CHAT_FIXTURES=ON` to run the local fixtures without
+the transport SDK. Build these targets explicitly.
+
+- `apptraverse_shared_chat_ui_model_test` checks the model and event origins.
+- `apptraverse_shared_chat_ui_checkpoint_test NEW_DIRECTORY` loads the Windows
+  supply into a headless mirror and transfers USER between two isolated profiles.
+- `apptraverse_shared_chat_win32_local_test ANOTHER_NEW_DIRECTORY` uses real
+  HWNDs and two in-memory peers. It verifies accessible names, delivery, scroll
+  restoration after reconnect, window maximization and appearance.
+
+Use a distinct, absent directory for each invocation. The two session fixtures
+consume the embedded UI supply. The network acceptance runner also passes
+`--load-only` when reopening participants with saved preferences.
+
+## Headless peers
+
 The native `shared_node_chat_headless` target uses the same `ChatSession`,
 SharedNode journal and embedded transport supply without a UI graph or window.
 Run `shared_node_chat_headless PROFILE NAME` on Windows, Linux or macOS, then enter

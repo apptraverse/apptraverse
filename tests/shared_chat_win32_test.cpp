@@ -124,7 +124,9 @@ struct Process {
     std::error_code error;
     std::filesystem::create_directories(profile, error);
     Require(!error, "Could not create participant profile directory");
-    auto command = L"\"" + exe.wstring() + L"\" --profile \"" +
+    // The same participant profile must survive the later cold launches in
+    // this scenario. Ordinary Debug startup explicitly creates a fresh UI.
+    auto command = L"\"" + exe.wstring() + L"\" --load-only --profile \"" +
                    profile.wstring() + L"\" --name \"" + name + L"\"";
     command += L" " + appearance_args;
     command += name == L"Host" ? L" --host" : L" --client";
