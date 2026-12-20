@@ -114,7 +114,14 @@ void ExpectCopyablePrefabScope(OverlayDomainStorage const& overlay) {
   CHECK(window_scope.has_value());
   CHECK(presenter_scope == window_scope);
   CHECK(window_scope->root_id == kWindowPrefabId);
-  CHECK(!window_scope->parent_root_id.is_valid());
+  // Distillation nests the copyable prefab domain under the portable catalog.
+  // The LOCAL presentation root must never become its parent.
+  auto const catalog_id = ae::ObjId{
+      window_catalog_demo::ToObjId(window_catalog_demo::ObjId::Catalog)};
+  CHECK(window_scope->parent_root_id == catalog_id);
+  auto const catalog_scope = overlay.ReadObjectScope(catalog_id);
+  CHECK(catalog_scope && catalog_scope->root_id == catalog_id);
+  CHECK(!catalog_scope->parent_root_id.is_valid());
 }
 
 void ExpectPrefabLayersInBacking(ae::RamDomainStorage const& backing) {
