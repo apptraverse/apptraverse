@@ -1,17 +1,22 @@
 package com.apptraverse.sharedchat;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.app.UiAutomation;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.EditText;
@@ -24,6 +29,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -305,6 +311,77 @@ public final class GenericChatInstrumentation extends Instrumentation {
       return dark != null && dark.isChecked();
     });
   }
+
+  private void selectNativeDarkTheme() throws Exception {
+    UiAutomation automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+    AccessibilityServiceInfo service = automation.getServiceInfo();
+    int originalFlags = service.flags;
+    service.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+    automation.setServiceInfo(service);
+    try {
+      onUi(() -> {
+        currentActivity().openOptionsMenu();
+        return null;
+      });
+      await(() -> clickDarkMenuItem(automation), "real native Dark menu action");
+    } finally {
+      service.flags = originalFlags;
+      automation.setServiceInfo(service);
+    }
+  }
+
+  private boolean clickDarkMenuItem(UiAutomation automation) {
+    List<AccessibilityWindowInfo> windows = automation.getWindows();
+    try {
+      for (AccessibilityWindowInfo window : windows) {
+        if (clickDarkMenuItem(window.getRoot()))
+          return true;
+      }
+      return windows.isEmpty() && clickDarkMenuItem(automation.getRootInActiveWindow());
+    } finally {
+      for (AccessibilityWindowInfo window : windows)
+        window.recycle();
+    }
+  }
+
+  private boolean clickDarkMenuItem(AccessibilityNodeInfo root) {
+    if (root == null)
+      return false;
+    List<AccessibilityNodeInfo> items = root.findAccessibilityNodeInfosByText("Dark theme");
+    try {
+      String packageName = getTargetContext().getPackageName();
+      for (AccessibilityNodeInfo item : items) {
+        if (item.isVisibleToUser() && item.isEnabled()
+            && TextUtils.equals(item.getPackageName(), packageName)
+            && TextUtils.equals(item.getText(), "Dark theme")
+            && clickItemOrRow(item, packageName))
+          return true;
+      }
+      return false;
+    } finally {
+      for (AccessibilityNodeInfo item : items)
+        item.recycle();
+      root.recycle();
+    }
+  }
+
+  private static boolean clickItemOrRow(AccessibilityNodeInfo item, String packageName) {
+    AccessibilityNodeInfo row = item;
+    while (row != null) {
+      boolean inMenu = row.isVisibleToUser() && row.isEnabled()
+          && TextUtils.equals(row.getPackageName(), packageName);
+      boolean clicked = inMenu && row.isClickable()
+          && row.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+      AccessibilityNodeInfo parent = inMenu && !clicked ? row.getParent() : null;
+      if (row != item)
+        row.recycle();
+      if (clicked)
+        return true;
+      row = parent;
+    }
+    return false;
+  }
+
   private File profileRoot(String profile) {
     check(profile.matches("[A-Za-z0-9_-]+"), "private fixture profile name");
     return new File(getTargetContext().getFilesDir(), profile);
@@ -349,12 +426,7 @@ public final class GenericChatInstrumentation extends Instrumentation {
                 -> text(106).contains("local-business-message") && text(107).isEmpty(),
           "business before cold stop");
       setText("local-unsaved-draft");
-      onUi(() -> {
-        currentActivity().openOptionsMenu();
-        return null;
-      });
-      boolean invoked = invokeMenuActionSync(currentActivity(), 102, 0);
-      check(invoked, "real native Dark menu action");
+      selectNativeDarkTheme();
       await(this::nativeDarkChecked, "published native Dark state");
       status("LOCAL_PREPARED_UID " + uid);
       Activity owner = currentActivity();

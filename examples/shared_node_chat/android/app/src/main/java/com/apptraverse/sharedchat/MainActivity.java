@@ -21,7 +21,7 @@ public final class MainActivity extends Activity
   private static WeakReference<MainActivity> current = new WeakReference<>(null);
   private static boolean queued;
   private FrameLayout surface;
-  private boolean menuReady;
+  private boolean appearanceMenuAvailable;
   private int presentedTheme;
   private boolean mountedDark;
   private boolean themeRecreationPosted;
@@ -46,13 +46,8 @@ public final class MainActivity extends Activity
       UI.post(() -> {
         queued = false;
         MainActivity activity = current.get();
-        if (activity != null) {
-          activity.renderNative();
-          if (!activity.menuReady) {
-            activity.menuReady = true;
-            activity.invalidateOptionsMenu();
-          }
-        }
+        if (activity != null)
+          activity.render();
       });
     });
   }
@@ -81,7 +76,16 @@ public final class MainActivity extends Activity
         getIntent().getBooleanExtra("host", true), invite,
         getIntent().getBooleanExtra("loadOnly", false), BuildConfig.PUSH_SERVICE_UID);
     PushSetup.start(this);
+    render();
+  }
+
+  private void render() {
     renderNative();
+    boolean available = AppTraverseAndroidUi.hasVisibleClient(surface);
+    if (appearanceMenuAvailable != available) {
+      appearanceMenuAvailable = available;
+      invalidateOptionsMenu();
+    }
   }
   public android.view.ViewGroup contentRoot() {
     return surface;

@@ -127,6 +127,10 @@ public final class AppTraverseAndroidUi {
     ((ClientMount) client).release();
   }
 
+  public static boolean hasVisibleClient(ViewGroup root) {
+    return visibleClient(root) != null;
+  }
+
   /** Native menu commands use the same presenter/proxy/Event path as controls. */
   public static void populateAppearanceMenu(ViewGroup root, Menu menu) {
     ClientMount client = visibleClient(root);
