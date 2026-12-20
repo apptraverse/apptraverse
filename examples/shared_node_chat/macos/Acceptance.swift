@@ -105,12 +105,25 @@ extension ChatHost {
                 window.setFrame(frame, display: true)
                 native.report(commit: true)
             case "screenshot":
-                guard let window, let content else { return }
+                guard let content, content.window != nil else {
+                    preconditionFailure("Missing mounted chat content")
+                }
                 content.layoutSubtreeIfNeeded()
-                let captured = CGWindowListCreateImage(.null, .optionIncludingWindow,
-                    CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .bestResolution])!
-                let bitmap = NSBitmapImageRep(cgImage: captured)
-                try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: command["path"]!))
+                content.displayIfNeeded()
+                let bounds = content.bounds
+                guard !bounds.isEmpty, let bitmap = content.bitmapImageRepForCachingDisplay(in: bounds) else {
+                    preconditionFailure("Could not allocate a bitmap for the mounted chat content")
+                }
+                content.cacheDisplay(in: bounds, to: bitmap)
+                guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                    preconditionFailure("Could not encode the chat content as PNG")
+                }
+                let path = URL(fileURLWithPath: command["path"]!)
+                do {
+                    try png.write(to: path, options: .atomic)
+                } catch {
+                    preconditionFailure("Could not write the chat screenshot: \(error)")
+                }
             case "quit": NSApp.terminate(nil)
             default: preconditionFailure("Unknown acceptance command")
             }
