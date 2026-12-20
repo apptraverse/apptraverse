@@ -9,23 +9,28 @@ void EnsureConnectionRegistration() {}
 void ConnectionState::ObserveNetwork(NetworkObservation v) {
   if (network == v) return;
   auto e = ObserveNetworkEvent::ptr::Create(ae::CreateWith{*domain});
+  e->SetObjectScope(object_scope());
   e->value = v;
   Commit(e);
 }
 void ConnectionState::ObserveSession(SessionObservation v) {
   if (session == v) return;
   auto e = ObserveSessionEvent::ptr::Create(ae::CreateWith{*domain});
+  e->SetObjectScope(object_scope());
   e->value = std::move(v);
   Commit(e);
 }
 void ConnectionState::ObserveClock(std::int64_t v) {
   if (now_utc_us == v) return;
   auto e = ObserveClockEvent::ptr::Create(ae::CreateWith{*domain});
+  e->SetObjectScope(object_scope());
   e->value = v;
   Commit(e);
 }
 void ConnectionState::Reset() {
-  Commit(ResetConnectionEvent::ptr::Create(ae::CreateWith{*domain}));
+  auto e = ResetConnectionEvent::ptr::Create(ae::CreateWith{*domain});
+  e->SetObjectScope(object_scope());
+  Commit(e);
 }
 void ConnectionState::Apply(ObserveNetworkEvent const& e) {
   network = e.value;
