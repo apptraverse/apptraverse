@@ -31,5 +31,6 @@ int ExportUiSupply(std::filesystem::path const& path) {
              ? 0
              : 1;
 }
+
 }  // namespace apptraverse::chat::gui
 #endif

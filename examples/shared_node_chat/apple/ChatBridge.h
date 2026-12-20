@@ -21,6 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (uint64_t)editControl:(uint32_t)controlID text:(NSString*)text;
 - (void)acceptControl:(uint32_t)controlID;
 - (uint32_t)clickControl:(uint32_t)controlID;
+- (void)observeTranscript:(NSString*)messageID offset:(uint32_t)offset;
 - (void)clipboardResult:(BOOL)success;
 #if TARGET_OS_OSX
 - (void)observeEnvironment;

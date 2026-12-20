@@ -1,5 +1,7 @@
 #import <AppKit/AppKit.h>
 #import "AcceptanceBridge.h"
+#include <cmath>
+#include <cstdio>
 static void Walk(id element, NSMutableSet* visited, void (^visit)(id)) {
   if (!element) return;
   auto key = [NSValue valueWithPointer:(__bridge void*)element];
@@ -82,6 +84,59 @@ NSArray<NSDictionary*>* ATChatAccessibilityTree(id root) {
     if (![nodes containsObject:node]) [nodes addObject:node];
   });
   return nodes;
+}
+
+static NSScrollView* TranscriptScrollView(id root) {
+  if (![root isKindOfClass:NSView.class]) return nil;
+  __block NSScrollView* match = nil;
+  __block BOOL ambiguous = NO;
+  Walk(root, [NSMutableSet set], ^(id element) {
+    if (ambiguous || ![element isKindOfClass:NSScrollView.class]) return;
+    NSScrollView* scroll = element;
+    if (![scroll.accessibilityIdentifier isEqualToString:@"chat.messages"] ||
+        !scroll.window || ![scroll isDescendantOf:root] ||
+        scroll.isHiddenOrHasHiddenAncestor || NSIsEmptyRect(scroll.visibleRect)) return;
+    if (![scroll.documentView isKindOfClass:NSTextView.class]) return;
+    NSTextView* editor = (NSTextView*)scroll.documentView;
+    if (editor.isEditable || editor.isFieldEditor || editor.isHiddenOrHasHiddenAncestor ||
+        editor.enclosingScrollView != scroll ||
+        !NSIntersectsRect(editor.visibleRect, scroll.documentVisibleRect)) return;
+    if (match && match != scroll) ambiguous = YES;
+    match = scroll;
+  });
+  return ambiguous ? nil : match;
+}
+
+NSDictionary* ATChatTranscriptViewport(id root) {
+  NSScrollView* scroll = TranscriptScrollView(root);
+  if (!scroll) return nil;
+  NSTextView* editor = (NSTextView*)scroll.documentView;
+  NSRect const visible = scroll.documentVisibleRect;
+  NSRect const document = scroll.documentView.bounds;
+  return @{@"offset":@(NSMinY(visible) - NSMinY(document)),
+           @"extent":@(MAX(0, NSHeight(document) - NSHeight(visible))),
+           @"height":@(NSHeight(visible)), @"editable":@(editor.isEditable)};
+}
+
+BOOL ATChatScrollTranscript(id root, double fraction) {
+  NSScrollView* scroll = TranscriptScrollView(root);
+  if (!scroll) return NO;
+  NSClipView* clip = scroll.contentView;
+  CGFloat const target = NSMinY(scroll.documentView.frame) + fraction *
+      MAX(0, NSHeight(scroll.documentView.frame) - NSHeight(clip.bounds));
+  CGFloat const before = NSMinY(clip.bounds);
+  auto const delta = static_cast<int32_t>(std::lround(before - target));
+  if (delta == 0) return YES;
+  // Dispatch a wheel input directly to this fixture's native scroll view.
+  CGEventRef event = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 1, delta);
+  if (!event) return NO;
+  NSEvent* wheel = [NSEvent eventWithCGEvent:event];
+  CFRelease(event);
+  if (!wheel) return NO;
+  [scroll scrollWheel:wheel];
+  std::fprintf(stderr, "CHATWHEEL target=%.2f before=%.2f after=%.2f delta=%.2f\n",
+               target, before, NSMinY(clip.bounds), wheel.scrollingDeltaY);
+  return YES;
 }
 
 // SwiftUI materializes its accessibility nodes only when accessibility is

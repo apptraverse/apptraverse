@@ -5,10 +5,12 @@
 #include <cctype>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -19,6 +21,8 @@
 
 #include "apptraverse/embedded_distilled_domain.h"
 #include "apptraverse/model_object_proxy.h"
+#include "apptraverse/noninteractive_crt.h"
+#include "apptraverse/object_clone.h"
 #include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/shared_sync.h"
@@ -34,6 +38,7 @@
         "Prepare the chat supply with the Debug exporter and set APPTRAVERSE_CHAT_SUPPLY_HEADER"
 #  endif
 #  include APPTRAVERSE_CHAT_EMBEDDED_HEADER
+#  include "../examples/shared_node_chat/generated/chat_local_events.h"
 #endif
 #include "aether-miscpp/serialization/binary_archive.h"
 
@@ -45,6 +50,13 @@ namespace apptraverse::chat {
 namespace {
 
 constexpr ae::ObjId kApplicationId{0x7a000001};
+constexpr ae::ObjId kApplicationEventPrefabsId{0x7a000010};
+constexpr ae::ObjId kAttachEventPrefabId{0x7a000011};
+constexpr ae::ObjId kExpectEventPrefabId{0x7a000012};
+constexpr ae::ObjId kIdentityEventPrefabId{0x7a000013};
+constexpr std::array kApplicationPrefabIds{
+    kApplicationEventPrefabsId, kAttachEventPrefabId, kExpectEventPrefabId,
+    kIdentityEventPrefabId};
 
 std::uint64_t MonotonicMicros() {
   return static_cast<std::uint64_t>(
@@ -285,6 +297,7 @@ void TextRoom::Apply(RemoveParticipantEvent const& event) {
 class AttachEvent;
 class ExpectEvent;
 class IdentityEvent;
+class ApplicationEventPrefabs;
 class Application : public NodeFor<Application> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::Application", Application, Node,
                            0)
@@ -303,8 +316,10 @@ class Application : public NodeFor<Application> {
   void Save(ae::Version<0>, Dnv& d) const {
     d(base_, endpoint, name, room, expected, source);
   }
+  bool BindEventPrefabs();
   void Attach(SharedNode::ptr value);
   void Expect(ae::ObjId id, std::string uid);
+  void Identify(std::string endpoint_value, std::string name_value);
   void Apply(AttachEvent const&);
   void Apply(ExpectEvent const&);
   void Apply(IdentityEvent const&);
@@ -313,6 +328,9 @@ class Application : public NodeFor<Application> {
   SharedNode::ptr room;
   ae::ObjId expected;
   std::string source;
+
+ private:
+  ae::ObjPtr<ApplicationEventPrefabs> event_prefabs_;
 };
 
 class AttachEvent : public EventFor<Application, AttachEvent> {
@@ -374,15 +392,60 @@ class ExpectEvent : public EventFor<Application, ExpectEvent> {
   ae::ObjId expected;
   std::string source;
 };
+
+class ApplicationEventPrefabs : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::ApplicationEventPrefabs",
+                           ApplicationEventPrefabs, ae::Obj, 0)
+ protected:
+  ApplicationEventPrefabs() = default;
+
+ public:
+  explicit ApplicationEventPrefabs(ae::ObjProp prop) : Obj{prop} {}
+  AttachEvent::ptr attach;
+  ExpectEvent::ptr expect;
+  IdentityEvent::ptr identity;
+  AE_OBJECT_REFLECT(AE_MMBR(attach), AE_MMBR(expect), AE_MMBR(identity))
+};
+
+template <class T>
+typename T::ptr CloneApplicationEvent(ae::Domain& domain, ae::ObjPtr<T> source) {
+  auto prefab = source.Load();
+  if (!prefab) {
+    WriteFatalStderr("cannot load the authored ChatSession event prefab\n");
+    std::abort();
+  }
+  auto result = CloneCanonicalRoot(domain, *prefab, domain,
+      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
+  if (!result) {
+    WriteFatalStderr("cannot clone the ChatSession event prefab\n");
+    std::abort();
+  }
+  return typename T::ptr{result.root};
+}
+
+bool Application::BindEventPrefabs() {
+  event_prefabs_ = ApplicationEventPrefabs::ptr::Declare(
+      ae::CreateWith{*domain}.with_id(kApplicationEventPrefabsId));
+  return event_prefabs_.Load() && event_prefabs_->attach.id() == kAttachEventPrefabId &&
+         event_prefabs_->expect.id() == kExpectEventPrefabId &&
+         event_prefabs_->identity.id() == kIdentityEventPrefabId;
+}
+
 void Application::Attach(SharedNode::ptr value) {
-  auto event = AttachEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneApplicationEvent(*domain, event_prefabs_->attach);
   event->room = std::move(value);
   Commit(std::move(event));
 }
 void Application::Expect(ae::ObjId id, std::string uid) {
-  auto event = ExpectEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneApplicationEvent(*domain, event_prefabs_->expect);
   event->expected = id;
   event->source = std::move(uid);
+  Commit(std::move(event));
+}
+void Application::Identify(std::string endpoint_value, std::string name_value) {
+  auto event = CloneApplicationEvent(*domain, event_prefabs_->identity);
+  event->endpoint = std::move(endpoint_value);
+  event->name = std::move(name_value);
   Commit(std::move(event));
 }
 void Application::Apply(AttachEvent const& event) {
@@ -412,6 +475,34 @@ APPTRAVERSE_REGISTER(Application);
 APPTRAVERSE_REGISTER(AttachEvent);
 APPTRAVERSE_REGISTER(ExpectEvent);
 APPTRAVERSE_REGISTER(IdentityEvent);
+APPTRAVERSE_REGISTER(ApplicationEventPrefabs);
+
+#if APPTRAVERSE_CHAT_DISTILLATION
+void AuthorApplicationEventPrefabs(ae::RamDomainStorage& backing) {
+  ae::Domain author{backing};
+  auto prefabs = ApplicationEventPrefabs::ptr::Create(
+      ae::CreateWith{author}.with_id(kApplicationEventPrefabsId));
+  prefabs->attach = AttachEvent::ptr::Create(ae::CreateWith{author}.with_id(kAttachEventPrefabId));
+  prefabs->expect = ExpectEvent::ptr::Create(ae::CreateWith{author}.with_id(kExpectEventPrefabId));
+  prefabs->identity = IdentityEvent::ptr::Create(ae::CreateWith{author}.with_id(kIdentityEventPrefabId));
+  prefabs->attach->room = {};
+  prefabs->expect->expected = {};
+  prefabs->expect->source.clear();
+  prefabs->identity->endpoint.clear();
+  prefabs->identity->name.clear();
+
+  auto save_prefab = [](auto& source) {
+    source->SetObjectScope({{}, {}, true});
+    source.SetFlags(source.flags() | ae::ObjFlags::kUnloadedByDefault);
+    SaveDistilledRoot(*source);
+  };
+  save_prefab(prefabs->attach);
+  save_prefab(prefabs->expect);
+  save_prefab(prefabs->identity);
+  prefabs->SetObjectScope({{}, {}, true});
+  SaveDistilledRoot(*prefabs);
+}
+#endif
 
 Participant::ptr MakeParticipant(ae::Domain& domain, std::string uid,
                                  std::string name) {
@@ -765,51 +856,49 @@ struct ChatSession::Impl {
       return false;
     bool const first_launch = storage.state.empty();
     backing = {};
-#if !APPTRAVERSE_CHAT_DISTILLATION
+#if APPTRAVERSE_CHAT_DISTILLATION
+    AuthorApplicationEventPrefabs(backing);
+#else
     InstallEmbeddedDistilledBacking(backing,
                                     embedded_distilled::chat::kEmbeddedGraph);
+    InstallEmbeddedDistilledBacking(backing,
+                                    embedded_distilled::chat_local_events::kEmbeddedGraph);
 #endif
-    model_storage = std::make_unique<OverlayDomainStorage>(storage, backing);
+    model_storage = std::make_unique<OverlayDomainStorage>(
+        storage, backing,
+        std::set<ae::ObjId>{kApplicationPrefabIds.begin(), kApplicationPrefabIds.end()});
     domain = std::make_unique<ae::Domain>(*model_storage);
 #if APPTRAVERSE_CHAT_DISTILLATION
-    if (storage.state.empty()) {
+    if (first_launch) {
       app = Application::ptr::Create(
           ae::CreateWith{*domain}.with_id(kApplicationId));
       app->endpoint = native->EndpointId();
       app->name = name;
       InitializeRuntimeNode(*app);
-    } else {
+    } else
+#endif
+    {
       ae::DomainGraph graph{domain.get()};
       auto held = graph.LoadRoot(kApplicationId);
       if (!held || held->GetClassId() != Application::kClassId) {
         return false;
       }
       app = Application::ptr{domain.get(), kApplicationId, {}, held};
-      if (app->endpoint != native->EndpointId()) {
-        return false;
-      }
     }
-#else
-    ae::DomainGraph graph{domain.get()};
-    auto held = graph.LoadRoot(kApplicationId);
-    if (!held || held->GetClassId() != Application::kClassId) {
+    if (!app->BindEventPrefabs()) {
+      WriteFatalStderr("invalid ChatSession local event supply\n");
       return false;
     }
-    app = Application::ptr{domain.get(), kApplicationId, {}, held};
+#if !APPTRAVERSE_CHAT_DISTILLATION
     if (first_launch) {
       if (!app->endpoint.empty() || !app->name.empty() ||
           app->room.is_valid() || app->expected.is_valid()) {
         return false;
       }
-      auto event = IdentityEvent::ptr::Create(ae::CreateWith{*domain});
-      event->endpoint = native->EndpointId();
-      event->name = name;
-      app->Commit(std::move(event));
-    } else if (app->endpoint != native->EndpointId()) {
-      return false;
+      app->Identify(native->EndpointId(), name);
     }
 #endif
-    (void)first_launch;
+    if (app->endpoint != native->EndpointId()) return false;
     // The local session root owns only the current attachment. Fold detached
     // room links out of its history so a later join can import a fresh snapshot.
     if (shared_text) app->SetImmediateEventCompaction(true);
@@ -1375,6 +1464,17 @@ bool ExportChatInitialSupply(std::filesystem::path const& output) {
   return WriteEmbeddedDistilledSupplyHeader(
       output, "chat", "APPTRAVERSE_EMBEDDED_CHAT_SUPPLY_H_", kApplicationId, {},
       supply, CollectStoredObjectIds(supply));
+}
+
+bool ExportChatLocalEventSupply(std::filesystem::path const& output) {
+  EnsureSharedNodeRegistration();
+  ae::RamDomainStorage backing;
+  AuthorApplicationEventPrefabs(backing);
+  return WriteEmbeddedDistilledSupplyHeader(
+      output, "chat_local_events", "APPTRAVERSE_EMBEDDED_CHAT_LOCAL_EVENTS_H_",
+      kApplicationEventPrefabsId,
+      {kApplicationPrefabIds.begin(), kApplicationPrefabIds.end()}, backing,
+      CollectStoredObjectIds(backing));
 }
 #endif
 

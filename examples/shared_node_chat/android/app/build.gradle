@@ -1,5 +1,7 @@
 plugins { id 'com.android.application' }
 def pushEnabled = (project.findProperty('chatPush') ?: 'false').toBoolean()
+def localChatFixture = (project.findProperty('chatLocalFixture') ?: 'false').toBoolean()
+if (localChatFixture && pushEnabled) throw new GradleException('The local chat fixture does not support push')
 def chatAbis = (project.findProperty('chatAbis') ?: 'x86_64').split(',').collect { it.trim() }
 def pushServiceUid = (project.findProperty('pushServiceUid') ?: '') as String
 if(pushEnabled && !(pushServiceUid ==~ /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/)) throw new GradleException('Set -PpushServiceUid to the service Aether UID')
@@ -14,16 +16,18 @@ android {
   buildToolsVersion '36.0.0'
   ndkVersion '29.0.14206865'
   defaultConfig {
-    applicationId 'com.apptraverse.sharedchat'
+    applicationId localChatFixture ? 'com.apptraverse.sharedchat.fixture' : 'com.apptraverse.sharedchat'
     minSdk 24
     targetSdk 34
     testInstrumentationRunner 'com.apptraverse.sharedchat.GenericChatInstrumentation'
     buildConfigField 'String', 'PUSH_SERVICE_UID', '"'+pushServiceUid+'"'
+    buildConfigField 'boolean', 'LOCAL_CHAT_FIXTURE', localChatFixture.toString()
     versionCode 1
     versionName '1.0'
     ndk { abiFilters.addAll(chatAbis) }
     externalNativeBuild.cmake {
       arguments '-DANDROID_STL=c++_static'
+      arguments "-DAPPTRAVERSE_ANDROID_CHAT_LOCAL_FIXTURE=${localChatFixture ? 'ON' : 'OFF'}"
       if(project.findProperty('apptraverse.cmakeInitialCache')) arguments "-DAPPTRAVERSE_CMAKE_INITIAL_CACHE=${project.property('apptraverse.cmakeInitialCache')}"
       targets 'shared_chat_android'
     }

@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <emscripten/val.h>
 #include "apptraverse/ui/ui_native_presenter_schema.h"
 #include "apptraverse/ui/ui_text_control.h"
@@ -25,6 +26,7 @@ class WebTextControlPresenter : public UiTextControlPresenter {
 
  private:
   emscripten::EM_VAL element_{nullptr};
+  std::optional<emscripten::val> remount_edit_;
   void Sync();
 };
 }  // namespace apptraverse::ui::web

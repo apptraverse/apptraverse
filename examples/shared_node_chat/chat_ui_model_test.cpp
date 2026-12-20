@@ -39,6 +39,18 @@ int main() {
   ae::Domain domain{storage};
   auto app = BuildUi(domain);
   FinalizeDistilledGraph(*app);
+  app->EditDraft("first occurrence");
+  app->EditDraft("second occurrence");
+  CHECK(app->journal.size() == 2);
+  auto first = app->journal[0].event;
+  auto second = app->journal[1].event;
+  CHECK(first.id() != second.id() && first.id() != EventPrefabId() &&
+        second.id() != EventPrefabId());
+  CHECK(first.Load()->origin_id() == EventPrefabId() &&
+        second.Load()->origin_id() == EventPrefabId());
+  CHECK(app->TryReplayFromBase());
+  CHECK(app->editing.draft == "second occurrence");
+  app->EditDraft("");
   app->SetImmediateEventCompaction(true);
   app->device_state->SetAppearance({ui::UiThemeMode::kDark, true});
   CHECK(app->device_state->appearance.theme == ui::UiThemeMode::kDark &&
@@ -70,7 +82,7 @@ int main() {
   CHECK(creates == 1);
   network.in_room = true;
   app->AcceptTransport(network);
-  auto input_control = app->text_controls.at(6);
+  auto input_control = app->native.text.at(6);
   input_control->SetImmediateEventCompaction(true);
   std::uint64_t input_sequence = 0;
   for (auto text : {"a", "ab", "abc"}) {
@@ -84,7 +96,7 @@ int main() {
           input_control->role == static_cast<unsigned>(Control::Input));
   }
   app->EditDraft("");
-  auto send_button = app->action_buttons.at(2);
+  auto send_button = app->native.actions.at(2);
   send_button->SetImmediateEventCompaction(true);
   send_button->NotifyClicked();
   CHECK(send_button->owner.operator->() == &*app);
@@ -114,6 +126,29 @@ int main() {
   app->AcceptTransport(network);
   CHECK(transport_changes == published_changes);
   app->ClearMaterializedChangeNotifier();
+  network.messages = {"Retained: ☃ multiline"};
+  network.message_records = {{.id = "retained-message"}};
+  app->AcceptTransport(network);
+  app->ObserveTranscriptScroll({"retained-message", 11});
+  CHECK(app->TranscriptScroll() == (TranscriptAnchor{"retained-message", 10}));
+  auto position = app->ResolveTranscriptScroll();
+  CHECK(position && position->row == 0);
+  network.messages.insert(network.messages.begin(), "Older message");
+  network.message_records.insert(network.message_records.begin(),
+                                 chat::ChatMessageView{.id = "older"});
+  app->AcceptTransport(network);
+  position = app->ResolveTranscriptScroll();
+  CHECK(position && position->row == 1);
+  auto history = network;
+  network.messages.clear();
+  network.message_records.clear();
+  app->AcceptTransport(network);
+  CHECK(!app->ResolveTranscriptScroll() && app->TranscriptScroll().message_id == "retained-message");
+  app->AcceptTransport(history);
+  position = app->ResolveTranscriptScroll();
+  CHECK(position && position->row == 1);
+  app->ObserveTranscriptScroll({});
+  CHECK(app->TranscriptScroll().message_id.empty());
   CHECK(creates == 1);
   app->EditDraft("first");
   app->Send();
@@ -190,11 +225,13 @@ int main() {
     auto& mirror = static_cast<ChatUi&>(session.root());
     CHECK(&mirror != &*app && mirror.editing.draft == "retained");
     CHECK(mirror.presenter->presentation_loaded);
-    CHECK(mirror.text_controls.size() == 8 &&
-          mirror.action_buttons.size() == 3);
-    CHECK(mirror.native_presenters.size() == 12);
-    CHECK(mirror.text_controls.front()->owner.id() == mirror.obj_id);
+    CHECK(mirror.native.text.size() == 8 &&
+          mirror.native.actions.size() == 3);
+    CHECK(mirror.native.presenters.size() == 12);
+    CHECK(mirror.native.text.front()->owner.id() == mirror.obj_id);
     CHECK(mirror.device_state.id() == app->device_state.id());
+    CHECK(mirror.profile_state.transcript.id() == TranscriptStateId());
+    CHECK(mirror.profile_state.preferences.id() == PreferencesId());
   }
   // Native serialization is still used for publication/replay in RAM. It does
   // not imply that a chat business graph may be written to a profile file.
@@ -206,9 +243,9 @@ int main() {
   ae::Domain cold_domain{cold};
   auto restored = LoadApplication<ChatUi>(cold_domain, RootId());
   CHECK(restored->editing.draft == "retained");
-  CHECK(restored->text_controls.size() == 8 &&
-        restored->native_presenters.size() == 12);
-  CHECK(restored->text_controls.front()->owner.id() == RootId());
+  CHECK(restored->native.text.size() == 8 &&
+        restored->native.presenters.size() == 12);
+  CHECK(restored->native.text.front()->owner.id() == RootId());
 #ifdef _WIN32
   ui::windows::EnsureWinControlPresenterRegistration();
   apptraverse::chat::EnsureChatWindowsPresenterRegistration();
@@ -219,15 +256,18 @@ int main() {
     ae::RamDomainStorage embedded_user, embedded_backing;
     auto const& supply = embedded_distilled::shared_chat_ui::kEmbeddedGraph;
     InstallEmbeddedDistilledBacking(embedded_backing, supply);
+    auto constant_ids = EmbeddedSupplyConstantIdSet(supply);
     OverlayDomainStorage overlay{embedded_user, embedded_backing,
-                                 EmbeddedSupplyConstantIdSet(supply)};
+                                 std::move(constant_ids)};
+    CHECK(overlay.IsConstantObject(EventPrefabId()));
     ae::Domain consumer{overlay};
     auto loaded = LoadApplication<ChatUi>(consumer, RootId());
+    loaded->BindCompanionSupply();
     CHECK(!loaded->editing.configured && loaded->client_width() == 840);
     CHECK(loaded->Text(Label::SelectAll) == "Select All");
     CHECK(&*loaded->presenter->window ==
           static_cast<apptraverse::ui::UiWindow*>(&*loaded));
-    CHECK(loaded->text_controls.front()->owner.id() == RootId());
+    CHECK(loaded->native.text.front()->owner.id() == RootId());
     CHECK(loaded->layout_state && loaded->device_state);
 #ifdef _WIN32
     loaded->PrepareLanguage(ui::UiLanguage::kRussian);
@@ -242,7 +282,7 @@ int main() {
           "Не в сети | Некорректный Aether ID хоста");
     CHECK(loaded->participants->rows.front()->primary_text->Resolve(1) ==
           "Zoë");
-    CHECK(loaded->text_controls.at(6)->accessible_label == "Сообщение");
+    CHECK(loaded->native.text.at(6)->accessible_label == "Сообщение");
     remote.status_code = chat::ChatStatus::Unspecified;
     remote.status = "Headless diagnostic";
     loaded->AcceptTransport(remote);

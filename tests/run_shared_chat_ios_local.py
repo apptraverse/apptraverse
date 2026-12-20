@@ -87,8 +87,10 @@ def main(args):
                        check=True, timeout=30)
         simctl("install", args.device, str(args.app), check=True)
         xcodebuild("build-for-testing", args)
-        xcodebuild("test-without-building", args,
-                   "-only-testing:SharedChatUi/LocalSharedChatUi",
+        scroll_test = "SharedChatUi/LocalSharedChatUi/testTranscriptScrollBackgroundAndColdRejoin"
+        selected_tests = ([f"-only-testing:{scroll_test}"] if args.scroll else
+                          ["-only-testing:SharedChatUi/LocalSharedChatUi", f"-skip-testing:{scroll_test}"])
+        xcodebuild("test-without-building", args, *selected_tests,
                    "-parallel-testing-enabled", "NO", "-resultBundlePath", str(bundle))
     finally:
         try:
@@ -109,16 +111,22 @@ def main(args):
                     errors.append(f"{identifier}: {error}")
             if errors:
                 raise RuntimeError("Simulator cleanup failed for " + ", ".join(errors))
-    profile = args.out / "profiles" / "client"
+    profile = args.out / "profiles" / "s0" / "client"
     assert (profile / "local" / "user.bin").stat().st_size > 0
     for path in ("user.bin", "transport/user.bin", "transport/sdk"):
         assert not (profile / path).exists(), path
+    if args.scroll:
+        replica = args.out / "profiles" / "s0" / "client-fixture-peer" / "replica" / "user.bin"
+        assert replica.stat().st_size > 0
+        local = (profile / "local" / "user.bin").read_bytes()
+        assert b"fixture scroll row 18" not in local
     print("PASS native iOS fixture, LOCAL checkpoint, and simulator cleanup")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--device", required=True)
+    parser.add_argument("--scroll", action="store_true", help="Run the transcript position scenario")
     for name in ("app", "out", "derived-data"):
         parser.add_argument(f"--{name}", type=lambda path: Path(path).resolve(), required=True)
     main(parser.parse_args())
