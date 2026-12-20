@@ -157,7 +157,8 @@ class ChatSession {
   void NotifyPushPeers();
   void Start();
   void Stop();
-  // Before Start: persist the native replica and its outstanding deliveries.
+  // Before Start: select a dedicated replica profile. One private native
+  // checkpoint commits portable room state and installation-local delivery.
   // With no store selected, the sample keeps its original RAM-only policy.
   void SetReplicaStore(std::filesystem::path directory);
   // OS connectivity observation, queued onto the SDK/model worker.

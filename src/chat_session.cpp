@@ -51,7 +51,7 @@ namespace apptraverse::chat {
 namespace {
 
 constexpr ae::ObjId kApplicationId{0x7a000001};
-constexpr ae::ObjId kSharedTextLocalRoot{0x7a000002};
+constexpr ae::ObjId kReplicaLocalRoot{0x7a000002};
 constexpr ae::ObjId kApplicationEventPrefabsId{0x7a000010};
 constexpr ae::ObjId kAttachEventPrefabId{0x7a000011};
 constexpr ae::ObjId kExpectEventPrefabId{0x7a000012};
@@ -515,7 +515,7 @@ void AuthorApplicationEventPrefabs(ae::RamDomainStorage& backing) {
   EnsureClientLocalStateRegistration();
   ae::Domain author{backing};
   auto local = ClientLocalState::ptr::Create(
-      ae::CreateWith{author}.with_id(kSharedTextLocalRoot));
+      ae::CreateWith{author}.with_id(kReplicaLocalRoot));
   SaveDistilledRoot(*local);
   auto prefabs = ApplicationEventPrefabs::ptr::Create(
       ae::CreateWith{author}.with_id(kApplicationEventPrefabsId));
@@ -799,7 +799,7 @@ struct ChatSession::Impl {
   ae::RamDomainStorage storage;
   ae::RamDomainStorage local_storage;
   ae::RamDomainStorage backing;
-  std::unique_ptr<ClientLocalDomainStorage> text_storage;
+  std::unique_ptr<ClientLocalDomainStorage> replica_storage;
   std::unique_ptr<OverlayDomainStorage> model_storage;
   std::unique_ptr<ae::Domain> domain;
   Application::ptr app;
@@ -837,18 +837,41 @@ struct ChatSession::Impl {
   ae::ObjId joining_request;
   std::map<std::string,std::set<ae::ObjId>> seen_join_requests;
 
-  std::filesystem::path TextCheckpoint() const {
-    return replica_store / "local" / "checkpoint";
+  bool UsesPartitionedReplica() const {
+    return shared_text || !replica_store.empty();
   }
 
-  bool OpenSharedTextStorage() {
+  std::filesystem::path ReplicaCheckpoint() const {
+    return replica_store / "local" / (shared_text ? "checkpoint" : "chat-checkpoint");
+  }
+
+  bool HasUnsupportedReplica() const {
+    if (replica_store.empty()) return false;
+    std::error_code error;
+    if (std::filesystem::exists(replica_store / "user.bin", error) || error) return true;
+    return !shared_text &&
+        (std::filesystem::exists(replica_store / "local" / "checkpoint" / "user.bin", error) ||
+         error);
+  }
+
+  bool OpenReplicaStorage() {
     ae::RamDomainStorage checkpoint;
-    if (!replica_store.empty() && !LoadUserStorageFile(checkpoint, TextCheckpoint()))
+    if (!replica_store.empty() && !LoadUserStorageFile(checkpoint, ReplicaCheckpoint()))
       return false;
+    if (!shared_text) {
+      if (checkpoint.object_scopes.size() != checkpoint.state.size()) return false;
+      if (checkpoint.state.empty()) {
+        std::error_code error;
+        if (std::filesystem::exists(ReplicaCheckpoint() / "user.bin", error) || error)
+          return false;
+      }
+    }
     for (auto& [id, layers] : checkpoint.state) {
       auto const scope = checkpoint.ReadObjectScope(id);
       if (!scope || !scope->root_id.is_valid() || scope->is_constant) return false;
-      auto& owner = scope->root_id == kSharedTextLocalRoot ? local_storage : storage;
+      if (!shared_text && (!layers || scope->parent_root_id.is_valid() || id == kReplicaLocalRoot))
+        return false;
+      auto& owner = scope->root_id == kReplicaLocalRoot ? local_storage : storage;
       owner.state.emplace(id, std::move(layers));
       owner.object_scopes.emplace(id, *scope);
     }
@@ -857,13 +880,13 @@ struct ChatSession::Impl {
 
     EnsureClientLocalStateRegistration();
     auto const roots = CollectClientLocalRoots(backing);
-    if (!roots.contains(kSharedTextLocalRoot)) return false;
-    text_storage = std::make_unique<ClientLocalDomainStorage>(
+    if (!roots.contains(kReplicaLocalRoot)) return false;
+    replica_storage = std::make_unique<ClientLocalDomainStorage>(
         storage, local_storage, backing, roots);
     return true;
   }
 
-  bool RestoreSharedTextDelivery() {
+  bool RestoreReplicaDelivery() {
     auto* room = CurrentRoom();
     if (!room) return !app->room.is_valid() && storage.state.empty();
     ae::DomainGraph graph{domain.get()};
@@ -877,13 +900,16 @@ struct ChatSession::Impl {
       // but has no base of its own.
       if (!candidate.as<SharedNodeLocalState>()->base.is_valid()) continue;
       if (delivery.is_valid()) {
-        std::cerr << "SharedText LOCAL has multiple live delivery roots\n";
+        std::cerr << (shared_text ? "SharedText" : "ChatSession")
+                  << " LOCAL has multiple live delivery roots\n";
         return false;
       }
       delivery = SharedNodeLocalState::ptr{domain.get(), id, {}, candidate};
     }
     if (!delivery.is_valid()) {
-      std::cerr << "SharedText LOCAL is missing the document delivery root\n";
+      std::cerr << (shared_text
+                        ? "SharedText LOCAL is missing the document delivery root\n"
+                        : "ChatSession LOCAL is missing the room delivery root\n");
       return false;
     }
     room->local_state = std::move(delivery);
@@ -895,6 +921,12 @@ struct ChatSession::Impl {
     if (!CaptureSharedGraph(room, snapshot) || !sync->ValidateBoundGraph(snapshot)) {
       WriteFatalStderr("ChatSession checkpoint room does not match the S0 Event supply\n");
       return false;
+    }
+    if (!shared_text && !replica_store.empty()) {
+      if (storage.state.size() != snapshot.layers.size()) return false;
+      for (auto const& [id, scope] : storage.object_scopes) {
+        if (scope.root_id != room.obj_id || !snapshot.layers.contains(id)) return false;
+      }
     }
     auto matches_supply = [&](SharedPendingPacket const& packet) {
       SharedSyncMessage message;
@@ -918,10 +950,11 @@ struct ChatSession::Impl {
     return true;
   }
 
-  bool CommitSharedTextReplica(ae::RamDomainStorage snapshot) {
+  bool CommitPartitionedReplica(ae::RamDomainStorage snapshot) {
     ae::RamDomainStorage user;
     ae::RamDomainStorage local;
-    if (auto* room = CurrentRoom()) {
+    auto* room = CurrentRoom();
+    if (room) {
       SharedGraphSnapshot portable;
       // Use the existing native graph projection which excludes LocalPtr
       // edges. The delivery ledger is saved independently from that graph.
@@ -934,19 +967,27 @@ struct ChatSession::Impl {
     }
     for (auto& [id, layers] : snapshot.state) {
       if (user.state.contains(id)) continue;
-      ae::ObjectScope const scope{kSharedTextLocalRoot, {}, false};
+      ae::ObjectScope const scope{kReplicaLocalRoot, {}, false};
       local.state.emplace(id, std::move(layers));
       local.object_scopes.emplace(id, scope);
       if (auto object = domain->Find(id)) object->SetObjectScope(scope);
     }
+    if (!shared_text &&
+        (!local.state.contains(kApplicationId) ||
+         (room && !local.state.contains(room->local_state.id())))) return false;
 
     // One private native commit keeps the two disjoint ownership sets at
     // the same durable boundary, before SharedSync sends an ACK.
     ae::RamDomainStorage checkpoint = user;
     checkpoint.state.insert(local.state.begin(), local.state.end());
     checkpoint.object_scopes.insert(local.object_scopes.begin(), local.object_scopes.end());
-    if (!replica_store.empty() && !SaveUserStorageFile(checkpoint, TextCheckpoint()))
+    if (!replica_store.empty() && !SaveUserStorageFile(checkpoint, ReplicaCheckpoint()))
       return false;
+    if (!shared_text) {
+      for (auto const& [id, scope] : user.object_scopes) {
+        if (auto object = domain->Find(id)) object->SetObjectScope(scope);
+      }
+    }
     storage = std::move(user);
     local_storage = std::move(local);
     return true;
@@ -955,11 +996,7 @@ struct ChatSession::Impl {
   bool CommitReplica() {
     ae::RamDomainStorage snapshot;
     SavePersistedObjectGraphToRam(*app, snapshot);
-    if (shared_text) return CommitSharedTextReplica(std::move(snapshot));
-    // Persist messages, event identities and delivery obligations together
-    // before the synchronization engine can acknowledge this commit.
-    if (!replica_store.empty() && !SaveUserStorageFile(snapshot, replica_store))
-      return false;
+    if (UsesPartitionedReplica()) return CommitPartitionedReplica(std::move(snapshot));
     storage = std::move(snapshot);
     return true;
   }
@@ -1011,7 +1048,7 @@ struct ChatSession::Impl {
     WatchPeer(app->source);
     sync->ExpectInitialState(app->expected, app->source, RoomClass(),
                              [this](SharedNode::ptr value) {
-                               if (shared_text)
+                               if (UsesPartitionedReplica())
                                  value->SetObjectScope({value.id(), {}, false});
                                Observe(*value);
                                app->Attach(std::move(value));
@@ -1024,8 +1061,6 @@ struct ChatSession::Impl {
     storage = {};
     local_storage = {};
     backing = {};
-    if (!shared_text && !replica_store.empty() &&
-        !LoadUserStorageFile(storage, replica_store)) return false;
 #if APPTRAVERSE_CHAT_DISTILLATION
     AuthorApplicationEventPrefabs(backing);
 #else
@@ -1034,9 +1069,10 @@ struct ChatSession::Impl {
     InstallEmbeddedDistilledBacking(backing,
                                     embedded_distilled::chat_local_events::kEmbeddedGraph);
 #endif
-    if (shared_text && !OpenSharedTextStorage()) return false;
-    bool const first_launch = shared_text ? local_storage.state.empty() : storage.state.empty();
-    auto& writable = shared_text ? static_cast<ae::IDomainStorage&>(*text_storage)
+    bool const partitioned = UsesPartitionedReplica();
+    if (partitioned && !OpenReplicaStorage()) return false;
+    bool const first_launch = partitioned ? local_storage.state.empty() : storage.state.empty();
+    auto& writable = partitioned ? static_cast<ae::IDomainStorage&>(*replica_storage)
                                  : static_cast<ae::IDomainStorage&>(storage);
     model_storage = std::make_unique<OverlayDomainStorage>(
         writable, backing,
@@ -1048,7 +1084,7 @@ struct ChatSession::Impl {
           ae::CreateWith{*domain}.with_id(kApplicationId));
       app->endpoint = native->EndpointId();
       app->name = name;
-      if (shared_text) app->SetObjectScope({kSharedTextLocalRoot, {}, false});
+      if (partitioned) app->SetObjectScope({kReplicaLocalRoot, {}, false});
       InitializeRuntimeNode(*app);
     } else
 #endif
@@ -1060,6 +1096,7 @@ struct ChatSession::Impl {
       }
       app = Application::ptr{domain.get(), kApplicationId, {}, held};
     }
+    if (partitioned && !shared_text) app->SetObjectScope({kReplicaLocalRoot, {}, false});
     if (!app->BindEventPrefabs()) {
       WriteFatalStderr("invalid ChatSession local event supply\n");
       return false;
@@ -1076,10 +1113,10 @@ struct ChatSession::Impl {
     if (app->endpoint != native->EndpointId()) return false;
     // The local session root owns only the current attachment. Fold detached
     // room links out of its history so a later join can import a fresh snapshot.
-    if (shared_text) {
-      app->SetObjectScope({kSharedTextLocalRoot, {}, false});
+    if (partitioned) {
+      if (shared_text) app->SetObjectScope({kReplicaLocalRoot, {}, false});
       app->SetImmediateEventCompaction(true);
-      if (!RestoreSharedTextDelivery()) return false;
+      if (!RestoreReplicaDelivery()) return false;
     }
     Observe(*app);
     link = std::make_unique<ChatLink>(
@@ -1131,10 +1168,10 @@ struct ChatSession::Impl {
     Room::ptr room;
     if (shared_text) {
       room = TextRoom::ptr::Create(ae::CreateWith{*domain});
-      room->SetObjectScope({room.id(), {}, false});
     } else {
       room = Room::ptr::Create(ae::CreateWith{*domain});
     }
+    if (UsesPartitionedReplica()) room->SetObjectScope({room.id(), {}, false});
     room->host_uid = native->EndpointId();
     room->participants = {host};
     room->links = {host->link};
@@ -1490,12 +1527,8 @@ struct ChatSession::Impl {
     leave_replies.clear();
     text_view_attached = false;
     text_received.clear();
-    // Reject unscoped experimental replicas before creating an adapter.
-    std::error_code old_profile_error;
-    bool const old_text_profile = shared_text && !replica_store.empty() &&
-        std::filesystem::exists(replica_store / "user.bin", old_profile_error);
-    if (old_text_profile || old_profile_error ||
-        (prepare_profile && !prepare_profile())) {
+    // Reject unsupported replica formats before opening the SDK profile.
+    if (HasUnsupportedReplica() || (prepare_profile && !prepare_profile())) {
       SetError(ChatStatus::OpenProfileFailed);
       finished = true;
       Publish();
@@ -1555,7 +1588,7 @@ struct ChatSession::Impl {
           SetError(ChatStatus::IdentitySaveFailed);
         if (!failed && !InitializeModel()) {
           SetError(ChatStatus::InitializationFailed);
-          if (shared_text) {
+          if (UsesPartitionedReplica()) {
             sync.reset();
             link.reset();
             app = {};
@@ -1638,7 +1671,7 @@ struct ChatSession::Impl {
     app = {};
     domain.reset();
     model_storage.reset();
-    text_storage.reset();
+    replica_storage.reset();
 
   }
 };

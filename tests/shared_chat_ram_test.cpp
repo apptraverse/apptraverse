@@ -68,6 +68,147 @@ std::vector<char> ReadCheckpointBytes(std::filesystem::path const& checkpoint) {
   return {std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
 }
 
+std::filesystem::path ChatCheckpoint(std::filesystem::path const& replica) {
+  return replica / "local" / "chat-checkpoint";
+}
+
+ae::ObjId LiveDeliveryId(ae::RamDomainStorage saved) {
+  ae::Domain domain{saved};
+  ae::DomainGraph graph{&domain};
+  ae::ObjId delivery;
+  for (auto const& [id, layers] : saved.state) {
+    if (!layers || !layers->contains(SharedNodeLocalState::kClassId)) continue;
+    auto held = graph.LoadRoot(id);
+    CHECK(held && held->GetClassId() == SharedNodeLocalState::kClassId);
+    if (!held.as<SharedNodeLocalState>()->base.is_valid()) continue;
+    CHECK(!delivery.is_valid());
+    delivery = id;
+  }
+  return delivery;
+}
+
+void TestChatProfileOwnership(std::filesystem::path const& path) {
+  Hub hub;
+  auto factory = [&hub](std::string uid) {
+    return [&hub, uid = std::move(uid)](auto const&) {
+      return ConnectionAdapters{std::make_unique<Transport>(&hub, uid),
+                                std::make_unique<Presence>(&hub)};
+    };
+  };
+  std::string const host_uid = "a1111111-1111-4111-8111-111111111111";
+  std::string const peer_uid = "b2222222-2222-4222-8222-222222222222";
+  auto const host_store = path / "host-replica";
+  auto const peer_store = path / "peer-replica";
+  chat::ChatSession host{path / "host", "Host", {}, {}, {}, factory(host_uid)};
+  chat::ChatSession peer{path / "peer", "Peer", {}, {}, {}, factory(peer_uid)};
+  host.SetReplicaStore(host_store);
+  peer.SetReplicaStore(peer_store);
+  host.Start();
+  peer.Start();
+  Until([&] { return host.View().ready && peer.View().ready; });
+  host.CreateRoom();
+  Until([&] { return host.View().in_room; });
+  peer.JoinRoom(host_uid);
+  Until([&] { return peer.View().in_room; });
+  peer.Stop();
+  host.Send("portable room message");
+  Until([&] { return host.View().messages.size() == 1; });
+  auto const message_id = host.View().message_records.front().id;
+  host.Stop();
+
+  ae::RamDomainStorage source;
+  ae::RamDomainStorage destination;
+  CHECK(LoadUserStorageFile(source, ChatCheckpoint(host_store)));
+  CHECK(LoadUserStorageFile(destination, ChatCheckpoint(peer_store)));
+  auto const host_delivery = LiveDeliveryId(source);
+  auto const peer_delivery = LiveDeliveryId(destination);
+  CHECK(host_delivery.is_valid() && peer_delivery.is_valid() && host_delivery != peer_delivery);
+  auto const host_scope = source.ReadObjectScope(host_delivery);
+  auto const peer_scope = destination.ReadObjectScope(peer_delivery);
+  CHECK(host_scope && peer_scope && host_scope->root_id == peer_scope->root_id);
+  auto const local_root = host_scope->root_id;
+
+  ae::ObjId event_id;
+  {
+    ae::Domain domain{source};
+    ae::DomainGraph graph{&domain};
+    auto held = graph.LoadRoot(host_delivery);
+    CHECK(held && held->GetClassId() == SharedNodeLocalState::kClassId);
+    auto const& frames = held.as<SharedNodeLocalState>()->local_frames;
+    CHECK(!frames.empty());
+    event_id = frames.back().event_id;
+  }
+  auto reject_checkpoint = [&](char const* name, ae::RamDomainStorage const& invalid) {
+    auto const invalid_store = path / name / "replica";
+    auto const invalid_checkpoint = ChatCheckpoint(invalid_store);
+    CHECK(SaveUserStorageFile(invalid, invalid_checkpoint));
+    auto const invalid_bytes = ReadCheckpointBytes(invalid_checkpoint);
+    chat::ChatSession rejected{path / name / "sdk", "Host", {}, {}, {}, factory(host_uid)};
+    rejected.SetReplicaStore(invalid_store);
+    rejected.Start();
+    Until([&] { return rejected.View().status_code == chat::ChatStatus::InitializationFailed; });
+    rejected.Stop();
+    CHECK(ReadCheckpointBytes(invalid_checkpoint) == invalid_bytes);
+  };
+  auto invalid = source;
+  RemoveFixtureEventOrigin(invalid.state, event_id);
+  reject_checkpoint("missing-origin", invalid);
+  invalid = source;
+  invalid.object_scopes.at(event_id).root_id = local_root;
+  reject_checkpoint("wrong-owner", invalid);
+
+  std::erase_if(destination.state, [&](auto const& entry) {
+    return destination.ReadObjectScope(entry.first)->root_id != local_root;
+  });
+  std::erase_if(destination.object_scopes, [&](auto const& entry) {
+    return entry.second.root_id != local_root;
+  });
+  ae::RamDomainStorage portable;
+  for (auto const& [id, layers] : source.state) {
+    auto const scope = source.ReadObjectScope(id);
+    CHECK(scope && layers);
+    if (scope->root_id == local_root) continue;
+    CHECK(!layers->contains(SharedNodeLocalState::kClassId));
+    CHECK(!layers->contains(SharedPeerState::kClassId));
+    portable.state.emplace(id, layers);
+    portable.object_scopes.emplace(id, *scope);
+  }
+  CHECK(portable.state.contains(event_id));
+  CHECK(SaveUserStorageFile(portable, path / "portable"));
+  CHECK(LoadUserStorageFile(portable, path / "portable"));
+  destination.state.merge(portable.state);
+  destination.object_scopes.merge(portable.object_scopes);
+  CHECK(portable.state.empty() && portable.object_scopes.empty());
+  CHECK(SaveUserStorageFile(destination, ChatCheckpoint(peer_store)));
+  peer.Start();
+  Until([&] { return peer.View().ready && peer.View().messages.size() == 1; });
+  CHECK(peer.View().in_room && peer.View().local_uid == peer_uid);
+  CHECK(peer.View().messages.front() == "Host: portable room message");
+  CHECK(peer.View().message_records.front().id == message_id);
+  peer.Stop();
+  CHECK(LoadUserStorageFile(destination, ChatCheckpoint(peer_store)));
+  CHECK(LiveDeliveryId(destination) == peer_delivery);
+  CHECK(!destination.state.contains(host_delivery));
+  CHECK(!std::filesystem::exists(host_store / "user.bin"));
+
+  auto const legacy = path / "legacy";
+  source.object_scopes.clear();
+  CHECK(SaveUserStorageFile(source, legacy));
+  auto const legacy_bytes = ReadCheckpointBytes(legacy);
+  chat::ChatSession unsupported{path / "legacy-sdk", "Host", {}, {}, {},
+      [](auto const&) -> ConnectionAdapters {
+        CHECK(false && "An unsupported profile must not start the adapter");
+        return {};
+      }};
+  unsupported.SetReplicaStore(legacy);
+  unsupported.Start();
+  Until([&] { return unsupported.View().status_code == chat::ChatStatus::OpenProfileFailed; });
+  unsupported.Stop();
+  CHECK(ReadCheckpointBytes(legacy) == legacy_bytes);
+  CHECK(!std::filesystem::exists(ChatCheckpoint(legacy)));
+  std::cout << "PASS ChatSession portable USER, destination LOCAL and native checkpoint rejection\n";
+}
+
 void TestSharedTextProfileOwnership(std::filesystem::path const& path) {
   Hub hub;
   auto make_transport = [&hub](std::string uid) {
@@ -107,19 +248,8 @@ void TestSharedTextProfileOwnership(std::filesystem::path const& path) {
   ae::RamDomainStorage destination;
   CHECK(LoadUserStorageFile(source, checkpoint(owner_path)));
   CHECK(LoadUserStorageFile(destination, checkpoint(reader_path)));
-  auto delivery = [](ae::RamDomainStorage saved) {
-    ae::Domain domain{saved};
-    ae::DomainGraph graph{&domain};
-    for (auto const& [id, layers] : saved.state) {
-      if (!layers || !layers->contains(SharedNodeLocalState::kClassId)) continue;
-      auto held = graph.LoadRoot(id);
-      CHECK(held && held->GetClassId() == SharedNodeLocalState::kClassId);
-      if (held.as<SharedNodeLocalState>()->base.is_valid()) return id;
-    }
-    return ae::ObjId{};
-  };
-  auto const from_delivery = delivery(source);
-  auto const to_delivery = delivery(destination);
+  auto const from_delivery = LiveDeliveryId(source);
+  auto const to_delivery = LiveDeliveryId(destination);
   CHECK(from_delivery.is_valid() && to_delivery.is_valid() && from_delivery != to_delivery);
   auto const local_root = destination.ReadObjectScope(to_delivery)->root_id;
   CHECK(source.ReadObjectScope(from_delivery)->root_id == local_root);
@@ -196,7 +326,7 @@ void TestSharedTextProfileOwnership(std::filesystem::path const& path) {
     exported.state.emplace(id, layers);
     exported.object_scopes.emplace(id, *scope);
   }
-  CHECK(!exported.state.empty() && !delivery(exported).is_valid());
+  CHECK(!exported.state.empty() && !LiveDeliveryId(exported).is_valid());
   CHECK(SaveUserStorageFile(exported, path / "portable"));
   CHECK(LoadUserStorageFile(exported, path / "portable"));
   std::size_t const copied = exported.state.size();
@@ -211,7 +341,7 @@ void TestSharedTextProfileOwnership(std::filesystem::path const& path) {
   CHECK(reader.View().document_text == "portable text\n");
   reader.Stop();
   CHECK(LoadUserStorageFile(destination, checkpoint(reader_path)));
-  CHECK(delivery(destination) == to_delivery);
+  CHECK(LiveDeliveryId(destination) == to_delivery);
   CHECK(!destination.state.contains(from_delivery));
 
   auto const old = path / "old-replica";
@@ -360,7 +490,7 @@ int main() {
     peer.JoinRoom(host_id);
     Until([&] { return peer.View().in_room && peer.View().messages.size() == 3; });
     peer.Stop();
-    CHECK(std::filesystem::exists(replay_profile / "user.bin"));
+    CHECK(std::filesystem::exists(ChatCheckpoint(replay_profile) / "user.bin"));
     peer.Start();
     Until([&] {
       return peer.View().ready && peer.View().in_room && peer.View().messages.size() == 3;
@@ -474,6 +604,7 @@ int main() {
     host.Stop();
     std::cout << "PASS shared text append, timestamp, snapshot, removal, leave and restart\n";
   }
+  TestChatProfileOwnership(path / "shared-chat-s0");
   TestSharedTextProfileOwnership(path / "shared-text-s0");
   std::filesystem::remove_all(path);
   std::cout << "PASS chat RAM commit/checkpoint, same-identity "

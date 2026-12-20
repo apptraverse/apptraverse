@@ -216,7 +216,9 @@ async def verify_transcript_scroll(args):
     client.verify_local_profile()
     local = (client.profile / "local" / "user.bin").read_bytes()
     assert FINAL_ORIGINAL_ROW.encode() not in local and APPENDED_ROW.encode() not in local
-    assert (args.out / "scroll-client-fixture-peer" / "replica" / "user.bin").stat().st_size > 0
+    fixture_checkpoint = (args.out / "scroll-client-fixture-peer" /
+                          "replica" / "local" / "chat-checkpoint" / "user.bin")
+    assert fixture_checkpoint.stat().st_size > 0
 
     async with NativeChat(args, "client", **target) as restarted:
         await restarted.wait("cold LOCAL preserves unresolved anchor with an empty transcript", lambda state:

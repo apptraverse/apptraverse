@@ -63,6 +63,16 @@ offset to restore when peer history arrives. The SDK identity belongs to the
 transport's separate profile. Keep earlier experimental files for the build
 that authored them.
 
+The Apple transcript acceptance fixture explicitly enables a separate room
+replica for its synthetic host. Its private
+`replica/local/chat-checkpoint/user.bin` commits the room graph and the
+fixture's local delivery ledger atomically before SharedSync acknowledges an
+Event. Room objects and their Events have the room's USER owner. The fixture
+application and delivery ledger have the installation's LOCAL owner. A USER
+export consists of the room-owned records from this checkpoint. Use a fresh
+fixture profile for the current format and retain any earlier
+`replica/user.bin` with the build that authored it.
+
 On Windows and GTK an ordinary Debug run builds a fresh UI graph under
 `debug-run-*`. Pass `--load-only` to use the embedded S0 supply and reopen
 the selected UI profile in Debug. Shipping consumers use the embedded supply
