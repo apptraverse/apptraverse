@@ -51,29 +51,37 @@ EM_JS(int, ApptraverseListRowCount, (emscripten::EM_VAL list), {
 
 EM_JS(void, ApptraverseListClearRows, (emscripten::EM_VAL list), {
   var el = Emval.toValue(Number(list));
+  el.__apptraverseRowsChanged = true;
   while (el.firstChild) {
     el.removeChild(el.firstChild);
   }
 });
 
 EM_JS(void, ApptraverseListAppendRow, (emscripten::EM_VAL list, int row_index,
-                                        const char* text_utf8), {
+                                        unsigned row_id, const char* text_utf8), {
   var el = Emval.toValue(Number(list));
   var row = document.createElement('div');
   row.className = 'apptraverse-list-row';
   row.dataset.rowIndex = String(row_index);
+  row.dataset.rowId = String(row_id >>> 0);
   row.id = el.id + '-option-' + row_index;
   row.setAttribute('role', 'option');
   row.textContent = UTF8ToString(Number(text_utf8));
   el.appendChild(row);
+  el.__apptraverseRowsChanged = true;
 });
 
 EM_JS(void, ApptraverseListUpdateRowText, (emscripten::EM_VAL list, int row_index,
-                                            const char* text_utf8), {
+                                            unsigned row_id, const char* text_utf8), {
   var el = Emval.toValue(Number(list));
   var row = el.children[row_index];
   if (row) {
-    row.textContent = UTF8ToString(Number(text_utf8));
+    var text = UTF8ToString(Number(text_utf8)), identity = String(row_id >>> 0);
+    if (row.textContent !== text || row.dataset.rowId !== identity) {
+      row.textContent = text;
+      row.dataset.rowId = identity;
+      el.__apptraverseRowsChanged = true;
+    }
   }
 });
 
@@ -104,6 +112,85 @@ EM_JS(void, ApptraverseListApplySelection, (emscripten::EM_VAL list,
 EM_JS(void, ApptraverseBindListInteraction, (emscripten::EM_VAL list,
                                               void* self, int selectable), {
   var el = Emval.toValue(Number(list));
+  var state = {alive: true, enabled: false, desired: null, pending: false,
+    restoring: false, syncing: false, raf: 0, settle: 0, observer: null,
+    ignoredTop: null, lastSent: null};
+  el.__apptraverseListScroll = state;
+  var cancelFrames = function() {
+    if (state.raf) cancelAnimationFrame(state.raf);
+    if (state.settle) cancelAnimationFrame(state.settle);
+    state.raf = state.settle = 0;
+  };
+  var visible = function() {
+    return el.isConnected && el.getClientRects().length && el.clientHeight > 0;
+  };
+  state.schedule = function() {
+    if (!state.alive || !state.enabled || !state.pending || state.raf) return;
+    state.raf = requestAnimationFrame(function() {
+      state.raf = 0;
+      // Paged windows are display:none until selected. ResizeObserver retries
+      // when native layout gives the list its real visible client rectangle.
+      if (!state.alive || !state.pending || !visible()) return;
+      state.restoring = true;
+      state.pending = false;
+      var desired = state.desired;
+      var row = Array.from(el.children).find(function(item) {
+        return item.dataset.rowId === String(desired.row);
+      });
+      var target = 0;
+      if (row) {
+        var box = el.getBoundingClientRect(), rect = row.getBoundingClientRect();
+        var offset = Math.min(desired.offset, Math.max(0, Math.ceil(rect.height) - 1));
+        target = el.scrollTop + rect.top - (box.top + el.clientTop) + offset;
+      }
+      // Missing imported identities temporarily display top; never submit that
+      // fallback as a replacement for the device's retained LOCAL anchor.
+      el.scrollTop = Math.max(0, target);
+      state.ignoredTop = el.scrollTop;
+      state.lastSent = null;
+      if (state.settle) cancelAnimationFrame(state.settle);
+      state.settle = requestAnimationFrame(function() {
+        state.settle = requestAnimationFrame(function() {
+          state.settle = 0;
+          if (state.alive) state.restoring = false;
+        });
+      });
+    });
+  };
+  state.cancel = function() {
+    cancelFrames();
+    state.pending = state.restoring = false;
+  };
+  var userInput = function() {
+    if (!state.enabled) return;
+    state.cancel();
+    // Keep the last programmatic coordinate ignored until native scrolling
+    // actually moves it, even if an input arrives before the queued echo.
+  };
+  var scrollFn = function() {
+    if (!state.alive || !state.enabled || state.syncing || state.pending ||
+        state.restoring || !visible() || el.scrollTop === state.ignoredTop) return;
+    var top = el.getBoundingClientRect().top + el.clientTop;
+    var row = Array.from(el.children).find(function(item) {
+      return item.getBoundingClientRect().bottom > top;
+    });
+    if (!row) return;
+    var rect = row.getBoundingClientRect();
+    var offset = Math.min(Math.max(0, Math.round(top - rect.top)),
+                          Math.max(0, Math.ceil(rect.height) - 1));
+    var identity = Number(row.dataset.rowId) >>> 0;
+    var key = identity + ':' + offset;
+    if (key === state.lastSent) return;
+    state.ignoredTop = null;
+    state.lastSent = key;
+    Module['_ApptraverseWebUiListScrolled'](self, identity, offset);
+  };
+  state.scroll = scrollFn;
+  state.input = userInput;
+  el.addEventListener('scroll', scrollFn, {passive: true});
+  ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function(name) {
+    el.addEventListener(name, userInput, {passive: true});
+  });
   var clickFn = function(ev) {
     if (ev.detail > 1) {
       return;
@@ -157,8 +244,58 @@ EM_JS(void, ApptraverseBindListInteraction, (emscripten::EM_VAL list,
   }
 });
 
+EM_JS(void, ApptraverseBeginListSync, (emscripten::EM_VAL list), {
+  var state = Emval.toValue(Number(list)).__apptraverseListScroll;
+  state.syncing = true;
+});
+
+EM_JS(void, ApptraverseRestoreListScroll, (emscripten::EM_VAL list,
+                                         int enabled, unsigned row_id, int offset), {
+  var el = Emval.toValue(Number(list)), state = el.__apptraverseListScroll;
+  state.syncing = false;
+  var rowsChanged = !!el.__apptraverseRowsChanged;
+  el.__apptraverseRowsChanged = false;
+  state.enabled = !!enabled;
+  if (!state.enabled) {
+    state.cancel();
+    if (state.observer) state.observer.disconnect();
+    state.observer = null;
+    state.desired = null;
+    return;
+  }
+  if (!state.observer) {
+    state.observer = new ResizeObserver(function() {
+      if (!state.alive || !state.enabled || !state.desired) return;
+      state.pending = true;
+      state.schedule();
+    });
+    state.observer.observe(el);
+  }
+  var desired = {row: row_id >>> 0, offset: Math.max(0, offset)};
+  var changed = !state.desired || state.desired.row !== desired.row ||
+                state.desired.offset !== desired.offset;
+  state.desired = desired;
+  // The mirror's acknowledgement of the current native position is not a new
+  // restoration request. Unrelated publications leave the live viewport alone.
+  if (rowsChanged || (changed && state.lastSent !== desired.row + ':' + desired.offset)) {
+    state.pending = true;
+    state.schedule();
+  }
+});
+
 EM_JS(void, ApptraverseUnbindListInteraction, (emscripten::EM_VAL list), {
   var el = Emval.toValue(Number(list));
+  var state = el.__apptraverseListScroll;
+  if (state) {
+    state.alive = false;
+    state.cancel();
+    if (state.observer) state.observer.disconnect();
+    el.removeEventListener('scroll', state.scroll);
+    ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function(name) {
+      el.removeEventListener(name, state.input);
+    });
+    delete el.__apptraverseListScroll;
+  }
   var clickFn = el.__apptraverseListClick;
   if (clickFn) {
     el.removeEventListener('click', clickFn);
@@ -190,6 +327,11 @@ EMSCRIPTEN_KEEPALIVE void ApptraverseWebUiListRowActivated(void* ctx,
   static_cast<WebListContainerPresenter*>(ctx)->HandleDomActivation(row_index);
 }
 
+EMSCRIPTEN_KEEPALIVE void ApptraverseWebUiListScrolled(void* ctx,
+                                                     unsigned row_id, int offset) {
+  static_cast<WebListContainerPresenter*>(ctx)->HandleDomScroll(row_id, offset);
+}
+
 }  // extern "C"
 
 struct WebListContainerDomRefs {
@@ -208,6 +350,19 @@ void WebListContainerPresenter::HandleDomActivation(int row_index) {
     return;
   }
   SubmitListRowActivatedFromUi(static_cast<std::size_t>(row_index));
+}
+
+void WebListContainerPresenter::HandleDomScroll(unsigned row_id, int offset) {
+  if (applying_mirror_sync_) return;
+  // Resolve the stable identity against the displayed mirror. A queued native
+  // report may outlive a removed row; it must not address its replacement.
+  container.Load();
+  for (auto const& row : container->rows) {
+    if (row.id().id() == row_id) {
+      SubmitListScrollFromUi({row.id(), offset});
+      return;
+    }
+  }
 }
 
 void WebListContainerPresenter::OnLoad() {
@@ -245,17 +400,18 @@ void WebListContainerPresenter::SyncFromMirror() {
       ResolveListRowPrimaryTexts(language_index);
 
   applying_mirror_sync_ = true;
+  ApptraverseBeginListSync(dom_refs_->list_element);
   int const dom_count = ApptraverseListRowCount(dom_refs_->list_element);
   if (dom_count != static_cast<int>(desired.size())) {
     ApptraverseListClearRows(dom_refs_->list_element);
     for (std::size_t i = 0; i < desired.size(); ++i) {
       ApptraverseListAppendRow(dom_refs_->list_element, static_cast<int>(i),
-                               desired[i].c_str());
+                               container->rows[i].id().id(), desired[i].c_str());
     }
   } else {
     for (std::size_t i = 0; i < desired.size(); ++i) {
       ApptraverseListUpdateRowText(dom_refs_->list_element, static_cast<int>(i),
-                                   desired[i].c_str());
+                                   container->rows[i].id().id(), desired[i].c_str());
     }
   }
   if (notify_list_selection_change) {
@@ -269,6 +425,9 @@ void WebListContainerPresenter::SyncFromMirror() {
                                             layout_height, control_id});
   ApptraverseSetListLayout(dom_refs_->list_element, layout.x, layout.y,
                            layout.width, layout.height);
+  auto const anchor = PresentationScrollAnchor();
+  ApptraverseRestoreListScroll(dom_refs_->list_element, anchor.has_value() ? 1 : 0,
+      anchor ? anchor->row_id.id() : 0, anchor ? anchor->offset_dip : 0);
 }
 
 void WebListContainerPresenter::OnModelChanged() { SyncFromMirror(); static_cast<WebDesktopWindowPresenter*>(window_presenter.operator->())->RefreshLayout(); }

@@ -10,6 +10,8 @@
 // This S0 application composes the ordinary UI components and generic hosts.
 namespace apptraverse::example::surface_ui {
 class SurfaceApplication;
+class SurfaceEventPrefabs;
+void BindSurfaceEventPrefabs(SurfaceApplication&);
 class SurfaceWindow;
 class SurfaceAction : public NodeFor<SurfaceAction, ui::UiPushButton> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::surface_ui::Action", SurfaceAction, ui::UiPushButton, 0)
@@ -62,7 +64,10 @@ class SurfaceApplication : public NodeFor<SurfaceApplication> {
  public:
   explicit SurfaceApplication(ae::ObjProp prop) : NodeFor{prop} {}
   AE_OBJECT_REFLECT(AE_MMBR(windows), AE_MMBR(current), AE_MMBR(order), AE_MMBR(next_number), AE_MMBR(v1), AE_MMBR(resources))
-  template <class D> void Load(ae::Version<0>, D& d) { d(base_, windows, current, order, next_number, v1, resources); }
+  template <class D> void Load(ae::Version<0>, D& d) {
+    d(base_, windows, current, order, next_number, v1, resources);
+    BindSurfaceEventPrefabs(*this);
+  }
   template <class D> void Save(ae::Version<0>, D& d) const { d(base_, windows, current, order, next_number, v1, resources); }
   std::vector<SurfaceWindow::ptr> windows;
   ae::ObjId current;
@@ -75,6 +80,7 @@ class SurfaceApplication : public NodeFor<SurfaceApplication> {
     ids.insert(resources.definition.id());
   }
   SurfaceFactories factories; // Runtime capabilities, never serialized.
+  ae::ObjPtr<SurfaceEventPrefabs> event_prefabs; // Runtime BACKING binding, never serialized.
   std::function<void()> stop_when_empty;
   ae::ObjId focus_request; // One-shot model command intent, never replayed.
   void Add();
@@ -120,6 +126,27 @@ class OrderSurfaceUiEvent : public EventFor<SurfaceApplication, OrderSurfaceUiEv
   AE_OBJECT_REFLECT(AE_MMBR(ids))
   std::vector<ae::ObjId> ids;
 };
+class SurfaceEventPrefabs : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::surface_ui::EventPrefabs", SurfaceEventPrefabs, ae::Obj, 0)
+ protected:
+  SurfaceEventPrefabs() = default;
+ public:
+  explicit SurfaceEventPrefabs(ae::ObjProp prop) : Obj{prop} {}
+  AddSurfaceUiEvent::ptr add;
+  RemoveSurfaceUiEvent::ptr remove;
+  SelectSurfaceUiEvent::ptr select;
+  OrderSurfaceUiEvent::ptr order;
+  AE_OBJECT_REFLECT(AE_MMBR(add), AE_MMBR(remove), AE_MMBR(select), AE_MMBR(order))
+  template<class D> void Load(ae::Version<0>, D& d) { d(base_, add, remove, select, order); }
+  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, add, remove, select, order); }
+};
+// Outside the established authored 1000..9999 sequence: adding these roots
+// does not move any existing application/window/resource identity.
+inline constexpr std::uint32_t kSurfaceEventPrefabsId = 0x793002;
+inline constexpr std::uint32_t kSurfaceAddEventPrefabId = 0x793003;
+inline constexpr std::uint32_t kSurfaceRemoveEventPrefabId = 0x793004;
+inline constexpr std::uint32_t kSurfaceSelectEventPrefabId = 0x793005;
+inline constexpr std::uint32_t kSurfaceOrderEventPrefabId = 0x793006;
 ui::UiLocalizationString::ptr MakeSurfaceLabel(ae::Domain&, Node&, std::string, std::string, int);
 SurfaceWindow::ptr MakeSurfaceWindow(SurfaceApplication&, std::uint32_t);
 ae::ObjId ApplicationId();
