@@ -17,11 +17,12 @@ DRAFT = "fixture unsent draft"
 
 
 class NativeChat:
-    def __init__(self, executable, out, role, profile_name=None, light_environment=False):
-        self.executable = executable
-        self.out = out
+    def __init__(self, args, role, profile_name=None, light_environment=False):
+        self.executable = args.exe
+        self.out = args.out
+        self.timeout = args.timeout
         self.role = role
-        self.profile = out / (profile_name or role)
+        self.profile = self.out / (profile_name or role)
         self.light_environment = light_environment
         self.state = {}
 
@@ -69,7 +70,7 @@ class NativeChat:
     async def wait(self, label, condition):
         loop = asyncio.get_running_loop()
         next_snapshot = loop.time()
-        async with asyncio.timeout(120):
+        async with asyncio.timeout(self.timeout):
             while not condition(self.state):
                 if self.process.returncode is not None:
                     raise RuntimeError(f"{label}: fixture exited {self.process.returncode}")
@@ -148,13 +149,13 @@ async def main(args):
     args.out.mkdir(parents=True, exist_ok=False)
     if args.record_only:
         for role in ("client", "host"):
-            async with NativeChat(args.exe, args.out, role) as chat:
+            async with NativeChat(args, role) as chat:
                 await chat.wait(f"{role} initial native window", lambda state:
                                 state.get("ready") and state.get("window_frame"))
                 await chat.capture(f"{role}-baseline", args.screenshots)
         return
 
-    async with NativeChat(args.exe, args.out, "client") as client:
+    async with NativeChat(args, "client") as client:
         await client.wait("client with Join and disabled Send before entry",
                           lambda state: state.get("ready") and state.get("join_enabled")
                           and not state.get("send_enabled"))
@@ -180,7 +181,7 @@ async def main(args):
                           and state.get("messages") == messages)
         await client.capture("client-draft-after-unhide", args.screenshots)
 
-    async with NativeChat(args.exe, args.out, "host") as host:
+    async with NativeChat(args, "host") as host:
         await host.wait("host with Copy and Send", lambda state: state.get("in_room")
                         and state.get("role_ready") and state.get("send_enabled"))
         await host.capture("host-room", args.screenshots)
@@ -201,12 +202,12 @@ async def main(args):
     host.verify_local_profile()
     client.verify_local_profile()
 
-    async with NativeChat(args.exe, args.out, "host") as restarted:
+    async with NativeChat(args, "host") as restarted:
         await restarted.wait("cold reopen restores native window frame", lambda state:
                              state.get("ready") and all(abs(a - b) <= 3 for a, b in
                                  zip(state.get("window_frame", (0, 0, 0, 0)), resized)))
         await restarted.capture("host-cold-reopen", args.screenshots)
-    async with NativeChat(args.exe, args.out, "client") as restarted:
+    async with NativeChat(args, "client") as restarted:
         await restarted.wait("cold client starts with an empty draft and conversation", lambda state:
                              state.get("ready") and state.get("join_enabled")
                              and not state["in_room"] and not state["messages"]
@@ -216,7 +217,7 @@ async def main(args):
 
     if args.local_seed_profile:
         source = args.local_seed_profile / "local" / "user.bin"
-        seeded = NativeChat(args.exe, args.out, "client", profile_name="dark-local-seed",
+        seeded = NativeChat(args, "client", profile_name="dark-local-seed",
                             light_environment=True)
         local = seeded.profile / "local"
         local.mkdir(parents=True)
@@ -237,6 +238,11 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=lambda path: Path(path).resolve(), required=True)
     parser.add_argument("--screenshots", action="store_true")
     parser.add_argument("--record-only", action="store_true")
+    parser.add_argument("--timeout", type=int, default=120, metavar="SECONDS",
+                        help="Time per native observation on a loaded host (default: 120)")
     parser.add_argument("--local-seed-profile", type=lambda path: Path(path).resolve())
     parser.add_argument("--copy", action="store_true", help="Write the synthetic host ID to the system clipboard")
-    asyncio.run(main(parser.parse_args()))
+    args = parser.parse_args()
+    if args.timeout < 1:
+        parser.error("--timeout must be positive")
+    asyncio.run(main(args))
