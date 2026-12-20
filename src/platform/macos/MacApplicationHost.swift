@@ -290,12 +290,11 @@ private struct MacRestorableList: View {
                 }
             })
             .accessibilityIdentifier("list-row-\(row.id)")
-            .accessibilityAddTraits(selected ? [.isSelected] : [])
-            .accessibilityAction {
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(.default) {
                 listFocused = true
                 adapter.selection.wrappedValue = row.id
             }
-            .accessibilityAction(named: Text("Open")) { adapter.activate(row.id) }
     }
 
     private func moveSelection(_ direction: MoveCommandDirection, reader: ScrollViewProxy) {
@@ -428,7 +427,7 @@ private struct MacListControl: View {
                             .contentShape(Rectangle())
                             .tag(row.id)
                             .accessibilityIdentifier("list-row-\(row.id)")
-                            .accessibilityAction(named: Text("Open")) { adapter.activate(row.id) }
+                            .accessibilityAction(.default) { adapter.activate(row.id) }
                     }
                 }
                 .contextMenu(forSelectionType: UInt64.self, menu: { _ in windowMenu }) { selection in
