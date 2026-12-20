@@ -15,12 +15,21 @@ public struct AppleConstraintLayout: Layout {
     let definition: ATAppleWindowLayout
     let viewport: CGSize
     let compactDefinition: ATAppleWindowLayout?
+    private let fitsContent: Bool
 
     public init(definition: ATAppleWindowLayout, viewport: CGSize,
                 compactDefinition: ATAppleWindowLayout? = nil) {
         self.definition = definition
         self.viewport = viewport
         self.compactDefinition = compactDefinition
+        fitsContent = false
+    }
+
+    init(definition: ATAppleWindowLayout, fittingWidth: CGFloat) {
+        self.definition = definition
+        viewport = CGSize(width: fittingWidth, height: 0)
+        compactDefinition = nil
+        fitsContent = true
     }
 
     public func makeCache(subviews: Subviews) -> ATAppleLayoutResult? { nil }
@@ -54,6 +63,14 @@ public struct AppleConstraintLayout: Layout {
         }
         let ids = controls.map { NSNumber(value: $0.id) }
         let result = definition.solveViewport(viewport, controlIDs: ids, measure: measure)
+        if fitsContent {
+            let width = min(viewport.width, CGFloat(result.preferredWidth.rounded(.up)))
+            if width < viewport.width {
+                // Measure the wrapped height again at the chosen width.
+                return definition.solveViewport(CGSize(width: width, height: 0),
+                                                controlIDs: ids, measure: measure)
+            }
+        }
         if let compactDefinition, result.preferredWidth > viewport.width {
             return compactDefinition.solveViewport(viewport, controlIDs: ids, measure: measure)
         }
