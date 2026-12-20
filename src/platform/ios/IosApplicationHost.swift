@@ -15,16 +15,20 @@ struct IosListRowSnapshot: Identifiable, Equatable {
     let text: String
 }
 
+public typealias IosButtonContent = (String, @escaping () -> Void) -> AnyView
+
 final class IosButtonAdapter: ObservableObject, Identifiable {
     let id: UInt64
+    let contentBuilder: IosButtonContent?
     weak var commandSink: IosUiCommandSink?
     @Published private(set) var title = ""
     @Published private(set) var enabled = false
     private(set) var controlID: UInt32 = 0
 
-    init(token: UInt64, commandSink: IosUiCommandSink) {
+    init(token: UInt64, commandSink: IosUiCommandSink, contentBuilder: IosButtonContent? = nil) {
         id = token
         self.commandSink = commandSink
+        self.contentBuilder = contentBuilder
     }
 
     func sync(_ state: ATIosButtonState) {
@@ -82,6 +86,14 @@ struct IosWindowSnapshot {
     let state: ATIosWindowState
     let buttons: [IosButtonAdapter]
     let lists: [IosListAdapter]
+    let custom: [IosCustomContent]
+}
+
+struct IosCustomContent: Identifiable {
+    let id: UInt64
+    let controlID: UInt32
+    let overlayControlID: UInt32
+    let view: AnyView
 }
 
 final class IosWindowSceneModel: ObservableObject, Identifiable {
@@ -90,6 +102,7 @@ final class IosWindowSceneModel: ObservableObject, Identifiable {
     var state: ATIosWindowState
     var buttons: [IosButtonAdapter] = []
     var lists: [IosListAdapter] = []
+    var pendingCustom: [UInt64: IosCustomContent] = [:]
     @Published private(set) var snapshot: IosWindowSnapshot?
 
     init(token: UInt64, state: ATIosWindowState) {
@@ -101,7 +114,8 @@ final class IosWindowSceneModel: ObservableObject, Identifiable {
     var title: String { state.title }
 
     func publish() {
-        snapshot = IosWindowSnapshot(state: state, buttons: buttons, lists: lists)
+        snapshot = IosWindowSnapshot(state: state, buttons: buttons, lists: lists,
+            custom: pendingCustom.values.sorted { ($0.controlID, $0.id) < ($1.controlID, $1.id) })
     }
 }
 
@@ -166,7 +180,8 @@ private struct IosButtonControl: View {
 
     var body: some View {
         Group {
-            if material { button.buttonStyle(IosMaterialButtonStyle()) }
+            if let builder = adapter.contentBuilder { builder(adapter.title, adapter.click) }
+            else if material { button.buttonStyle(IosMaterialButtonStyle()) }
             else { button.buttonStyle(.bordered) }
         }
         .disabled(!adapter.enabled)
@@ -219,6 +234,14 @@ private struct IosWindowView: View {
         AppleConstraintLayout(definition: snapshot.state.layout, viewport: viewport) {
             ForEach(snapshot.buttons) { IosButtonControl(adapter: $0) }
             ForEach(snapshot.lists) { IosListControl(adapter: $0) }
+            ForEach(snapshot.custom.filter { $0.overlayControlID == 0 }) { item in
+                item.view.overlay(alignment: .bottom) {
+                    ForEach(snapshot.custom.filter { $0.overlayControlID == item.controlID }) {
+                        $0.view
+                    }
+                }
+                .layoutValue(key: AppleControlID.self, value: item.controlID)
+            }
         }
     }
 
@@ -514,6 +537,10 @@ private struct IosPresentation {
 }
 
 public final class IosApplicationHost: NSObject, ObservableObject, ATIosApplicationBridgeDelegate {
+    public var buttonContent: IosButtonContent?
+    public var willStopSession: (() -> Void)?
+    public var sessionDidFinish: ((Int32) -> Void)?
+
     private let bridgeFactory: (ATIosApplicationBridgeDelegate) -> ATIosApplicationBridge
     private(set) var bridge: ATIosApplicationBridge!
     private(set) var scenes: [UInt64: IosWindowSceneModel] = [:]
@@ -547,6 +574,18 @@ public final class IosApplicationHost: NSObject, ObservableObject, ATIosApplicat
 
     deinit { bridge?.requestStop() }
 
+    // Extend the next published snapshot of an existing model window.
+    // The application presenter remains responsible for data and commands.
+    public func setCustomContent(token: UInt64, parent: UInt64, order: UInt32,
+                                 view: AnyView, overlayControl: UInt32 = 0) {
+        scenes[parent]!.pendingCustom[token] = IosCustomContent(
+            id: token, controlID: order, overlayControlID: overlayControl, view: view)
+    }
+
+    public func removeCustomContent(token: UInt64, parent: UInt64) {
+        scenes[parent]!.pendingCustom.removeValue(forKey: token)
+    }
+
     func observeSettings(_ settings: IosSystemSettings) {
         let value = settings.bridgeSettings()
         latestSettings = value
@@ -555,6 +594,10 @@ public final class IosApplicationHost: NSObject, ObservableObject, ATIosApplicat
 
     public func startIfNeeded() {
         guard !started && !manualStop && applicationActive else { return }
+        startSession()
+    }
+
+    private func startSession() {
         started = true
         stopping = false
         bridge = bridgeFactory(self)
@@ -591,14 +634,26 @@ public final class IosApplicationHost: NSObject, ObservableObject, ATIosApplicat
 
     public func closeDetailFromUi() {
         guard started && !stopping, let scene = activeScene, activeToken != pageTokens.first else { return }
-        _ = bridge.requestCloseWindow(scene.id)
+        if bridge.requestCloseWindow(scene.id) { beginStopping() }
     }
 
     public func requestStop() {
+        guard !manualStop else { return }
         manualStop = true
-        guard started && !stopping else { return }
-        stopping = true
+        if !started {
+            // An embedding app can replace its session before the view mounts.
+            // Complete its normal teardown and persistence before replacement.
+            guard sessionDidFinish != nil, lastExitStatus == nil else { return }
+            startSession()
+        }
+        guard !stopping else { return }
+        beginStopping()
         bridge.requestStop()
+    }
+
+    private func beginStopping() {
+        stopping = true
+        willStopSession?()
     }
 
     public func sceneWillDeactivate() {
@@ -649,7 +704,7 @@ public final class IosApplicationHost: NSObject, ObservableObject, ATIosApplicat
 
     public func bridge(_ bridge: ATIosApplicationBridge, loadButton token: UInt64) {
         let state = bridge.buttonState(token)
-        let adapter = IosButtonAdapter(token: token, commandSink: bridge)
+        let adapter = IosButtonAdapter(token: token, commandSink: bridge, contentBuilder: buttonContent)
         adapter.sync(state)
         buttons[token] = adapter
         scenes[state.parentToken]!.buttons.append(adapter)
@@ -691,13 +746,16 @@ public final class IosApplicationHost: NSObject, ObservableObject, ATIosApplicat
     }
 
     public func bridgeModelDidFinish(_ bridge: ATIosApplicationBridge) {
-        lastExitStatus = Int(bridge.finishTeardown())
+        if !stopping { beginStopping() }
+        let status = bridge.finishTeardown()
+        lastExitStatus = status
         self.bridge = nil
         started = false
         stopping = false
         pendingPresentation = IosPresentation()
         presentation = pendingPresentation
         suspension.end()
+        sessionDidFinish?(Int32(status))
     }
 
     public func bridge(_ bridge: ATIosApplicationBridge, backgroundSaveDidFinish result: Int) {
