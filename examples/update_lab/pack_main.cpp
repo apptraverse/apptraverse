@@ -22,6 +22,7 @@ int main(int argc, char** argv) {
     auto seed = DistillRelease(0);
     Emit(out, "kSeedSupply", FullState(seed.embedded, 0));
     Emit(out, "kSeedRelease", Encode(seed.definition));
+    Emit(out, "kRuntimePrefabs", FullState(BuildRuntimePrefabs(), 0));
     // The same root placement pass supplies bytes for all three destinations.
     auto installed_seed = DistillRelease(0, "native-bootstrap", true);
     Emit(out, "kInstalledBootstrap", FullState(installed_seed.embedded, 0));
@@ -67,6 +68,7 @@ int main(int argc, char** argv) {
       object->name = "User label " + std::to_string(n) + ": " +
           (n % 3 == 0 ? "Локализованный текст" : n % 3 == 1 ? "Localized text" : "Lokalisierter Text");
       object->badge = "S1 / prefab R3";
+      object->badge_available = true;
       object->owns_badge = false;
       object.Save(); keep.push_back(object);
     }
