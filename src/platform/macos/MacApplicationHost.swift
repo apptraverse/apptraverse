@@ -192,17 +192,6 @@ private struct MacListControl: View {
 
 private let fullscreenKey = KeyEquivalent("\u{F70E}")
 
-private struct MacWindowTokenKey: FocusedValueKey {
-    typealias Value = UInt64
-}
-
-extension FocusedValues {
-    fileprivate var macWindowToken: UInt64? {
-        get { self[MacWindowTokenKey.self] }
-        set { self[MacWindowTokenKey.self] = newValue }
-    }
-}
-
 private struct MacWindowContent: View {
     let host: MacApplicationHost
     let adapter: MacWindowAdapter
@@ -228,7 +217,7 @@ private struct MacWindowContent: View {
                         Button(display.actionTitle) {
                             host.setFullscreen(!display.isFullscreen, window: adapter.id)
                         }
-                        .keyboardShortcut(display.isFullscreen ? .escape : fullscreenKey, modifiers: [])
+                        .keyboardShortcut(fullscreenKey, modifiers: [])
                         .accessibilityIdentifier("window-fullscreen")
                         .layoutValue(key: AppleControlID.self, value: display.actionControlID)
                     }
@@ -276,7 +265,6 @@ private struct MacWindowContent: View {
         .onExitCommand(perform: snapshot.state.display?.isFullscreen == true ? {
             host.setFullscreen(false, window: adapter.id)
         } : nil)
-        .focusedSceneValue(\.macWindowToken, adapter.id)
         .frame(minWidth: 1, minHeight: 1)
         .navigationTitle(snapshot.state.title)
         .background(snapshot.state.softenDark && contrast != .increased ?
@@ -324,7 +312,6 @@ private struct MacWindowScene: View {
 
 private struct MacApplicationCommands: Commands {
     @ObservedObject var host: MacApplicationHost
-    @FocusedValue(\.macWindowToken) private var windowToken
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {}
@@ -333,23 +320,19 @@ private struct MacApplicationCommands: Commands {
                 .keyboardShortcut("q", modifiers: .command)
         }
         CommandGroup(after: .appSettings) {
-            ForEach(host.menuGroups.indices, id: \.self) { groupIndex in
-                let group = host.menuGroups[groupIndex]
-                Menu(group.title.replacingOccurrences(of: "&", with: "")) {
-                    ForEach(group.items.indices, id: \.self) { itemIndex in
-                        let item = group.items[itemIndex]
-                        Toggle(item.title, isOn: Binding(get: { item.isSelected }, set: { _ in
-                            host.executeMenu(group: groupIndex, item: itemIndex)
-                        }))
+            if host.primaryWindowIsKey {
+                ForEach(host.menuGroups.indices, id: \.self) { groupIndex in
+                    let group = host.menuGroups[groupIndex]
+                    Menu(group.title.replacingOccurrences(of: "&", with: "")) {
+                        ForEach(group.items.indices, id: \.self) { itemIndex in
+                            let item = group.items[itemIndex]
+                            Toggle(item.title, isOn: Binding(get: { item.isSelected }, set: { _ in
+                                guard host.primaryWindowIsKey else { return }
+                                host.executeMenu(group: groupIndex, item: itemIndex)
+                            }))
+                        }
                     }
                 }
-            }
-        }
-        CommandGroup(after: .windowArrangement) {
-            if let token = windowToken, let display = host.windows[token]?.snapshot?.state.display,
-               display.isFullscreen {
-                Button(display.actionTitle) { host.setFullscreen(false, window: token) }
-                    .keyboardShortcut(fullscreenKey, modifiers: [])
             }
         }
     }
@@ -392,6 +375,7 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
     private(set) var bridge: ATMacApplicationBridge?
     @Published private(set) var windows: [UInt64: MacWindowAdapter] = [:]
     @Published private(set) var menuGroups: [ATMacMenuGroupState] = []
+    @Published private(set) var primaryWindowIsKey = false
     @Published private(set) var contextMenuItems: [ATMacMenuItemState] = []
     private(set) var buttons: [UInt64: MacButtonAdapter] = [:]
     private(set) var lists: [UInt64: MacListAdapter] = [:]
@@ -529,6 +513,7 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
 
     func nativeWindowClosed(_ id: UUID, _ native: MacNativeWindowHandle) {
         guard nativeWindows[id] === native else { return }
+        nativeWindowResignedKey(id, native)
         if !terminating, let adapter = window(for: id), let bridge {
             if bridge.requestCloseWindow(adapter.id) { terminating = true; willStopSession?() }
         } else if id == primarySceneID {
@@ -540,9 +525,17 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
     }
 
     func nativeWindowFocused(_ id: UUID, _ native: MacNativeWindowHandle) {
-        guard !terminating, pendingPresentations.isEmpty, nativeWindows[id] === native,
-              let adapter = window(for: id) else { return }
+        guard !terminating, nativeWindows[id] === native else { return }
+        // The menu follows native focus even while model presentations settle.
+        let isPrimary = id == primarySceneID
+        if primaryWindowIsKey != isPrimary { primaryWindowIsKey = isPrimary }
+        guard pendingPresentations.isEmpty, let adapter = window(for: id) else { return }
         bridge?.activateWindow(adapter.id)
+    }
+
+    func nativeWindowResignedKey(_ id: UUID, _ native: MacNativeWindowHandle) {
+        guard primaryWindowIsKey, id == primarySceneID, nativeWindows[id] === native else { return }
+        primaryWindowIsKey = false
     }
 
     func nativeWindowChanged(_ id: UUID, _ native: MacNativeWindowHandle, commit: Bool) {
@@ -671,6 +664,9 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
 
     public func bridge(_ bridge: ATMacApplicationBridge, unloadWindow token: UInt64) {
         let adapter = windows.removeValue(forKey: token)!
+        if let native = nativeWindows[adapter.sceneID] {
+            nativeWindowResignedKey(adapter.sceneID, native)
+        }
         pendingFrames.remove(token)
         boundScenes.remove(adapter.sceneID)
         hiddenScenes.remove(adapter.sceneID)

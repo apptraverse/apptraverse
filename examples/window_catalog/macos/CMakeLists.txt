@@ -85,7 +85,7 @@ target_include_directories(window_catalog_window_catalog_macos PUBLIC
 target_link_libraries(window_catalog_window_catalog_macos PUBLIC
   window_catalog_window_catalog_common apptraverse_ui_macos_presenters)
 
-# Builders are linked only by the Debug preparation application.
+# Ordinary Debug also uses the builder to start a fresh session.
 add_library(window_catalog_window_catalog_macos_builder STATIC
   window_catalog_graph_builder_macos.cpp)
 target_link_libraries(window_catalog_window_catalog_macos_builder PUBLIC
@@ -122,7 +122,6 @@ add_executable(macos_window_catalog_demo_load_only window_catalog_link.mm)
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
   target_compile_definitions(window_catalog_macos_composition PRIVATE
     APPTRAVERSE_WINDOW_CATALOG_DEBUG_BOOTSTRAP)
-  target_sources(window_catalog_macos_composition PRIVATE ../common/window_catalog_distillation.cpp)
   target_link_libraries(window_catalog_macos_composition PRIVATE
     window_catalog_window_catalog_macos_builder)
 else()
@@ -137,13 +136,17 @@ set(_catalog_macos_embed_header
   "${_catalog_macos_embed_dir}/embedded_distilled_window_catalog_supply.h")
 file(MAKE_DIRECTORY "${_catalog_macos_embed_dir}")
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+  add_executable(apptraverse_export_window_catalog_macos
+    ../tools/export_window_catalog.cpp ../common/window_catalog_distillation.cpp)
+  target_link_libraries(apptraverse_export_window_catalog_macos PRIVATE
+    window_catalog_window_catalog_macos_builder)
   add_custom_command(OUTPUT "${_catalog_macos_embed_header}"
-    COMMAND $<TARGET_FILE:macos_window_catalog_demo> --distill-only "${_catalog_macos_embed_dir}"
-    DEPENDS macos_window_catalog_demo VERBATIM
-    COMMENT "Prepare macOS WindowCatalog supply with the Debug application")
+    COMMAND $<TARGET_FILE:apptraverse_export_window_catalog_macos> "${_catalog_macos_embed_dir}"
+    DEPENDS apptraverse_export_window_catalog_macos VERBATIM
+    COMMENT "Distill macOS WindowCatalog supply")
 else()
   set(APPTRAVERSE_WINDOW_CATALOG_MACOS_DEBUG_SUPPLY_HEADER "" CACHE FILEPATH
-    "macOS WindowCatalog supply header prepared by Debug --distill-only")
+    "macOS WindowCatalog supply header prepared by the Debug distiller")
   if(NOT EXISTS "${APPTRAVERSE_WINDOW_CATALOG_MACOS_DEBUG_SUPPLY_HEADER}")
     message(FATAL_ERROR "Build Debug macos_window_catalog_demo_load_only first; set APPTRAVERSE_WINDOW_CATALOG_MACOS_DEBUG_SUPPLY_HEADER to its generated header.")
   endif()

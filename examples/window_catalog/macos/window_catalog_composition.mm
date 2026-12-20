@@ -17,9 +17,6 @@
 #include "window_catalog_lifecycle.h"
 #include "window_catalog_main_native_frame_wiring.h"
 #include "window_catalog_model.h"
-#if defined(APPTRAVERSE_WINDOW_CATALOG_DEBUG_BOOTSTRAP)
-#include "window_catalog_distillation.h"
-#endif
 
 namespace {
 NSString* CatalogMenuText(std::string const& text) {
@@ -47,16 +44,6 @@ struct CatalogApplication {
 
 void ATRegisterWindowCatalogApplication(void) {
   apptraverse::EnsureWindowCatalogGraphRegistration();
-}
-
-BOOL ATDistillWindowCatalogApplication(NSString* directory) {
-#if defined(APPTRAVERSE_WINDOW_CATALOG_DEBUG_BOOTSTRAP)
-  apptraverse::DistillWindowCatalog(
-      std::filesystem::absolute(NativeDirectory(directory)));
-  return YES;
-#else
-  return NO;
-#endif
 }
 
 ATMacApplicationBridge* ATCreateWindowCatalogApplicationBridge(
