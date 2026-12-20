@@ -56,9 +56,14 @@ constexpr ae::ObjId kApplicationEventPrefabsId{0x7a000010};
 constexpr ae::ObjId kAttachEventPrefabId{0x7a000011};
 constexpr ae::ObjId kExpectEventPrefabId{0x7a000012};
 constexpr ae::ObjId kIdentityEventPrefabId{0x7a000013};
+constexpr ae::ObjId kJoinEventPrefabId{0x7a000014};
+constexpr ae::ObjId kTextEventPrefabId{0x7a000015};
+constexpr ae::ObjId kAppendTextEventPrefabId{0x7a000016};
+constexpr ae::ObjId kRemoveParticipantEventPrefabId{0x7a000017};
 constexpr std::array kApplicationPrefabIds{
     kApplicationEventPrefabsId, kAttachEventPrefabId, kExpectEventPrefabId,
-    kIdentityEventPrefabId};
+    kIdentityEventPrefabId, kJoinEventPrefabId, kTextEventPrefabId,
+    kAppendTextEventPrefabId, kRemoveParticipantEventPrefabId};
 
 std::uint64_t MonotonicMicros() {
   return static_cast<std::uint64_t>(
@@ -319,6 +324,9 @@ class Application : public NodeFor<Application> {
     d(base_, endpoint, name, room, expected, source);
   }
   bool BindEventPrefabs();
+  bool BindRoomOrigins(SharedSyncRuntime& sync) const;
+  template <class T>
+  typename T::ptr NewRoomEvent(ae::ObjPtr<T> ApplicationEventPrefabs::*member);
   void Attach(SharedNode::ptr value);
   void Expect(ae::ObjId id, std::string uid);
   void Identify(std::string endpoint_value, std::string name_value);
@@ -406,7 +414,12 @@ class ApplicationEventPrefabs : public ae::Obj {
   AttachEvent::ptr attach;
   ExpectEvent::ptr expect;
   IdentityEvent::ptr identity;
-  AE_OBJECT_REFLECT(AE_MMBR(attach), AE_MMBR(expect), AE_MMBR(identity))
+  JoinEvent::ptr join;
+  TextEvent::ptr message;
+  AppendTextEvent::ptr append;
+  RemoveParticipantEvent::ptr remove;
+  AE_OBJECT_REFLECT(AE_MMBR(attach), AE_MMBR(expect), AE_MMBR(identity),
+                    AE_MMBR(join), AE_MMBR(message), AE_MMBR(append), AE_MMBR(remove))
 };
 
 template <class T>
@@ -430,7 +443,24 @@ bool Application::BindEventPrefabs() {
       ae::CreateWith{*domain}.with_id(kApplicationEventPrefabsId));
   return event_prefabs_.Load() && event_prefabs_->attach.id() == kAttachEventPrefabId &&
          event_prefabs_->expect.id() == kExpectEventPrefabId &&
-         event_prefabs_->identity.id() == kIdentityEventPrefabId;
+         event_prefabs_->identity.id() == kIdentityEventPrefabId &&
+         event_prefabs_->join.id() == kJoinEventPrefabId &&
+         event_prefabs_->message.id() == kTextEventPrefabId &&
+         event_prefabs_->append.id() == kAppendTextEventPrefabId &&
+         event_prefabs_->remove.id() == kRemoveParticipantEventPrefabId;
+}
+
+bool Application::BindRoomOrigins(SharedSyncRuntime& sync) const {
+  return sync.BindEventPrefab(event_prefabs_->join) &&
+         sync.BindEventPrefab(event_prefabs_->message) &&
+         sync.BindEventPrefab(event_prefabs_->append) &&
+         sync.BindEventPrefab(event_prefabs_->remove);
+}
+
+template <class T>
+typename T::ptr Application::NewRoomEvent(
+    ae::ObjPtr<T> ApplicationEventPrefabs::*member) {
+  return CloneApplicationEvent(*domain, (*event_prefabs_).*member);
 }
 
 void Application::Attach(SharedNode::ptr value) {
@@ -481,7 +511,11 @@ APPTRAVERSE_REGISTER(ApplicationEventPrefabs);
 
 #if APPTRAVERSE_CHAT_DISTILLATION
 void AuthorApplicationEventPrefabs(ae::RamDomainStorage& backing) {
+  EnsureClientLocalStateRegistration();
   ae::Domain author{backing};
+  auto local = ClientLocalState::ptr::Create(
+      ae::CreateWith{author}.with_id(kSharedTextLocalRoot));
+  SaveDistilledRoot(*local);
   auto prefabs = ApplicationEventPrefabs::ptr::Create(
       ae::CreateWith{author}.with_id(kApplicationEventPrefabsId));
   prefabs->attach = AttachEvent::ptr::Create(ae::CreateWith{author}.with_id(kAttachEventPrefabId));
@@ -492,6 +526,15 @@ void AuthorApplicationEventPrefabs(ae::RamDomainStorage& backing) {
   prefabs->expect->source.clear();
   prefabs->identity->endpoint.clear();
   prefabs->identity->name.clear();
+  prefabs->join = JoinEvent::ptr::Create(ae::CreateWith{author}.with_id(kJoinEventPrefabId));
+  prefabs->message = TextEvent::ptr::Create(ae::CreateWith{author}.with_id(kTextEventPrefabId));
+  prefabs->append = AppendTextEvent::ptr::Create(ae::CreateWith{author}.with_id(kAppendTextEventPrefabId));
+  prefabs->remove = RemoveParticipantEvent::ptr::Create(ae::CreateWith{author}.with_id(kRemoveParticipantEventPrefabId));
+  prefabs->join->person = {};
+  prefabs->message->author = {};
+  prefabs->message->text.clear();
+  prefabs->append->line.clear();
+  prefabs->remove->uid.clear();
 
   auto save_prefab = [](auto& source) {
     source->SetObjectScope({{}, {}, true});
@@ -501,6 +544,10 @@ void AuthorApplicationEventPrefabs(ae::RamDomainStorage& backing) {
   save_prefab(prefabs->attach);
   save_prefab(prefabs->expect);
   save_prefab(prefabs->identity);
+  save_prefab(prefabs->join);
+  save_prefab(prefabs->message);
+  save_prefab(prefabs->append);
+  save_prefab(prefabs->remove);
   prefabs->SetObjectScope({{}, {}, true});
   SaveDistilledRoot(*prefabs);
 }
@@ -808,14 +855,10 @@ struct ChatSession::Impl {
       return false;
 
     EnsureClientLocalStateRegistration();
-    ae::Domain author{backing};
-    auto root = ClientLocalState::ptr::Create(ae::CreateWith{author}.with_id(kSharedTextLocalRoot));
-    ae::RamDomainStorage authored;
-    SavePersistedObjectGraphToRam(*root, authored);
-    backing.state.merge(authored.state);
-    backing.object_scopes.merge(authored.object_scopes);
+    auto const roots = CollectClientLocalRoots(backing);
+    if (!roots.contains(kSharedTextLocalRoot)) return false;
     text_storage = std::make_unique<ClientLocalDomainStorage>(
-        storage, local_storage, backing, CollectClientLocalRoots(backing));
+        storage, local_storage, backing, roots);
     return true;
   }
 
@@ -1033,6 +1076,10 @@ struct ChatSession::Impl {
         *domain, *model_storage, *link,
         // Rebuild retries from the delivery obligations in the native graph.
         native->EndpointId(), [this] { return CommitReplica(); });
+    if (!app->BindRoomOrigins(*sync)) {
+      WriteFatalStderr("invalid SharedNode room event origins\n");
+      return false;
+    }
     if (app->room.is_valid()) {
       sync->RegisterNode(app->room);
       Observe(*app->room);
@@ -1121,7 +1168,7 @@ struct ChatSession::Impl {
         room->host_uid != native->EndpointId() || line.size() > 8192) {
       return false;
     }
-    auto event = AppendTextEvent::ptr::Create(ae::CreateWith{*domain});
+    auto event = app->NewRoomEvent(&ApplicationEventPrefabs::append);
     event->line = std::move(line);
     return sync->CommitLocal(room->obj_id, std::move(event));
   }
@@ -1132,7 +1179,7 @@ struct ChatSession::Impl {
         room->host_uid != native->EndpointId()) {
       return false;
     }
-    auto event = RemoveParticipantEvent::ptr::Create(ae::CreateWith{*domain});
+    auto event = app->NewRoomEvent(&ApplicationEventPrefabs::remove);
     event->uid = uid;
     return sync->CommitLocal(room->obj_id, std::move(event));
   }
@@ -1200,7 +1247,7 @@ struct ChatSession::Impl {
       SetError(ChatStatus::NotMember);
       return false;
     }
-    auto event = TextEvent::ptr::Create(ae::CreateWith{*domain});
+    auto event = app->NewRoomEvent(&ApplicationEventPrefabs::message);
     event->author = *author;
     event->text = std::move(text);
     auto const message_id = native->EndpointId() + ":" +
@@ -1241,7 +1288,7 @@ struct ChatSession::Impl {
     if (!WatchPeer(source)) {
       return;
     }
-    auto event = JoinEvent::ptr::Create(ae::CreateWith{*domain});
+    auto event = app->NewRoomEvent(&ApplicationEventPrefabs::join);
     event->person = MakeParticipant(*domain, source, std::move(person_name));
     if (!sync->AdmitPeer(room_id, std::move(event), source)) {
       SetError(ChatStatus::AdmissionFailed);

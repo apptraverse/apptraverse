@@ -7,6 +7,7 @@
 #include <map>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 
 #include "apptraverse/byte_link.h"
@@ -71,6 +72,14 @@ class SharedSyncRuntime {
   SharedSyncRuntime(SharedSyncRuntime const&) = delete;
   SharedSyncRuntime& operator=(SharedSyncRuntime const&) = delete;
 
+  // Both peers use the same authored S0 supply. The wire carries the lazy
+  // origin ID. Only the receiving application's own constant can satisfy it.
+  template <class T>
+  bool BindEventPrefab(ae::ObjPtr<T> const& prefab) {
+    static_assert(std::is_base_of_v<Event, T>);
+    return prefab.domain() == &domain_ && BindEventOrigin(T::kClassId, prefab.id());
+  }
+
   // Explicit bootstrap for fresh or imported shared roots. The local subtree
   // is prepared once, rather than reconstructed by shared replay or reconnect.
   static void InitializeLocalState(SharedNode& node);
@@ -118,6 +127,8 @@ class SharedSyncRuntime {
   SharedPeerState::ptr FindPeer(SharedNode const& node,
                                 std::string const& endpoint) const;
   bool PersistState();
+  bool BindEventOrigin(std::uint32_t type, ae::ObjId id);
+  bool ResolveEventOrigins(SharedGraphSnapshot& incoming);
   bool QueueLocalEvents(SharedNode& node);
   bool QueueCoverageReceipts(SharedNode& node, SharedAdmissionPlan const& plan);
   void ReconcilePeers(SharedNode& node);
@@ -134,6 +145,7 @@ class SharedSyncRuntime {
 
   ae::Domain& domain_;
   ae::IDomainStorage& storage_;
+  std::map<std::uint32_t, ae::ObjId> event_origins_;
   IByteLink& link_;
   std::string local_endpoint_;
   Persist persist_;
