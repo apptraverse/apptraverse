@@ -252,17 +252,24 @@ def verify_result(bundle, method):
 
 
 def capture_profile(scratch, device, out):
-    destination = out / "client-profile"
+    profile = "Library/Application Support/AppTraverse/SharedNodeChat/s0/client"
+    domain = ("--domain-type", "appDataContainer", "--domain-identifier", APP_ID)
+    result = core(scratch, "List synthetic fixture profile", "device", "info", "files", "--device", device,
+                  "--username", "mobile", *domain, "--subdirectory", profile)
+    names = {entry["name"].rstrip("/") for entry in result["files"]}
+    if (names & {"user.bin", "transport/user.bin", "transport/sdk"}
+            or any(name.startswith("transport/sdk/") for name in names)):
+        raise FixtureError("The fixture persisted USER or SDK state")
+
+    local_name = "local/user.bin"
+    if local_name not in names:
+        raise FixtureError("The fixture profile lacks a LOCAL checkpoint")
+    local = out / "client-profile" / local_name
+    local.parent.mkdir(parents=True)
     core(scratch, "Export synthetic fixture profile", "device", "copy", "from", "--device", device,
-         "--user", "mobile", "--domain-type", "appDataContainer", "--domain-identifier", APP_ID,
-         "--source", "Library/Application Support/AppTraverse/SharedNodeChat/s0/client",
-         "--destination", str(destination))
-    profile = destination if (destination / "local").is_dir() else destination / "client"
-    local = profile / "local" / "user.bin"
+         "--user", "mobile", *domain, "--source", f"{profile}/{local_name}", "--destination", str(local))
     if not local.is_file() or not local.stat().st_size:
         raise FixtureError("The exported fixture profile lacks a LOCAL checkpoint")
-    if any((profile / path).exists() for path in ("user.bin", "transport/user.bin", "transport/sdk")):
-        raise FixtureError("The exported fixture persisted USER or SDK state")
 
 
 def execute(args, scratch, evidence):
