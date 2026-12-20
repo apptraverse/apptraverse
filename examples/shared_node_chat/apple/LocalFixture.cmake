@@ -4,6 +4,7 @@ function(apptraverse_add_shared_chat_apple_fixture platform)
 
   # Use the product model and session sources with a socket-free factory. This
   # target has no dependency on the SDK or the product's transport adapter.
+  # Every run exercises the checked-in Apple supply, including Debug.
   add_library(apptraverse_shared_chat_apple_fixture STATIC EXCLUDE_FROM_ALL
     "${chat}/chat_ui_model.cpp"
     "${chat}/chat_ui_session.cpp"
@@ -12,8 +13,6 @@ function(apptraverse_add_shared_chat_apple_fixture platform)
   target_link_libraries(apptraverse_shared_chat_apple_fixture PUBLIC
     apptraverse_shared_chat_session)
   target_include_directories(apptraverse_shared_chat_apple_fixture PUBLIC "${chat}")
-  target_compile_definitions(apptraverse_shared_chat_apple_fixture PUBLIC
-    "$<$<CONFIG:Debug>:APPTRAVERSE_CHAT_UI_PRODUCER>")
 
   set(bridge apptraverse_chat_${platform}_fixture_bridge)
   add_library(${bridge} STATIC EXCLUDE_FROM_ALL "${apple}/ChatBridge.mm")
