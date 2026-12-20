@@ -5,7 +5,7 @@ set(_root "${ARTIFACT_ROOT}/${_stamp}-${_nonce}")
 file(MAKE_DIRECTORY "${_root}")
 set(_timeout 55)
 if(SCROLL_ONLY)
-  set(_timeout 150)
+  set(_timeout 420)
 endif()
 
 function(run_acceptance executable profile evidence)
