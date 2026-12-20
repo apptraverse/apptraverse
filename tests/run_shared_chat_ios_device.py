@@ -254,7 +254,7 @@ def verify_result(bundle, method):
 def capture_profile(scratch, device, out):
     destination = out / "client-profile"
     core(scratch, "Export synthetic fixture profile", "device", "copy", "from", "--device", device,
-         "--domain-type", "appDataContainer", "--domain-identifier", APP_ID,
+         "--user", "mobile", "--domain-type", "appDataContainer", "--domain-identifier", APP_ID,
          "--source", "Library/Application Support/AppTraverse/SharedNodeChat/s0/client",
          "--destination", str(destination))
     profile = destination if (destination / "local").is_dir() else destination / "client"
