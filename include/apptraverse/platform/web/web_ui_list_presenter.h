@@ -38,6 +38,7 @@ class WebListContainerPresenter : public UiListContainerPresenter {
 
   void HandleDomSelection(int row_index);
   void HandleDomActivation(int row_index);
+  void HandleDomScroll(unsigned row_id, int offset);
 
  private:
   void SyncFromMirror();
