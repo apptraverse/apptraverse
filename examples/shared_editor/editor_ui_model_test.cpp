@@ -6,6 +6,7 @@
 #include <iostream>
 #include <set>
 #include <map>
+#include <string_view>
 #include "apptraverse/application_ui_session.h"
 #include "apptraverse/application_model_session.h"
 #include "apptraverse/client_local_state.h"
@@ -87,10 +88,43 @@ static std::vector<std::uint8_t> SaveDeviceProfile(
   return bytes;
 }
 
-int main() {
+static void TestEmbeddedUiLoadOnly() {
+  auto const& graph = embedded_distilled::shared_editor_ui::kEmbeddedGraph;
+  ae::RamDomainStorage first_supply;
+  InstallEmbeddedDistilledBacking(first_supply, graph);
+  ui::UiWindowEnvironment const observation{gui::RootId(), "fixture-display", 144, 144,
+      {-40, 22, 700, 520}};
+  ui::UiAppearancePreferences const appearance{ui::UiThemeMode::kDark, true};
+  auto const saved = SaveDeviceProfile(first_supply, observation, appearance);
+
+  ae::RamDomainStorage supply, user, local;
+  InstallEmbeddedDistilledBacking(supply, graph);
+  CHECK(DeserializeUserStorage(local, saved));
+  ClientLocalDomainStorage routed{user, local, supply, CollectClientLocalRoots(supply)};
+  OverlayDomainStorage overlay{routed, supply, EmbeddedSupplyConstantIdSet(graph)};
+  ae::Domain consumer{overlay};
+  auto app = LoadApplication<gui::EditorUi>(consumer, gui::RootId());
+  CHECK(app->presenter->window.id() == gui::RootId());
+  CHECK(app->layout_state && app->device_state && app->choices.size() == 2);
+  VerifyNativeAssociations(*app);
+  CHECK(app->texts[2]->role == gui::kDocument && app->view.text.empty());
+  app->device_state.Load();
+  auto const* placement = app->device_state->PlacementFor(gui::RootId());
+  CHECK(placement && placement->frame_dip == observation.frame_dip);
+  CHECK(placement->preferred_monitor == observation.monitor_key);
+  CHECK(app->device_state->appearance == appearance && user.state.empty());
+  std::cout << "PASS embedded SharedEditor supply and cold LOCAL restore\n";
+}
+
+int main(int argc, char** argv) {
   EnableNoninteractiveCrt();
   gui::EnsureUiRegistration();
   gui::ConfigurePortableFactories();
+  if (argc == 2 && std::string_view{argv[1]} == "--load-only") {
+    TestEmbeddedUiLoadOnly();
+    return 0;
+  }
+  if (argc != 1) return 2;
   ae::RamDomainStorage backing;
   gui::BuildUiBacking(backing);
   ae::Domain domain{backing};
@@ -248,19 +282,7 @@ int main() {
   auto layout = ui::ComputeUiConstraintLayout(root->layout_state->EffectiveRoot(), 393, 500, measurements);
   CHECK(layout.valid&&!layout.overflow_x);
   for(auto required:{gui::kDocument,gui::kEmail,gui::kPassword,gui::kGoogleLogin,gui::kJoin,gui::kUndo,gui::kRedo})CHECK(std::any_of(layout.controls.begin(),layout.controls.end(),[&](auto const& rect){return rect.control_id==required;}));
-  {
-    ae::RamDomainStorage supplied, user;
-    auto const& graph = embedded_distilled::shared_editor_ui::kEmbeddedGraph;
-    InstallEmbeddedDistilledBacking(supplied, graph);
-    OverlayDomainStorage overlay{user, supplied, EmbeddedSupplyConstantIdSet(graph)};
-    ae::Domain consumer{overlay};
-    auto supplied_root = LoadApplication<gui::EditorUi>(consumer, gui::RootId());
-    CHECK(supplied_root->presenters.size()==root->presenters.size()&&supplied_root->choices.size()==2);
-    CHECK(supplied_root->presenter->window.id() == gui::RootId());
-    CHECK(supplied_root->layout_state && supplied_root->device_state);
-    VerifyNativeAssociations(*supplied_root);
-    CHECK(supplied_root->texts[2]->role == gui::kDocument && supplied_root->view.text.empty());
-  }
+  TestEmbeddedUiLoadOnly();
   auto locale=std::find_if(root->choices.begin(),root->choices.end(),[](auto const& choice){return choice->role==gui::kLocale;});
   CHECK(locale!=root->choices.end());
   auto native_release=editor::BuildEditorRelease(0,APPTRAVERSE_EDITOR_TEST_ASSETS);

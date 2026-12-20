@@ -8,6 +8,12 @@ if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN AND
   target_compile_definitions(apptraverse_shared_editor_supply_exporter PRIVATE
     APPTRAVERSE_EDITOR_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
   target_link_libraries(apptraverse_shared_editor_supply_exporter PRIVATE apptraverse_shared_editor apptraverse_shared_editor_ui_user)
+  if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_custom_target(apptraverse_generate_editor_ui_supply
+      COMMAND $<TARGET_FILE:apptraverse_shared_editor_supply_exporter>
+        "${CMAKE_CURRENT_SOURCE_DIR}/generated/editor_ui_supply.h"
+      DEPENDS apptraverse_shared_editor_supply_exporter VERBATIM)
+  endif()
 endif()
 if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN)
   add_executable(shared_editor_debug_replay EXCLUDE_FROM_ALL
@@ -24,6 +30,10 @@ if(BUILD_TESTING AND (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "De
   target_link_libraries(apptraverse_shared_editor_ui_model_test PRIVATE apptraverse_shared_editor apptraverse_shared_editor_ui_user)
   add_test(NAME apptraverse_shared_editor_ui_model_test
     COMMAND apptraverse_shared_editor_ui_model_test CONFIGURATIONS Debug)
+  if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME apptraverse_shared_editor_ui_load_only_test
+      COMMAND apptraverse_shared_editor_ui_model_test --load-only CONFIGURATIONS Debug)
+  endif()
   if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN)
     add_executable(apptraverse_shared_editor_fault_probe editor_fault_probe.cpp editor_ui_model.cpp editor_supply_presenters.cpp)
     target_compile_definitions(apptraverse_shared_editor_fault_probe PRIVATE APPTRAVERSE_EDITOR_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
@@ -43,16 +53,18 @@ if(APPTRAVERSE_BUILD_AETHER_LINK)
   target_link_libraries(apptraverse_shared_editor_ui PUBLIC
     apptraverse_shared_editor_session apptraverse_shared_editor_ui_user
     PRIVATE apptraverse_shared_aether apptraverse_shared_editor_update)
-  target_compile_definitions(apptraverse_shared_editor_ui PUBLIC
-    "$<$<CONFIG:Debug>:APPTRAVERSE_EDITOR_UI_PRODUCER>"
-    "$<$<CONFIG:Debug>:APPTRAVERSE_ENABLE_DISTILLATION>")
+  if(EMSCRIPTEN OR APPLE OR ANDROID)
+    target_compile_definitions(apptraverse_shared_editor_ui PUBLIC
+      "$<$<CONFIG:Debug>:APPTRAVERSE_EDITOR_UI_PRODUCER>"
+      "$<$<CONFIG:Debug>:APPTRAVERSE_ENABLE_DISTILLATION>")
+  endif()
   if(EMSCRIPTEN)
     add_subdirectory(web)
   elseif(WIN32)
     add_subdirectory(windows)
   elseif(APPLE)
     add_subdirectory(apple)
-  elseif(UNIX AND NOT APPLE AND NOT ANDROID)
+  elseif(TARGET apptraverse_ui_linux)
     add_subdirectory(linux)
   endif()
 endif()
