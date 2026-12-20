@@ -18,7 +18,7 @@ AppTraverse следуют контракту S0 с соответствующе
 
 ```powershell
 ./tools/build_update_lab.ps1 -BuildDirectory build/win-lifecycle -BuildOnly
-./tools/start_update_lifecycle.ps1 -Provider a1ea11f9-68b5-4524-adbb-34ff05e595cb -App lifecycle-pause-demo
+./tools/start_update_lifecycle.ps1 -Provider $ProviderUid -App lifecycle-pause-demo
 ```
 
 Скрипт устанавливает полный локальный R0/E0 при первом запуске. Следующие запуски открывают состояние того же устройства. Укажите `-DeviceRoot` для отдельной установки или `-App lifecycle-demo-alt` для второго приложения.
@@ -28,7 +28,7 @@ AppTraverse следуют контракту S0 с соответствующе
 - **Обновить только .bin** применяет цепочку native-состояний и дельты уже установленных языков, сохраняя работающий E0. После R0→R3 в окне отображается R3/E0. Данные всех четырёх демовыпусков совместимы с E0 и E1.
 - **Обновить с EXE** применяет то же целевое состояние и заменяет приложение через пробный запуск. При сбое сохраняется предыдущая рабочая установка. Если состояние уже R3, этот режим получает только E1.
 
-В проверке 23 ноября на VM `aether-test-server` один UID обслуживал `lifecycle-pause-demo`, `lifecycle-demo` и `lifecycle-demo-alt` с выпусками до R3, R3 и R1 соответственно. В запрос входят ID приложения и ID компонента. Для демонстрации с изображениями 28 ноября на той же VM запущен отдельный сервис. Его UID и команда запуска приведены ниже. [Публикация и развёртывание сервиса](../services/update_lifecycle/README.md). [Результаты проверки 23 ноября](validation/update-lab-lifecycle-2026-11-23.md).
+Параметр `-Provider` принимает UID Æther, который сообщает оператор сервиса. В запрос входят ID приложения и ID компонента. [Результаты проверки 23 ноября](validation/update-lab-lifecycle-2026-11-23.md).
 
 ## Размещение состояния и Bitmap-кэш
 
@@ -46,7 +46,7 @@ AppTraverse следуют контракту S0 с соответствующе
 
 ```powershell
 ./tools/build_update_lab.ps1 -BuildDirectory build/win-lifecycle -BuildOnly
-./tools/start_update_lifecycle.ps1 -App lifecycle-artwork -BitmapCache -Provider c7e2d26a-69b6-4c64-b162-f2c11a5eb0a6
+./tools/start_update_lifecycle.ps1 -App lifecycle-artwork -BitmapCache -Provider $ProviderUid
 # Для установленного E0
 $device = Join-Path $env:LOCALAPPDATA 'AppTraverse/LifecycleDemo/app-lifecycle-artwork-bitmap-cache'
 $installation = Join-Path $device 'installation'
@@ -76,7 +76,7 @@ $deviceProfile = Join-Path $device 'profile'
 ./tools/start_update_lab.ps1 -InitialRelease 1
 ```
 
-Первый запуск ставит выбранную поставку из полного образа. Следующие запуски используют активный слот той же установки. Скрипт поднимает сервисный клиент и передаёт приложению его UID. Для файлового теста укажите `-FileSource`. Параметры `-Profile` и `-Installation` позволяют создать отдельное устройство. `-StoreDirectory` выбирает каталог поставок.
+Первый запуск ставит выбранную поставку из полного образа. Следующие запуски используют активный слот той же установки. По умолчанию клиент читает каталог и компоненты из `-StoreDirectory`. Укажите `-Provider <UID_Æther>` для сетевой доставки. Параметры `-Profile` и `-Installation` позволяют создать отдельное устройство.
 
 Для общей поставки сначала соберите Linux-бинарники в WSL, затем передайте их Windows-упаковщику.
 
@@ -93,10 +93,12 @@ bash tools/build_update_lab_linux.sh /home/nickc/update-lab-build
 Пример установки сразу на R3 с последующей работой через Æther.
 
 ```sh
-/srv/update-lab/images/R3/linux-x64/update_lab_launcher --image /srv/update-lab/images/R3 --install /tmp/lab-install --profile /tmp/lab-profile --provider CLIENT_UID
+./artifacts/update-lab/lzma1-releases-linux/images/R3/linux-x64/update_lab_launcher \
+  --image ./artifacts/update-lab/lzma1-releases-linux/images/R3 \
+  --install /tmp/lab-install --profile /tmp/lab-profile --provider PROVIDER_UID
 ```
 
-Сервис требуется для проверки обновлений и догрузки. Для автономной установки достаточно каталога образа, launcher и полного исполняемого файла своей платформы. При передаче Linux-бинарников через Windows сохраните право запуска launcher (`chmod +x`). Launcher выставляет права установленному приложению.
+Для проверки обновлений и догрузки из локального каталога замените `--provider PROVIDER_UID` на `--store ./artifacts/update-lab/lzma1-releases-linux`. Для установки достаточно каталога образа, launcher и полного исполняемого файла своей платформы. При передаче Linux-бинарников через Windows сохраните право запуска launcher (`chmod +x`). Launcher выставляет права установленному приложению.
 
 Для ручной проверки начните с R0 в свежем профиле. Выберите русский, дождитесь переключения и вернитесь на English. Теперь выберите R3. После перезапуска у прежних клонов появится S1. Повторный выбор русского сработает без загрузки. Кнопка проверки сбоя запускает кандидата E2 и возвращает рабочую E1. Для проверки докачки выберите медленное соединение, начните первую загрузку Deutsch и закройте окно во время прогресса. Запустите приложение с тем же профилем.
 
@@ -192,7 +194,7 @@ update_lab_pack apply before.bin R0-R1.delta.ats 0 after.bin
 update_lab_pack inspect R0-R1.delta.ats
 ```
 
-Команда `update_lab_pack publish` готовит локальный каталог поставок. Она собирает каталоги слоёв, вычисляет прямые дельты между соседними R, сжимает содержимое и в конце атомарно публикует `catalog.bin`. Доставка читает уже подготовленные байты. Обе сборочные команды из раздела запуска вызывают этот режим.
+Команда `update_lab_pack publish` собирает каталоги слоёв, вычисляет прямые дельты между соседними R, сжимает содержимое и записывает `catalog.bin`. Обе сборочные команды из раздела запуска вызывают этот режим.
 
 Все полные состояния, дельты, языки и обновления EXE используют однопоточный энкодер LZMA1 из 7-Zip SDK. Выбран максимальный уровень 9 и максимальная длина быстрого поиска 273 байта. Энкодер уменьшает словарь под размер входа. После прежних 24 байт метаданных идут 5 байт параметров декодера и один raw-поток LZMA1 с маркером окончания. У пакета нет magic и контрольной суммы. Клиент применяет цепочку дельт к native-состоянию и сохраняет результат в локальном кеше. Максимальное сжатие на устройстве требуется только при явном экспорте USER. [Анализ компрессоров и размер декодера](update_lab_compression.md).
 
@@ -248,10 +250,7 @@ Bitmap-helper. В полном образе рядом с `release.bin` лежи
 
 ## Публикация
 
-Образы, прямые дельты, пакеты и каталог собирает упаковщик на сервере. Скрипт
-издателя передаёт сборки через аутентифицированный HTTPS. Поставщик Æther
-продолжает выдавать устройствам опубликованный каталог, пока упаковщик готовит
-следующий. Команды, формат запроса, конфигурация systemd и локальная TLS-проверка
-описаны в [руководстве сервиса](../services/update_lifecycle/README.md).
+Скрипт издателя передаёт сборки через аутентифицированный HTTPS. Команды и формат
+запроса описаны в [руководстве интеграции](../services/update_lifecycle/README.md).
 
 [Результаты проверки пресетов и локального возврата](validation/update-lab-device-presets-2026-12-19.md).
