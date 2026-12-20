@@ -14,18 +14,24 @@ private struct SavedProjection: Codable {
 
 @MainActor
 private final class CalendarAcceptance {
+    private enum Phase: String {
+        case seed, recover, reorder
+    }
+
     let desktop: CalendarMacDesktop
     private let root: URL
-    private let recovery: Bool
+    private let phase: Phase
 
     private var profile: URL { root.appendingPathComponent("profile", isDirectory: true) }
     private var saved: URL { root.appendingPathComponent("seed.json") }
     private var offlineMarker: URL { root.appendingPathComponent("offline.marker") }
 
     init(root: URL, phase: String) {
-        precondition(phase == "seed" || phase == "recover", "Invalid Calendar fixture phase")
+        guard let phase = Phase(rawValue: phase) else {
+            preconditionFailure("Invalid Calendar fixture phase")
+        }
         self.root = root
-        self.recovery = phase == "recover"
+        self.phase = phase
         self.desktop = CalendarMacDesktop(
             profileDirectory: root.appendingPathComponent("profile", isDirectory: true).path)
     }
@@ -47,7 +53,7 @@ private final class CalendarAcceptance {
             let widget = desktop.host.windows[state.widgetToken]
             guard state.mainToken != state.widgetToken, main?.clientSize != nil, widget != nil,
                   desktop.host.nativeWindow(for: state.mainToken) != nil else { return false }
-            if recovery { return true }
+            if phase == .recover { return true }
             return widget?.clientSize != nil && desktop.host.nativeWindow(for: state.widgetToken) != nil
         }
         await wait("the main window hosts all pickers and the widget contains only clock and meeting text") { [self] in
@@ -59,8 +65,14 @@ private final class CalendarAcceptance {
                 pickerIDs.isSubset(of: main.pendingCustom.keys) &&
                 widgetControls == Set([state.clockControl, state.meetingControl])
         }
-        if recovery { await verifyRecovery() }
-        else { await seed() }
+        switch phase {
+        case .seed: await seed()
+        case .recover: await verifyRecovery()
+        case .reorder:
+            await verifySameLabelReorder()
+            desktop.host.requestStop()
+            return
+        }
         let quit = Self.quitMenuItem
         precondition(quit?.title == "Выйти из календаря", "The application menu must reflect the current Calendar language")
         precondition(quit?.action.map { NSApp.sendAction($0, to: quit?.target, from: quit) } == true,
@@ -247,6 +259,78 @@ private final class CalendarAcceptance {
         print("PASS: Calendar widget native frames, expanded \(expanded), compact \(compact)")
     }
 
+    private func verifySameLabelReorder() async {
+        let host = desktop.host
+        await wait("the provider publishes the same label for all 24 distinct meetings") { [self] in
+            guard let state = desktop.state, let label = state.rows.first?.title else { return false }
+            return state.status == 3 && state.meetingCount == 24 && state.rows.count == 24 &&
+                label.contains("Parallel meeting") && state.rows.allSatisfy { $0.title == label }
+        }
+        let token = desktop.state!.mainToken
+        let main = host.nativeWindow(for: token)!
+        let workArea = main.screen!.visibleFrame
+        let frame = CGRect(x: workArea.minX + 48, y: workArea.minY + 46,
+                           width: floor(workArea.width * 0.51),
+                           height: min(500, floor(workArea.height * 0.62)))
+        move(main, token: token, to: frame)
+        await wait("the same-label list has a native scrollable viewport at the test size") {
+            guard let viewport = host.windows[token]?.clientSize else { return false }
+            return Self.same(main.frame, frame) && abs(viewport.width - main.contentLayoutRect.width) <= 2 &&
+                Self.meetingScrollView(in: main) != nil
+        }
+
+        let scroll = Self.meetingScrollView(in: main)!
+        let clip = scroll.contentView
+        let initialOffset = Self.scrollOffset(scroll)
+        let candidates = Self.nestedMeetingScrollCandidates(in: main).map {
+            "\(ObjectIdentifier($0)) clip=\($0.contentView.bounds) excess=\(Self.excessHeight($0))"
+        }
+        print("Calendar reorder selected \(ObjectIdentifier(scroll)) from nested scroll candidates \(candidates)")
+        fflush(stdout)
+        Self.scrollByWheel(scroll)
+        await wait("the wheel moves the selected native viewport") {
+            Self.meetingScrollView(in: main) === scroll && scroll.contentView === clip &&
+                Self.scrollOffset(scroll) - initialOffset > 5
+        }
+        print("Calendar reorder wheel offset \(initialOffset) to \(Self.scrollOffset(scroll)), " +
+              "projected top \(String(describing: desktop.state?.topRow)) while waiting for model")
+        fflush(stdout)
+        await wait("the model publishes the wheel's nonzero Calendar anchor") { [self] in
+            (desktop.state?.topRow ?? 0) > 1 && Self.scrolledFromTop(scroll)
+        }
+        // Let the native scroll settle before choosing which occurrence to move.
+        try! await Task.sleep(for: .milliseconds(150))
+        let before = desktop.state!
+        let beforeOffset = Self.scrollOffset(scroll)
+        let originalLabels = before.rows.map(\.title)
+        let originalIDs = before.rows.map(\.identity)
+        precondition(before.topRow > 1 && beforeOffset > 5, "Calendar wheel did not set a usable anchor")
+        await wait("the native Refresh button is enabled for the same-label snapshot") {
+            host.windows[token]?.buttons.first { $0.title == "Refresh" }?.enabled == true
+        }
+        let marker = root.appendingPathComponent("reorder.marker")
+        try! Data(String(before.topRow).utf8).write(to: marker, options: .atomic)
+        host.windows[token]!.buttons.first { $0.title == "Refresh" }!.click()
+
+        let expectedTop = before.topRow - 1
+        await wait("Refresh moves the model anchor one row up while labels stay equal") { [self] in
+            guard let current = desktop.state else { return false }
+            return current.topRow == expectedTop && current.rows.map(\.title) == originalLabels
+        }
+        print("Calendar reorder model top \(before.topRow) to \(expectedTop), " +
+              "native offsets \(beforeOffset) to \(Self.scrollOffset(scroll)) after publication")
+        fflush(stdout)
+        await wait("the same native viewport follows the exact occurrence one row up") { [self] in
+            guard let current = desktop.state else { return false }
+            precondition(current.rows.map(\.identity) == originalIDs,
+                         "Same-label reorder must retain the projected row identities")
+            return current.topRow == expectedTop && Self.meetingScrollView(in: main) === scroll &&
+                scroll.contentView === clip && beforeOffset - Self.scrollOffset(scroll) > 5
+        }
+        print("Calendar reorder verified offsets \(beforeOffset) to \(Self.scrollOffset(scroll))")
+        fflush(stdout)
+    }
+
     private func verifyScrollThroughRowReplacement(in main: NSWindow) async {
         await wait("the native meeting list has scrollable content at the current window size") { [self] in
             guard let state = desktop.state, let viewport = desktop.host.windows[state.mainToken]?.clientSize else {
@@ -255,10 +339,7 @@ private final class CalendarAcceptance {
             return abs(viewport.width - main.contentLayoutRect.width) <= 2 && Self.meetingScrollView(in: main) != nil
         }
         let scroll = Self.meetingScrollView(in: main)!
-        let offset = min(scroll.contentView.bounds.height * 0.45, Self.excessHeight(scroll) * 0.5)
-        let scrollEvent = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                  wheel1: -Int32(offset.rounded()), wheel2: 0, wheel3: 0)!
-        scroll.scrollWheel(with: NSEvent(cgEvent: scrollEvent)!)
+        Self.scrollByWheel(scroll)
         await wait("the native meeting viewport moves after a scroll-wheel event") {
             Self.meetingScrollView(in: main).map(Self.scrolledFromTop) == true
         }
@@ -287,6 +368,10 @@ private final class CalendarAcceptance {
     }
 
     private static func meetingScrollView(in window: NSWindow) -> NSScrollView? {
+        nestedMeetingScrollCandidates(in: window).max { excessHeight($0) < excessHeight($1) }
+    }
+
+    private static func nestedMeetingScrollCandidates(in window: NSWindow) -> [NSScrollView] {
         func collect(_ view: NSView, insideScrollView: Bool) -> [NSScrollView] {
             let scroll = view as? NSScrollView
             let children = view.subviews.flatMap { collect($0, insideScrollView: insideScrollView || scroll != nil) }
@@ -295,20 +380,28 @@ private final class CalendarAcceptance {
             }
             return children + [scroll]
         }
-        return window.contentView.flatMap {
-            collect($0, insideScrollView: false).max { excessHeight($0) < excessHeight($1) }
-        }
+        return window.contentView.map { collect($0, insideScrollView: false) } ?? []
     }
 
     private static func excessHeight(_ scroll: NSScrollView) -> CGFloat {
         scroll.contentView.documentRect.height - scroll.contentView.bounds.height
     }
 
+    private static func scrollByWheel(_ scroll: NSScrollView) {
+        let offset = min(scroll.contentView.bounds.height * 0.45, excessHeight(scroll) * 0.5)
+        let scrollEvent = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                  wheel1: -Int32(offset.rounded()), wheel2: 0, wheel3: 0)!
+        scroll.scrollWheel(with: NSEvent(cgEvent: scrollEvent)!)
+    }
+
     private static func scrolledFromTop(_ scroll: NSScrollView) -> Bool {
+        scrollOffset(scroll) > 1
+    }
+
+    private static func scrollOffset(_ scroll: NSScrollView) -> CGFloat {
         let clip = scroll.contentView
-        let offset = clip.isFlipped ? clip.bounds.minY - clip.documentRect.minY :
+        return clip.isFlipped ? clip.bounds.minY - clip.documentRect.minY :
             clip.documentRect.maxY - clip.bounds.maxY
-        return offset > 1
     }
 
     private func move(_ window: NSWindow, token: UInt64, to frame: CGRect) {

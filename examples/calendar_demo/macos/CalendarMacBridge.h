@@ -40,6 +40,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSArray<ATMacCalendarChoice*>* choices;
 @property(nonatomic, readonly) NSArray<ATMacCalendarRow*>* rows;
 @property(nonatomic, readonly) NSInteger topRow;
+@property(nonatomic, readonly) NSString* topMeeting;
 @property(nonatomic, readonly) uint64_t reminderSequence;
 @property(nonatomic, readonly) NSString* reminderTitle;
 @property(nonatomic, readonly) NSString* reminderURL;

@@ -43,6 +43,7 @@ using namespace apptraverse::example::calendar;
 @property(nonatomic, readwrite) BOOL refreshEnabled;
 @property(nonatomic, readwrite) NSInteger language, theme, horizon, period, status, meetingCount, topRow;
 @property(nonatomic, readwrite) int64_t lastSync;
+@property(nonatomic, readwrite) NSString* topMeeting;
 @property(nonatomic, readwrite) NSString *statusText, *clockText, *nextMeetingText, *reminderTitle, *reminderURL;
 @property(nonatomic, readwrite) NSArray<ATMacCalendarChoice*>* choices;
 @property(nonatomic, readwrite) NSArray<ATMacCalendarRow*>* rows;
@@ -90,6 +91,7 @@ ATMacCalendarState* ProjectCalendar(CalendarApplication& calendar) {
   result.horizon = calendar.local.view->horizon_index;
   result.period = calendar.local.view->period_index;
   result.topRow = calendar.local.view->top_row;
+  result.topMeeting = NativeText(calendar.local.view->top_meeting);
   result.status = static_cast<int>(calendar.status);
   result.meetingCount = calendar.controls.meetings->rows.size();
   result.lastSync = calendar.user_state->last_sync_unix_seconds;

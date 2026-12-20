@@ -127,4 +127,11 @@ if(BUILD_TESTING AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     "-DCALENDAR_MAC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/acceptance"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/calendar_mac_acceptance.cmake")
   set_tests_properties(apptraverse_calendar_mac_native_test PROPERTIES LABELS calendar_native RUN_SERIAL TRUE TIMEOUT 500)
+  add_test(NAME apptraverse_calendar_mac_reorder_test COMMAND ${CMAKE_COMMAND}
+    "-DCALENDAR_MAC_FIXTURE=$<TARGET_FILE:calendar_mac_fixture>"
+    "-DCALENDAR_MAC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/acceptance/reorder"
+    "-DCALENDAR_MAC_TEST_PHASE=reorder"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/calendar_mac_acceptance.cmake")
+  set_tests_properties(apptraverse_calendar_mac_reorder_test PROPERTIES
+    LABELS calendar_native RUN_SERIAL TRUE TIMEOUT 260)
 endif()
