@@ -79,17 +79,38 @@ void AuthorUiEventPrefabs(ae::Domain& domain) {
   prefabs->SetObjectScope({prefabs.id(), {}, true});
   prefabs->editor = AuthorUiEventPrefab<EditorUiEvent>(
       domain, ae::ObjId{0x7e220002}, prefabs.id());
+  auto& editor = *prefabs->editor;
+  editor.action = UiAction::View;
+  editor.view = EditorView{};
+  editor.text.clear();
+  editor.revision = 0;
+  editor.start = 0;
+  editor.end = 0;
+  editor.command = 0;
+  editor.update = EditorUpdateView{};
+  editor.definition = {};
+  editor.control_clone = {};
+
   prefabs->choice = AuthorUiEventPrefab<EditorChoiceEvent>(
       domain, ae::ObjId{0x7e220003}, prefabs.id());
+  prefabs->choice->values.clear();
+  prefabs->choice->rows.clear();
+  prefabs->choice->selected = -1;
+
   prefabs->localization = AuthorUiEventPrefab<ui::SetUiLocalizationSlotUtf8Event>(
       domain, ae::ObjId{0x7e220004}, prefabs.id());
   prefabs->localization->slot_index = 0;
+  prefabs->localization->utf8.clear();
   SaveDistilledRoot(*prefabs);
 
   auto user = EditorUiUserEventPrefabs::ptr::Create(
       ae::CreateWith{domain}.with_id(kEditorUiUserEventPrefabsId));
   user->SetObjectScope({user.id(), {}, true});
-  user->edit = AuthorUiEventPrefab<EditorUiUserEvent>(domain, ae::ObjId{0x7e220011}, user.id());
+  user->edit = AuthorUiEventPrefab<EditorUiUserEvent>(
+      domain, ae::ObjId{0x7e220011}, user.id());
+  user->edit->control = {};
+  user->edit->label.clear();
+  user->edit->set_label = false;
   SaveDistilledRoot(*user);
 }
 #endif

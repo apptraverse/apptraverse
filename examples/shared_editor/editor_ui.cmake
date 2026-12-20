@@ -37,7 +37,7 @@ if(BUILD_TESTING AND (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "De
   if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN)
     add_executable(apptraverse_shared_editor_fault_probe editor_fault_probe.cpp editor_ui_model.cpp editor_supply_presenters.cpp)
     target_compile_definitions(apptraverse_shared_editor_fault_probe PRIVATE APPTRAVERSE_EDITOR_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
-    target_link_libraries(apptraverse_shared_editor_fault_probe PRIVATE apptraverse_shared_editor apptraverse_shared_editor_ui_user apptraverse_shared_editor_debug)
+    target_link_libraries(apptraverse_shared_editor_fault_probe PRIVATE apptraverse_shared_editor apptraverse_shared_editor_ui_user apptraverse_shared_editor_debug apptraverse_shared_editor_session)
     add_dependencies(apptraverse_shared_editor_fault_probe shared_editor_debug_replay)
     add_test(NAME apptraverse_shared_editor_fault_test COMMAND ${CMAKE_COMMAND}
       -DPROBE=$<TARGET_FILE:apptraverse_shared_editor_fault_probe>

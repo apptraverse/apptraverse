@@ -738,6 +738,31 @@ void TestPortableUserMergeRetainsDestinationLocal() {
           !layers->contains(SharedPeerState::kClassId));
   }
   {
+    ae::RamDomainStorage exported;
+    exported.state = user.document.layers;
+    ae::Domain domain{exported};
+    ae::DomainGraph graph{&domain, ae::GraphSerializationScope::NetworkShared};
+    auto held = graph.LoadRoot(user.document.root_id);
+    CHECK(held && held->GetClassId() == Document::kClassId);
+    bool checked_edit = false;
+    for (auto const& record : held.as<Document>()->journal) {
+      auto event = record.event.Load();
+      CHECK(event && event->origin_id().is_valid() &&
+            !exported.state.contains(event->origin_id()));
+      if (checked_edit || event->GetClassId() != ReplaceEvent::kClassId) continue;
+      checked_edit = true;
+      for (auto const invalid_origin : {ae::ObjId{}, ae::ObjId{0x7e009999}}) {
+        event->SetOriginId(invalid_origin);
+        SharedGraphSnapshot changed_event;
+        CHECK(CaptureSharedGraph(*event, changed_event));
+        auto rejected = user.document;
+        rejected.layers.at(record.event.id()) = changed_event.layers.at(record.event.id());
+        CHECK(!ResolveEditorUserEventOrigins(rejected));
+      }
+    }
+    CHECK(checked_edit);
+  }
+  {
     ae::RamDomainStorage checkpoint;
     CHECK(LoadUserStorageFile(checkpoint,
         EditorReplicaCheckpointDirectory(fixture.directory / "B/replica")));
