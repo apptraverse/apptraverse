@@ -23,14 +23,23 @@ standardizes the child clone path. The Apple port uses that shared graph.
 The iOS Settings prefab has its own supply entry and does not change the
 serialized Settings state.
 
+The later canon clarification in `16c18d55` makes native window state a LOCAL
+responsibility. The shared headless suite already exercises an imported USER
+with a second device's LOCAL preferences in
+`TestUserImportPreservesDormantLocalWindowState`. A shared ownership gap
+remains. macOS reports native stacking at exit through `SetWindowOrderFromObjIds`,
+whose current S0 owner is USER. The common model also owns the open flags and
+legacy viewport command. Their ownership belongs in a coordinated shared
+graph change. The Apple session already routes its native geometry to LOCAL.
+
 ## macOS
 
 macOS 13.7.8 on Intel built the Debug application, embedded consumer and
 native fixtures from common staging. The embedded header has SHA-256
 `a851854965c582ee9ce256895fa8be6acaaf30d64ffeca5b57362a1b5ed7bacd`.
-The headless WindowCatalog test (643.81 s), the macOS backend lifecycle
-test (2.37 s after the final SwiftUI rebuild) and all three native composition phases passed. The embedded
-consumer contains no distillation or fixture switch.
+The headless WindowCatalog test (643.81 s), the macOS backend lifecycle test
+(2.37 s after the final SwiftUI rebuild) and all three native composition
+phases passed. The embedded consumer contains no distillation or fixture switch.
 The headless suite exercises typed event clones, replay and the shared
 mobile viewport and Close command as well as desktop state.
 Debug and embedded seed created independent main and child windows. Cold
