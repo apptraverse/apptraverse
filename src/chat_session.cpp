@@ -1401,6 +1401,7 @@ struct ChatSession::Impl {
     next.status_code = status;
     next.status = ChatStatusText(status);
     next.ready = sync && !failed && !finished && !sync->failed();
+    next.failed = failed || (sync && sync->failed());
     if(connection)next.connection=connection->Observation();
     if(finished)next.connection.phase=TransportPhase::Stopped;
     next.locally_online=next.connection.phase==TransportPhase::Connected;
@@ -1779,6 +1780,10 @@ void ChatSession::Checkpoint(std::function<void(bool)> completion) {
   auto reject = [completion] { completion(false); };
   impl_->Enqueue(
       [impl = impl_.get(), completion = std::move(completion)](ae::Domain&) {
+        if (impl->failed || !impl->sync || impl->sync->failed()) {
+          completion(false);
+          return;
+        }
         bool const ok = impl->CommitReplica();
         if (!ok) impl->SetError(ChatStatus::CheckpointFailed);
         completion(ok);

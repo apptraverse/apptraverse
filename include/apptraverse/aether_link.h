@@ -45,6 +45,9 @@ struct AetherLinkOptions {
   // The separately configured raw binary service still uses its default port.
   bool require_attached_streams{false};
 #endif
+  // Optional model-thread admission policy for canonical peer UIDs. Run it
+  // before allocating link state or accepting a default SDK message port.
+  std::function<bool(std::string const&)> allow_peer;
 };
 
 struct AetherPeerObservation {

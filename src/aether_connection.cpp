@@ -85,6 +85,7 @@ class AetherConnection {
   bool connect_client{false};
   std::string client_name;
   std::string registration_parent_uid;
+  std::function<bool(std::string const&)> allow_peer;
   std::shared_ptr<std::atomic<bool>> network_requested;
   bool selected{false}, failed{false};
   NetworkObservation network;
@@ -97,7 +98,8 @@ class AetherConnection {
   std::map<std::string, Confirmation> confirmations;
   explicit AetherConnection(std::filesystem::path path, std::string name,
                             std::string recipient, bool owner, bool connect,
-                            std::shared_ptr<std::atomic<bool>> requested, std::string registration_parent)
+                            std::shared_ptr<std::atomic<bool>> requested, std::string registration_parent,
+                            std::function<bool(std::string const&)> peer_policy)
       : profile{std::move(path)},
         telemetry_keeper_uid{
 #if APPTRAVERSE_AETHER_TELEMETRY_UPLOAD
@@ -108,6 +110,7 @@ class AetherConnection {
         client_name{std::move(name)},
         registration_parent_uid{registration_parent.empty()
             ? "3ac93165-3d37-4970-87a6-fa4ee27744e4" : std::move(registration_parent)},
+        allow_peer{std::move(peer_policy)},
         network_requested{requested
                               ? std::move(requested)
                               : std::make_shared<std::atomic<bool>>(connect)} {
@@ -205,6 +208,7 @@ class AetherConnection {
       options.use_presence = true;
       options.explicit_presence_watches = true;
       options.gate_delivery_on_presence = false;
+      options.allow_peer = std::move(allow_peer);
       link = std::make_unique<AetherByteLink>(*sdk->aether(), client, options);
       endpoint = link->EndpointId();
       if (telemetry_owner)
@@ -352,10 +356,12 @@ class Presence final : public IPresenceSource {
 std::shared_ptr<AetherConnection> OpenAetherConnection(
     std::filesystem::path profile, std::string name,
     std::string telemetry_keeper_uid, bool telemetry_owner, bool connect_client,
-    std::shared_ptr<std::atomic<bool>> network_requested, std::string registration_parent_uid) {
+    std::shared_ptr<std::atomic<bool>> network_requested, std::string registration_parent_uid,
+    std::function<bool(std::string const&)> allow_peer) {
   return std::make_shared<AetherConnection>(
       std::move(profile), std::move(name), std::move(telemetry_keeper_uid),
-      telemetry_owner, connect_client, std::move(network_requested), std::move(registration_parent_uid));
+      telemetry_owner, connect_client, std::move(network_requested),
+      std::move(registration_parent_uid), std::move(allow_peer));
 }
 std::unique_ptr<IConnectionTransport> MakeAetherTransport(
     std::shared_ptr<AetherConnection> c) {
