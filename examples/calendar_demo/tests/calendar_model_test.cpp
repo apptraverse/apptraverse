@@ -612,13 +612,14 @@ void RunCalendarPartitionTransfer() {
     save(app->local.preferences);
     save(app->local.view);
     save(app->main_window->device_state);
-    Check(user.state.contains(kCalendarUserStateId) &&
-              local.state.contains(app->local.view.id()) &&
-              local.state.contains(app->local.preferences.id()) &&
-              ValidateCalendarPartitions(user, local), "each writable root belongs to exactly one layer");
+    Check(user.state.contains(kCalendarUserStateId), "calendar snapshots belong to USER");
+    Check(local.state.contains(app->local.view.id()), "changed view belongs to LOCAL");
+    Check(local.state.contains(app->local.preferences.id()), "changed preferences belong to LOCAL");
+    Check(ValidateCalendarPartitions(user, local), "each writable root belongs to exactly one layer");
   };
   auto seed = [&](CalendarApplication& app, bool donor) {
     app.SetPreference(CalendarSetting::Period, donor ? 1 : 3);
+    app.SetPreference(CalendarSetting::Language, donor ? 1 : 0);
     app.SetPreference(CalendarSetting::PinWidget, donor ? 0 : 1);
     app.ReceiveAt({CalendarStatus::Ready,
         {{"first", donor ? "Source" : "Destination", {}, now - 100, now + 60, false},
@@ -642,7 +643,8 @@ void RunCalendarPartitionTransfer() {
   run(transferred, recipient, [&](CalendarApplication& app) {
     app.ReceiveAt({CalendarStatus::Offline, {}, false, "fixture"}, now + 10);
     Check(app.session.meetings.size() == 3 && app.session.meetings.front().title == "Source" &&
-              app.local.preferences->value.pinned && app.local.view->period_index == 3 &&
+              app.local.preferences->value.pinned && app.local.preferences->value.language == 0 &&
+              app.local.view->period_index == 3 &&
               app.local.view->top_row == 2, "USER A restores with the period, pin and scroll of LOCAL B");
     auto const anchor = app.local.view->top_meeting;
     app.AdvanceClockAt(now + 60);
