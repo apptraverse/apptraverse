@@ -1,27 +1,33 @@
 #include "editor_update.h"
+
+#include <utility>
+#include "../update_lab/model.h"
+#include "apptraverse/object_serialization.h"
+
+#ifndef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
 #include "../update_lab/download.h"
 #include "../update_lab/install.h"
-#include <atomic>
 #include <algorithm>
-#include <map>
+#include <atomic>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <future>
+#include <map>
 #include <mutex>
 #include <thread>
+#include "apptraverse/embedded_distilled_domain.h"
+#include "apptraverse/noninteractive_crt.h"
+#include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/single_file_user_storage.h"
-
-namespace apptraverse::example::shared_editor {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
-constexpr bool kNativeBitmapPreparation = true;
-#else
-constexpr bool kNativeBitmapPreparation = false;
+#include "generated/editor_update_event_supply.h"
 #endif
 
+namespace apptraverse::example::shared_editor {
 namespace {
 using namespace update_lab;
-constexpr ae::ObjId kPreferences{0x7e210001}, kTransfer{0x7e210002};
+constexpr ae::ObjId kUpdateEventPrefabs{0x7e230020};
 struct Preferences {
   InstalledImage installed{};
   std::string locale;
@@ -102,6 +108,7 @@ class TransferNode : public NodeFor<TransferNode, ClientLocalState> {
   template<class D> void Load(ae::Version<0>, D& d) { d(base_, state); }
   template<class D> void Save(ae::Version<0>, D& d) const { d(base_, state); }
   void Apply(TransferEvent const&);
+  using ClientLocalState::CommitLocal;
 };
 class TransferEvent : public EventFor<TransferNode, TransferEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::UpdateDownloadEvent", TransferEvent, Event, 0)
@@ -116,18 +123,105 @@ class TransferEvent : public EventFor<TransferNode, TransferEvent> {
 void TransferNode::Apply(TransferEvent const& event) {
   state = event.next; NoteMaterializedChange();
 }
+class UpdateEventPrefabs final : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT(
+      "apptraverse::example::shared_editor::UpdateEventPrefabs",
+      UpdateEventPrefabs, ae::Obj, 0)
+ protected:
+  UpdateEventPrefabs() = default;
+ public:
+  explicit UpdateEventPrefabs(ae::ObjProp prop) : Obj{prop} {}
+  PreferencesEvent::ptr preferences;
+  DesiredLocaleEvent::ptr desired_locale;
+  TransferEvent::ptr transfer;
+  AE_OBJECT_REFLECT(AE_MMBR(preferences), AE_MMBR(desired_locale), AE_MMBR(transfer))
+  template<class Archive>
+  void Load(ae::Version<0>, Archive& archive) {
+    archive(base_, preferences, desired_locale, transfer);
+  }
+  template<class Archive>
+  void Save(ae::Version<0>, Archive& archive) const {
+    archive(base_, preferences, desired_locale, transfer);
+  }
+};
+
 APPTRAVERSE_REGISTER(PreferencesNode);
 APPTRAVERSE_REGISTER(PreferencesEvent);
 APPTRAVERSE_REGISTER(DesiredLocaleEvent);
 APPTRAVERSE_REGISTER(TransferNode);
 APPTRAVERSE_REGISTER(TransferEvent);
+APPTRAVERSE_REGISTER(UpdateEventPrefabs);
+
+void EnsureUpdateEventRegistration() {
+  EnsureClientLocalStateRegistration();
+  (void)&g_apptraverse_registrar_PreferencesNode;
+  (void)&g_apptraverse_registrar_PreferencesEvent;
+  (void)&g_apptraverse_registrar_DesiredLocaleEvent;
+  (void)&g_apptraverse_registrar_TransferNode;
+  (void)&g_apptraverse_registrar_TransferEvent;
+  (void)&g_apptraverse_registrar_UpdateEventPrefabs;
+}
+
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+template <class T>
+typename T::ptr AuthorUpdateEventPrefab(UpdateEventPrefabs& catalog, ae::ObjId id) {
+  auto event = T::ptr::Create(ae::CreateWith{*catalog.domain}.with_id(id));
+  event->SetObjectScope({id, catalog.obj_id, true});
+  event.SetFlags(event.flags() | ae::ObjFlags::kUnloadedByDefault);
+  return event;
+}
+#else
+constexpr ae::ObjId kPreferences{0x7e210001}, kTransfer{0x7e210002};
+
+template <class T>
+ae::ObjPtr<T> InstantiateUpdateEvent(ae::Domain& target, ae::ObjPtr<T> prefab) {
+  auto loaded = prefab.Load();
+  if (loaded) {
+    auto clone = CloneCanonicalRoot(*prefab.domain(), *loaded, target,
+        {.stable_origin = prefab.id(), .stable_prefab_ids = {prefab.id()}});
+    if (clone) return ae::ObjPtr<T>{std::move(clone.root)};
+  }
+  WriteFatalStderr("Could not instantiate an authored SharedEditor update Event\n");
+  std::abort();
+}
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+constexpr bool kNativeBitmapPreparation = true;
+#else
+constexpr bool kNativeBitmapPreparation = false;
+#endif
 
 Release InitialRelease() {
   return {0, 0, "supply/0", {{"en", "", EditorLocaleId("en").id(), 0},
                              {"ru", LanguageId(0, "ru"), EditorLocaleId("ru").id(), 0}}};
 }
-}
+#endif
+}  // namespace
 
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+ae::ObjId AuthorEditorUpdateEventSupply(ae::RamDomainStorage& backing) {
+  EnsureUpdateEventRegistration();
+  backing = {};
+  ae::RamDomainStorage scratch;
+  ae::Domain author{scratch};
+  auto catalog = UpdateEventPrefabs::ptr::Create(
+      ae::CreateWith{author}.with_id(kUpdateEventPrefabs));
+  catalog->SetObjectScope({kUpdateEventPrefabs, {}, true});
+  catalog->preferences = AuthorUpdateEventPrefab<PreferencesEvent>(
+      *catalog, ae::ObjId{0x7e230021});
+  catalog->preferences->next = {
+      .installed = {}, .locale = {}, .candidate = {}, .candidate_ready = false};
+  catalog->desired_locale = AuthorUpdateEventPrefab<DesiredLocaleEvent>(
+      *catalog, ae::ObjId{0x7e230022});
+  catalog->desired_locale->locale.clear();
+  catalog->transfer = AuthorUpdateEventPrefab<TransferEvent>(
+      *catalog, ae::ObjId{0x7e230023});
+  catalog->transfer->next = {
+      0, {0, "", InstallMode::Preferred}, "idle", "", {}, {}};
+  SavePersistedObjectGraphToRam(*catalog, backing);
+  return kUpdateEventPrefabs;
+}
+#else
 struct EditorUpdateSession::Impl {
   EditorUpdateOptions options;
   Changed changed;
@@ -145,8 +239,10 @@ struct EditorUpdateSession::Impl {
   std::map<std::string, unsigned> presentation_resources;
   std::vector<std::string> presentation_text;
   std::vector<std::uint8_t> presentation_native;
-  ae::RamDomainStorage preferences_store, transfer_store;
+  ae::RamDomainStorage preferences_store, transfer_store, event_backing;
+  std::unique_ptr<OverlayDomainStorage> preferences_storage, transfer_storage;
   std::unique_ptr<ae::Domain> preferences_domain, transfer_domain;
+  UpdateEventPrefabs::ptr event_prefabs;
   PreferencesNode::ptr preferences;
   TransferNode::ptr transfer;
   std::unique_ptr<TransferWorker> worker, preview;
@@ -171,16 +267,19 @@ struct EditorUpdateSession::Impl {
   }
   void Error(std::string text) { failed = true; status = std::move(text); Publish(); }
   void SetPreferences(Preferences next) {
-    auto event = PreferencesEvent::ptr::Create(ae::CreateWith{*preferences_domain});
-    event->next = std::move(next); preferences->Commit(event);
+    auto event = InstantiateUpdateEvent(*preferences_domain, event_prefabs->preferences);
+    event->next = std::move(next);
+    preferences->Commit(std::move(event));
   }
   void SetDesired(std::string locale) {
-    auto event = DesiredLocaleEvent::ptr::Create(ae::CreateWith{*preferences_domain});
-    event->locale = std::move(locale); preferences->Commit(event);
+    auto event = InstantiateUpdateEvent(*preferences_domain, event_prefabs->desired_locale);
+    event->locale = std::move(locale);
+    preferences->Commit(std::move(event));
   }
   void SetTransfer(DownloadSnapshot state) {
-    auto event = TransferEvent::ptr::Create(ae::CreateWith{*transfer_domain});
-    event->next = std::move(state); transfer->Commit(event);
+    auto event = InstantiateUpdateEvent(*transfer_domain, event_prefabs->transfer);
+    event->next = std::move(state);
+    transfer->CommitLocal(std::move(event));
   }
   bool Compose(ae::RamDomainStorage& backing, ReleaseDefinition::ptr& definition,
                std::unique_ptr<ae::Domain>& domain) {
@@ -352,7 +451,8 @@ struct EditorUpdateSession::Impl {
   }
   bool ViewReady() { std::lock_guard guard{view_mutex}; return view.ready; }
   void Initialize() {
-    EnsureEditorReleaseRegistration(); EnsureClientLocalStateRegistration();
+    EnsureEditorReleaseRegistration();
+    EnsureUpdateEventRegistration();
     std::error_code error; std::filesystem::create_directories(options.profile, error);
     if (error) { Error("Could not create update profile"); return; }
     lock = std::make_unique<FileLock>(options.profile / "editor-update.lock");
@@ -363,8 +463,27 @@ struct EditorUpdateSession::Impl {
         !LoadUserStorageFile(transfer_store, options.profile / "local")) {
       Error("Could not open native update state"); return;
     }
-    preferences_domain = std::make_unique<ae::Domain>(preferences_store);
-    transfer_domain = std::make_unique<ae::Domain>(transfer_store);
+    event_backing = {};
+    auto const& supply = embedded_distilled::editor_update_events::kEmbeddedGraph;
+    InstallEmbeddedDistilledBacking(event_backing, supply);
+    auto const constants = EmbeddedSupplyConstantIdSet(supply);
+    preferences_storage = std::make_unique<OverlayDomainStorage>(
+        preferences_store, event_backing, constants);
+    transfer_storage = std::make_unique<OverlayDomainStorage>(
+        transfer_store, event_backing, constants);
+    preferences_domain = std::make_unique<ae::Domain>(*preferences_storage);
+    transfer_domain = std::make_unique<ae::Domain>(*transfer_storage);
+    ae::DomainGraph graph{preferences_domain.get()};
+    auto catalog = graph.LoadRoot(kUpdateEventPrefabs);
+    if (!catalog || catalog->GetClassId() != UpdateEventPrefabs::kClassId) {
+      Error("Could not load the authored update Event catalog"); return;
+    }
+    event_prefabs = UpdateEventPrefabs::ptr{
+        preferences_domain.get(), kUpdateEventPrefabs, {}, std::move(catalog)};
+    if (!event_prefabs->preferences.is_valid() ||
+        !event_prefabs->desired_locale.is_valid() || !event_prefabs->transfer.is_valid()) {
+      Error("The authored update Event catalog is incomplete"); return;
+    }
     if (preferences_store.state.contains(kPreferences)) {
       preferences = PreferencesNode::ptr::Declare(ae::CreateWith{*preferences_domain}.with_id(kPreferences));
       auto loaded = preferences.Load();
@@ -444,8 +563,10 @@ struct EditorUpdateSession::Impl {
     if (worker) worker->Stop();
     if (preferences.is_valid() && transfer.is_valid()) (void)Save();
     preview.reset(); worker.reset();
-    preferences.Reset(); transfer.Reset();
-    preferences_domain.reset(); transfer_domain.reset(); lock.reset();
+    preferences.Reset(); transfer.Reset(); event_prefabs.Reset();
+    preferences_domain.reset(); transfer_domain.reset();
+    preferences_storage.reset(); transfer_storage.reset();
+    lock.reset();
   }
 };
 
@@ -535,4 +656,5 @@ void EditorUpdateSession::RestartApply() {
     impl_->restart = true; impl_->status = "Restart required"; impl_->Publish();
   });
 }
-}
+#endif
+}  // namespace apptraverse::example::shared_editor
