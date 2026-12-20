@@ -922,19 +922,22 @@ void TestMinimalAppLazyDetailPublishesThroughModelRuntime() {
   int session_result = 1;
   ApplicationModelSessionHooks<MinimalApplication> hooks;
   hooks.prepare = PrepareMinimalApplicationForRun;
+  hooks.persist = example::minimal::SaveMinimalApplicationEmbeddedUserState;
   ModelObjectProxy proxy{[&](ModelObjectProxy::ModelWork work) {
     runtime.Post(std::move(work));
   }};
   std::thread worker{[&] {
     session_result = RunEmbeddedApplicationModelSession(
-        user, local, supply.graph, runtime, [&](ApplicationPublicationKind kind) {
-      {
-        std::lock_guard<std::mutex> lock{waiter.mu};
-        waiter.kind = kind;
-        ++waiter.pending;
-      }
-      waiter.cv.notify_one();
-    }, hooks);
+        user, local, supply.graph, runtime,
+        [&](ApplicationPublicationKind kind) {
+          {
+            std::lock_guard<std::mutex> lock{waiter.mu};
+            waiter.kind = kind;
+            ++waiter.pending;
+          }
+          waiter.cv.notify_one();
+        },
+        hooks);
   }};
   auto next_publication = [&] {
     std::unique_lock<std::mutex> lock{waiter.mu};
