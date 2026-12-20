@@ -319,6 +319,19 @@ if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(CMAKE_Swift_COMPILER "${_apptraverse_swiftc_path}")
   endif()
   set(CMAKE_Swift_FLAGS "-sdk ${CMAKE_OSX_SYSROOT}")
+  # Outside Xcode, Swift needs the deployment version in its target triple.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_GENERATOR STREQUAL "Xcode" AND
+     CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED CMAKE_Swift_COMPILER_TARGET)
+    set(_apptraverse_swift_architectures ${CMAKE_OSX_ARCHITECTURES})
+    if(NOT _apptraverse_swift_architectures)
+      set(_apptraverse_swift_architectures ${CMAKE_SYSTEM_PROCESSOR})
+    endif()
+    list(LENGTH _apptraverse_swift_architectures _apptraverse_swift_arch_count)
+    if(_apptraverse_swift_arch_count EQUAL 1)
+      set(CMAKE_Swift_COMPILER_TARGET
+        "${_apptraverse_swift_architectures}-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    endif()
+  endif()
   enable_language(Swift)
 
   add_library(apptraverse_ui_macos_presenters STATIC
