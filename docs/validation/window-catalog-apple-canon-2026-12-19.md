@@ -201,4 +201,31 @@ for graph authoring symbols and fixture switches.
 | --- | --- |
 | macOS menu and F11/Escape dispatch | BLOCKED at key-window acquisition with System Notification Center in the foreground. |
 | iOS Simulator launch | BLOCKED, CoreSimulator runtime error 401. |
-| Apple list scroll restoration | N/A for saved list offsets in the authored controls. Physical iPhone active-page restoration passed. |
+| Apple list scroll restoration on the original fixture | The physical iPhone run covered active-page restoration. The LOCAL list-anchor follow-up is recorded below. |
+
+
+## LOCAL list-anchor follow-up
+
+The shared scroll contract is at
+`dff256654847305a00c9a20680c00d9a2c29e5af`.
+The Apple adapters and fixture changes are at
+`2bb428fff3c9eaa2f9cec3b194790df930fdb3ae`.
+
+The Apple bridge publishes the model's optional scroll anchor and reports the
+stable identity of the first visible row with the clipped offset in logical
+points. An absent row after a USER transfer uses a temporary presentation
+fallback and retains the LOCAL reference. The adapters suppress observation
+during programmatic placement and drop commands from detached controls.
+macOS uses the SwiftUI List with its existing selection and keyboard commands.
+The iOS opt-in list uses a SwiftUI lazy scroll layout for within-row placement.
+
+| Verification | Result |
+| --- | --- |
+| macOS Swift host and headless adapter test source | PASS, x86_64 typecheck with deployment target macOS 13. |
+| macOS Objective-C++ bridge | PASS, compiler syntax check with SDK 14.2. |
+| iOS Swift host and acceptance fixture source | PASS, arm64 typecheck with SDK 17.2. |
+| iOS Objective-C++ bridge | PASS, arm64 compiler syntax check with SDK 17.2. |
+| Integrated iOS host | PASS, separate arm64 typecheck of `e72a8e218c8dc94b913eb7ec77e9b39402a359f4` from an extracted Git snapshot using its Apple sources and bridge headers. |
+
+The local compiler commands and logs are under
+`build/macos-debug/windowcatalog-apple-scroll-20261219`.
