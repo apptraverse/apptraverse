@@ -283,7 +283,11 @@ class CalendarShell {
     g_free(contents);
     g_remove(path);
     if (action == "hide-main") Action(CalendarWindowAction::HideCalendar);
-    else if (action == "scroll") {
+    else if (action == "language-ru" || action == "language-en") {
+      auto* language = FindControl(main_, "apptraverse-control-108");
+      if (GTK_IS_COMBO_BOX(language))
+        gtk_combo_box_set_active(GTK_COMBO_BOX(language), action == "language-ru" ? 1 : 0);
+    } else if (action == "scroll") {
       auto* scroll = FindControl(main_, "apptraverse-control-105");
       auto* child = gtk_bin_get_child(GTK_BIN(scroll));
       if (GTK_IS_VIEWPORT(child)) child = gtk_bin_get_child(GTK_BIN(child));
@@ -322,6 +326,12 @@ class CalendarShell {
     g_key_file_set_integer(state, "Calendar", "rows", rows);
     g_key_file_set_integer(state, "Calendar", "top-row", top);
     g_key_file_set_double(state, "Calendar", "scroll-offset", offset);
+    for (auto const& label : kCalendarDropdownLabels) {
+      auto const id = std::to_string(label.control);
+      auto* combo = FindControl(main_, ("apptraverse-control-" + id).c_str());
+      auto const* name = combo ? atk_object_get_name(gtk_widget_get_accessible(combo)) : nullptr;
+      g_key_file_set_string(state, "Calendar", ("dropdown-name-" + id).c_str(), name ? name : "");
+    }
     g_key_file_set_string(state, "Calendar", "status", status && GTK_IS_LABEL(status) ? gtk_label_get_text(GTK_LABEL(status)) : "");
     g_key_file_set_string(state, "Calendar", "clock", clock && GTK_IS_LABEL(clock) ? gtk_label_get_text(GTK_LABEL(clock)) : "");
     g_key_file_set_boolean(state, "Calendar", "pinned", settings_.pinned);

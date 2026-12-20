@@ -15,7 +15,8 @@ set_tests_properties(apptraverse_calendar_data_test apptraverse_calendar_service
   PROPERTIES LABELS "calendar_headless")
 
 add_executable(apptraverse_calendar_win32_test tests/calendar_win32_test.cpp)
-target_link_libraries(apptraverse_calendar_win32_test PRIVATE apptraverse_compile_policy user32)
+target_link_libraries(apptraverse_calendar_win32_test PRIVATE
+  apptraverse_compile_policy user32 oleacc oleaut32 ole32 uuid)
 target_compile_features(apptraverse_calendar_win32_test PRIVATE cxx_std_20)
 if(MINGW)
   target_link_options(apptraverse_calendar_win32_test PRIVATE -municode)

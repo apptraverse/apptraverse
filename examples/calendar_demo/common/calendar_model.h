@@ -37,6 +37,23 @@ inline constexpr unsigned kCalendarLanguageControl = 108;
 inline constexpr unsigned kCalendarThemeControl = 109;
 inline constexpr unsigned kCalendarHorizonControl = 110;
 inline constexpr unsigned kCalendarPeriodControl = 111;
+
+struct CalendarDropdownLabel {
+  unsigned control;
+  char const* english;
+  char const* russian;
+
+  constexpr char const* Name(int language) const { return language == 1 ? russian : english; }
+};
+
+// These category names also label the SwiftUI Calendar pickers on macOS.
+inline constexpr std::array kCalendarDropdownLabels{
+    CalendarDropdownLabel{kCalendarLanguageControl, "Language", "Язык"},
+    CalendarDropdownLabel{kCalendarThemeControl, "Theme", "Тема"},
+    CalendarDropdownLabel{kCalendarHorizonControl, "Horizon", "Период"},
+    CalendarDropdownLabel{kCalendarPeriodControl, "Events", "События"},
+};
+
 inline constexpr std::array kCalendarHorizons{1, 3, 7, 14, 30};
 inline constexpr int kDefaultCalendarPeriodIndex = kCalendarHorizons.size() - 1;
 
