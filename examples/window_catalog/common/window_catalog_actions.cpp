@@ -19,6 +19,9 @@ void CatalogAddButton::HandlePushButtonClicked() {
   LoadedCatalog(catalog).AddWindow();
 }
 
+bool CatalogOpenButton::enabled() const { catalog.Load(); return catalog->SelectedHolder().is_valid(); }
+bool CatalogDeleteButton::enabled() const { catalog.Load(); return catalog->SelectedHolder().is_valid(); }
+
 void CatalogOpenButton::HandlePushButtonClicked() {
   LoadedCatalog(catalog).OpenSelected();
 }
@@ -46,8 +49,8 @@ void ReportCatalogMainViewportFromMirror(WindowCatalog& mirror_catalog,
   if (width <= 0 || height <= 0) {
     return;
   }
-  if (width == mirror_catalog.persisted.main_client_viewport.width &&
-      height == mirror_catalog.persisted.main_client_viewport.height) {
+  if (width == mirror_catalog.MainClientViewport().width &&
+      height == mirror_catalog.MainClientViewport().height) {
     return;
   }
   model_proxy->Invoke(mirror_catalog.obj_id,

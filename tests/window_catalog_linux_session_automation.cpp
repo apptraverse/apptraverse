@@ -395,19 +395,19 @@ bool CatalogDesktopZOrderMatchesNative(WindowCatalog& catalog) {
   }
   std::vector<std::uint32_t> const native =
       CaptureCatalogDesktopZOrderTopToBottom(catalog);
-  bool matches = !native.empty() && catalog.persisted.window_order.size() == native.size();
+  bool matches = !native.empty() && catalog.WindowOrder().size() == native.size();
   for (std::size_t i = 0; matches && i < native.size(); ++i) {
-    matches = catalog.persisted.window_order[i].is_valid() &&
-        catalog.persisted.window_order[i].id().id() == native[i];
+    matches = catalog.WindowOrder()[i].is_valid() &&
+        catalog.WindowOrder()[i].id().id() == native[i];
   }
   if (!matches) {
     std::cerr << "WINDOW_CATALOG_LINUX_ORDER model";
-    for (auto const& window : catalog.persisted.window_order)
+    for (auto const& window : catalog.WindowOrder())
       std::cerr << ' ' << window.id().id();
     std::cerr << " native";
     for (auto id : native) std::cerr << ' ' << id;
     std::cerr << '\n';
-    for (auto const& window : catalog.persisted.window_order) {
+    for (auto const& window : catalog.WindowOrder()) {
       if (!window.is_loaded() || !window->presenter.is_loaded()) continue;
       auto& presenter = static_cast<ui::linux::LinuxDesktopWindowPresenter&>(*window->presenter);
       auto* widget = presenter.TopLevelWindow();
@@ -537,7 +537,7 @@ void HandleGeomZIncremental(WindowCatalog& catalog) {
       return;
     case AutomationStep::GeomZOpenRow0:
       catalog.persisted.list.Load();
-      if (!catalog.persisted.list || catalog.persisted.list->selection_index != 0) {
+      if (!catalog.persisted.list || catalog.persisted.list->PresentationSelectionIndex() != 0) {
         return;
       }
       ClickButtonNative(LinuxOpen(catalog));
@@ -552,7 +552,7 @@ void HandleGeomZIncremental(WindowCatalog& catalog) {
       return;
     case AutomationStep::GeomZOpenRow1Select:
       catalog.persisted.list.Load();
-      if (!catalog.persisted.list || catalog.persisted.list->selection_index != 1) {
+      if (!catalog.persisted.list || catalog.persisted.list->PresentationSelectionIndex() != 1) {
         return;
       }
       ClickButtonNative(LinuxOpen(catalog));
@@ -567,7 +567,7 @@ void HandleGeomZIncremental(WindowCatalog& catalog) {
       return;
     case AutomationStep::GeomZOpenRow2Select:
       catalog.persisted.list.Load();
-      if (!catalog.persisted.list || catalog.persisted.list->selection_index != 2) {
+      if (!catalog.persisted.list || catalog.persisted.list->PresentationSelectionIndex() != 2) {
         return;
       }
       ClickButtonNative(LinuxOpen(catalog));
@@ -783,7 +783,7 @@ void BeginCcListIdentity(WindowCatalog& catalog) {
     g_object_set_data(G_OBJECT(row), kCcRowMarker, GINT_TO_POINTER(i + 1));
   }
   catalog.persisted.list.Load();
-  State().cc_selection_index = catalog.persisted.list->selection_index;
+  State().cc_selection_index = catalog.persisted.list->PresentationSelectionIndex();
   State().cc_selection_signals = 0;
   State().cc_selection_handler = g_signal_connect(
       box, "row-selected", G_CALLBACK(CountNativeRowSelected), nullptr);
@@ -804,7 +804,7 @@ void FinishCcListIdentity(WindowCatalog& catalog) {
     FailCc("fatal: geometry publication re-emitted native list selection\n");
   }
   catalog.persisted.list.Load();
-  if (catalog.persisted.list->selection_index != State().cc_selection_index) {
+  if (catalog.persisted.list->PresentationSelectionIndex() != State().cc_selection_index) {
     FailCc("fatal: geometry publication changed model list selection\n");
   }
   g_signal_handler_disconnect(box, State().cc_selection_handler);
@@ -863,7 +863,7 @@ void HandleChildCloseIncremental(WindowCatalog& catalog) {
     }
     case AutomationStep::CcAwaitSelect:
       catalog.persisted.list.Load();
-      if (catalog.persisted.list->selection_index != State().cc_row) {
+      if (catalog.persisted.list->PresentationSelectionIndex() != State().cc_row) {
         return;
       }
       ActivateListRowNative(LinuxList(catalog), State().cc_row);
@@ -903,7 +903,7 @@ void HandleChildCloseIncremental(WindowCatalog& catalog) {
         FailCc("fatal: child close affected main or sibling windows\n");
       }
       catalog.persisted.list.Load();
-      if (catalog.persisted.list->selection_index == row) {
+      if (catalog.persisted.list->PresentationSelectionIndex() == row) {
         ClickButtonNative(LinuxOpen(catalog));
         State().step = AutomationStep::CcAwaitReopened;
         return;
@@ -914,7 +914,7 @@ void HandleChildCloseIncremental(WindowCatalog& catalog) {
     }
     case AutomationStep::CcAwaitReselect:
       catalog.persisted.list.Load();
-      if (catalog.persisted.list->selection_index != State().cc_row) {
+      if (catalog.persisted.list->PresentationSelectionIndex() != State().cc_row) {
         return;
       }
       ClickButtonNative(LinuxOpen(catalog));
@@ -1186,7 +1186,7 @@ void LinuxWindowCatalogSessionAutomationHooks::OnAfterIncremental(
         return;
       case AutomationStep::SaveAwaitSelectOpen:
         catalog.persisted.list.Load();
-        if (!catalog.persisted.list || catalog.persisted.list->selection_index != 0) {
+        if (!catalog.persisted.list || catalog.persisted.list->PresentationSelectionIndex() != 0) {
           return;
         }
         ClickButtonNative(LinuxOpen(catalog));
@@ -1245,7 +1245,7 @@ void LinuxWindowCatalogSessionAutomationHooks::OnAfterIncremental(
         return;
       case AutomationStep::SaveAwaitSelectDelete:
         catalog.persisted.list.Load();
-        if (!catalog.persisted.list || catalog.persisted.list->selection_index != 1) {
+        if (!catalog.persisted.list || catalog.persisted.list->PresentationSelectionIndex() != 1) {
           return;
         }
         ClickButtonNative(LinuxDelete(catalog));

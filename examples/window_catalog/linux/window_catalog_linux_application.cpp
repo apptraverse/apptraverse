@@ -80,10 +80,11 @@ WindowCatalogLinuxApplication::MakeHostCallbacks() {
   callbacks.after_initial = [](ae::Obj& application_root) {
     auto& catalog = static_cast<WindowCatalog&>(application_root);
     example::surfaces::RestoreCatalogDesktopZOrder(catalog);
-    auto& active = FindChildWindowPresenter(catalog, catalog.persisted.window_order.front().id());
+    auto& active = FindChildWindowPresenter(catalog, catalog.WindowOrder().front().id());
     gtk_window_present(GTK_WINDOW(active.TopLevelWindow()));
   };
   callbacks.prepare_ui_presenters = [this](ae::Obj& ui_root) {
+    apptraverse::PrepareWindowCatalogPresentation(ui_root);
     WireWindowCatalogMainNativeFrameQueue(ui_root,
                                           session_.main_native_frame_queue);
   };

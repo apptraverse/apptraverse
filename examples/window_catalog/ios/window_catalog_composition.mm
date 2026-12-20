@@ -73,6 +73,7 @@ struct CatalogProfile {
         apptraverse::SaveDistilledRoot(*catalog);
         auto ids = apptraverse::CollectWindowCatalogSupplyConstantIds(*catalog);
         constants.insert(ids.begin(), ids.end());
+        constants.insert(ae::ObjId{apptraverse::kIosCatalogSettingsPresentedPrefabId});
       }
 #else
       auto const& graph = apptraverse::embedded_distilled::window_catalog::kEmbeddedGraph;
@@ -87,17 +88,12 @@ struct CatalogProfile {
         return 1;
       }
 #endif
-      // The separate iOS prefab root is in both supplies, outside the common
-      // Catalog graph's constant ID collection.
-      constants.insert(apptraverse::kIosCatalogSettingsPrefabsId);
-      constants.insert(apptraverse::kIosCatalogSettingsPresentedPrefabId);
+      if (!apptraverse::ValidateWindowCatalogPersistedPartitions(user, local)) return 1;
       prepared = true;
     }
     apptraverse::ApplicationModelSessionHooks<apptraverse::WindowCatalog> hooks;
     hooks.prepare = [&environment](apptraverse::WindowCatalog& catalog) {
       apptraverse::PrepareWindowCatalogForRun(catalog);
-      static_cast<apptraverse::IosCatalogUiState&>(
-          *catalog.persisted.device_state).BindSettingsEventPrefab();
       catalog.EnableLocalWindowLifecycle();
       catalog.persisted.device_state->ObserveEnvironment(
           environment, apptraverse::ui::UiEnvironmentReason::kStartup);
@@ -142,6 +138,7 @@ struct CatalogProfile {
     (id<ATIosApplicationBridgeDelegate>)delegate {
   auto profile = _profile;
   apptraverse::ui::ios::IosApplicationBridgeCallbacks callbacks;
+  callbacks.prepare_ui_presenters = apptraverse::PrepareWindowCatalogPresentation;
   callbacks.run_model = [profile](apptraverse::ApplicationModelRuntime& runtime,
                                  apptraverse::ApplicationPublishedCallback published,
                                  apptraverse::ui::UiDeviceEnvironment const& environment) {

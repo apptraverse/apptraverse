@@ -13,6 +13,7 @@ int RunWindowCatalogAndroidModel(WindowCatalogAndroidEmbeddedProfile& profile,
                                  ApplicationModelRuntime& runtime,
                                  ApplicationPublishedCallback on_published,
                                  ui::UiDeviceEnvironment const& startup_environment) {
+  if (!ValidateWindowCatalogPersistedPartitions(profile.user, profile.local)) return 1;
   ApplicationModelSessionHooks<apptraverse::WindowCatalog> hooks;
   hooks.prepare = [&startup_environment](apptraverse::WindowCatalog& catalog) {
     catalog.persisted.device_state.Load();

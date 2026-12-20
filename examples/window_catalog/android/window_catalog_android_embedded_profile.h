@@ -8,11 +8,15 @@
 namespace apptraverse::example::surfaces {
 
 struct WindowCatalogAndroidEmbeddedProfile {
+  // files_dir is Android's private getFilesDir(); both selectors are relative.
+  // The optional seed is resolved only when no LOCAL snapshot exists.
   explicit WindowCatalogAndroidEmbeddedProfile(
-      std::filesystem::path const& user_dir,
-      std::filesystem::path const& local_seed_dir = {});
+      std::filesystem::path const& files_dir,
+      std::filesystem::path const& state_subdir,
+      std::filesystem::path const& local_seed_subdir = {});
 
   std::filesystem::path state_dir;
+  std::filesystem::path local_dir;
   ae::RamDomainStorage user;
   ae::RamDomainStorage local;
 };

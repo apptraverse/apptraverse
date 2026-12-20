@@ -140,7 +140,9 @@ void CopyStorageProfile(std::filesystem::path const& from,
 
 WindowCatalog::ptr LoadPersistedWindowCatalog(ae::Domain& domain,
                                               ae::ObjId const& catalog_id) {
-  return LoadApplication<WindowCatalog>(domain, catalog_id);
+  auto catalog = LoadApplication<WindowCatalog>(domain, catalog_id);
+  RestoreLoadedCatalogWindows(*catalog);
+  return catalog;
 }
 
 void ExpectReflectedGraphEdge(
@@ -250,8 +252,8 @@ void TestCatalogReflectionTopologyAndInitialPublication() {
                            catalog->persisted.presenters.delete_button_presenter);
   ExpectReflectedGraphEdge(reflected_ids,
                            catalog->persisted.presenters.language_button_presenter);
-  if (catalog->persisted.selected.is_valid()) {
-    ExpectReflectedGraphEdge(reflected_ids, catalog->persisted.selected);
+  if (catalog->PresentationState().selected.is_valid()) {
+    ExpectReflectedGraphEdge(reflected_ids, catalog->PresentationState().selected);
   }
 
   catalog->AddWindow();
@@ -278,6 +280,7 @@ void TestCatalogReflectionTopologyAndInitialPublication() {
   in.data = sink.bytes.data();
   in.size = sink.bytes.size();
   auto ui_root = LoadInitialPublication(in, ui_domain, ui_storage);
+  PrepareWindowCatalogPresentation(*ui_root);
   auto ui_catalog = WindowCatalog::ptr::MakeFromThis(
       static_cast<WindowCatalog*>(ui_root.get()));
 
@@ -368,9 +371,9 @@ void TestCatalogAddWindowViaPresentedWindowPrefab() {
     CHECK(!presenter2->presentation_loaded);
     CHECK(!holder1->window->HasExplicitPosition());
     CHECK(!holder2->window->HasExplicitPosition());
-    // Native placement is an event, not a fabricated cascade in the prefab.
-    holder1->window->SubmitFrameFromNative(160, 120, 480, 320, true);
-    holder2->window->SubmitFrameFromNative(188, 148, 480, 320, true);
+    // Explicit portable frame overrides are Events; OS observations use LOCAL.
+    holder1->window->RequestFrame(160, 120, 480, 320);
+    holder2->window->RequestFrame(188, 148, 480, 320);
     CHECK(holder1->window->HasExplicitPosition());
     CHECK(holder1->window->x() == 160 && holder1->window->y() == 120);
     CHECK(holder2->window->x() == 188 && holder2->window->y() == 148);
@@ -750,6 +753,7 @@ void TestCatalogRuntimeSavePreservesOpenWindowLoadedState() {
   pub_in.data = pub.bytes.data();
   pub_in.size = pub.bytes.size();
   auto ui_root = LoadInitialPublication(pub_in, ui_domain, ui_storage);
+  PrepareWindowCatalogPresentation(*ui_root);
   auto ui_catalog = WindowCatalog::ptr::MakeFromThis(
       static_cast<WindowCatalog*>(ui_root.get()));
   CHECK(ui_catalog->persisted.list.is_valid());
@@ -821,7 +825,7 @@ void TestCatalogWindowFrameSurvivesCloseReload() {
   catalog->AddWindow();
   WindowHolder* holder = AsHolder(catalog->persisted.list->rows[0]);
   ae::ObjId const window_id = holder->window.id();
-  holder->window->SubmitFrameFromNative(280, 180, 700, 430, true);
+  holder->window->RequestFrame(280, 180, 700, 430);
   catalog->CloseHolderWindow(*holder);
   CHECK(!holder->window.is_loaded());
   CHECK(holder->window.is_valid());
@@ -842,7 +846,7 @@ void TestCatalogWindowFrameSurvivesCloseReload() {
     FinalizeDistilledGraph(*persist_catalog);
     persist_catalog->AddWindow();
     WindowHolder* p_holder = AsHolder(persist_catalog->persisted.list->rows[0]);
-    p_holder->window->SubmitFrameFromNative(280, 180, 700, 430, true);
+    p_holder->window->RequestFrame(280, 180, 700, 430);
     persist_catalog->CloseHolderWindow(*p_holder);
     ShutdownSaveCatalog(*persist_catalog, persist_storage);
     persist_catalog.Reset();
@@ -865,7 +869,7 @@ void TestCatalogWindowFrameSurvivesCloseReload() {
 std::size_t CountSetWindowCatalogOpenEvents(WindowCatalog const& catalog,
                                             bool open_value) {
   std::size_t count = 0;
-  for (auto const& record : catalog.journal) {
+  for (auto const& record : catalog.PresentationState().journal) {
     if (!record.event.is_valid()) {
       continue;
     }
@@ -981,7 +985,7 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
   ae::ObjId const holder2_id = holder2->obj_id;
   ae::ObjId const window1_id = holder1->window.id();
   ae::ObjId const window2_id = holder2->window.id();
-  holder1->window->SubmitFrameFromNative(111, 222, 333, 444, true);
+  holder1->window->RequestFrame(111, 222, 333, 444);
 
   catalog->CloseHolderWindow(*holder1);
   CHECK(holder1->window.is_valid());
@@ -1015,7 +1019,7 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
   CHECK(!holder2->window.is_loaded());
 
   std::vector<ae::ObjId> open_close_event_ids;
-  for (auto const& record : catalog->journal) {
+  for (auto const& record : catalog->PresentationState().journal) {
     if (!record.event.is_valid()) {
       continue;
     }
@@ -1036,6 +1040,7 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
   ae::ObjId persisted_window2_id{};
   ae::ObjId persisted_base_id{};
   std::size_t saved_journal_size{};
+  std::size_t saved_local_journal_size{};
   std::vector<ae::ObjId> persisted_open_close_event_ids;
 
   {
@@ -1056,8 +1061,8 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     persist->AddWindow();
     WindowHolder* p1 = AsHolder(persist->persisted.list->rows[0]);
     WindowHolder* p2 = AsHolder(persist->persisted.list->rows[1]);
-    p1->window->SubmitFrameFromNative(111, 222, 333, 444, true);
-    p2->window->SubmitFrameFromNative(50, 60, 400, 300, true);
+    p1->window->RequestFrame(111, 222, 333, 444);
+    p2->window->RequestFrame(50, 60, 400, 300);
     persist->CloseHolderWindow(*p1);
     persist->OpenHolderWindow(*p1);
     persist->CloseHolderWindow(*p2);
@@ -1067,7 +1072,7 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     persisted_window1_id = p1->window.id();
     persisted_window2_id = p2->window.id();
     persisted_base_id = persist->base.id();
-    for (auto const& record : persist->journal) {
+    for (auto const& record : persist->PresentationState().journal) {
       if (!record.event.is_valid()) {
         continue;
       }
@@ -1079,6 +1084,10 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     CHECK(persisted_open_close_event_ids.size() == 5);
 
     saved_journal_size = persist->journal.size();
+    saved_local_journal_size = persist->PresentationState().journal.size();
+    for (auto const& record : persist->journal) {
+      CHECK(record.event->GetClassId() == AddWindowCatalogEntryEvent::kClassId);
+    }
     ShutdownSaveCatalog(*persist, persist_storage);
     persist.Reset();
   }
@@ -1103,7 +1112,7 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
   CHECK(!load_domain.Find(persisted_window2_id));
 
   std::size_t persisted_open_events = 0;
-  for (auto const& record : loaded->journal) {
+  for (auto const& record : loaded->PresentationState().journal) {
     if (!record.event.is_valid()) {
       continue;
     }
@@ -1125,6 +1134,7 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     CHECK(found);
   }
   CHECK(persisted_open_events == 3);
+  CHECK(loaded->PresentationState().journal.size() == saved_local_journal_size);
 
   loaded->OpenHolderWindow(*l2);
   CHECK(l2->window.is_loaded());
@@ -1153,6 +1163,17 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     CHECK(replay_catalog->persisted.list->rows.size() == rows_before);
     CHECK(replay_catalog->persisted.next_window_number == next_before);
     CHECK(replay_catalog->Generation() == generation_before);
+    auto& local = replay_catalog->PresentationState();
+    auto const local_journal_size = local.journal.size();
+    auto const local_generation = local.Generation();
+    auto const local_selected = local.selected.id();
+    auto const local_order_size = local.window_order.size();
+    local.base = {};
+    CHECK(!local.TryReplayFromBase());
+    CHECK(local.journal.size() == local_journal_size);
+    CHECK(local.Generation() == local_generation);
+    CHECK(local.selected.id() == local_selected);
+    CHECK(local.window_order.size() == local_order_size);
     replay_catalog.Reset();
   }
 
@@ -1220,6 +1241,22 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     CHECK(replay_catalog->persisted.list.id() == list_obj_id_before);
     CHECK(replay_catalog->persisted.list->obj_id == list_obj_id_before);
     CHECK(replay_catalog->TryReplayFromBase());
+    auto& local = replay_catalog->PresentationState();
+    CHECK(local.journal.size() == saved_local_journal_size);
+    std::vector<ae::ObjId> local_event_ids;
+    for (auto const& record : local.journal) {
+      CHECK(record.event.is_valid());
+      CHECK(record.event->object_scope().root_id == local.obj_id);
+      local_event_ids.push_back(record.event.id());
+    }
+    local.selected = {};
+    local.window_order.clear();
+    CHECK(local.TryReplayFromBase());
+    CHECK(local.journal.size() == local_event_ids.size());
+    for (std::size_t i = 0; i < local_event_ids.size(); ++i) {
+      CHECK(local.journal[i].event.id() == local_event_ids[i]);
+    }
+    RestoreLoadedCatalogWindows(*replay_catalog);
     CHECK(replay_catalog->obj_id == catalog_obj_id_before);
     CHECK(list_container->obj_id == list_obj_id_before);
     CHECK(replay_catalog->persisted.list.is_valid());
@@ -1231,21 +1268,19 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     CHECK(list_container->catalog.is_loaded());
     CHECK(list_container->catalog.operator->() == replay_catalog.operator->());
     CheckLiveCatalogChromeLinks(*replay_catalog, catalog_obj_id_before);
-    CHECK(replay_catalog->persisted.selected.is_valid());
-    CHECK(replay_catalog->persisted.selected.id() == persisted_holder2_id);
+    CHECK(replay_catalog->PresentationState().selected.is_valid());
+    CHECK(replay_catalog->PresentationState().selected.id() == persisted_holder2_id);
     bool const replay_selected_unloaded_after_replay =
-        !replay_catalog->persisted.selected.is_loaded();
+        !replay_catalog->PresentationState().selected.is_loaded();
     replay_catalog->RefreshChromeButtonEnabledState();
     replay_catalog->persisted.buttons.open_button.Load();
     replay_catalog->persisted.buttons.delete_button.Load();
     CHECK(replay_catalog->persisted.buttons.open_button->enabled());
     CHECK(replay_catalog->persisted.buttons.delete_button->enabled());
     CHECK(replay_catalog->persisted.list->rows.size() == 2);
-    CHECK(replay_catalog->persisted.list->selection_index == 1);
-    if (replay_selected_unloaded_after_replay) {
-      replay_catalog->OpenSelected();
-    }
-    CHECK(replay_catalog->persisted.selected->obj_id == persisted_holder2_id);
+    CHECK(replay_catalog->persisted.list->PresentationSelectionIndex() == 1);
+    CHECK(replay_selected_unloaded_after_replay);
+    CHECK(replay_catalog->SelectedHolder()->obj_id == persisted_holder2_id);
     WindowHolder* r1 = AsHolder(replay_catalog->persisted.list->rows[0]);
     WindowHolder* r2 = AsHolder(replay_catalog->persisted.list->rows[1]);
     CHECK(r1->obj_id == persisted_holder1_id);
@@ -1254,8 +1289,10 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     CHECK(r1->window.id() == persisted_window1_id);
     CHECK(r2->window.id() == persisted_window2_id);
     CHECK(r1->window.id() != r2->window.id());
-    CHECK(!HasUnloadedByDefault(r1->window.flags()));
+    CHECK(HasUnloadedByDefault(r1->window.flags()));
     CHECK(HasUnloadedByDefault(r2->window.flags()));
+    CHECK(replay_catalog->IsHolderWindowOpen(*r1));
+    CHECK(!replay_catalog->IsHolderWindowOpen(*r2));
     CHECK(replay_catalog->persisted.next_window_number == 3);
     CHECK(replay_catalog->journal.size() == saved_journal_size);
     CHECK(catalog_event_ids_before.size() == replay_catalog->journal.size());
@@ -1282,10 +1319,10 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     DirectoryDomainStorage cold_storage{replay_profile_dir};
     ae::Domain cold_domain{cold_storage};
     auto cold_catalog = LoadPersistedWindowCatalog(cold_domain, catalog_id);
-    CHECK(cold_catalog->persisted.selected.is_valid());
-    CHECK(cold_catalog->persisted.selected.id() == persisted_holder2_id);
+    CHECK(cold_catalog->PresentationState().selected.is_valid());
+    CHECK(cold_catalog->PresentationState().selected.id() == persisted_holder2_id);
     bool const disk_cold_selected_unloaded_at_root =
-        !cold_catalog->persisted.selected.is_loaded();
+        !cold_catalog->PresentationState().selected.is_loaded();
     cold_catalog->RefreshChromeButtonEnabledState();
     cold_catalog->persisted.buttons.open_button.Load();
     cold_catalog->persisted.buttons.delete_button.Load();
@@ -1307,13 +1344,11 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     CheckLiveCatalogChromeLinks(*cold_catalog, expected_replay_catalog_id);
 
     CHECK(cold_catalog->persisted.list->rows.size() == 2);
-    CHECK(cold_catalog->persisted.list->selection_index == 1);
-    CHECK(cold_catalog->persisted.selected.is_valid());
-    CHECK(cold_catalog->persisted.selected.id() == persisted_holder2_id);
-    if (!cold_catalog->persisted.selected.is_loaded()) {
-      cold_catalog->OpenSelected();
-    }
-    CHECK(cold_catalog->persisted.selected->obj_id == persisted_holder2_id);
+    CHECK(cold_catalog->persisted.list->PresentationSelectionIndex() == 1);
+    CHECK(cold_catalog->PresentationState().selected.is_valid());
+    CHECK(cold_catalog->PresentationState().selected.id() == persisted_holder2_id);
+    CHECK(!cold_catalog->PresentationState().selected.is_loaded());
+    CHECK(cold_catalog->SelectedHolder()->obj_id == persisted_holder2_id);
     CHECK(cold_catalog->persisted.next_window_number == 3);
     CHECK(cold_catalog->journal.size() == saved_journal_size);
     CHECK(expected_replay_event_ids.size() == cold_catalog->journal.size());
@@ -1329,8 +1364,10 @@ void TestWindowCatalogOpenCloseEventJournalPersistence() {
     CHECK(cold_h2->obj_id == persisted_holder2_id);
     CHECK(cold_h1->window.id() == persisted_window1_id);
     CHECK(cold_h2->window.id() == persisted_window2_id);
-    CHECK(!HasUnloadedByDefault(cold_h1->window.flags()));
+    CHECK(HasUnloadedByDefault(cold_h1->window.flags()));
     CHECK(HasUnloadedByDefault(cold_h2->window.flags()));
+    CHECK(cold_catalog->IsHolderWindowOpen(*cold_h1));
+    CHECK(!cold_catalog->IsHolderWindowOpen(*cold_h2));
     CHECK(cold_h1->window.is_loaded());
     CHECK(!cold_h2->window.is_loaded());
     CHECK(!cold_domain.Find(persisted_window2_id));
@@ -1758,8 +1795,8 @@ void TestCatalogPresentedWindowGraph() {
 std::vector<ae::ObjId::Type> DesktopZOrderRawIds(
     apptraverse::WindowCatalog const& catalog) {
   std::vector<ae::ObjId::Type> ids;
-  ids.reserve(catalog.persisted.window_order.size());
-  for (auto const& window_ref : catalog.persisted.window_order) {
+  ids.reserve(catalog.PresentationState().window_order.size());
+  for (auto const& window_ref : catalog.PresentationState().window_order) {
     ids.push_back(window_ref.id().id());
   }
   return ids;
@@ -1807,7 +1844,7 @@ void TestCatalogDesktopZOrderPersistence() {
   std::vector<ae::ObjId::Type> const saved_z_order =
       DesktopZOrderRawIds(*catalog);
   CHECK(saved_z_order == artificial_order);
-  for (auto const& window_ref : catalog->persisted.window_order) {
+  for (auto const& window_ref : catalog->PresentationState().window_order) {
     CHECK(!window_ref.is_loaded());
   }
 
@@ -1818,7 +1855,7 @@ void TestCatalogDesktopZOrderPersistence() {
   RestoreLoadedCatalogWindows(*cold_catalog);
 
   CHECK(DesktopZOrderRawIds(*cold_catalog) == saved_z_order);
-  for (auto const& window_ref : cold_catalog->persisted.window_order) {
+  for (auto const& window_ref : cold_catalog->PresentationState().window_order) {
     CHECK(!window_ref.is_loaded());
   }
 
@@ -1860,31 +1897,31 @@ void TestCatalogUnloadedSelectedPtrOpenDeleteAndApplyIndex() {
   catalog->AddWindow();
   WindowHolder* holder0 = AsHolder(catalog->persisted.list->rows[0]);
   catalog->SelectHolder(WindowHolder::ptr::MakeFromThis(holder0));
-  CHECK(catalog->persisted.selected.is_valid());
-  CHECK(catalog->persisted.list->selection_index == 0);
+  CHECK(catalog->PresentationState().selected.is_valid());
+  CHECK(catalog->persisted.list->PresentationSelectionIndex() == 0);
 
-  catalog->persisted.selected.Reset();
-  CHECK(catalog->persisted.selected.is_valid());
-  CHECK(!catalog->persisted.selected.is_loaded());
-  CHECK(!static_cast<bool>(catalog->persisted.selected));
+  catalog->PresentationState().selected.Reset();
+  CHECK(catalog->PresentationState().selected.is_valid());
+  CHECK(!catalog->PresentationState().selected.is_loaded());
+  CHECK(!static_cast<bool>(catalog->PresentationState().selected));
 
   catalog->OpenSelected();
   CHECK(holder0->window.is_loaded());
 
-  catalog->persisted.selected.Reset();
+  catalog->PresentationState().selected.Reset();
   catalog->CloseHolderWindow(*holder0);
   catalog->DeleteSelected();
   CHECK(catalog->persisted.list->rows.size() == 1);
 
   catalog->SelectHolder(WindowHolder::ptr::MakeFromThis(
       AsHolder(catalog->persisted.list->rows[0])));
-  catalog->persisted.selected.Reset();
+  catalog->PresentationState().selected.Reset();
   auto event = SetWindowCatalogSelectionEvent::ptr::Create(
       ae::CreateWith{domain});
-  event->holder = catalog->persisted.selected;
-  catalog->Apply(*event);
-  CHECK(catalog->persisted.list->selection_index == 0);
-  CHECK(catalog->persisted.selected.is_valid());
+  event->holder = catalog->PresentationState().selected;
+  catalog->PresentationState().Apply(*event);
+  CHECK(catalog->persisted.list->PresentationSelectionIndex() == 0);
+  CHECK(catalog->PresentationState().selected.is_valid());
 }
 
 void TestCatalogDeleteUnloadedWindowDoesNotLoad() {

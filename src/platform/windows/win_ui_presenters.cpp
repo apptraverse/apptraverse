@@ -1295,7 +1295,7 @@ void ApplyPublishedListSelection(HWND hwnd, bool notify_list_selection_change,
   if (!notify_list_selection_change) {
     return;
   }
-  std::int32_t const desired = container->selection_index;
+  std::int32_t const desired = container->PresentationSelectionIndex();
   LRESULT const current_sel = SendMessageW(hwnd, LB_GETCURSEL, 0, 0);
   if (desired >= 0 && desired < static_cast<std::int32_t>(row_count)) {
     if (current_sel != desired) {
@@ -1335,6 +1335,13 @@ void WinListContainerPresenter::SyncFromMirror() {
     Desktop()->RefreshLayout();
   };
   int const language_index = window_presenter->locale->language_index();
+  auto const accessible_title =
+      window_presenter->ResolvePresentedWindowTitle(language_index);
+  if (accessible_title.empty()) {
+    accessible_name_.Clear(hwnd_);
+  } else {
+    accessible_name_.Set(hwnd_, accessible_title);
+  }
   std::vector<std::string> const labels =
       ResolveListRowPrimaryTexts(language_index);
   std::vector<std::wstring> desired;
@@ -1401,6 +1408,7 @@ void WinListContainerPresenter::OnModelChanged() { SyncFromMirror(); }
 
 void WinListContainerPresenter::OnUnload() {
   Desktop()->UnregisterChildControl(hwnd_);
+  accessible_name_.Clear(hwnd_);
   SetUserData(hwnd_, nullptr);
   if (DestroyWindow(hwnd_) == 0) {
     FatalWin32("DestroyWindow Ui list", GetLastError());
@@ -1443,7 +1451,7 @@ void WinDropDownPresenter::OnModelChanged() {
     Desktop()->RefreshLayout();
   }
 
-  auto const selection = container->selection_index;
+  auto const selection = container->PresentationSelectionIndex();
   if (selection != displayed_model_selection_) {
     if (SendMessageW(hwnd_, CB_GETCURSEL, 0, 0) != selection &&
         SendMessageW(hwnd_, CB_SETCURSEL, selection, 0) == CB_ERR && selection != -1)
@@ -1468,7 +1476,7 @@ bool WinDropDownPresenter::OnCommand(std::uint32_t, std::uint16_t notification) 
     if (dropdown_cancelled_) {
       // Restore from the authoritative mirror even when its selection did not
       // change during the preview. Clock publications must not commit it.
-      auto const selection = container->selection_index;
+      auto const selection = container->PresentationSelectionIndex();
       if (SendMessageW(hwnd_, CB_SETCURSEL, selection, 0) == CB_ERR && selection != -1)
         FatalWin32("CB_SETCURSEL cancelled Ui dropdown", ERROR_INVALID_DATA);
       dropdown_cancelled_ = false;

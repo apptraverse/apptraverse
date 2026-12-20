@@ -11,8 +11,7 @@
 
 namespace apptraverse {
 
-// Immutable BACKING entry point. This separate object leaves the established
-// WindowCatalog S0 USER projection unchanged across independently built ports.
+// Immutable BACKING entry point shared by independently authored platform supplies.
 class CatalogEventPrefabs : public ae::Obj {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::CatalogEventPrefabs",
                           CatalogEventPrefabs, ae::Obj, 0)

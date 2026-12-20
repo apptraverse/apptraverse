@@ -417,7 +417,7 @@ class IosNativeViews final
   return [[ATIosListState alloc]
       initWithParentToken:Token(*presenter.window_presenter)
                      rows:rows
-              selectedRow:presenter.container->selection_index
+              selectedRow:presenter.container->PresentationSelectionIndex()
                 controlID:presenter.control_id];
 }
 
