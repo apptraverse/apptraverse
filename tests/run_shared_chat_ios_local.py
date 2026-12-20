@@ -81,6 +81,8 @@ def main(args):
         raise RuntimeError("Expected the local acceptance bundle with Apple push disabled")
     args.out.mkdir(parents=True, exist_ok=False)
     simctl("bootstatus", args.device, "-b", timeout=240, check=True)
+    if any(container(args.device, identifier, "app") for identifier in (APP_ID, RUNNER_ID)):
+        raise RuntimeError("An acceptance app or XCTest runner is already installed. Its data was preserved")
     bundle = args.out / "native.xcresult"
     try:
         subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(args.app)],
@@ -111,13 +113,14 @@ def main(args):
                     errors.append(f"{identifier}: {error}")
             if errors:
                 raise RuntimeError("Simulator cleanup failed for " + ", ".join(errors))
-    profile = args.out / "profiles" / "s0" / "client"
+    profiles = args.out / "profiles" / "s0"
+    profile = profiles / "client"
     assert (profile / "local" / "user.bin").stat().st_size > 0
     for path in ("user.bin", "transport/user.bin", "transport/sdk"):
         assert not (profile / path).exists(), path
     if args.scroll:
-        replica = args.out / "profiles" / "s0" / "client-fixture-peer" / "replica" / "user.bin"
-        assert replica.stat().st_size > 0
+        fixture_checkpoint = profiles / "client-fixture-peer" / "replica" / "local" / "chat-checkpoint" / "user.bin"
+        assert fixture_checkpoint.stat().st_size > 0
         local = (profile / "local" / "user.bin").read_bytes()
         assert b"fixture scroll row 18" not in local
     print("PASS native iOS fixture, LOCAL checkpoint, and simulator cleanup")
