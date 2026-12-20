@@ -203,40 +203,109 @@ final class LocalSharedChatUi: XCTestCase {
         capture("host-copy")
     }
 
-    private typealias VisibleRow = (marker: String, top: CGFloat, textHeight: CGFloat)
+    private typealias VisibleRow = (marker: String, number: Int, top: CGFloat, textHeight: CGFloat)
 
-    private func visibleTranscriptRows() throws -> [VisibleRow] {
-        let image = try XCTUnwrap(control("messages").screenshot().image.cgImage)
+    private struct TranscriptSample {
+        let image: UIImage
+        let lines: [String]
+        let rows: [VisibleRow]
+    }
+
+    private enum TranscriptCaptureError: Error {
+        case invalidViewport(CGRect, CGRect)
+        case missingScreenshotImage
+        case invalidPixelScale(CGFloat, CGFloat)
+        case missingCrop(CGRect)
+    }
+
+    private func sampleTranscript() throws -> TranscriptSample {
+        let appFrame = app.frame
+        let viewport = control("messages").frame
+        let visible = viewport.intersection(appFrame)
+        guard !appFrame.isInfinite, !viewport.isInfinite, !visible.isNull, !visible.isEmpty else {
+            throw TranscriptCaptureError.invalidViewport(appFrame, viewport)
+        }
+
+        // Crop the displayed application pixels. The native text view's AX
+        // value covers the whole scroll document, including invisible rows.
+        let screenshot = app.screenshot().image
+        let upright = screenshot.imageOrientation == .up ? screenshot :
+            UIGraphicsImageRenderer(size: screenshot.size).image { _ in
+                screenshot.draw(in: CGRect(origin: .zero, size: screenshot.size))
+            }
+        guard let screen = upright.cgImage else { throw TranscriptCaptureError.missingScreenshotImage }
+        let scaleX = CGFloat(screen.width) / appFrame.width
+        let scaleY = CGFloat(screen.height) / appFrame.height
+        guard scaleX.isFinite, scaleY.isFinite, scaleX > 0, scaleY > 0,
+              abs(scaleX - scaleY) <= max(scaleX, scaleY) * 0.02 else {
+            throw TranscriptCaptureError.invalidPixelScale(scaleX, scaleY)
+        }
+        let pixels = CGRect(x: (visible.minX - appFrame.minX) * scaleX,
+                            y: (visible.minY - appFrame.minY) * scaleY,
+                            width: visible.width * scaleX, height: visible.height * scaleY).integral
+        guard let image = screen.cropping(to: pixels) else { throw TranscriptCaptureError.missingCrop(pixels) }
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
+        request.recognitionLevel = .accurate
         request.recognitionLanguages = ["en-US"]
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         let height = CGFloat(image.height)
-        let observations = try XCTUnwrap(request.results)
-        return observations.compactMap { observation -> VisibleRow? in
-            guard let text = observation.topCandidates(1).first?.string.lowercased(),
-                  let marker = text.range(of: #"fixture scroll row \d+"#, options: .regularExpression) else {
+        let top = pixels.minY - (viewport.minY - appFrame.minY) * scaleY
+        let recognized = (request.results ?? []).compactMap { observation -> (String, CGRect)? in
+            guard let text = observation.topCandidates(1).first?.string else { return nil }
+            return (text, observation.boundingBox)
+        }.sorted { $0.1.maxY > $1.1.maxY }
+        let rows = recognized.compactMap { line, bounds -> VisibleRow? in
+            let text = line.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard let marker = text.range(of: #"\bfixture scroll row \d+\b"#, options: .regularExpression),
+                  let number = text[marker].split(separator: " ").last.flatMap({ Int($0) }) else {
                 return nil
             }
-            return (String(text[marker]), (1 - observation.boundingBox.maxY) * height,
-                    observation.boundingBox.height * height)
-        }.sorted { $0.top < $1.top }
+            return (String(text[marker]), number, top + (1 - bounds.maxY) * height,
+                    bounds.height * height)
+        }
+        return TranscriptSample(image: UIImage(cgImage: image), lines: recognized.map { $0.0 }, rows: rows)
     }
 
-    private func waitForTranscriptRow(_ expected: VisibleRow) -> Bool {
-        let deadline = Date().addingTimeInterval(15)
+    private func waitForVisibleTranscriptRow(_ evidence: String,
+                                             select: ([VisibleRow]) -> VisibleRow?) -> VisibleRow? {
+        let deadline = ProcessInfo.processInfo.systemUptime + 15
+        var latest: TranscriptSample?
+        var lastError: Error?
         repeat {
-            // Restoration aligns the first visual line. A swipe may have
-            // initially left part of that line clipped at the top.
-            if let rows = try? visibleTranscriptRows(), let restored = rows.first(where: {
-                $0.marker == expected.marker && abs($0.top - expected.top) <= expected.textHeight * 1.5
-            }) {
-                print("Restored visible \(restored.marker) at \(restored.top), expected \(expected.top)")
-                return true
+            do {
+                let sample = try sampleTranscript()
+                if let row = select(sample.rows) { return row }
+                latest = sample
+                lastError = nil
+            } catch {
+                lastError = error
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        } while Date() < deadline
-        return false
+        } while ProcessInfo.processInfo.systemUptime < deadline
+
+        if let latest {
+            let attachment = XCTAttachment(image: latest.image)
+            attachment.name = evidence + "-viewport"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let lines = latest?.lines.joined(separator: "\n") ?? "No transcript pixels recognized"
+        let details = lastError.map { "\(lines)\nCapture error: \($0)" } ?? lines
+        let attachment = XCTAttachment(string: details)
+        attachment.name = evidence + "-ocr"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return nil
+    }
+
+    private func waitForTranscriptRow(_ expected: VisibleRow, evidence: String) -> Bool {
+        // Restoration aligns the first visual line. A swipe may have
+        // initially left part of that line clipped at the top.
+        guard let restored = waitForVisibleTranscriptRow(evidence, select: { rows in
+            rows.first { $0.marker == expected.marker && abs($0.top - expected.top) <= expected.textHeight * 1.5 }
+        }) else { return false }
+        print("Restored visible \(restored.marker) at \(restored.top), expected \(expected.top)")
+        return true
     }
 
     private func joinFixture() {
@@ -260,17 +329,19 @@ final class LocalSharedChatUi: XCTestCase {
         input.typeText("fixture seed scroll history\n")
         XCTAssertTrue(message(finalRow).waitForExistence(timeout: 30))
         let transcript = control("messages")
-        let tail = try XCTUnwrap(visibleTranscriptRows().first)
+        let tail = try XCTUnwrap(waitForVisibleTranscriptRow("transcript-tail") { rows in
+            rows.contains { $0.marker == finalRow } ? rows.first : nil
+        }, "The last fixture row must be visible before scrolling")
         var earlier: VisibleRow?
         for _ in 0..<3 {
             transcript.swipeDown()
-            if let first = try visibleTranscriptRows().first, first.marker != tail.marker {
+            if let first = try? sampleTranscript().rows.first, first.number < tail.number {
                 earlier = first
                 break
             }
         }
         let anchored = try XCTUnwrap(earlier)
-        XCTAssertNotEqual(anchored.marker, tail.marker, "A native swipe must show earlier messages")
+        XCTAssertLessThan(anchored.number, tail.number, "A native swipe must show earlier messages")
         print("Anchored visible \(anchored.marker) at \(anchored.top), tail showed \(tail.marker)")
         capture("transcript-anchored")
 
@@ -278,7 +349,7 @@ final class LocalSharedChatUi: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15))
         app.activate()
         XCTAssertTrue(message(finalRow).waitForExistence(timeout: 20))
-        XCTAssertTrue(waitForTranscriptRow(anchored),
+        XCTAssertTrue(waitForTranscriptRow(anchored, evidence: "transcript-background-mismatch"),
                       "Background and foreground must preserve the visible transcript")
         capture("transcript-after-background")
 
@@ -289,7 +360,7 @@ final class LocalSharedChatUi: XCTestCase {
         capture("transcript-cold-empty")
         joinFixture()
         XCTAssertTrue(message(finalRow).waitForExistence(timeout: 30))
-        XCTAssertTrue(waitForTranscriptRow(anchored),
+        XCTAssertTrue(waitForTranscriptRow(anchored, evidence: "transcript-cold-mismatch"),
                       "Rejoining the original peer must restore the visible transcript")
         capture("transcript-cold-restored")
     }
