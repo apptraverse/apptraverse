@@ -1,5 +1,7 @@
 #include "minimal_app_window_lifecycle.h"
 
+#include "minimal_app_persistence.h"
+
 #include "minimal_application.h"
 #include "minimal_app_window_events.h"
 
@@ -83,6 +85,9 @@ void MinimalApplication::NotifyAuxiliaryCloseFromUi(
     return;
   }
   presentation.CommitPresentation(CloneMinimalEvent(*domain, &MinimalEventPrefabs::close_detail));
+  // The final save can only compact loaded nodes. Checkpoint Detail before
+  // dropping its controls so their USER state can be restored on next open.
+  FinalizeMinimalApplicationNodesForEmbeddedUserOverlay(*this);
   SealAuxiliaryWindowClosed(*this);
   NoteMaterializedChange();
 }
