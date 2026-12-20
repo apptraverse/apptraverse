@@ -11,6 +11,11 @@
 #include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/single_file_user_storage.h"
+
+#ifndef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+#include "generated/editor_push_event_supply.h"
+#endif
+
 namespace apptraverse::example::shared_editor {
 namespace {
 constexpr ae::ObjId kRoot{0x7e000005};
@@ -85,21 +90,38 @@ APPTRAVERSE_REGISTER(DeviceState);
 APPTRAVERSE_REGISTER(DeviceEvent);
 APPTRAVERSE_REGISTER(DeviceEventPrefabs);
 
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
 void AuthorDeviceEventPrefabs(ae::RamDomainStorage& backing) {
+  backing = {};
   ae::RamDomainStorage scratch;
   ae::Domain author{scratch};
   auto prefabs = DeviceEventPrefabs::ptr::Create(
       ae::CreateWith{author}.with_id(kDeviceEventPrefabs));
   prefabs->change = DeviceEvent::ptr::Create(
       ae::CreateWith{author}.with_id(kDeviceChangePrefab));
+  auto& change = *prefabs->change;
+  change.service.clear();
+  change.provider.clear();
+  change.address.clear();
+  change.pending = false;
+  change.remove = false;
   auto const scope = ae::ObjectScope{kDeviceEventPrefabs, {}, true};
   prefabs->SetObjectScope(scope);
-  prefabs->change->SetObjectScope(scope);
+  change.SetObjectScope(scope);
   prefabs->change.SetFlags(prefabs->change.flags() |
                            ae::ObjFlags::kUnloadedByDefault);
   SavePersistedObjectGraphToRam(*prefabs, backing);
 }
+#endif
 }
+
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+ae::ObjId BuildEditorPushEventBacking(ae::RamDomainStorage& backing) {
+  AuthorDeviceEventPrefabs(backing);
+  return kDeviceEventPrefabs;
+}
+#endif
+
 struct EditorPushLocal::Impl{
   std::filesystem::path directory;std::function<bool()> flush;ae::RamDomainStorage storage;
   ae::RamDomainStorage backing;
@@ -126,8 +148,13 @@ bool EditorPushLocal::Open() {
   p.domain.reset();
   p.overlay.reset();
   p.storage = std::move(storage);
-  p.backing = {};
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
   AuthorDeviceEventPrefabs(p.backing);
+#else
+  p.backing = {};
+  InstallEmbeddedDistilledBacking(
+      p.backing, embedded_distilled::shared_editor_push_events::kEmbeddedGraph);
+#endif
   p.overlay = std::make_unique<OverlayDomainStorage>(
       p.storage, p.backing,
       std::set<ae::ObjId>{kDeviceEventPrefabs, kDeviceChangePrefab});
