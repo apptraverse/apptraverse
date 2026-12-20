@@ -1,6 +1,9 @@
 #include "runtime_ui_model.h"
 #include <algorithm>
+#include <cstdlib>
 #include "apptraverse/model_object_proxy.h"
+#include "apptraverse/noninteractive_crt.h"
+#include "apptraverse/object_clone.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/ui/ui_presented_window_lifecycle.h"
 namespace apptraverse::example::runtime_ui {
@@ -10,7 +13,37 @@ APPTRAVERSE_REGISTER(RuntimeButton);
 APPTRAVERSE_REGISTER(RuntimeItemLayoutState);
 APPTRAVERSE_REGISTER(AddRuntimeItemEvent);
 APPTRAVERSE_REGISTER(RemoveRuntimeItemEvent);
+APPTRAVERSE_REGISTER(RuntimeEventPrefabs);
+
+template <class Event>
+ae::ObjPtr<Event> CloneRuntimeEvent(
+    RuntimeApplication& app, ae::ObjPtr<Event> RuntimeEventPrefabs::*member) {
+  auto prefabs = DeclareRuntimeEventPrefabs(*app.domain).Load();
+  if (!prefabs) {
+    WriteFatalStderr("fatal: Runtime UI event prefab bundle load failed\n");
+    std::abort();
+  }
+  auto prefab = (*prefabs).*member;
+  auto source = prefab.Load();
+  if (!source) {
+    WriteFatalStderr("fatal: Runtime UI typed event prefab load failed\n");
+    std::abort();
+  }
+  auto clone = CloneCanonicalRoot(*source->domain, *source, *app.domain,
+                                  {.stable_origin = prefab.id()});
+  if (!clone) {
+    WriteFatalStderr("fatal: Runtime UI typed event prefab Clone failed\n");
+    std::abort();
+  }
+  clone.root->SetObjectScope(app.object_scope());
+  return ae::ObjPtr<Event>{clone.root};
+}
 }  // namespace
+RuntimeEventPrefabs::ptr DeclareRuntimeEventPrefabs(ae::Domain& domain) {
+  return RuntimeEventPrefabs::ptr::Declare(
+      ae::CreateWith{domain}.with_id(kRuntimeEventPrefabsId).with_flags(
+          ae::ObjFlags::kUnloadedByDefault | ae::ObjFlags::kUnloaded));
+}
 ui::UiLocalizationString::ptr MakeRuntimeUiLabel(ae::Domain& domain,
                                                  Node& parent,
                                                  std::string text) {
@@ -72,6 +105,9 @@ ui::UiLayoutNode const& RuntimeItemLayoutState::EffectiveRoot() const {
 }
 void EnsureRuntimeUiRegistration() {
   (void)&g_apptraverse_registrar_RuntimeApplication;
+  (void)&g_apptraverse_registrar_AddRuntimeItemEvent;
+  (void)&g_apptraverse_registrar_RemoveRuntimeItemEvent;
+  (void)&g_apptraverse_registrar_RuntimeEventPrefabs;
 }
 ae::ObjId RuntimeApplicationId() { return ae::ObjId{0x792001}; }
 void RuntimeButton::HandlePushButtonClicked() {
@@ -98,7 +134,7 @@ void RuntimeApplication::Apply(RemoveRuntimeItemEvent const& event) {
 void RuntimeApplication::AddItem() {
   std::uint32_t number = 1;
   for (auto const& item : items) number = std::max(number, item->number + 1);
-  auto event = AddRuntimeItemEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneRuntimeEvent(*this, &RuntimeEventPrefabs::add);
   event->item = MakeRuntimeUiButton(*this, number);
   Commit(std::move(event));
 }
@@ -106,7 +142,7 @@ void RuntimeApplication::RemoveItem(ae::ObjId id) {
   if (std::none_of(items.begin(), items.end(),
                    [&](auto const& item) { return item.id() == id; }))
     return;
-  auto event = RemoveRuntimeItemEvent::ptr::Create(ae::CreateWith{*domain});
+  auto event = CloneRuntimeEvent(*this, &RuntimeEventPrefabs::remove);
   event->item_id = id;
   Commit(std::move(event));
 }

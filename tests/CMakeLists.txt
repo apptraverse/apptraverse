@@ -1151,6 +1151,14 @@ if(WIN32 AND APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
 endif()
 
 if(APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
+add_executable(apptraverse_runtime_ui_prefab_test runtime_ui_prefab_test.cpp
+  ${PROJECT_SOURCE_DIR}/examples/main_window_runtime_demo/common/runtime_ui_model.cpp
+  ${PROJECT_SOURCE_DIR}/examples/main_window_runtime_demo/common/runtime_ui_supply.cpp)
+target_include_directories(apptraverse_runtime_ui_prefab_test PRIVATE
+  ${PROJECT_SOURCE_DIR}/examples/main_window_runtime_demo/common)
+target_link_libraries(apptraverse_runtime_ui_prefab_test PRIVATE apptraverse)
+add_test(NAME apptraverse_runtime_ui_prefab_test
+  COMMAND apptraverse_runtime_ui_prefab_test)
 foreach(_legacy_main main_window_window_changed main_window_lifecycle main_window_lifecycle_load_only)
   add_executable(apptraverse_${_legacy_main}_test ${_legacy_main}_test.cpp
     ${PROJECT_SOURCE_DIR}/examples/main_window_runtime_demo/common/main_window_lifecycle.cpp)

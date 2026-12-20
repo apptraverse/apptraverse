@@ -3,6 +3,35 @@
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/ui/ui_presented_window_composition.h"
 namespace apptraverse::example::runtime_ui {
+namespace {
+template <class T>
+void SaveRuntimeUiConstant(T& object) {
+  auto scope = object.object_scope();
+  scope.is_constant = true;
+  object.SetObjectScope(scope);
+  SaveDistilledRoot(object);
+}
+
+void BuildRuntimeEventPrefabs(ae::Domain& domain) {
+  auto prefabs = RuntimeEventPrefabs::ptr::Create(
+      ae::CreateWith{domain}.with_id(kRuntimeEventPrefabsId));
+  auto const lazy = ae::ObjFlags::kUnloadedByDefault;
+  prefabs->add = AddRuntimeItemEvent::ptr::Create(
+      ae::CreateWith{domain}.with_id(kAddRuntimeItemEventPrefabId)
+          .with_flags(lazy));
+  prefabs->add->item = {};
+  SaveRuntimeUiConstant(*prefabs->add);
+  prefabs->add.Reset();
+  prefabs->remove = RemoveRuntimeItemEvent::ptr::Create(
+      ae::CreateWith{domain}.with_id(kRemoveRuntimeItemEventPrefabId)
+          .with_flags(lazy));
+  prefabs->remove->item_id = {};
+  SaveRuntimeUiConstant(*prefabs->remove);
+  prefabs->remove.Reset();
+  SaveRuntimeUiConstant(*prefabs);
+}
+}  // namespace
+
 RuntimeApplication::ptr BuildRuntimeUiGraph(
     ae::Domain& domain, bool dynamic, RuntimePresenterFactories factories) {
   auto app = RuntimeApplication::ptr::Create(
@@ -68,5 +97,7 @@ void MakeRuntimeUiSupply(ae::RamDomainStorage& backing, bool dynamic,
   auto app = BuildRuntimeUiGraph(domain, dynamic, std::move(factories));
   FinalizeDistilledGraph(*app);
   SaveDistilledRoot(*app);
+  // The dynamic supply has a separate constant root for command templates.
+  if (dynamic) BuildRuntimeEventPrefabs(domain);
 }
 }  // namespace apptraverse::example::runtime_ui
