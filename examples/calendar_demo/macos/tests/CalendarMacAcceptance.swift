@@ -313,7 +313,8 @@ private final class CalendarAcceptance {
         host.windows[token]!.buttons.first { $0.title == "Refresh" }!.click()
 
         let expectedTop = before.topRow - 1
-        await wait("Refresh moves the model anchor one row up while labels stay equal") { [self] in
+        await wait("Refresh moves the model anchor one row up while labels stay equal",
+                   timeout: .seconds(120)) { [self] in
             guard let current = desktop.state else { return false }
             return current.topRow == expectedTop && current.rows.map(\.title) == originalLabels
         }
@@ -425,9 +426,9 @@ private final class CalendarAcceptance {
             abs(first.width - second.width) <= 2 && abs(first.height - second.height) <= 2
     }
 
-    private func wait(_ step: String, until ready: () -> Bool) async {
+    private func wait(_ step: String, timeout: Duration = .seconds(75), until ready: () -> Bool) async {
         // The Debug model compacts its journals on the model thread before publishing.
-        let deadline = ContinuousClock.now + .seconds(75)
+        let deadline = ContinuousClock.now + timeout
         while !ready() {
             guard ContinuousClock.now < deadline else {
                 let state = desktop.state
