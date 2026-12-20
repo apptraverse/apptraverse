@@ -235,12 +235,56 @@ async def verify_transcript_scroll(args):
                              state["transcript_viewport"]["extent"] - state["transcript_viewport"]["offset"] <= 3)
 
 
+async def verify_portable_user(args):
+    source = NativeChat(args, "client", "portable-source", light_environment=True)
+    destination = NativeChat(args, "client", "portable-destination", light_environment=True)
+    for fixture, name in ((source, "source"), (destination, "destination")):
+        local = fixture.profile / "local"
+        local.mkdir(parents=True)
+        shutil.copyfile(args.portable_seed_root / name / "local" / "user.bin", local / "user.bin")
+    shutil.copyfile(args.portable_seed_root / "source" / "user.bin", source.profile / "user.bin")
+
+    def ready_with_local(state, theme, anchor):
+        return (state.get("join_enabled") and state.get("theme") == theme
+                and transcript_anchor(state) == anchor and not state.get("messages")
+                and state.get("transcriptResolved") is False)
+
+    def russian_join(state):
+        return "Войти" in state.get("visible_strings", [])
+
+    async with source:
+        await source.wait("native source has Russian USER and dark LOCAL",
+                          lambda state: ready_with_local(state, 2, ("source-message", 4))
+                          and russian_join(state) and state["dark_appearance"])
+        await source.capture("portable-source", args.screenshots)
+    async with destination:
+        await destination.wait("native destination has its own light LOCAL and anchor",
+                               lambda state: ready_with_local(state, 1, ("destination-message", 8))
+                               and not state["dark_appearance"])
+        await destination.capture("portable-destination-before", args.screenshots)
+
+    destination.verify_local_profile()
+    destination_local = destination.profile / "local" / "user.bin"
+    before = destination_local.read_bytes()
+    shutil.copyfile(source.profile / "user.bin", destination.profile / "user.bin")
+    assert destination_local.read_bytes() == before
+
+    async with NativeChat(args, "client", "portable-destination", light_environment=True) as reopened:
+        await reopened.wait("native cold destination applies transferred USER and retains its LOCAL",
+                            lambda state: ready_with_local(state, 1, ("destination-message", 8))
+                            and russian_join(state) and not state["dark_appearance"])
+        await reopened.capture("portable-destination-after", args.screenshots)
+
+
 async def main(args):
     if args.exe.name != "apptraverse_shared_chat_macos_local_acceptance":
         raise RuntimeError("Expected the local macOS acceptance executable")
     args.out.mkdir(parents=True, exist_ok=False)
     if args.scroll:
         await verify_transcript_scroll(args)
+        return
+    if args.portable_seed_root:
+        await verify_portable_user(args)
         return
     if args.record_only:
         for role in ("client", "host"):
@@ -337,6 +381,8 @@ if __name__ == "__main__":
     parser.add_argument("--timeout", type=int, default=120, metavar="SECONDS",
                         help="Time per native observation on a loaded host (default: 120)")
     parser.add_argument("--local-seed-profile", type=lambda path: Path(path).resolve())
+    parser.add_argument("--portable-seed-root", type=lambda path: Path(path).resolve(),
+                        help="Verify native USER portability with the two headless checkpoint profiles")
     parser.add_argument("--copy", action="store_true", help="Write the synthetic host ID to the system clipboard")
     args = parser.parse_args()
     if args.timeout < 1:
