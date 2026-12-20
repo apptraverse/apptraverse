@@ -75,10 +75,11 @@ class SharedSyncRuntime {
   // Both peers use the same authored S0 supply. The wire carries the lazy
   // origin ID. Only the receiving application's own constant can satisfy it.
   template <class T>
-  bool BindEventPrefab(ae::ObjPtr<T> const& prefab) {
+  bool BindEventPrefab(ae::ObjPtr<T> const& prefab, ae::RamDomainStorage const& backing) {
     static_assert(std::is_base_of_v<Event, T>);
-    return prefab.domain() == &domain_ && BindEventOrigin(T::kClassId, prefab.id());
+    return prefab.domain() == &domain_ && BindEventOrigin(T::kClassId, prefab.id(), backing);
   }
+  bool ValidateBoundGraph(SharedGraphSnapshot const& snapshot) const;
 
   // Explicit bootstrap for fresh or imported shared roots. The local subtree
   // is prepared once, rather than reconstructed by shared replay or reconnect.
@@ -127,8 +128,8 @@ class SharedSyncRuntime {
   SharedPeerState::ptr FindPeer(SharedNode const& node,
                                 std::string const& endpoint) const;
   bool PersistState();
-  bool BindEventOrigin(std::uint32_t type, ae::ObjId id);
-  bool ResolveEventOrigins(SharedGraphSnapshot& incoming);
+  bool BindEventOrigin(std::uint32_t type, ae::ObjId id,
+                       ae::RamDomainStorage const& backing);
   bool QueueLocalEvents(SharedNode& node);
   bool QueueCoverageReceipts(SharedNode& node, SharedAdmissionPlan const& plan);
   void ReconcilePeers(SharedNode& node);
@@ -145,7 +146,7 @@ class SharedSyncRuntime {
 
   ae::Domain& domain_;
   ae::IDomainStorage& storage_;
-  std::map<std::uint32_t, ae::ObjId> event_origins_;
+  SharedEventOrigins event_origins_;
   IByteLink& link_;
   std::string local_endpoint_;
   Persist persist_;

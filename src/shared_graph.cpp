@@ -67,7 +67,8 @@ bool DeserializeSharedGraph(std::vector<std::uint8_t> const& bytes,
 }
 
 bool ValidateSharedGraphSnapshot(SharedGraphSnapshot const& snapshot,
-                                  std::uint32_t expected_root_base_class_id) {
+                                  std::uint32_t expected_root_base_class_id,
+                                  SharedEventOrigins const& origins) {
   if (!snapshot.root_id.is_valid()) {
     return false;
   }
@@ -88,9 +89,13 @@ bool ValidateSharedGraphSnapshot(SharedGraphSnapshot const& snapshot,
                                     root->most_derived_class_id) < 0) {
     return false;
   }
+  for (auto const& [type, id] : origins) {
+    if (parsed.state.contains(id)) return false;
+  }
   if (registry.GenerationDistance(Event::kClassId,
                                     root->most_derived_class_id) >= 0) {
-    return ValidateClosedEventGraphStorage(parsed, snapshot.root_id);
+    if (!ValidateClosedEventGraphStorage(parsed, snapshot.root_id)) return false;
+    if (origins.empty()) return true;
   }
 
   // Native load validates every stored object, including lazy/non-root layers.
@@ -107,6 +112,14 @@ bool ValidateSharedGraphSnapshot(SharedGraphSnapshot const& snapshot,
     if (loaded.IsErr() || !object ||
         object->GetClassId() != chain.most_derived_class_id) {
       return false;
+    }
+    auto const bound = origins.find(chain.most_derived_class_id);
+    if (bound != origins.end()) {
+      if (object->origin_id() != bound->second) return false;
+      // Exempt only this validated S0 origin from the closure walk on the
+      // disposable copy. A journal or payload referencing the same constant
+      // still fails. No definition is added to the incoming graph or stores.
+      object->SetOriginId({});
     }
     objects.push_back(std::move(object));
   }
@@ -142,8 +155,9 @@ bool ValidateSharedGraphSnapshot(SharedGraphSnapshot const& snapshot,
 bool ImportSharedGraphNewObjects(SharedGraphSnapshot const& snapshot,
                                   ae::Domain& domain,
                                   ae::IDomainStorage& storage,
-                                  ae::Ptr<ae::Obj>& out_root) {
-  if (!ValidateSharedGraphSnapshot(snapshot)) {
+                                  ae::Ptr<ae::Obj>& out_root,
+                                  SharedEventOrigins const& origins) {
+  if (!ValidateSharedGraphSnapshot(snapshot, 0, origins)) {
     return false;
   }
   ae::RamDomainStorage parsed;

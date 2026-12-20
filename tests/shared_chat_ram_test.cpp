@@ -7,11 +7,14 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <thread>
 #include "apptraverse/chat_session.h"
+#include "apptraverse/object_serialization.h"
 #include "apptraverse/shared_node.h"
+#include "apptraverse/shared_sync.h"
 #include "apptraverse/single_file_user_storage.h"
 #include "chat_memory_transport.h"
 using namespace apptraverse;
@@ -35,6 +38,36 @@ void Until(F ready) {
     std::this_thread::sleep_for(2ms);
   }
 }
+
+void RemoveFixtureEventOrigin(ae::RamDomainStorage::ObjClassData& layers,
+                              ae::ObjId event_id) {
+  ae::RamDomainStorage storage;
+  storage.state = layers;
+  ae::Domain domain{storage};
+  ae::DomainGraph input{&domain, ae::GraphSerializationScope::NetworkShared};
+  auto event = input.LoadRoot(event_id);
+  CHECK(event && event->origin_id().is_valid());
+  event->SetOriginId({});
+  SharedGraphSnapshot written;
+  CHECK(CaptureSharedGraph(*event, written));
+  layers.at(event_id)->at(ae::Obj::kClassId) =
+      written.layers.at(event_id)->at(ae::Obj::kClassId);
+}
+
+void RemoveFixtureFrameOrigin(SharedPendingPacket& packet) {
+  SharedSyncMessage message;
+  CHECK(DeserializeSharedSyncMessage(packet.bytes, message));
+  CHECK(message.kind == SharedSyncKind::Event && message.event_id == packet.event_id);
+  RemoveFixtureEventOrigin(message.graph.layers, message.event_id);
+  CHECK(SerializeSharedSyncMessage(message, packet.bytes));
+}
+
+std::vector<char> ReadCheckpointBytes(std::filesystem::path const& checkpoint) {
+  std::ifstream input{checkpoint / "user.bin", std::ios::binary};
+  CHECK(input);
+  return {std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+}
+
 void TestSharedTextProfileOwnership(std::filesystem::path const& path) {
   Hub hub;
   auto make_transport = [&hub](std::string uid) {
@@ -90,6 +123,65 @@ void TestSharedTextProfileOwnership(std::filesystem::path const& path) {
   CHECK(from_delivery.is_valid() && to_delivery.is_valid() && from_delivery != to_delivery);
   auto const local_root = destination.ReadObjectScope(to_delivery)->root_id;
   CHECK(source.ReadObjectScope(from_delivery)->root_id == local_root);
+
+  auto rejects_originless_checkpoint = [&](char const* name, ae::RamDomainStorage const& saved) {
+    auto const isolated = path / name;
+    auto const store = checkpoint(isolated);
+    CHECK(SaveUserStorageFile(saved, store));
+    auto const before = ReadCheckpointBytes(store);
+    CHECK(!before.empty());
+    chat::ChatSession rejected{isolated / "sdk", "Owner", {}, {}, {}, make_transport(owner_uid)};
+    rejected.EnableSharedText();
+    rejected.SetReplicaStore(isolated / "replica");
+    rejected.Start();
+    Until([&] { return rejected.View().status_code == chat::ChatStatus::InitializationFailed; });
+    rejected.Stop();
+    CHECK(ReadCheckpointBytes(store) == before);
+  };
+
+  // Exercise actual S0 native checkpoints, changing only one occurrence's
+  // origin at a time to match the old direct-construction representation.
+  auto missing_frozen_origin = source;
+  ae::ObjId appended_event;
+  {
+    ae::Domain domain{missing_frozen_origin};
+    ae::DomainGraph graph{&domain};
+    auto held = graph.LoadRoot(from_delivery);
+    CHECK(held && held->GetClassId() == SharedNodeLocalState::kClassId);
+    auto& local = *held.as<SharedNodeLocalState>();
+    CHECK(!local.local_frames.empty());
+    auto& frame = local.local_frames.back();
+    appended_event = frame.event_id;
+    RemoveFixtureFrameOrigin(frame);
+    ae::RamDomainStorage written;
+    SavePersistedObjectGraphToRam(local, written);
+    missing_frozen_origin.state.at(from_delivery) = written.state.at(from_delivery);
+  }
+  rejects_originless_checkpoint("old-frozen-frame", missing_frozen_origin);
+
+  auto missing_room_origin = source;
+  RemoveFixtureEventOrigin(missing_room_origin.state, appended_event);
+  rejects_originless_checkpoint("old-room-journal", missing_room_origin);
+
+  auto missing_pending_origin = source;
+  {
+    ae::Domain domain{missing_pending_origin};
+    ae::DomainGraph graph{&domain};
+    auto held = graph.LoadRoot(from_delivery);
+    CHECK(held && held->GetClassId() == SharedNodeLocalState::kClassId);
+    auto& local = *held.as<SharedNodeLocalState>();
+    CHECK(local.peers.size() == 1);
+    auto& peer = *local.peers.front();
+    auto pending = std::find_if(peer.pending_packets.begin(), peer.pending_packets.end(),
+        [&](auto const& packet) { return packet.event_id == appended_event && !packet.initial; });
+    CHECK(pending != peer.pending_packets.end());
+    RemoveFixtureFrameOrigin(*pending);
+    ae::RamDomainStorage written;
+    SavePersistedObjectGraphToRam(peer, written);
+    missing_pending_origin.state.at(peer.obj_id) = written.state.at(peer.obj_id);
+  }
+  rejects_originless_checkpoint("old-pending-packet", missing_pending_origin);
+
   std::erase_if(destination.state, [&](auto const& entry) {
     return destination.ReadObjectScope(entry.first)->root_id != local_root;
   });

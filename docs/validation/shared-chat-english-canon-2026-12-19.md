@@ -163,13 +163,22 @@ delivery, supply updates and migration are outside this audit.
 | Events in `src/chat_session.cpp` | Ownership and creation |
 | --- | --- |
 | `AttachEvent`, `ExpectEvent`, `IdentityEvent` | The local application root clones typed lazy prefab references. These events attach or detach a room, record the expected room and its source, or set the initial client identity. |
-| `JoinEvent`, `TextEvent`, `AppendTextEvent`, `RemoveParticipantEvent` | Shared-room events still use direct construction and replicate through the existing SharedNode path. |
+| `JoinEvent`, `TextEvent`, `AppendTextEvent`, `RemoveParticipantEvent` | The session clones typed event references and registers their constant origins with the receiving SharedSync runtime. |
 
-The application-local prefabs live in a separate native BACKING companion.
-The original embedded chat supply header and local application profile layout
-still load. A cloned event keeps a local prefab origin. A replicated snapshot
-must resolve an external origin against a trusted BACKING version. The wire
-events keep their existing construction until peers can agree on that supply.
+The companion BACKING contains the typed references, seven event prefabs
+and the SharedText LOCAL root. Both peers require the matching S0 supply.
+Packets carry the lazy origin ID. The receiver checks each bound event's
+origin against its own supply. Only the verified origin field is excluded
+from the closure walk on a temporary copy. Journal entries and payloads
+must still refer to packet objects. A peer-supplied prefab definition or a different
+origin for a bound type fails without an acknowledgement or a profile write.
+
+The Linux Debug RAM and embedded tests both exercised admission, reconnect,
+journal replay and a two-profile SharedText transfer. The SharedSync test
+also checked rejection of an incorrect origin and a peer-defined constant,
+followed by successful delivery of the valid retry. Restore tests removed
+the origin from the room journal, a frozen event and a pending packet in
+separate copies. Each rejected checkpoint retained its original bytes.
 
 The RAM test also reopens an opt-in native replica profile and checks that
 the client restores the same room and first message identity. It passed with

@@ -324,7 +324,7 @@ class Application : public NodeFor<Application> {
     d(base_, endpoint, name, room, expected, source);
   }
   bool BindEventPrefabs();
-  bool BindRoomOrigins(SharedSyncRuntime& sync) const;
+  bool BindRoomOrigins(SharedSyncRuntime& sync, ae::RamDomainStorage const& backing) const;
   template <class T>
   typename T::ptr NewRoomEvent(ae::ObjPtr<T> ApplicationEventPrefabs::*member);
   void Attach(SharedNode::ptr value);
@@ -450,11 +450,12 @@ bool Application::BindEventPrefabs() {
          event_prefabs_->remove.id() == kRemoveParticipantEventPrefabId;
 }
 
-bool Application::BindRoomOrigins(SharedSyncRuntime& sync) const {
-  return sync.BindEventPrefab(event_prefabs_->join) &&
-         sync.BindEventPrefab(event_prefabs_->message) &&
-         sync.BindEventPrefab(event_prefabs_->append) &&
-         sync.BindEventPrefab(event_prefabs_->remove);
+bool Application::BindRoomOrigins(SharedSyncRuntime& sync,
+                                    ae::RamDomainStorage const& backing) const {
+  return sync.BindEventPrefab(event_prefabs_->join, backing) &&
+         sync.BindEventPrefab(event_prefabs_->message, backing) &&
+         sync.BindEventPrefab(event_prefabs_->append, backing) &&
+         sync.BindEventPrefab(event_prefabs_->remove, backing);
 }
 
 template <class T>
@@ -889,6 +890,34 @@ struct ChatSession::Impl {
     return true;
   }
 
+  bool ValidateRoomCheckpoint(SharedNode const& room) const {
+    SharedGraphSnapshot snapshot;
+    if (!CaptureSharedGraph(room, snapshot) || !sync->ValidateBoundGraph(snapshot)) {
+      WriteFatalStderr("ChatSession checkpoint room does not match the S0 Event supply\n");
+      return false;
+    }
+    auto matches_supply = [&](SharedPendingPacket const& packet) {
+      SharedSyncMessage message;
+      if (!DeserializeSharedSyncMessage(packet.bytes, message)) return false;
+      if (message.kind != SharedSyncKind::Event && message.kind != SharedSyncKind::InitialState) {
+        return true;
+      }
+      return sync->ValidateBoundGraph(message.graph);
+    };
+    auto const& delivery = *room.local_state;
+    if (!std::all_of(delivery.local_frames.begin(), delivery.local_frames.end(), matches_supply)) {
+      WriteFatalStderr("ChatSession checkpoint has a frozen Event from a different S0 supply\n");
+      return false;
+    }
+    for (auto const& peer : delivery.peers) {
+      if (!std::all_of(peer->pending_packets.begin(), peer->pending_packets.end(), matches_supply)) {
+        WriteFatalStderr("ChatSession checkpoint has a pending packet from a different S0 supply\n");
+        return false;
+      }
+    }
+    return true;
+  }
+
   bool CommitSharedTextReplica(ae::RamDomainStorage snapshot) {
     ae::RamDomainStorage user;
     ae::RamDomainStorage local;
@@ -1076,11 +1105,12 @@ struct ChatSession::Impl {
         *domain, *model_storage, *link,
         // Rebuild retries from the delivery obligations in the native graph.
         native->EndpointId(), [this] { return CommitReplica(); });
-    if (!app->BindRoomOrigins(*sync)) {
+    if (!app->BindRoomOrigins(*sync, backing)) {
       WriteFatalStderr("invalid SharedNode room event origins\n");
       return false;
     }
     if (app->room.is_valid()) {
+      if (!ValidateRoomCheckpoint(*app->room)) return false;
       sync->RegisterNode(app->room);
       Observe(*app->room);
     }
