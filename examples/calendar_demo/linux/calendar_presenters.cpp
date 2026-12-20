@@ -53,11 +53,19 @@ void LinuxCalendarDropDownPresenter::OnLoad() {
 }
 
 void LinuxCalendarDropDownPresenter::OnModelChanged() {
+  auto const language = window_presenter->locale->language_index();
+  auto const label = std::find_if(kCalendarDropdownLabels.begin(), kCalendarDropdownLabels.end(),
+      [this](auto const& entry) { return entry.control == control_id; });
+  if (label != kCalendarDropdownLabels.end()) {
+    auto* accessible = gtk_widget_get_accessible(combo_);
+    if (g_strcmp0(atk_object_get_name(accessible), label->Name(language)) != 0)
+      atk_object_set_name(accessible, label->Name(language));
+  }
   gboolean open{};
   g_object_get(combo_, "popup-shown", &open, nullptr);
   if (open) return;
   applying_ = true;
-  auto labels = ResolveListRowPrimaryTexts(window_presenter->locale->language_index());
+  auto labels = ResolveListRowPrimaryTexts(language);
   if (labels != labels_) {
     gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(combo_));
     for (auto const& label : labels) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo_), label.c_str());

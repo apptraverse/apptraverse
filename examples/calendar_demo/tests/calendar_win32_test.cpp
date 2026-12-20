@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <oleacc.h>
 #include <shellapi.h>
 
 #include <array>
@@ -108,6 +109,45 @@ bool Click(HWND parent, unsigned control) {
   return button && IsWindowEnabled(button) &&
          Send(parent, WM_COMMAND, MAKEWPARAM(control, BN_CLICKED),
               reinterpret_cast<LPARAM>(button), result);
+}
+
+std::wstring AccessibleName(HWND control) {
+  IAccessible* object{};
+  if (!control || FAILED(AccessibleObjectFromWindow(control, OBJID_CLIENT,
+      IID_IAccessible, reinterpret_cast<void**>(&object)))) return {};
+  VARIANT self{};
+  self.vt = VT_I4;
+  self.lVal = CHILDID_SELF;
+  BSTR name{};
+  auto const status = object->get_accName(self, &name);
+  std::wstring const value = SUCCEEDED(status) && name ? std::wstring{name, SysStringLen(name)} : std::wstring{};
+  SysFreeString(name);
+  object->Release();
+  return value;
+}
+
+bool VerifyDropdownNames(ChildProcess const& child, HWND main) {
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return false;
+  auto names_are = [&](std::array<wchar_t const*, 4> const& expected) {
+    return child.Wait([&] {
+      for (std::size_t i = 0; i < expected.size(); ++i) {
+        if (AccessibleName(GetDlgItem(main, 108 + static_cast<int>(i))) != expected[i]) return false;
+      }
+      return true;
+    });
+  };
+  auto select_language = [&](WPARAM row) {
+    auto const combo = GetDlgItem(main, 108);
+    DWORD_PTR result{};
+    return Send(combo, CB_SETCURSEL, row, 0, result) && result == row &&
+           Send(main, WM_COMMAND, MAKEWPARAM(108, CBN_SELENDOK), reinterpret_cast<LPARAM>(combo), result);
+  };
+  std::array<wchar_t const*, 4> const english{L"Language", L"Theme", L"Horizon", L"Events"};
+  std::array<wchar_t const*, 4> const russian{L"Язык", L"Тема", L"Период", L"События"};
+  bool const passed = names_are(english) && select_language(1) && names_are(russian) &&
+                      select_language(0) && names_are(english);
+  CoUninitialize();
+  return passed;
 }
 
 bool RowCount(HWND parent, unsigned expected) {
@@ -753,6 +793,9 @@ int wmain(int argc, wchar_t** argv) {
   AppWindows app{child.info.dwProcessId};
   if (!WaitForDemo(child, app)) {
     return Fail("Calendar and widget did not show the demo events");
+  }
+  if (!VerifyDropdownNames(child, app.main)) {
+    return Fail("Calendar settings dropdown accessible names did not follow EN, RU, EN");
   }
   if (!VerifyDropdown(child, app, 108) || !VerifyDropdown(child, app, 109) ||
       !VerifyDropdown(child, app, 110) || !VerifyDropdown(child, app, 111)) {

@@ -18,6 +18,7 @@
 #include "apptraverse/platform/windows/win_notification_area.h"
 #include "apptraverse/platform/windows/win_ui_environment.h"
 #include "apptraverse/platform/windows/win_ui_presenters.h"
+#include "apptraverse/platform/windows/win_ui_text_control_presenter.h"
 #include "apptraverse/platform/windows/win_ui_utf8.h"
 #include "apptraverse/single_file_user_storage.h"
 #include "common/calendar_model.h"
@@ -74,6 +75,14 @@ class CalendarShell {
     if (!SetWindowSubclass(widget_, Subclass, kShellSubclass, reinterpret_cast<DWORD_PTR>(this))) {
       FatalWin32("SetWindowSubclass Calendar widget", GetLastError());
     }
+    for (std::size_t i = 0; i < kCalendarDropdownLabels.size(); ++i) {
+      auto const combo = GetDlgItem(main_, kCalendarDropdownLabels[i].control);
+      if (!combo) FatalWin32("Missing Calendar settings dropdown", ERROR_INVALID_DATA);
+      if (!SetWindowSubclass(combo, DropdownSubclass, kShellSubclass,
+                             reinterpret_cast<DWORD_PTR>(&dropdown_names_[i]))) {
+        FatalWin32("SetWindowSubclass Calendar settings dropdown", GetLastError());
+      }
+    }
     ShowWindow(main_, SW_SHOW);
     SetForegroundWindow(main_);
     AddTrayIcon();
@@ -85,8 +94,13 @@ class CalendarShell {
     auto const previous = settings_;
     settings_ = next;
     refresh_enabled_ = app.controls.refresh->enabled();
-    if ((!settings_initialized_ || previous.language != next.language) && tray_.available()) {
-      if (!tray_.SetTooltip(next.language == 1 ? L"Календарь Google" : L"Google Calendar")) {
+    if (!settings_initialized_ || previous.language != next.language) {
+      for (std::size_t i = 0; i < kCalendarDropdownLabels.size(); ++i) {
+        auto const& label = kCalendarDropdownLabels[i];
+        dropdown_names_[i].Set(GetDlgItem(main_, label.control), label.Name(next.language));
+      }
+      if (tray_.available() &&
+          !tray_.SetTooltip(next.language == 1 ? L"Календарь Google" : L"Google Calendar")) {
         tray_.Remove();
         AddTrayIcon();
       }
@@ -274,12 +288,22 @@ class CalendarShell {
     return reinterpret_cast<CalendarShell*>(data)->OnMessage(window, message, word, parameter);
   }
 
+  static LRESULT CALLBACK DropdownSubclass(HWND window, UINT message, WPARAM word,
+                                           LPARAM parameter, UINT_PTR id, DWORD_PTR data) {
+    if (message == WM_DESTROY) {
+      reinterpret_cast<ui::windows::WinAccessibleName*>(data)->Clear(window);
+      RemoveWindowSubclass(window, DropdownSubclass, id);
+    }
+    return DefSubclassProc(window, message, word, parameter);
+  }
+
   ApplicationModelRuntime& runtime_;
   ModelObjectProxy proxy_{[this](auto work) { runtime_.Post(std::move(work)); }};
   HWND main_{};
   HWND widget_{};
   UINT taskbar_created_{};
   ui::windows::WinNotificationArea tray_;
+  std::array<ui::windows::WinAccessibleName, kCalendarDropdownLabels.size()> dropdown_names_;
   CalendarWindowVisibility published_visibility_{true, true};
   CalendarPreferences settings_{0, ui::UiThemeMode::kAuto, false, true, true, false, false};
   bool settings_initialized_{};
