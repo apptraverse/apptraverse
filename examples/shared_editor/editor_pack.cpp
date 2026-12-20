@@ -166,8 +166,8 @@ int main(int argc, char** argv) {
     if (!FindRelease(catalog, release)) catalog.releases.push_back(std::move(metadata));
     releases.push_back(std::move(graph));
   }
-  for (unsigned from = 0; from <= through; ++from) for (unsigned to = 0; to <= through; ++to) {
-    if (from + 1 != to && to + 1 != from) continue;
+  for (unsigned to = 1; to <= through; ++to) {
+    auto from = to - 1;
     auto path = fs::path{"images"} / ("R" + std::to_string(to)) / "deltas" /
         ("from-R" + std::to_string(from)) / "state.ats";
     if (!record(DeltaId(from, to), path, DeltaState(releases[from], releases[to], from, to))) return 3;
@@ -176,6 +176,7 @@ int main(int argc, char** argv) {
     for (auto const& resource : target->languages) {
       auto old = FindLanguage(*origin, resource.locale);
       if (!old || old->full.empty() || resource.full.empty() || old->revision == resource.revision) continue;
+      if (old->revision > resource.revision) return 3;
       auto before = BuildEditorLocale(resource.locale, from);
       auto after = BuildEditorLocale(resource.locale, to);
       auto relative = fs::path{"images"} / ("R" + std::to_string(to)) / "deltas" /

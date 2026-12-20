@@ -15,7 +15,7 @@ int main(int argc, char** argv) {
   if (profile.empty() || descriptor.empty()) Fail("bitmap builder requires --profile PATH --descriptor FILE");
   RegisterModel();
   Bytes bytes; InstalledImage installed; Release seed; ae::RamDomainStorage embedded; unsigned revision = 0;
-  if (!ReadFile(descriptor, bytes) || !Decode(bytes, installed)) Fail("bitmap descriptor read failed");
+  if (!ReadFile(descriptor, bytes) || !DecodeInstalledImage(bytes, installed)) Fail("bitmap descriptor read failed");
   bool named_install = installed.release.supply.starts_with("supply-cache/");
   Bytes embedded_bytes = named_install
       ? Bytes{std::begin(kInstalledBootstrap), std::end(kInstalledBootstrap)}

@@ -5,6 +5,7 @@ namespace update_lab {
 APPTRAVERSE_REGISTER(TextObject);
 APPTRAVERSE_REGISTER(Image);
 APPTRAVERSE_REGISTER(ImageControl);
+APPTRAVERSE_REGISTER(TextureVariant);
 APPTRAVERSE_REGISTER(LocalizationState);
 APPTRAVERSE_REGISTER(LocalizedString);
 APPTRAVERSE_REGISTER(SupplyDefinition);
@@ -64,6 +65,8 @@ void UserState::Apply(UserChanged const& e) {
     clones.push_back(e.clone);
   }
   if (e.action == 3 && e.value < clones.size()) clones[e.value].Load()->name = e.text;
+  if (e.action == 5 && e.value <= static_cast<unsigned>(TextureQuality::High))
+    texture_quality = static_cast<TextureQuality>(e.value);
 #if UPDATE_LAB_SCHEMA
   if (e.action == 4 && e.value < clones.size()) {
     auto clone = clones[e.value].Load();

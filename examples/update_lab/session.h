@@ -11,6 +11,9 @@ struct Options {
   int release{-1}, rate{-1};
   unsigned add_clones{0}, hold_ms{0}, auto_close_ms{0};
   bool headless{false}, broken{false}, no_action{false}, suppress_health{false}, native_smoke{false};
+  DeviceProfile texture_device;
+  std::optional<TextureQuality> texture_quality;
+  bool texture_profile_override{}, texture_on_demand{};
 };
 class Session {
  public:
@@ -21,7 +24,11 @@ class Session {
   void Submit(Command);
   void Initial();
   void Request(Intent, bool prepared = false);
+  void RequestLocalRollback(Intent);
   void Discover();
+  DeviceProfile TextureDevice() const;
+  void RequestTexture(bool allow_local);
+  void PrepareLocalTexture(InstalledImage candidate);
   void TogglePause();
   void Complete(TransferResult);
   bool Report(DownloadSnapshot);
@@ -44,9 +51,10 @@ class Session {
   LabView::ptr view_;
   LanguagePack language_;
   std::string bitmap_, localized_bitmap_;
+  bool texture_cache_missing_{};
   bool content_ready_{false}, imported_{false}, restart_{false}, initial_done_{false};
   InstalledImage installed_;
-  std::vector<unsigned> available_;
+  std::vector<unsigned> available_, local_releases_;
   std::string offer_;
   LifecycleOffer lifecycle_offer_;
   bool discovering_{false};

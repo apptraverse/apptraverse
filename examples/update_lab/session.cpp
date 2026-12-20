@@ -45,6 +45,9 @@ Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
       local_overlay_{local_store_, prefab_backing_, {kLocalChangedPrefabId}},
       transfer_overlay_{transfer_store_, prefab_backing_, {kDownloadChangedPrefabId}},
       domain_{overlay_}, local_domain_{local_overlay_}, transfer_domain_{transfer_overlay_}, scene_domain_{scene_store_} {
+  domain_.SetObjectScope(kUserId);
+  local_domain_.SetObjectScope(kLocalId);
+  transfer_domain_.SetObjectScope(kDownloadId);
   scene_domain_.set_parent_domain(&transfer_domain_);
   unsigned version = 0;
   bool installed_files = !options_.app.empty() && ReadInstalled(options_.profile, installed_) &&
@@ -82,6 +85,7 @@ Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
   text_prefab_ = prefabs->text;
   supply_ = SupplyDefinition::ptr::Declare(ae::CreateWith{domain_}.with_id(kSupplyId));
   available_ = {installed_.release.id};
+  local_releases_ = LocalRollbackReleases(options_.install, options_.profile, installed_.release.id);
   if (!apptraverse::LoadUserStorageFile(user_store_, options_.profile) ||
       !apptraverse::LoadUserStorageFile(local_store_, options_.profile / "local") ||
       !apptraverse::LoadUserStorageFile(transfer_store_, options_.profile / "local" / "transfer")) Fail("profile read failed");
@@ -124,11 +128,16 @@ Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
   // A crash can separate the two native file replacements. Finish the durable
   // decision before the first publication, including an offline trial boot.
   auto const& transfer = download_->state;
-  if (transfer.phase == "ready" || transfer.phase == "staged") {
+  Installation journal;
+  bool local_restore_ready = transfer.intent.mode != InstallMode::LocalRestore ||
+      (LoadInstallation(options_.install, journal) && journal.phase == "trial" &&
+       journal.candidate_version == UPDATE_LAB_EXECUTABLE);
+  if (local_restore_ready && (transfer.phase == "ready" || transfer.phase == "staged")) {
     Bytes bytes;
     UpdatePlan prepared{};
-    if (ReadFile(cache / "prepared-plan.bin", bytes) &&
-        Decode(bytes, prepared) && prepared.executable == UPDATE_LAB_EXECUTABLE &&
+    auto plan_path = transfer.intent.mode == InstallMode::LocalRestore ? "local-restore-plan.bin" : "prepared-plan.bin";
+    if (ReadFile(cache / plan_path, bytes) &&
+        DecodeUpdatePlan(bytes, prepared) && prepared.executable == UPDATE_LAB_EXECUTABLE &&
         prepared.intent.release == transfer.intent.release && prepared.intent.language == transfer.intent.language &&
         prepared.intent.mode == transfer.intent.mode) {
       TransferResult recovered{transfer.epoch, prepared.intent, std::move(prepared), {}, 0, false, {}};
@@ -153,6 +162,7 @@ void Session::LoadContent() {
   auto const& image = installed_.release;
   content_ready_ = false;
   bitmap_.clear(); localized_bitmap_.clear();
+  texture_cache_missing_ = false;
   if (image.id != user_->release || image.executable != UPDATE_LAB_EXECUTABLE) return;
   auto resource = FindLanguage(image, user_->language);
   if (!resource) return;
@@ -182,8 +192,15 @@ void Session::LoadContent() {
   auto bitmap = [&](ae::RamDomainStorage& storage, ae::ObjId control, std::string& path) {
     ImageIdentity image;
     if (!ReadImageIdentity(storage, control, image)) return true; // Historical images have no artwork roots.
-    if (!HasCachedBitmap(options_.profile, image.id, image.revision)) return false;
-    auto utf8 = BitmapCachePath(options_.profile, image.id, image.revision).u8string();
+    auto texture = control == kImageControlId && installed_.texture ? &*installed_.texture : nullptr;
+    auto file = texture ? TextureBitmapPath(options_.profile, image.id, *texture)
+                        : BitmapCachePath(options_.profile, image.id, image.revision);
+    if (texture ? !HasPreparedTexture(options_.profile, image.id, *texture) : !HasCachedBitmap(file)) {
+      if (!options_.texture_on_demand || !installed_.texture) return false;
+      texture_cache_missing_ = true;
+      return true;
+    }
+    auto utf8 = file.u8string();
     path.assign(utf8.begin(), utf8.end());
     return true;
   };
@@ -206,13 +223,23 @@ void Session::Project() {
   data.release = user_->release; data.executable = UPDATE_LAB_EXECUTABLE;
   data.x = local_->x; data.y = local_->y; data.width = local_->width; data.height = local_->height;
   data.rate = local_->bytes_per_second; data.ready = content_ready_; data.restarting = restart_; data.commands_done = initial_done_ && !discovering_;
-  data.distribution.releases = available_; data.distribution.offer = offer_; data.distribution.installed = installed_.resources;
+  auto& releases = data.distribution.releases;
+  releases = local_releases_;
+  releases.push_back(installed_.release.id);
+  for (auto release : available_) if (release > installed_.release.id) releases.push_back(release);
+  std::sort(releases.begin(), releases.end());
+  releases.erase(std::unique(releases.begin(), releases.end()), releases.end());
+  data.distribution.offer = offer_; data.distribution.installed = installed_.resources;
   data.distribution.lifecycle = lifecycle_offer_;
-  if (view_->layout.children.empty() || data.artwork.bitmap.empty() != bitmap_.empty() ||
+  auto texture_preset = installed_.texture ? installed_.texture->preset : std::string{};
+  if (view_->layout.children.empty() || data.artwork.preset.empty() != texture_preset.empty() ||
+      data.artwork.bitmap.empty() != bitmap_.empty() ||
       data.artwork.localized_bitmap.empty() != localized_bitmap_.empty()) {
-    view_->layout = BuildWindowLayout(!options_.app.empty(), !bitmap_.empty(), !localized_bitmap_.empty());
+    view_->layout = BuildWindowLayout(!options_.app.empty(), !bitmap_.empty(), !localized_bitmap_.empty(),
+        !texture_preset.empty());
   }
-  data.artwork = {bitmap_, localized_bitmap_};
+  data.artwork = {bitmap_, localized_bitmap_, std::move(texture_preset),
+      installed_.texture ? installed_.texture->target_resolution : 0, user_->texture_quality};
   data.clones.clear();
   data.clone_ids.clear();
 #if UPDATE_LAB_SCHEMA
@@ -241,6 +268,7 @@ void Session::Initial() {
   bool requested = false;
   if (!options_.no_action) {
     if (!options_.import_file.empty()) { Import(options_.import_file); return; }
+    if (options_.texture_quality) user_->Change(5, {}, static_cast<unsigned>(*options_.texture_quality));
     if (options_.rate >= 0) local_->Change(local_->x, local_->y, local_->width, local_->height, static_cast<unsigned>(options_.rate));
     if (!options_.note.empty()) user_->Change(1, options_.note);
     for (unsigned n = 0; n < options_.add_clones; ++n) AddClone();
@@ -259,6 +287,41 @@ void Session::Initial() {
       requested = true;
     }
   }
+  if (!requested && download_->state.phase == "error" && download_->state.intent.mode == InstallMode::LocalRestore) {
+    auto state = download_->state;
+    state.phase = "idle";
+    state.message.clear();
+    state.intent = {installed_.release.id, user_->language};
+    download_->Change(std::move(state)); SaveDownload();
+  }
+  auto const& phase = download_->state.phase;
+  bool pending = phase == "queued" || phase == "catalog" || phase == "progress" || phase == "paused" ||
+      phase == "ready" || phase == "staged";
+  if (!requested && installed_.texture && download_->state.intent.mode == InstallMode::LocalTexture) {
+    RequestTexture(true);
+    requested = true;
+  }
+  bool texture_options = !options_.no_action && (options_.texture_profile_override || options_.texture_quality);
+  bool reselect_texture = false;
+  if (!options_.no_action && installed_.texture && (!options_.provider.empty() || !options_.store.empty())) {
+    auto const& device = options_.texture_device;
+    auto const& texture = *installed_.texture;
+    auto accepts = [&](TextureFormat format) {
+      return std::find(device.formats.begin(), device.formats.end(), format) != device.formats.end();
+    };
+    reselect_texture = !accepts(texture.format) ||
+        (texture.target_format == TextureFormat::Bc1Srgb && !accepts(TextureFormat::Bc1Srgb)) ||
+        texture.target_resolution > device.max_texture_size;
+  }
+  if (!requested && !pending && installed_.texture && (texture_options || texture_cache_missing_ || reselect_texture)) {
+    if (reselect_texture)
+      RequestTexture(false);
+    else if (texture_cache_missing_ && !texture_options)
+      PrepareLocalTexture(installed_);
+    else
+      RequestTexture(!options_.texture_profile_override);
+    requested = true;
+  }
   if (!requested && (download_->state.phase == "queued" || download_->state.phase == "catalog" ||
       download_->state.phase == "progress" || download_->state.phase == "ready" || download_->state.phase == "staged" || download_->state.phase == "error")) {
     Request(download_->state.intent, download_->state.phase == "staged" || download_->state.phase == "ready");
@@ -274,30 +337,139 @@ void Session::Initial() {
   }
   Project();
 }
+DeviceProfile Session::TextureDevice() const {
+  auto profile = options_.texture_device;
+  profile.quality = user_->texture_quality;
+  return profile;
+}
+void Session::PrepareLocalTexture(InstalledImage candidate) {
+  auto state = download_->state;
+  ++state.epoch;
+  state.intent = {installed_.release.id, user_->language, InstallMode::LocalTexture};
+  state.phase = "queued"; state.message.clear(); state.requested.clear();
+  download_->Change(state); SaveDownload();
+  worker_->Begin({state, std::move(candidate), UPDATE_LAB_EXECUTABLE, 0, false, false, TextureDevice(), true});
+  Project();
+}
+void Session::RequestTexture(bool allow_local) {
+  if (!installed_.texture) return;
+  auto profile = TextureDevice();
+  auto desired = std::min(profile.max_texture_size, TextureQualityLimit(profile.quality));
+  auto const& selected = *installed_.texture;
+  bool compatible = std::find(profile.formats.begin(), profile.formats.end(), selected.format) != profile.formats.end();
+  bool online_source = !options_.provider.empty() || !options_.store.empty();
+  auto const& transfer = download_->state;
+  bool active = transfer.phase == "queued" || transfer.phase == "catalog" || transfer.phase == "progress";
+  if (transfer.phase == "paused") return;
+  if (active && transfer.intent.mode != InstallMode::LocalTexture &&
+      (transfer.intent.release != installed_.release.id || transfer.intent.language != user_->language)) {
+    Request(transfer.intent);
+    return;
+  }
+  if (!online_source || (compatible && allow_local && desired <= selected.resolution)) {
+    auto candidate = installed_;
+    if (compatible) {
+      candidate.texture->target_resolution = std::min(desired, selected.resolution);
+      candidate.texture->target_format = TextureOutputFormat(profile);
+    }
+    if (texture_cache_missing_ || candidate.texture->target_resolution != selected.target_resolution ||
+        candidate.texture->target_format != selected.target_format) {
+      PrepareLocalTexture(std::move(candidate));
+      return;
+    }
+    if (active || transfer.intent.mode == InstallMode::LocalTexture) {
+      auto state = download_->state;
+      worker_->Cancel(++state.epoch);
+      state.phase = "idle";
+      state.message.clear();
+      state.requested.clear();
+      state.intent = {installed_.release.id, user_->language};
+      download_->Change(state); SaveDownload();
+    }
+    return;
+  }
+  if (online_source) Request({installed_.release.id, user_->language, InstallMode::DataOnly});
+}
 void Session::Discover() {
   if (options_.store.empty() && options_.provider.empty()) return;
   discovering_ = true;
   auto state = download_->state;
   state.epoch = ++discovery_epoch_;
   state.intent = {kLatest, user_->language};
-  catalog_worker_->Begin({state, installed_, UPDATE_LAB_EXECUTABLE, 0, true, false});
+  catalog_worker_->Begin({state, installed_, UPDATE_LAB_EXECUTABLE, 0, true, false, TextureDevice()});
 }
 void Session::Request(Intent intent, bool prepared) {
+  if (intent.release < installed_.release.id || intent.mode == InstallMode::LocalRestore) {
+    RequestLocalRollback(std::move(intent));
+    return;
+  }
   auto state = download_->state; ++state.epoch; state.intent = std::move(intent);
   if (!prepared) state.phase = "queued";
   state.message.clear(); state.requested.clear();
   download_->Change(state); SaveDownload();
-  worker_->Begin({state, installed_, UPDATE_LAB_EXECUTABLE, local_->bytes_per_second, false, prepared});
+  worker_->Begin({state, installed_, UPDATE_LAB_EXECUTABLE, local_->bytes_per_second, false, prepared, TextureDevice()});
+  Project();
+}
+void Session::RequestLocalRollback(Intent intent) {
+  auto state = download_->state;
+  worker_->Cancel(++state.epoch);
+  intent.mode = InstallMode::LocalRestore;
+  state.intent = intent;
+  state.requested.clear();
+  auto reject = [&](std::string message) {
+    state.phase = "error";
+    state.message = std::move(message);
+    download_->Change(state); SaveDownload(); Project();
+  };
+  InstalledImage archived;
+  if (intent.release >= installed_.release.id ||
+      !ReadLocalRelease(options_.install, options_.profile, intent.release, archived)) {
+    reject("Release is not a locally retained rollback point");
+    return;
+  }
+  auto language = FindLanguage(archived.release, intent.language);
+  if (!language || (!language->full.empty() && !archived.resources.contains(intent.language)))
+    intent.language = "en";
+
+  UpdatePlan plan{};
+  plan.available = available_;
+  plan.intent = intent;
+  plan.executable = archived.release.executable;
+  plan.image = std::move(archived);
+  plan.supply = {"", plan.image.release.supply, plan.image.release.id, {}};
+  if (!RememberLocalRelease(options_.install, installed_) ||
+      !AtomicWrite(Cache(options_.profile) / "local-restore-plan.bin", Encode(plan))) {
+    reject("Cannot prepare the local rollback point");
+    return;
+  }
+  state.intent = intent;
+  state.phase = "ready";
+  state.message.clear();
+  download_->Change(state);
+  Save();
+  if (!StageLocalRelease(options_.install, options_.profile, plan.image)) {
+    reject("Cannot stage the local rollback point");
+    return;
+  }
+  state.phase = "staged";
+  download_->Change(state); SaveDownload();
+  restart_ = true;
   Project();
 }
 void Session::TogglePause() {
   auto state = download_->state;
   if (state.phase == "paused") {
+    if (state.intent.mode == InstallMode::LocalTexture) {
+      state.phase = "queued";
+      download_->Change(state);
+      RequestTexture(true);
+      return;
+    }
     ++state.epoch;
     state.phase = "queued";
     download_->Change(state);
     SaveDownload();
-    worker_->Begin({state, installed_, UPDATE_LAB_EXECUTABLE, local_->bytes_per_second, false, false});
+    worker_->Begin({state, installed_, UPDATE_LAB_EXECUTABLE, local_->bytes_per_second, false, false, TextureDevice()});
     return;
   }
   if (state.phase != "queued" && state.phase != "catalog" && state.phase != "progress") return;
@@ -333,7 +505,26 @@ void Session::Complete(TransferResult result) {
     Project(); return;
   }
   if (result.epoch != download_->state.epoch) return;
+  if (result.cache_only) {
+    installed_ = std::move(result.plan.image);
+    if (!WriteInstalled(options_.profile, installed_)) Fail("cannot save prepared texture selection");
+    LoadContent();
+    auto state = download_->state;
+    state.phase = texture_cache_missing_ || !content_ready_ ? "error" : "activated";
+    state.message = state.phase == "activated" ? "Local texture ready" : "Local texture output missing";
+    state.intent = {installed_.release.id, user_->language};
+    download_->Change(state); Save();
+    Project();
+    return;
+  }
   available_ = result.plan.available;
+  if (installed_.release.id != result.plan.image.release.id &&
+      !RememberLocalRelease(options_.install, installed_)) {
+    auto state = download_->state;
+    state.phase = "error";
+    state.message = "Cannot retain the active release for local rollback";
+    download_->Change(state); SaveDownload(); Project(); return;
+  }
   if (result.plan.executable != UPDATE_LAB_EXECUTABLE) {
     Save();
     if (options_.install.empty() || !StageExecutable(options_.install, options_.profile, result.executable, result.plan.executable)) {
@@ -345,13 +536,17 @@ void Session::Complete(TransferResult result) {
   }
   // The persisted ready intent and prepared plan replay an interrupted activation.
   installed_ = result.plan.image;
+  local_releases_ = LocalRollbackReleases(options_.install, options_.profile, installed_.release.id);
   if (!WriteInstalled(options_.profile, installed_)) Fail("installed inventory save failed");
   user_->Change(0, result.intent.language, result.intent.release);
   LoadContent();
   if (!content_ready_) Fail("prepared image activation failed");
   Save();
   auto state = download_->state; state.phase = "activated";
-  state.message = "resumed=" + std::to_string(result.resumed_bytes) + (result.plan.supply.steps.empty() ? "; current" : result.plan.supply.base.empty() ? "; full" : "; delta");
+  state.message = result.intent.mode == InstallMode::LocalRestore
+      ? "Restored from the local release history"
+      : "resumed=" + std::to_string(result.resumed_bytes) +
+        (result.plan.supply.steps.empty() ? "; current" : result.plan.supply.base.empty() ? "; full" : "; delta");
   download_->Change(state); SaveDownload();
   lifecycle_offer_ = {};
   offer_.clear();
@@ -366,6 +561,20 @@ void Session::Complete(TransferResult result) {
 void Session::Import(fs::path const& path) {
   Bytes bytes; ae::RamDomainStorage imported; unsigned version = 0;
   if (!ReadFile(path, bytes) || !ApplyStatePackage(bytes, imported, version) || !imported.state.contains(kUserId)) Fail("USER import failed");
+  if (version < installed_.release.id) {
+    // Import moves USER data. Keep the device on its current release when the
+    // export came from an older installation.
+    apptraverse::OverlayDomainStorage imported_overlay{imported, backing_, {kPrefabCatalogId, kUserChangedPrefabId}};
+    ae::Domain imported_domain{imported_overlay};
+    imported_domain.SetObjectScope(kUserId);
+    auto user = apptraverse::LoadApplication<UserState>(imported_domain, kUserId);
+    auto prefabs = apptraverse::LoadApplication<PrefabCatalog>(imported_domain, kPrefabCatalogId);
+    user->event_prefab = prefabs->user_changed;
+    user->SetImmediateEventCompaction(true);
+    auto language = FindLanguage(installed_.release, user->language) ? user->language : "en";
+    user->Change(0, std::move(language), installed_.release.id);
+    user.Save();
+  }
   auto state = download_->state;
   ++state.epoch; state.phase = "idle"; state.message.clear(); state.requested.clear();
   download_->Change(state);
@@ -388,6 +597,13 @@ void Session::Submit(Command command) {
   }
   if (restart_) return;
   if (command.action == "pause-download") TogglePause();
+  else if (command.action == "texture-quality" && installed_.texture) {
+    auto next = (static_cast<unsigned>(user_->texture_quality) + 1) %
+        (static_cast<unsigned>(TextureQuality::High) + 1);
+    user_->Change(5, {}, next);
+    Save();
+    RequestTexture(true);
+  }
   else if (command.action == "language") {
     auto mode = options_.app.empty() ? InstallMode::Preferred : InstallMode::DataOnly;
     Request({user_->release, command.text, mode});
@@ -436,6 +652,8 @@ std::string InspectJson(LabView const& view) {
       ",\"rate\":" + std::to_string(d.rate) + ",\"greeting\":" + Quote(d.text[Greeting]) + ",\"offer\":" + Quote(d.distribution.offer) +
       ",\"commands_done\":" + (d.commands_done ? "true" : "false") +
       ",\"bitmap\":" + Quote(d.artwork.bitmap) + ",\"localized_bitmap\":" + Quote(d.artwork.localized_bitmap) +
+      ",\"texture_preset\":" + Quote(d.artwork.preset) + ",\"texture_resolution\":" + std::to_string(d.artwork.resolution) +
+      ",\"texture_quality\":" + std::to_string(static_cast<unsigned>(d.artwork.quality)) +
       ",\"ready\":" + (d.ready ? "true" : "false") + ",\"phase\":" + Quote(state.phase) + ",\"message\":" + Quote(state.message) + ",\"clones\":[";
   for (std::size_t i = 0; i < d.clones.size(); ++i) { if (i) result += ','; result += Quote(d.clones[i]); }
   result += "],\"clone_ids\":[";

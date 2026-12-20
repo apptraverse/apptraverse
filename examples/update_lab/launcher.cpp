@@ -1,4 +1,5 @@
 #include "install.h"
+#include "bitmap_cache.h"
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -106,6 +107,7 @@ int main(int argc, char** argv) {
   Installation state;
   if (!LoadInstallation(install, state)) {
     unsigned version = 0;
+    unsigned first_release = 0;
     if (image.empty() && seed.empty()) {
       auto adjacent = fs::absolute(argv[0]).parent_path().parent_path();
       if (fs::is_regular_file(adjacent / "release.bin")) image = adjacent;
@@ -125,6 +127,7 @@ int main(int argc, char** argv) {
       if (!ReadFile(image / "release.bin", bytes) || !Decode(bytes, installed.release)) Fail("missing image description");
       seed = image / Platform() / BinaryName(binary_basename);
       version = installed.release.executable;
+      first_release = installed.release.id;
       if ((installed.release.supply.starts_with("supply-cache/") || binary_basename == "shared_editor") &&
           !fs::is_regular_file(seed.parent_path() / BitmapHelperName(binary_basename)))
         Fail("installation image is missing its required bitmap helper");
@@ -133,6 +136,9 @@ int main(int argc, char** argv) {
       if (!installed.release.supply.starts_with("supply-cache/") && !fs::exists(base)) base = image / "full.ats";
       if (!fs::is_regular_file(seed) || !CopyAtomic(base, Cache(profile) / FileId(installed.release.supply)))
         Fail("incomplete installation image");
+      if (binary_basename.empty() &&
+          !InstallTexturePreset(image, profile, LauncherTextureProfile(forwarded), installed))
+        Fail("cannot install the selected texture preset");
       if (!WriteInstalled(profile, installed)) Fail("cannot install image state");
       if (!binary_basename.empty() && !AtomicWrite(install / "executable-name",
           Bytes{binary_basename.begin(), binary_basename.end()})) Fail("cannot install executable metadata");
@@ -153,6 +159,12 @@ int main(int argc, char** argv) {
       if (ec) Fail("bitmap helper chmod failed");
     }
 #endif
+    if (image.empty()) {
+      InstalledImage adopted;
+      if (ReadInstalled(profile, adopted)) first_release = adopted.release.id;
+    }
+    if (binary_basename.empty() && !CreateRollbackFloor(install, first_release))
+      Fail("initial release record failed");
     state = {"stable", slot, "", "", version, 0};
     if (!SaveInstallation(install, state)) Fail("installation write failed");
   }
@@ -168,6 +180,12 @@ int main(int argc, char** argv) {
   };
   // An interrupted trial is never silently promoted on the next boot.
   if (state.phase == "trial") rollback();
+  if (binary_basename.empty() && state.phase == "stable") {
+    InstalledImage adopted;
+    // A legacy installation has no evidence of versions predating the current image.
+    if (ReadInstalled(profile, adopted) && !CreateRollbackFloor(install, adopted.release.id))
+      Fail("local rollback floor is inconsistent with the installed image");
+  }
   for (unsigned launches = 0; launches < 10; ++launches) {
     bool trial = state.phase == "staged";
     std::string slot = trial ? state.candidate : state.active;

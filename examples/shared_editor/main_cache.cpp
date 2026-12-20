@@ -12,7 +12,7 @@ int main(int argc, char** argv) {
   }
   if (profile.empty() || descriptor.empty()) return 2;
   Bytes bytes; InstalledImage installed;
-  if (!ReadFile(descriptor, bytes) || !Decode(bytes, installed)) return 3;
+  if (!ReadFile(descriptor, bytes) || !DecodeInstalledImage(bytes, installed)) return 3;
   BitmapPreparation result; std::string error;
   if (!apptraverse::example::shared_editor::PrepareEditorBitmapCache(profile, installed, result, error)) {
     std::cerr << error << '\n'; return 4;
