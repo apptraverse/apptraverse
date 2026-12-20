@@ -344,7 +344,10 @@ public final class GenericChatInstrumentation extends Instrumentation {
 
   private void verifyLocalizedStatus() throws Exception {
     String expected = "В сети | Комната создана. Передайте участникам свой Aether ID";
-    await(() -> expected.equals(text(109)), "connected host status in Russian");
+    await(() -> onUi(() -> {
+      TextView label = currentActivity().getWindow().getDecorView().findViewWithTag(109);
+      return label != null && !label.isLayoutRequested() && expected.contentEquals(label.getText());
+    }), "connected host status laid out in Russian");
     onUi(() -> {
       TextView label = currentActivity().getWindow().getDecorView().findViewWithTag(109);
       android.text.Layout layout = label.getLayout();
@@ -359,11 +362,12 @@ public final class GenericChatInstrumentation extends Instrumentation {
           + label.getHeight() + " < native text height " + requiredHeight);
       Rect bounds = new Rect(0, 0, label.getWidth(), label.getHeight());
       Rect visible = new Rect();
-      if (!label.getLocalVisibleRect(visible) || !visible.contains(bounds))
-        label.requestRectangleOnScreen(bounds, true);
       check(label.getLocalVisibleRect(visible) && visible.contains(bounds),
-          "native scroll exposes room status " + visible + " of " + bounds);
-      status("ROOM_STATUS_VISIBLE lines=" + layout.getLineCount() + " bounds=" + visible);
+          "room status visible on opening " + visible + " of " + bounds);
+      int[] position = new int[2];
+      label.getLocationOnScreen(position);
+      visible.offset(position[0], position[1]);
+      status("ROOM_STATUS_VISIBLE lines=" + layout.getLineCount() + " screen=" + visible);
       return null;
     });
   }
