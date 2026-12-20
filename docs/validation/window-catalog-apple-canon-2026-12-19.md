@@ -310,6 +310,52 @@ cmake -DSCROLL_ONLY=ON \
   -P tests/macos_window_catalog_acceptance.cmake
 ```
 
+### Localized macOS list actions
+
+The shared macOS host uses standard accessibility actions without a named
+English action on list rows. In the catalog, the row's default action selects
+it and the model supplies the localized Open button for activation. The
+standard SwiftUI List's row action uses the default activation and retains
+native List selection.
+
+**PASS for the mounted selection and activation paths.** In a fresh Russian
+catalog, the selection binding selected a closed row and activating the
+mounted `Открыть` button opened that row's window. The backend lifecycle
+test also passed in 2.33 s. **BLOCKED for dispatching AX Press itself.**
+The in-process accessibility tree returned no SwiftUI row, and the external
+command-line AX probe had no Accessibility permission. The fixture reported
+the blocked AX step and exercised the bindings used by the actions. Its log
+is under
+`build/macos-debug/windowcatalog-apple-scroll-20261219/macos-localized-action-proof.16ONkX4J`.
+
+```sh
+nice -n 12 cmake --build build/macos-debug --parallel 1 --target \
+  apptraverse_macos_window_catalog_acceptance_load_only apptraverse_macos_ui_backend_lifecycle_test
+build/macos-debug/tests/apptraverse_macos_window_catalog_acceptance_load_only \
+  --catalog-accessibility-only --state-dir "$EVIDENCE/profile" --artifacts "$EVIDENCE/frames"
+```
+
+### iPhone mounted scroll regression
+
+**PASS for ARM64 Debug build, signing, installation and process launch** on
+the USB-connected iPhone 11 Pro with iOS 18.5. The embedded fixture build
+completed all 39 incremental steps and the separately signed XCTest runner
+used `org.apptraverse.WindowCatalog.ios.scrolltests.xctrunner`. The installed
+ViewerQA runner used the shared XCTest identifier, so it was left intact.
+
+**BLOCKED for the gesture and cold scroll assertion.** Both physical attempts
+started the dedicated XCTest runner. XCTest returned
+`com.apple.dt.XCTest.XCTFuture Code=1000` with
+`Timed out while enabling automation mode` before the test case began. The
+second attempt also launched the WindowCatalog fixture directly through
+CoreDevice before starting XCTest. Both attempts removed the dedicated app
+and runner after collecting the result bundle. The installation used a fresh
+test profile for each launch.
+
+The exact commands, harness and XCTest logs, and result bundles
+`MountedScroll.xcresult` and `MountedScroll-Retry.xcresult` are under
+`build/macos-debug/windowcatalog-apple-scroll-20261219/iphone-mounted-scroll.uBANv5Ky`.
+
 The iOS XCTest launches the dedicated `org.apptraverse.WindowCatalog.ios.acceptance.debug`
 fixture, creates a catalog that overflows the viewport and drags the list with
 a touch gesture. It measures the clipped offset through the accessibility
@@ -320,6 +366,10 @@ same two-point tolerance and keeps screenshots in the result bundle.
 ```sh
 nice -n 15 cmake --build build/ios-device-debug --parallel 1 --target \
   apptraverse_ios_window_catalog_acceptance_load_only
+xcodebuild -project "$DEVICE_TEST_PROJECT" -scheme AppTraverseIosUi \
+  -destination "id=$IPHONE_UDID" -configuration Debug -jobs 1 -parallel-testing-enabled NO \
+  -derivedDataPath "$RUNNER_BUILD" -allowProvisioningUpdates \
+  PRODUCT_BUNDLE_IDENTIFIER=org.apptraverse.WindowCatalog.ios.scrolltests build-for-testing
 TEST_RUNNER_APPTRAVERSE_TEST_CATALOG_SCROLL=1 xcodebuild \
   -xctestrun "$XCTEST_RUN" -destination "id=$IPHONE_UDID" \
   -parallel-testing-enabled NO -test-timeouts-enabled YES \
