@@ -33,6 +33,10 @@ void OnPushButton(JNIEnv*, jclass, jlong presenter) {
 void OnListSelection(JNIEnv*, jclass, jlong presenter, jint row) {
   ui::android::NotifyAndroidListSelectionFromJava(presenter, row);
 }
+void OnListScroll(JNIEnv*, jclass, jlong presenter, jint row, jint offset_dip) {
+  reinterpret_cast<ui::android::AndroidListContainerPresenter*>(presenter)
+      ->HandleScrollFromJava(row, offset_dip);
+}
 void OnWindowClientSize(JNIEnv*, jclass, jlong presenter, jint width,
                         jint height, jint dpi) {
   ui::android::NotifyAndroidWindowClientSizeFromJava(presenter, width, height,
@@ -55,6 +59,8 @@ bool RegisterAndroidUiNativeMethods(JNIEnv* env) {
        reinterpret_cast<void*>(&OnPushButton)},
       {"nativeOnListSelection", "(JI)V",
        reinterpret_cast<void*>(&OnListSelection)},
+      {"nativeOnListScroll", "(JII)V",
+       reinterpret_cast<void*>(&OnListScroll)},
       {"nativeOnWindowClientSize", "(JIII)V",
        reinterpret_cast<void*>(&OnWindowClientSize)},
   };
