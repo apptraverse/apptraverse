@@ -27,7 +27,7 @@
 namespace apptraverse::example::minimal {
 
 int RunMinimalApplicationModel(
-    std::filesystem::path const& state_dir,
+    DesktopProfileDirectories const& profile,
     ApplicationModelRuntime& runtime,
     ApplicationPublishedCallback on_published,
     ui::UiDeviceEnvironment environment) {
@@ -42,12 +42,19 @@ int RunMinimalApplicationModel(
   }
 
 #else
-  if (!LoadUserStorageFile(user, state_dir) || !LoadUserStorageFile(local, state_dir / "local")) return 1;
+  if (!LoadUserStorageFile(user, profile.user)) {
+    WriteFatalStderr("cannot read or decode MinimalApp Linux USER user.bin\n");
+    return 1;
+  }
+  if (!LoadUserStorageFile(local, profile.local)) {
+    WriteFatalStderr("cannot read or decode MinimalApp Linux LOCAL user.bin\n");
+    return 1;
+  }
   std::error_code error;
-  bool const has_user = std::filesystem::exists(state_dir / "user.bin", error);
+  bool const has_user = std::filesystem::exists(profile.user / "user.bin", error);
   if (error) {
-    WriteFatalStderr("fatal: cannot inspect minimal app USER file\n");
-    std::abort();
+    WriteFatalStderr("cannot inspect MinimalApp Linux USER user.bin\n");
+    return 1;
   }
 #endif
 #ifdef APPTRAVERSE_DEBUG_FRESH_START
@@ -64,10 +71,14 @@ int RunMinimalApplicationModel(
     PrepareMinimalApplicationForRun(application);
     application.main_window->device_state->ObserveEnvironment(environment, ui::UiEnvironmentReason::kStartup);
   };
-  hooks.persist = [&user, &local, &state_dir](MinimalApplication& application) {
+  hooks.persist = [&user, &local, &profile](MinimalApplication& application) {
     int const saved = SaveMinimalApplicationEmbeddedUserState(application);
     if (saved != 0) return saved;
-    return SaveUserStorageFile(user, state_dir) && SaveUserStorageFile(local, state_dir / "local") ? 0 : 1;
+    bool const user_saved = SaveUserStorageFile(user, profile.user);
+    bool const local_saved = SaveUserStorageFile(local, profile.local);
+    if (!user_saved) WriteFatalStderr("cannot write MinimalApp Linux USER user.bin\n");
+    if (!local_saved) WriteFatalStderr("cannot write MinimalApp Linux LOCAL user.bin\n");
+    return user_saved && local_saved ? 0 : 1;
   };
 #ifdef APPTRAVERSE_DEBUG_FRESH_START
   return RunClientLocalApplicationModelSession(user, local, backing,

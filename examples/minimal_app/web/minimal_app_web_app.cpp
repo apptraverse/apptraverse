@@ -54,17 +54,30 @@ EM_JS(void, ApptraverseShowMinimalPage, (emscripten::EM_VAL client, int visible,
 
 void ApplyPagePresentation(ae::Obj& root) {
   auto& application = static_cast<MinimalApplication&>(root);
+  auto const& viewport = application.PresentationState().viewport;
+  bool const single_page = viewport.hosted && viewport.single_page;
   auto show = [&](ui::UiDesktopWindow& window) {
     auto& presenter = static_cast<ui::web::WebDesktopWindowPresenter&>(*window.presenter);
-    bool const single_page = g_viewport_width > 0 && g_viewport_width < 600;
     presenter.OnModelChanged();
     ApptraverseShowMinimalPage(presenter.ClientMountHandle(),
         !single_page || window.obj_id == application.ActivePageId(),
-        single_page ? g_viewport_width : 0, single_page ? g_viewport_height : 0, 0);
+        single_page ? viewport.width : 0, single_page ? viewport.height : 0, 0);
     presenter.RefreshLocalPresentation();
   };
   show(*application.main_window);
   if (application.AuxiliaryIsOpen()) show(*application.auxiliary.window);
+}
+
+// The browser reports logical CSS pixels. A 160-DPI viewport preserves
+// the shared model's 600-logical-pixel breakpoint in those units.
+constexpr int kCssViewportDpi = 160;
+
+void SubmitObservedViewport() {
+  if (!g_host || !g_host->ui_session() ||
+      !g_presentation_host.accepts_runtime_observations) return;
+  g_host->model_proxy().Invoke(MinimalApplicationRootId(),
+      &MinimalApplication::SubmitViewport, g_viewport_width, g_viewport_height,
+      kCssViewportDpi, false);
 }
 
 void SetSaveStatus(char const* text) {
@@ -147,8 +160,11 @@ int PersistMinimalApplicationFromDomain(ae::Domain& domain) {
   auto& application = static_cast<MinimalApplication&>(*held);
   int const saved = SaveMinimalApplicationEmbeddedUserState(application);
   if (saved != 0) return saved;
-  return SaveUserStorageFile(g_user_storage, g_profile_path) &&
-      SaveUserStorageFile(g_local_storage, g_profile_path / "local") ? 0 : 1;
+  bool const user_saved = SaveUserStorageFile(g_user_storage, g_profile_path);
+  bool const local_saved = SaveUserStorageFile(g_local_storage, g_profile_path / "local");
+  if (!user_saved) WriteFatalStderr("fatal: cannot save MinimalApp USER user.bin\n");
+  if (!local_saved) WriteFatalStderr("fatal: cannot save MinimalApp LOCAL user.bin\n");
+  return user_saved && local_saved ? 0 : 1;
 }
 
 }  // namespace
@@ -156,10 +172,9 @@ int PersistMinimalApplicationFromDomain(ae::Domain& domain) {
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE void ApptraverseMinimalAppViewportChanged(int width, int height) {
-  g_viewport_width = width; g_viewport_height = height;
-  if (!g_host || !g_host->ui_session() ||
-      g_host->lifecycle() != web::WebApplicationHostLifecycle::kRunning) return;
-  ApplyPagePresentation(g_host->ui_session()->root());
+  g_viewport_width = width;
+  g_viewport_height = height;
+  SubmitObservedViewport();
 }
 
 EMSCRIPTEN_KEEPALIVE void ApptraverseMinimalAppRequestSave() {
@@ -191,13 +206,20 @@ void StartWebMinimalApplication() {
   callbacks.refresh_presentation_host = [](ui::web::WebPresentationHost& host) {
     host.mount = ApptraverseGetAppMountElement();
   };
-  callbacks.run_model = [environment](ApplicationPublishedCallback on_published) -> int {
+  callbacks.run_model = [environment, width = g_viewport_width, height = g_viewport_height](
+                            ApplicationPublishedCallback on_published) -> int {
 #if defined(APPTRAVERSE_DEBUG_FRESH_START)
     g_profile_path /= "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
     EM_ASM({ console.log('MINIMAL_APP_DEV_BOOTSTRAP'); });
 #else
-    if (!LoadUserStorageFile(g_user_storage, g_profile_path) ||
-        !LoadUserStorageFile(g_local_storage, g_profile_path / "local")) return 1;
+    if (!LoadUserStorageFile(g_user_storage, g_profile_path)) {
+      WriteFatalStderr("fatal: cannot load MinimalApp USER user.bin\n");
+      return 1;
+    }
+    if (!LoadUserStorageFile(g_local_storage, g_profile_path / "local")) {
+      WriteFatalStderr("fatal: cannot load MinimalApp LOCAL user.bin\n");
+      return 1;
+    }
     if (g_user_storage.state.empty()) EM_ASM({ console.log('MINIMAL_APP_LOADED_FROM_EMBEDDED_BACKING'); });
     else EM_ASM({ console.log('MINIMAL_APP_LOADED_FROM_PROFILE'); });
 #endif
@@ -205,8 +227,9 @@ void StartWebMinimalApplication() {
     if (!ValidateMinimalAppPersistedPartitions(g_user_storage, g_local_storage)) return 1;
 
     ApplicationModelSessionHooks<MinimalApplication> hooks;
-    hooks.prepare = [environment](MinimalApplication& application) {
+    hooks.prepare = [environment, width, height](MinimalApplication& application) {
       PrepareMinimalApplicationForRun(application);
+      application.SubmitViewport(width, height, kCssViewportDpi, false);
       application.main_window->device_state->ObserveEnvironment(environment, ui::UiEnvironmentReason::kStartup);
     };
     hooks.persist = [](MinimalApplication& application) -> int {
@@ -227,7 +250,7 @@ void StartWebMinimalApplication() {
   };
   callbacks.after_initial = [](ae::Obj& root) {
     ApplyPagePresentation(root);
-    ApptraverseMinimalAppViewportChanged(g_viewport_width, g_viewport_height);
+    SubmitObservedViewport();
     HideLoading();
     EM_ASM({ console.log('MINIMAL_APP_INITIAL_RENDER_OK'); });
   };
@@ -244,7 +267,10 @@ void StartWebMinimalApplication() {
     SetSaveStatus("Save failed");
     EM_ASM({ console.error('MINIMAL_APP_SAVE_FAILED'); });
   };
-  callbacks.set_ui_input_blocked = SetUiInputBlocked;
+  callbacks.set_ui_input_blocked = [](bool blocked) {
+    SetUiInputBlocked(blocked);
+    if (!blocked) SubmitObservedViewport();
+  };
   callbacks.on_shutdown_stopping = [] {
     SetShutdownStatus("Stopping…");
   };
