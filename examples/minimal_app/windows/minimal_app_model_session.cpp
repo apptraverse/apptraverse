@@ -4,29 +4,27 @@
 #include "minimal_app_prepare.h"
 #include "apptraverse/application_model_session.h"
 #include "apptraverse/embedded_application_model_session.h"
-#include "apptraverse/platform/windows/win_ui_environment.h"
+#include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/single_file_user_storage.h"
 #if defined(APPTRAVERSE_MINIMAL_APP_DEBUG_BOOTSTRAP)
 #include "minimal_app_graph.h"
 #include "minimal_app_window_events.h"
 #include "apptraverse/distill.h"
-#include "apptraverse/overlay_domain_storage.h"
 #else
-#include "apptraverse/embedded_application_model_session.h"
 #include "embedded_distilled_minimal_app_supply.h"
 #endif
 
 namespace apptraverse::example::minimal {
-int RunMinimalApplicationModel(std::filesystem::path const& requested_state_dir,
+int RunMinimalApplicationModel(DesktopProfileDirectories profile,
     ApplicationModelRuntime& runtime, ApplicationPublishedCallback on_published,
     ui::UiDeviceEnvironment startup_environment) {
-  auto state_dir = requested_state_dir;
   ae::RamDomainStorage user, local;
 
 #if defined(APPTRAVERSE_MINIMAL_APP_DEBUG_BOOTSTRAP)
-  auto const run_directory = state_dir /
-      ("debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id()));
-  state_dir = run_directory / "user";
+  bool const nested_local = profile.local == profile.user / "local";
+  auto const run_directory = "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
+  profile.user = profile.user / run_directory / "user";
+  profile.local = nested_local ? profile.user / "local" : profile.local / run_directory;
   ae::RamDomainStorage backing;
   {
     ae::Domain producer{backing};
@@ -36,20 +34,31 @@ int RunMinimalApplicationModel(std::filesystem::path const& requested_state_dir,
   }
 
 #else
-  if (!LoadUserStorageFile(user, state_dir) || !LoadUserStorageFile(local, state_dir / "local")) { return 1; }
+  if (!LoadUserStorageFile(user, profile.user)) {
+    WriteFatalStderr("fatal: cannot load MinimalApp USER user.bin\n");
+    return 1;
+  }
+  if (!LoadUserStorageFile(local, profile.local)) {
+    WriteFatalStderr("fatal: cannot load MinimalApp LOCAL user.bin\n");
+    return 1;
+  }
 #endif
   if (!ValidateMinimalAppPersistedPartitions(user, local)) return 1;
 
   ApplicationModelSessionHooks<MinimalApplication> hooks;
   hooks.prepare = [startup_environment](MinimalApplication& application) {
-    application.main_window.Load();
-    application.main_window->device_state.Load();
-    application.main_window->device_state->ObserveEnvironment(startup_environment, ui::UiEnvironmentReason::kStartup);
     PrepareMinimalApplicationForRun(application);
+    application.main_window->device_state->ObserveEnvironment(
+        startup_environment, ui::UiEnvironmentReason::kStartup);
   };
-  hooks.persist = [&user, &local, state_dir](MinimalApplication& application) {
+  hooks.persist = [&user, &local, &profile](MinimalApplication& application) {
     int const result = SaveMinimalApplicationEmbeddedUserState(application);
-    return result != 0 || !SaveUserStorageFile(user, state_dir) || !SaveUserStorageFile(local, state_dir / "local") ? 1 : 0;
+    if (result != 0) return result;
+    bool const user_saved = SaveUserStorageFile(user, profile.user);
+    bool const local_saved = SaveUserStorageFile(local, profile.local);
+    if (!user_saved) WriteFatalStderr("fatal: cannot save MinimalApp USER user.bin\n");
+    if (!local_saved) WriteFatalStderr("fatal: cannot save MinimalApp LOCAL user.bin\n");
+    return user_saved && local_saved ? 0 : 1;
   };
 #if defined(APPTRAVERSE_MINIMAL_APP_DEBUG_BOOTSTRAP)
   return RunClientLocalApplicationModelSession(user, local, backing,
