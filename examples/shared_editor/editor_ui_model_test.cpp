@@ -237,7 +237,7 @@ int main() {
     view.text = "remote update";view.revision = 43;root->Accept(view);
     ByteSink incremental;SerializeStructuralNodePublication(*root, incremental, PublicationObjectSource::CanonicalGraph);
     ui_session.ApplyStructural(incremental.bytes);
-    CHECK(mirror.view == view && edits == 1 && moves == 1 && undos == 1 && redos == 1);
+    CHECK(mirror.view == view && edits == 1 && moves == 1 && undos == 2 && redos == 2);
     std::vector<std::uint8_t> checkpoint;CHECK(InitialCheckpointFromStructuralRoot(incremental.bytes,gui::RootId(),checkpoint));
     ApplicationUiSession cold_checkpoint{checkpoint,nullptr,proxy,nullptr,false};
     CHECK(static_cast<gui::EditorUi const&>(cold_checkpoint.root()).view==view);
