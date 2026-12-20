@@ -3,6 +3,7 @@
 #include <utility>
 #include "apptraverse/application_model_session.h"
 #include "apptraverse/embedded_application_model_session.h"
+#include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/single_file_user_storage.h"
 #if defined(APPTRAVERSE_MINIMAL_APPLE_DEBUG_FRESH)
 #include "apptraverse/distill.h"
@@ -21,8 +22,11 @@ int PersistIosMinimalApplication(MinimalApplication& application,
     std::filesystem::path const& state_dir) {
   int const saved = SaveMinimalApplicationEmbeddedUserState(application);
   if (saved != 0) return saved;
-  return SaveUserStorageFile(user, state_dir) &&
-                 SaveUserStorageFile(local, state_dir / "local") ? 0 : 1;
+  bool const user_saved = SaveUserStorageFile(user, state_dir);
+  bool const local_saved = SaveUserStorageFile(local, state_dir / "local");
+  if (!user_saved) WriteFatalStderr("cannot write MinimalApp iOS USER user.bin\n");
+  if (!local_saved) WriteFatalStderr("cannot write MinimalApp iOS LOCAL local/user.bin\n");
+  return user_saved && local_saved ? 0 : 1;
 }
 
 int RunIosMinimalApplicationModel(
@@ -31,8 +35,14 @@ int RunIosMinimalApplicationModel(
     ApplicationPublishedCallback on_published,
     ui::UiDeviceEnvironment const& environment) {
 #ifndef APPTRAVERSE_MINIMAL_APPLE_DEBUG_FRESH
-  if (!LoadUserStorageFile(user, state_dir) ||
-      !LoadUserStorageFile(local, state_dir / "local")) return 1;
+  if (!LoadUserStorageFile(user, state_dir)) {
+    WriteFatalStderr("cannot read or decode MinimalApp iOS USER user.bin\n");
+    return 1;
+  }
+  if (!LoadUserStorageFile(local, state_dir / "local")) {
+    WriteFatalStderr("cannot read or decode MinimalApp iOS LOCAL local/user.bin\n");
+    return 1;
+  }
 #endif
   ApplicationModelSessionHooks<MinimalApplication> hooks;
   hooks.prepare = [&environment](MinimalApplication& application) {

@@ -1930,6 +1930,12 @@ void TestSnapshotTreeLocalSession() {
   CHECK(LoadStateSnapshot(latest_user, latest_local, profile));
   run_session(latest_user, latest_local, light, false);
 
+  ae::RamDomainStorage imported_user, donor_local, receiver_user, receiver_local;
+  CHECK(LoadStateSnapshot(imported_user, donor_local, profile, left));
+  CHECK(LoadStateSnapshot(receiver_user, receiver_local, profile, right));
+  State const imported{dark.title, light.theme, light.width, std::nullopt};
+  run_session(imported_user, receiver_local, imported, false);
+
   CHECK(std::filesystem::canonical(profile).parent_path() == temp);
   std::filesystem::remove_all(profile);
 }
