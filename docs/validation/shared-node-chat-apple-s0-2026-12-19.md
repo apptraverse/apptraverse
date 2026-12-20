@@ -18,19 +18,21 @@ independent profile directories.
 The [Windows source inventory](shared-node-chat-apple-canon-2026-12-19.md#window-inventory-at-the-baseline)
 remains the desktop reference at the S0 handoff. Both desktop roles open one
 titled chat window. The client's top content row has the host ID field and Join.
-The host's top content row has its read-only Aether ID and Copy. Participants occupy
-the left column. Read-only Messages, Message and Send occupy the right
+The host's top content row has its read-only Aether ID and Copy. Participants
+occupy the left column. Read-only Messages, Message and Send occupy the right
 column, with status below both columns. The Apple renderer uses the typed
 control presenters and shared layout on desktop. The narrow iPhone layout
 keeps the same roles, labels and actions.
 
 ## Ownership and declared behavior
 
-The chat session authors BACKING and uses a distinct LOCAL store for device
-state. The chat editing state, pending delivery and message history live in
-RAM. The LOCAL checkpoint persists device state and does not flush the
-business graph. The editor draft remains in RAM through ordinary
-deactivation. A cold client starts with a fresh draft and conversation.
+The chat session is the writable model owner. The Apple adapters submit
+input and native observations to it through existing presenters, the model
+proxy and the owner's Events. SwiftUI displays the resulting publications.
+The session loads the authored BACKING and keeps a distinct LOCAL store for
+device state. The LOCAL checkpoint covers device state. The chat editing
+state, pending delivery and message history live in RAM. A cold client
+starts with a fresh draft and conversation.
 Transport identities belong to the independent SDK profile used in product
 builds. The socket-free acceptance targets replace the adapter with an
 in-process peer and use synthetic endpoints.
@@ -53,13 +55,6 @@ Apple header contains only S0 layers and has SHA-256
 Some shared Event prefab references still bind lazily by ID at runtime.
 Moving those references into the authored graph requires a shared
 serialization and supply update.
-
-The earlier Apple scroll experiment used the shared owner handoff
-`82044fd213a0c01e4f6557ba6d51f7e2641ffc15`. It separates scroll into a
-LOCAL node and sends native observations through an Event. Its compatibility
-scheme stays in a separate checkout with its own profiles. The current Apple
-adapter uses the matching S0 handoff and keeps the native byte-offset
-positioning, viewport bounds and single accessibility identifier.
 
 ## Reproducing the checks
 
@@ -97,7 +92,7 @@ python3 tests/run_shared_chat_macos_local.py --screenshots --timeout 300 \
   --portable-seed-root "$evidence/checkpoint-profile" --out "$evidence/macos-portable-user"
 python3 tests/run_shared_chat_macos_zoom_local.py --timeout 300 \
   --exe "$mac_build/examples/shared_node_chat/macos/apptraverse_shared_chat_macos_local_acceptance" \
-  --out "$evidence/macos-zoom"
+  --out "$evidence/macos-zoom-full"
 cmake --build "$device_build" --parallel 2 --target apptraverse_shared_chat_ios_local_acceptance
 xcodebuild -project "$runner_project" -scheme SharedChatUi -configuration Debug \
   -destination 'generic/platform=iOS' -sdk iphoneos -derivedDataPath "$runner_build" \
@@ -153,11 +148,38 @@ resolved the original ID and restored the same visible line as after append.
 Scrolling to the tail cleared the anchor. The harness captured the native
 accessibility tree and window at each stage.
 
-The native Zoom fixture changed the normal frame, used AppKit's Zoom action
-and checkpointed the resulting LOCAL state. The first attempt was stopped
-after that checkpoint when the interactive slot transferred to another
-project. Cold Zoom replay, return to the saved normal frame, the native
-portable-USER case and the native draft case await another slot.
+The full native Zoom fixture passed on the same Mac build. It changed
+the normal frame, used AppKit's Zoom action and checkpointed LOCAL. A cold
+start restored the native zoomed state. A second Zoom action restored
+the saved normal frame and saved the resulting unzoomed state. The earlier
+attempt ended after its first checkpoint during a slot handoff.
+
+The native portable-USER fixture passed on the same Mac build. The source
+window showed Russian labels with dark LOCAL appearance and its own unresolved
+anchor. The destination started with light LOCAL appearance and a different
+anchor. After copying the source USER file into the stopped destination,
+its LOCAL file was byte-identical before restart. The cold destination then
+showed the Russian Join label while retaining its own light theme and
+anchor. Evidence includes before and after native screenshots and control
+trees in `macos-portable-user/`.
+
+The native draft and appearance fixture passed on the same Mac build.
+The client joined through the native button and rendered outbound Unicode
+and the synthetic peer's reply. An unsent draft and the open conversation
+survived hide and unhide. A cold client returned to the Join screen with
+empty draft and history. The host showed the expected controls, dark
+appearance and a resized window that reopened at the saved frame. The
+separate seeded window applied dark LOCAL against a light application
+baseline. The host and client each had one visible window with a single
+instance of each expected control. The host Copy button was available in
+the accessibility tree. The fixture used the clipboard-free path.
+
+The Mac build's executable SHA-256 is
+`4ce0860d341ba20281be125af8adc826463b15665839a4971f27decb23811304`.
+See `macos-scroll.log`, `macos-draft.log`, `macos-zoom-full.log`,
+`macos-portable-user.log` and `macos-native-remaining-result.json` in the
+local evidence directory. All fixture processes closed before the Mac slot
+was released.
 
 ## Physical iPhone SharedNode Chat
 
@@ -234,9 +256,11 @@ requires macOS 15 or iOS 18. An isolated Swift typecheck of
 `func select(_ value: TextSelection?)` failed with a missing type under both
 installed SDKs, macOS 14.2 and iOS 17.2.
 
-The Shared Editor headless session test passed in 126.57 seconds on the Mac
-host. It includes synthetic portable USER transfer and destination LOCAL
-retention.
+On the Mac host, the Shared Editor headless session test passed in 126.57
+seconds and the model test passed in 17.37 seconds. The session test includes
+synthetic portable USER transfer and destination LOCAL retention. The
+headless UI-model test failed by timeout after 1,200.62 seconds. Its sampled
+thread was executing model work in the account action scenario.
 
 ## Backend matrix
 
@@ -244,7 +268,7 @@ retention.
 | --- | --- | --- |
 | Windows | Win32 | N/A for Apple execution. Repository composition served as the desktop reference. |
 | Linux | GTK | N/A for Apple execution. |
-| macOS | SwiftUI | PASS for headless Chat model and RAM, embedded-profile transfer, native composition and transcript restoration. |
+| macOS | SwiftUI | PASS for headless Chat model and RAM, embedded-profile transfer, native host and client composition, drafts, cold transcript restore, Zoom, theme and USER transfer with independent LOCAL. |
 | Web | Emscripten and DOM | N/A for Apple execution. |
 | Android | Native Android views | N/A for Apple execution. |
 | iOS | SwiftUI | PASS for physical CoreDevice start, synthetic connection, cold relaunch and the large-text Join recheck. BLOCKED for on-device XCTest input, draft, background and gesture scenarios. N/A for Simulator in the physical-device run. |
