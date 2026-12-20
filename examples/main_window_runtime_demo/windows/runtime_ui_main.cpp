@@ -3,17 +3,17 @@
 #endif
 #include <windows.h>
 #include <filesystem>
+#include <optional>
 #include <string_view>
 #include "apptraverse/application_model_runtime.h"
 #include "apptraverse/application_persistence.h"
-#include "apptraverse/distilled_domain_export.h"
+#include "apptraverse/desktop_profile.h"
 #include "apptraverse/embedded_application_model_session.h"
+#include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/windows/win_application_host.h"
 #include "apptraverse/platform/windows/win_ui_environment.h"
-#include "apptraverse/platform/windows/win_ui_presenters.h"
-#include "apptraverse/platform/windows/win_ui_push_button_presenter.h"
 #include "apptraverse/single_file_user_storage.h"
-#include "runtime_ui_model.h"
+#include "runtime_ui_windows_factories.h"
 #if defined(APPTRAVERSE_RUNTIME_UI_DEBUG_BOOTSTRAP)
 #  include "runtime_ui_supply.h"
 #else
@@ -21,25 +21,6 @@
 #endif
 namespace demo = apptraverse::example::runtime_ui;
 namespace {
-demo::RuntimePresenterFactories Factories() {
-  demo::RuntimePresenterFactories f;
-  f.window = [](ae::Domain& d) {
-    return apptraverse::ui::windows::WinDesktopWindowPresenter::ptr::Create(
-        ae::CreateWith{d});
-  };
-  f.button = [](ae::Domain& d) {
-    return apptraverse::ui::windows::WinPushButtonPresenter::ptr::Create(
-        ae::CreateWith{d});
-  };
-  return f;
-}
-constexpr bool Dynamic() {
-#if defined(APPTRAVERSE_RUNTIME_UI_DYNAMIC)
-  return true;
-#else
-  return false;
-#endif
-}
 int Save(demo::RuntimeApplication& app) {
   apptraverse::CompactApplicationNodesForUserOverlay(app);
   ae::DomainGraph graph{app.domain};
@@ -52,31 +33,35 @@ int Save(demo::RuntimeApplication& app) {
 }
 }  // namespace
 int main(int argc, char** argv) {
-  apptraverse::EnsureCoreObjectRegistration();
-  apptraverse::ui::windows::EnsureWinControlPresenterRegistration();
-  demo::EnsureRuntimeUiRegistration();
-  std::filesystem::path requested = Dynamic()
-                                        ? "dynamic_objects_generic_ui_state"
-                                        : "main_window_generic_ui_state";
+  std::optional<std::filesystem::path> requested;
   for (int i = 1; i < argc; ++i) {
     std::string_view argument{argv[i]};
-    if (argument == "--state-dir" && i + 1 < argc) requested = argv[++i];
-#if defined(APPTRAVERSE_RUNTIME_UI_DEBUG_BOOTSTRAP)
-    if (argument == "--distill-only" && i + 1 < argc) {
-      ae::RamDomainStorage backing;
-      demo::MakeRuntimeUiSupply(backing, Dynamic(), Factories());
-      auto const constants = demo::RuntimeUiSupplyConstants(backing);
-      bool const written = apptraverse::WriteEmbeddedDistilledSupplyHeader(
-          std::filesystem::path{argv[++i]} /
-              "embedded_distilled_runtime_ui_supply.h",
-          "runtime_ui", "APPTRAVERSE_EMBEDDED_RUNTIME_UI_SUPPLY_H_",
-          demo::RuntimeApplicationId(), {constants.begin(), constants.end()},
-          backing, apptraverse::CollectStoredObjectIds(backing));
-      return written ? 0 : 1;
+    if (argument != "--state-dir" || i + 1 == argc || argv[i + 1][0] == '\0') {
+      apptraverse::WriteFatalStderr("usage: Runtime UI [--state-dir <profile-directory>]\n");
+      return 2;
     }
-#endif
+    requested = argv[++i];
   }
+  auto profile = requested
+      ? std::optional{apptraverse::DesktopProfileDirectories{*requested, *requested / "local"}}
+      : apptraverse::ResolveDesktopProfile(
+            demo::kDynamicRuntimeUi ? "DynamicObjects" : "MainWindowRuntime");
+  if (!profile) {
+    apptraverse::WriteFatalStderr("fatal: cannot resolve Runtime UI USER and LOCAL directories\n");
+    return 1;
+  }
+#if defined(APPTRAVERSE_RUNTIME_UI_DEBUG_BOOTSTRAP)
+  auto const run = "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
+  profile->user /= run;
+  profile->user /= "user";
+  if (requested) {
+    profile->local = profile->user / "local";
+  } else {
+    profile->local /= run;
+  }
+#endif
   FreeConsole();
+  demo::EnsureWindowsRuntimeUiRegistration();
   apptraverse::ui::windows::EnsureWinProcessDpiAwareness();
   apptraverse::ui::windows::WinUiEnvironment environment{nullptr};
   auto const snapshot = environment.snapshot();
@@ -85,32 +70,37 @@ int main(int argc, char** argv) {
   apptraverse::windows::WinApplicationHostCallbacks callbacks;
   callbacks
       .run_model = [&](apptraverse::ApplicationPublishedCallback published) {
-    auto directory = requested;
     ae::RamDomainStorage user, local;
 #if defined(APPTRAVERSE_RUNTIME_UI_DEBUG_BOOTSTRAP)
-    directory /=
-        "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
-    directory /= "user";
     ae::RamDomainStorage backing;
-    demo::MakeRuntimeUiSupply(backing, Dynamic(), Factories());
+    demo::MakeRuntimeUiSupply(backing, demo::kDynamicRuntimeUi, demo::WindowsRuntimeUiFactories());
 #else
-    if (!apptraverse::LoadUserStorageFile(user, directory) ||
-        !apptraverse::LoadUserStorageFile(local, directory / "local"))
+    if (!apptraverse::LoadUserStorageFile(user, profile->user)) {
+      apptraverse::WriteFatalStderr("fatal: cannot load Runtime UI USER state\n");
       return;
+    }
+    if (!apptraverse::LoadUserStorageFile(local, profile->local)) {
+      apptraverse::WriteFatalStderr("fatal: cannot load Runtime UI LOCAL state\n");
+      return;
+    }
 #endif
     apptraverse::ApplicationModelSessionHooks<demo::RuntimeApplication> hooks;
     hooks.prepare = [&](demo::RuntimeApplication& app) {
-      demo::PrepareRuntimeUi(app, Factories());
+      demo::PrepareRuntimeUi(app, demo::WindowsRuntimeUiFactories());
       app.window->device_state->ObserveEnvironment(
           snapshot, apptraverse::ui::UiEnvironmentReason::kStartup);
     };
     hooks.persist = [&](demo::RuntimeApplication& app) {
       if (Save(app) != 0) return 1;
-      return apptraverse::SaveUserStorageFile(user, directory) &&
-                     apptraverse::SaveUserStorageFile(local,
-                                                      directory / "local")
-                 ? 0
-                 : 1;
+      if (!apptraverse::SaveUserStorageFile(user, profile->user)) {
+        apptraverse::WriteFatalStderr("fatal: cannot save Runtime UI USER state\n");
+        return 1;
+      }
+      if (!apptraverse::SaveUserStorageFile(local, profile->local)) {
+        apptraverse::WriteFatalStderr("fatal: cannot save Runtime UI LOCAL state\n");
+        return 1;
+      }
+      return 0;
     };
 #if defined(APPTRAVERSE_RUNTIME_UI_DEBUG_BOOTSTRAP)
     result = apptraverse::RunClientLocalApplicationModelSession(
