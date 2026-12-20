@@ -346,7 +346,12 @@ final class LocalSharedChatUi: XCTestCase {
         capture("transcript-anchored")
 
         XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15))
+        let background = XCTNSPredicateExpectation(predicate: NSPredicate { [app] _, _ in
+            let state = app.state
+            return state == .runningBackground || state == .runningBackgroundSuspended
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [background], timeout: 15), .completed,
+                       "Expected the live fixture to enter the background, got \(app.state)")
         app.activate()
         XCTAssertTrue(message(finalRow).waitForExistence(timeout: 20))
         XCTAssertTrue(waitForTranscriptRow(anchored, evidence: "transcript-background-mismatch"),
