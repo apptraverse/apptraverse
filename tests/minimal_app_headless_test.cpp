@@ -1399,7 +1399,11 @@ void TestMinimalAppProductionOpenerColdLoadBeforePrepare() {
   CHECK(apply.label.is_valid());
 
   CheckOpenCloseOwnerWiring(*model_root, model_domain);
-  CHECK(model_domain.Find(MinimalAuxiliaryCloserId()));
+  CHECK(!model_domain.Find(MinimalAuxiliaryCloserId()));
+  CHECK(model_root->auxiliary.closer.id() == MinimalAuxiliaryCloserId());
+  auto closer = model_root->auxiliary.closer.Load();
+  CHECK(closer && closer->application.id() == model_root.id());
+  CHECK(!model_root->auxiliary.window.is_loaded());
 
   model_root->auxiliary_opener.Load();
   CHECK(model_root->auxiliary_opener->label.is_valid());
