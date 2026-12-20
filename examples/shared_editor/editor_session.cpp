@@ -8,6 +8,7 @@
 #include "android/native/editor_input_audit.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -22,6 +23,7 @@
 
 #include "aether-miscpp/serialization/binary_archive.h"
 #include "apptraverse/client_local_state.h"
+#include "apptraverse/closed_event_graph.h"
 #include "apptraverse/distilled_domain_export.h"
 #include "apptraverse/model_object_proxy.h"
 #include "apptraverse/object_clone.h"
@@ -31,6 +33,10 @@
 #include "apptraverse/shared_sync.h"
 #include "apptraverse/single_file_user_storage.h"
 #include "../update_lab/wire.h"
+
+#ifndef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+#include "generated/editor_session_event_supply.h"
+#endif
 
 namespace apptraverse::example::shared_editor {
 namespace {
@@ -188,21 +194,53 @@ class SessionEventPrefabs final : public ae::Obj {
 
  public:
   explicit SessionEventPrefabs(ae::ObjProp prop) : Obj{prop} {}
-  AE_OBJECT_REFLECT(AE_MMBR(state))
+  AE_OBJECT_REFLECT(AE_MMBR(state), AE_MMBR(replace), AE_MMBR(set_edit_enabled),
+                    AE_MMBR(admit_peer), AE_MMBR(crash))
   template <typename Archive>
   void Load(ae::Version<0>, Archive& archive) {
-    archive(base_, state);
+    archive(base_, state, replace, set_edit_enabled, admit_peer, crash);
   }
   template <typename Archive>
   void Save(ae::Version<0>, Archive& archive) const {
-    archive(base_, state);
+    archive(base_, state, replace, set_edit_enabled, admit_peer, crash);
   }
 
   SessionStateEvent::ptr state;
+  ReplaceEvent::ptr replace;
+  SetEditEnabledEvent::ptr set_edit_enabled;
+  AdmitEditorPeerEvent::ptr admit_peer;
+  CrashDocumentEvent::ptr crash;
 };
 APPTRAVERSE_REGISTER(SessionEventPrefabs);
 
 constexpr ae::ObjId kSessionPrefabs{0x7e001000};
+constexpr ae::ObjId kReplacePrefab{0x7e001002};
+constexpr ae::ObjId kSetEditEnabledPrefab{0x7e001003};
+constexpr ae::ObjId kAdmitPeerPrefab{0x7e001004};
+constexpr ae::ObjId kCrashDocumentPrefab{0x7e001005};
+constexpr std::array kDocumentEventOrigins{
+    std::pair{ReplaceEvent::kClassId, kReplacePrefab},
+    std::pair{SetEditEnabledEvent::kClassId, kSetEditEnabledPrefab},
+    std::pair{AdmitEditorPeerEvent::kClassId, kAdmitPeerPrefab},
+};
+
+ae::ObjId DocumentEventOrigin(std::uint32_t type) {
+  auto const found = std::find_if(kDocumentEventOrigins.begin(),
+      kDocumentEventOrigins.end(), [type](auto const& entry) {
+        return entry.first == type;
+      });
+  return found == kDocumentEventOrigins.end() ? ae::ObjId{} : found->second;
+}
+
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+template <class T>
+typename T::ptr AuthorSessionEventPrefab(SessionEventPrefabs& catalog,
+                                         ae::ObjId id) {
+  auto event = T::ptr::Create(ae::CreateWith{*catalog.domain}.with_id(id));
+  event->SetObjectScope({id, catalog.obj_id, true});
+  event.SetFlags(event.flags() | ae::ObjFlags::kUnloadedByDefault);
+  return event;
+}
 
 void AuthorSessionEventPrefabs(ae::RamDomainStorage& backing) {
   backing = {};
@@ -210,12 +248,27 @@ void AuthorSessionEventPrefabs(ae::RamDomainStorage& backing) {
   ae::Domain author{scratch};
   auto prefabs = SessionEventPrefabs::ptr::Create(
       ae::CreateWith{author}.with_id(kSessionPrefabs));
-  prefabs->state = SessionStateEvent::ptr::Create(
-      ae::CreateWith{author}.with_id(ae::ObjId{0x7e001001}));
-  auto event_scope = prefabs->state->object_scope();
-  event_scope.is_constant = true;
-  prefabs->state->SetObjectScope(event_scope);
-  prefabs->state.SetFlags(prefabs->state.flags() | ae::ObjFlags::kUnloadedByDefault);
+  prefabs->state = AuthorSessionEventPrefab<SessionStateEvent>(
+      *prefabs, ae::ObjId{0x7e001001});
+  prefabs->replace = AuthorSessionEventPrefab<ReplaceEvent>(
+      *prefabs, kReplacePrefab);
+  prefabs->set_edit_enabled = AuthorSessionEventPrefab<SetEditEnabledEvent>(
+      *prefabs, kSetEditEnabledPrefab);
+  prefabs->admit_peer = AuthorSessionEventPrefab<AdmitEditorPeerEvent>(
+      *prefabs, kAdmitPeerPrefab);
+  prefabs->crash = AuthorSessionEventPrefab<CrashDocumentEvent>(
+      *prefabs, kCrashDocumentPrefab);
+  prefabs->replace->anchor = {};
+  prefabs->replace->erased.clear();
+  prefabs->replace->inserted.clear();
+  prefabs->replace->lamport = 0;
+  prefabs->replace->author_uid.clear();
+  prefabs->set_edit_enabled->target = {};
+  prefabs->set_edit_enabled->author_uid.clear();
+  prefabs->set_edit_enabled->enabled = true;
+  prefabs->set_edit_enabled->lamport = 0;
+  prefabs->admit_peer->link = {};
+  prefabs->admit_peer->name.clear();
   prefabs->state->document = {};
   prefabs->state->joining_host.clear();
   prefabs->state->expected = {};
@@ -225,10 +278,54 @@ void AuthorSessionEventPrefabs(ae::RamDomainStorage& backing) {
   prefabs->state->account_email.clear();
   prefabs->state->invitation.clear();
 
-  auto scope = prefabs->object_scope();
-  scope.is_constant = true;
-  prefabs->SetObjectScope(scope);
+  prefabs->SetObjectScope({kSessionPrefabs, {}, true});
   SavePersistedObjectGraphToRam(*prefabs, backing);
+}
+#endif
+
+void InstallSessionEventBacking(ae::RamDomainStorage& backing) {
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+  AuthorSessionEventPrefabs(backing);
+#else
+  backing = {};
+  InstallEmbeddedDistilledBacking(
+      backing, embedded_distilled::shared_editor_session_events::kEmbeddedGraph);
+#endif
+}
+
+bool AddAuthoredOrigin(SharedGraphSnapshot& snapshot,
+                       ae::RamDomainStorage const& backing, ae::ObjId origin) {
+  auto const prefab = backing.state.find(origin);
+  if (prefab == backing.state.end() || !backing.IsConstantObject(origin))
+    return false;
+  snapshot.layers.try_emplace(origin, prefab->second);
+  return true;
+}
+
+bool AddDocumentEventOrigins(SharedGraphSnapshot& snapshot,
+                             ae::RamDomainStorage const& backing) {
+  if (snapshot.layers.contains(kSessionPrefabs) ||
+      snapshot.layers.contains(kCrashDocumentPrefab)) return false;
+  for (auto const& entry : kDocumentEventOrigins) {
+    if (snapshot.layers.contains(entry.second)) return false;
+  }
+  ae::RamDomainStorage incoming;
+  incoming.state = snapshot.layers;
+  std::vector<StoredClassChainInfo> chains;
+  if (!ValidateStoredClassChains(incoming, &chains)) return false;
+  ae::Domain isolated{incoming};
+  ae::DomainGraph graph{&isolated, ae::GraphSerializationScope::NetworkShared};
+  for (auto const& chain : chains) {
+    auto const object = graph.LoadRoot(chain.obj_id);
+    if (!object) return false;
+    auto const type = chain.most_derived_class_id;
+    if (type == CrashDocumentEvent::kClassId) return false;
+    auto const origin = DocumentEventOrigin(type);
+    if (object->origin_id() != origin) return false;
+    if (origin.is_valid() && !AddAuthoredOrigin(snapshot, backing, origin))
+      return false;
+  }
+  return true;
 }
 
 enum class Kind : std::uint8_t { Sync = 1, Discover, Offer, Join, Caret, Denied };
@@ -336,6 +433,21 @@ class DeferredLink final : public IByteLink {
 };
 }  // namespace
 
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+ae::ObjId BuildEditorSessionEventBacking(ae::RamDomainStorage& backing) {
+  EnsureEditorRegistration();
+  EnsureClientLocalStateRegistration();
+  AuthorSessionEventPrefabs(backing);
+  return kSessionPrefabs;
+}
+#endif
+
+bool ResolveEditorUserEventOrigins(SharedGraphSnapshot& snapshot) {
+  ae::RamDomainStorage supply;
+  InstallSessionEventBacking(supply);
+  return AddDocumentEventOrigins(snapshot, supply);
+}
+
 struct EditorSession::Impl {
   Impl(std::filesystem::path directory, std::string user_name, Changed changed,
        PrepareProfile prepare, FlushProfile flush, AdaptersFactory factory)
@@ -442,8 +554,8 @@ struct EditorSession::Impl {
   void Error(std::string value) {
     failed = true; Status(std::move(value)); RejectCommands(); CancelDebugUploads();
   }
-  SessionStateEvent::ptr InstantiateStateEvent() {
-    auto const& source = prefabs->state;
+  template <class T>
+  ae::ObjPtr<T> InstantiateEvent(ae::ObjPtr<T> const& source) {
     auto lazy = source;
     auto loaded = lazy.Load();
     if (!loaded) {
@@ -456,7 +568,7 @@ struct EditorSession::Impl {
       Error("Could not clone the editor event prefab");
       return {};
     }
-    return SessionStateEvent::ptr{result.root};
+    return ae::ObjPtr<T>{std::move(result.root)};
   }
   bool Member(std::string const& uid) const {
     return document.is_valid() && std::any_of(
@@ -469,7 +581,7 @@ struct EditorSession::Impl {
         root->expected != expected || root->undo != undo || root->redo != redo ||
         root->account_token != account_token || root->account_email != account_email ||
         root->invitation != invitation) {
-      auto event = InstantiateStateEvent();
+      auto event = InstantiateEvent(prefabs->state);
       if (!event.is_valid()) return false;
       event->document = document; event->joining_host = joining_host;
       event->expected = expected; event->undo = undo; event->redo = redo;
@@ -494,13 +606,32 @@ struct EditorSession::Impl {
     EDITOR_TELE_INFO(EditorReplicaCheckpoint,"Replica checkpoint accepted");
     return true;
   }
+  bool CaptureDiagnosticIngress(Document const& target, Event const& event,
+                                EditorDebugRecord& record) {
+    SharedGraphSnapshot before;
+    auto const type = event.GetClassId();
+    auto const origin = type == CrashDocumentEvent::kClassId
+        ? kCrashDocumentPrefab : DocumentEventOrigin(type);
+    if (!origin.is_valid() || event.origin_id() != origin ||
+        !CaptureSharedGraph(target, before) ||
+        !AddDocumentEventOrigins(before, backing) ||
+        !AddAuthoredOrigin(before, backing, origin) ||
+        !ValidateSharedGraphSnapshot(before, Document::kClassId)) return false;
+    // Replay loads the complete document graph before the standalone Event.
+    // The document graph carries the local constants needed by both snapshots.
+    ae::seri::BinaryVectorBuffer buffer{record.before};
+    ae::seri::BinaryArchive archive{buffer};
+    return !archive.Save(before).IsErr() &&
+           SerializeSharedGraph(event, record.event_or_publication);
+  }
   void Observe() {
     document->before_apply=[this](Document const& target,Event const& event){
       if(!fault_recorder||recording_apply)return;
       recording_apply=true;
       EditorDebugRecord record;record.id=NewEditorDebugId();record.source="model-event";
       record.scenario="native-document-before-apply";record.target=target.obj_id;record.sequence=++diagnostic_sequence;
-      bool saved=SerializeSharedGraph(target,record.before)&&SerializeSharedGraph(event,record.event_or_publication)&&fault_recorder(record);
+      bool saved = CaptureDiagnosticIngress(target, event, record) &&
+                   fault_recorder(record);
       recording_apply=false;
       if(!saved)Status("Could not record native model ingress");
     };
@@ -512,12 +643,14 @@ struct EditorSession::Impl {
   void CrashModel(){
     if(!document.is_valid()||!fault_recorder||recording_apply)return;
     if(!Persist()){Status("Could not checkpoint before the model fault");return;}
-    auto event = CrashDocumentEvent::ptr::Create(ae::CreateWith{*domain});
+    auto event = InstantiateEvent(prefabs->crash);
+    if (!event) return;
     EditorDebugRecord record;record.id=NewEditorDebugId();record.source="model-event";
     record.scenario="local-model-apply-fault";record.failure="Intentional Document Apply abort";
     record.target=document.id();record.sequence=++diagnostic_sequence;
     recording_apply=true;
-    bool saved=SerializeSharedGraph(*document,record.before)&&SerializeSharedGraph(*event,record.event_or_publication)&&fault_recorder(record);
+    bool saved = CaptureDiagnosticIngress(*document, *event, record) &&
+                 fault_recorder(record);
     if(!saved){recording_apply=false;Status("Could not store the model fault ingress");return;}
     // Deliberate local diagnostics never enter SharedSync or another replica.
     document->ArmLocalCrashForDiagnostics();document->Commit(event);
@@ -781,7 +914,8 @@ struct EditorSession::Impl {
             bool accepted;
             if (Member(source)) accepted = sync->QueueInitialState(document.id(), source, true);
             else {
-              auto event = AdmitEditorPeerEvent::ptr::Create(ae::CreateWith{*domain});
+              auto event = InstantiateEvent(prefabs->admit_peer);
+              if (!event) return;
               event->link = Descriptor(source); event->name = frame.name;
               accepted = sync->AdmitPeer(document.id(), event, source);
             }
@@ -833,7 +967,8 @@ struct EditorSession::Impl {
     if (document->max_lamport == std::numeric_limits<std::uint64_t>::max()) {
       Error("Document logical clock exhausted"); return;
     }
-    auto event = ReplaceEvent::ptr::Create(ae::CreateWith{*domain});
+    auto event = InstantiateEvent(prefabs->replace);
+    if (!event) return;
     event->anchor = prefix == 0 ? AtomId{} : prior.ids[prefix - 1];
     event->erased.assign(prior.ids.begin() + prefix, prior.ids.begin() + old_end);
     event->inserted.assign(next.begin() + prefix, next.begin() + new_end);
@@ -885,7 +1020,8 @@ struct EditorSession::Impl {
     auto& source = enabled ? redo : undo;
     auto& destination = enabled ? undo : redo;
     if (source.empty()) return;
-    auto event = SetEditEnabledEvent::ptr::Create(ae::CreateWith{*domain});
+    auto event = InstantiateEvent(prefabs->set_edit_enabled);
+    if (!event) return;
     auto const edit = source.back();
     if (!document->PrepareSetEditEnabled(*event, edit, Uid(), enabled)) return;
     source.pop_back();
@@ -1173,10 +1309,17 @@ struct EditorSession::Impl {
     }
     for (auto& command : pending) if (command.reject) command.reject();
   }
-  void InitializeSync() {
+  bool InitializeSync() {
     deferred = std::make_unique<DeferredLink>();
     sync = std::make_unique<SharedSyncRuntime>(*domain, *model_storage, *deferred,
         Uid(), [this] { return Persist(); });
+    if (!sync->BindEventPrefab(prefabs->replace) ||
+        !sync->BindEventPrefab(prefabs->set_edit_enabled) ||
+        !sync->BindEventPrefab(prefabs->admit_peer)) {
+      sync.reset();
+      Error("Could not bind the editor's shared event prefabs");
+      return false;
+    }
     if (document.is_valid()) {
       Observe(); sync->RegisterNode(document); Status("Document restored locally");
     } else if (expected.is_valid()) {
@@ -1184,6 +1327,7 @@ struct EditorSession::Impl {
           [this](SharedNode::ptr imported) { Attach(std::move(imported)); });
       Status("Waiting for the host document...");
     }
+    return true;
   }
   void BindAuthorizedLink() {
     if (!networking_ready || !deferred || !signed_in || !account_validated) return;
@@ -1197,7 +1341,7 @@ struct EditorSession::Impl {
     auto const has_checkpoint = !checkpoint.state.empty();
     SplitReplicaCheckpoint(checkpoint, user_storage, local_storage);
     if (has_checkpoint && !local_storage.state.contains(kSessionId)) return false;
-    AuthorSessionEventPrefabs(backing);
+    InstallSessionEventBacking(backing);
     ownership_storage = std::make_unique<ClientLocalDomainStorage>(
         user_storage, local_storage, backing, std::set<ae::ObjId>{kSessionId});
     model_storage = std::make_unique<OverlayDomainStorage>(*ownership_storage, backing,
@@ -1216,13 +1360,23 @@ struct EditorSession::Impl {
       local_uid = root->endpoint;
       if (local_uid.empty()) return false;
       document = root->document; joining_host = root->joining_host;
+      if (document.is_valid()) {
+        auto const restored = document.Load();
+        if (!restored) return false;
+        for (auto const& record : restored->journal) {
+          auto const event = record.event.Load();
+          if (!event) return false;
+          auto const origin = DocumentEventOrigin(event->GetClassId());
+          if (!origin.is_valid() || event->origin_id() != origin) return false;
+        }
+      }
       expected = root->expected; undo = root->undo; redo = root->redo;
       account_token = root->account_token; account_email = root->account_email;
       invitation = root->invitation;
       root->SetImmediateEventCompaction(true);
       signed_in = !account_token.empty();
       account_status = signed_in ? "Local account session restored" : "Sign in to collaborate";
-      InitializeSync();
+      if (!InitializeSync()) return false;
     }
     return true;
   }
@@ -1250,7 +1404,7 @@ struct EditorSession::Impl {
     constexpr char endpoint[] = "84bf5ce1-d457-432b-b010-b1669aee1958";
     if (!InitializeIdentity(endpoint) || signed_in || expected.is_valid() ||
         !joining_host.empty()) return false;
-    if (!sync) InitializeSync();
+    if (!sync && !InitializeSync()) return false;
     if (!document.is_valid()) {
       document = CreateDocument(*domain, {Descriptor(Uid())}, Uid(), name);
       Observe();
@@ -1304,7 +1458,7 @@ struct EditorSession::Impl {
             return !sync->failed() && sync->rejected_messages() == rejected;
           }, [this] { dirty = true; });
     }
-    if (!sync) InitializeSync();
+    if (!sync && !InitializeSync()) return false;
     networking_ready = true;
     QueuePushPeers();
     BindAuthorizedLink();
