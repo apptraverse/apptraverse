@@ -124,7 +124,9 @@ bool ReadEditorUser(std::filesystem::path const& directory, EditorUserTransfer& 
   if (!held || held->GetClassId() != PortableUserPackage::kClassId)
     return Fail(error, "Not an editor portable USER package");
   auto const* package = held.as<PortableUserPackage>();
-  if (!ValidateSharedGraphSnapshot(package->document, Document::kClassId))
+  auto checked = package->document;
+  if (!ResolveEditorUserEventOrigins(checked) ||
+      !ValidateSharedGraphSnapshot(checked, Document::kClassId))
     return Fail(error, "Invalid native document in USER");
   output = {package->document, package->authors, package->checkpoint_us};
   return true;
@@ -136,11 +138,13 @@ bool MergeEditorUser(Document& destination, ae::IDomainStorage& storage,
   if (!destination.local_state.is_valid() || transfer.checkpoint_us != 0 ||
       destination.local_state->checkpoint_us != 0)
     return Fail(error, "A checkpointed document requires host snapshot reconciliation");
-  if (destination.obj_id != transfer.document.root_id ||
-      !ValidateSharedGraphSnapshot(transfer.document, Document::kClassId))
+  auto checked = transfer.document;
+  if (destination.obj_id != checked.root_id ||
+      !ResolveEditorUserEventOrigins(checked) ||
+      !ValidateSharedGraphSnapshot(checked, Document::kClassId))
     return Fail(error, "USER does not match the open native document");
   ae::RamDomainStorage source_storage;
-  source_storage.state = transfer.document.layers;
+  source_storage.state = std::move(checked.layers);
   ae::Domain source_domain{source_storage};
   ae::DomainGraph source_graph{&source_domain, ae::GraphSerializationScope::NetworkShared};
   auto source_held = source_graph.LoadRoot(transfer.document.root_id);

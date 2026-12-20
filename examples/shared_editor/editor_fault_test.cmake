@@ -1,5 +1,6 @@
+string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef run_id)
 foreach(kind IN ITEMS model ui ui-logic)
-  set(profile "${OUTPUT}/${kind}")
+  set(profile "${OUTPUT}/${run_id}/${kind}")
   execute_process(COMMAND "${PROBE}" "crash-${kind}" "${profile}" RESULT_VARIABLE crashed OUTPUT_VARIABLE trace ERROR_VARIABLE failure TIMEOUT 60)
   if(NOT (crashed STREQUAL "Subprocess aborted" OR crashed STREQUAL "3" OR crashed STREQUAL "134") OR NOT trace MATCHES "Fault ingress durable before")
     message(FATAL_ERROR "${kind} did not reach its recorded real fault: ${crashed}; ${trace}; ${failure}")
