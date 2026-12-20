@@ -2,6 +2,7 @@
 
 #include <iostream>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include "window_catalog_linux_desktop_zorder.h"
@@ -1006,10 +1007,152 @@ gboolean PollNativeGeometry(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+
+struct ScrollPoll {
+  WindowCatalog* catalog;
+  LinuxWindowCatalogSessionAutomation mode;
+  ui::UiListScrollAnchor expected{ae::ObjId{}, 0};
+  int stage{0}, attempts{0}, quiet{0};
+};
+
+ui::UiListScrollAnchor ReadNativeScroll(WindowCatalog& catalog) {
+  auto* list = LinuxList(catalog).ListWidget();
+  auto* scroller = gtk_widget_get_ancestor(list, GTK_TYPE_SCROLLED_WINDOW);
+  if (!scroller || !GTK_IS_LIST_BOX(list)) FailCc("fatal: opted-in GTK list lacks native scroll viewport\n");
+  auto* adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(scroller));
+  auto const top = gtk_adjustment_get_value(adjustment);
+  auto* row = gtk_list_box_get_row_at_y(GTK_LIST_BOX(list), static_cast<int>(std::floor(top)));
+  if (!row) return {ae::ObjId{}, 0};
+  auto const index = gtk_list_box_row_get_index(row);
+  int x{}, y{};
+  if (!gtk_widget_translate_coordinates(GTK_WIDGET(row), list, 0, 0, &x, &y))
+    FailCc("fatal: GTK scroll row coordinates unavailable\n");
+  return {catalog.persisted.list->rows[static_cast<std::size_t>(index)].id(),
+          std::max(0, static_cast<int>(std::lround(top - y)))};
+}
+
+void LogScroll(WindowCatalog& catalog, char const* marker) {
+  auto const anchor = catalog.PresentationState().list_scroll_anchor;
+  auto const& rows = catalog.persisted.list->rows;
+  auto const found = std::find_if(rows.begin(), rows.end(), [&](auto const& row) { return row.id() == anchor.row_id; });
+  std::cerr << marker << ' ' << anchor.row_id.id() << ' ' << anchor.offset_dip
+            << ' ' << (found == rows.end() ? -1 : static_cast<int>(found - rows.begin())) << '\n';
+}
+
+void EmitNativeWheel(GtkWidget* scroller) {
+  auto* event = gdk_event_new(GDK_SCROLL);
+  event->scroll.window = GDK_WINDOW(g_object_ref(gtk_widget_get_window(scroller)));
+  event->scroll.send_event = TRUE;
+  event->scroll.time = GDK_CURRENT_TIME;
+  event->scroll.x = event->scroll.y = 20;
+  event->scroll.direction = GDK_SCROLL_SMOOTH;
+  event->scroll.delta_y = 0.7;
+  auto* device = gdk_seat_get_pointer(gdk_display_get_default_seat(gtk_widget_get_display(scroller)));
+  gdk_event_set_device(event, device);
+  gdk_event_set_source_device(event, device);
+  gtk_widget_event(scroller, event);
+  gdk_event_free(event);
+}
+
+gboolean PollListScroll(gpointer data) {
+  auto* poll = static_cast<ScrollPoll*>(data);
+  if (++poll->attempts > 250) FailCc("fatal: GTK scroll observation/restore did not settle\n");
+  auto& catalog = *poll->catalog;
+  bool const small = poll->mode == LinuxWindowCatalogSessionAutomation::ListScrollSmall;
+  bool const save = poll->mode == LinuxWindowCatalogSessionAutomation::ListScrollSave;
+  bool const missing = poll->mode == LinuxWindowCatalogSessionAutomation::ListScrollMissingCold;
+  if (RowCount(catalog) != static_cast<std::size_t>(small || missing ? 2 : 36)) return G_SOURCE_CONTINUE;
+  auto* list = LinuxList(catalog).ListWidget();
+  auto* viewport = gtk_widget_get_ancestor(list, GTK_TYPE_SCROLLED_WINDOW);
+  if (!viewport || !gtk_widget_get_realized(viewport)) return G_SOURCE_CONTINUE;
+  auto* adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(viewport));
+  if (gtk_adjustment_get_page_size(adjustment) <= 1 || gtk_widget_get_allocated_height(list) <= 1)
+    return G_SOURCE_CONTINUE;
+  if (small) {
+    if (++poll->quiet < 5) return G_SOURCE_CONTINUE;
+    CloseMain(catalog); delete poll; return G_SOURCE_REMOVE;
+  }
+  if (save) {
+    if (poll->stage == 0) {
+      if (gtk_adjustment_get_upper(adjustment) <= gtk_adjustment_get_page_size(adjustment))
+        FailCc("fatal: GTK scroll fixture list does not overflow\n");
+      if (++poll->quiet < 5) return G_SOURCE_CONTINUE;
+      EmitNativeWheel(viewport);
+      poll->stage = 1; return G_SOURCE_CONTINUE;
+    }
+    if (poll->stage == 1) {
+      if (gtk_adjustment_get_value(adjustment) <= 0 ||
+          !catalog.PresentationState().list_scroll_anchor.row_id.is_valid()) return G_SOURCE_CONTINUE;
+      auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), 8);
+      int x{}, y{}; gtk_widget_translate_coordinates(GTK_WIDGET(row), list, 0, 0, &x, &y);
+      gboolean handled = FALSE;
+      auto* scrollbar = gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(viewport));
+      g_signal_emit_by_name(scrollbar, "change-value", GTK_SCROLL_JUMP, static_cast<double>(y + 7), &handled);
+      poll->expected = {catalog.persisted.list->rows[8].id(), 7};
+      poll->stage = 2; return G_SOURCE_CONTINUE;
+    }
+    if (poll->stage == 2) {
+      if (catalog.PresentationState().list_scroll_anchor != poll->expected || ReadNativeScroll(catalog) != poll->expected)
+        return G_SOURCE_CONTINUE;
+      // Programmatic selection, localization, and viewport reflow must never
+      // feed a different anchor back through the native adjustment callback.
+      SelectListRowNative(LinuxList(catalog), 0);
+      ToggleLanguageNative(catalog);
+      auto* main = LinuxMainWindow(catalog).TopLevelWindow();
+      gtk_window_resize(GTK_WINDOW(main), 660, 440);
+      poll->stage = 3; poll->quiet = 0; return G_SOURCE_CONTINUE;
+    }
+    if (++poll->quiet < 12) return G_SOURCE_CONTINUE;
+    if (catalog.PresentationState().list_scroll_anchor != poll->expected || ReadNativeScroll(catalog) != poll->expected)
+      FailCc("fatal: GTK programmatic selection/layout echoed or lost the LOCAL scroll anchor\n");
+    LogScroll(catalog, "WINDOW_CATALOG_GTK_SCROLL_SAVED");
+  } else {
+    if (catalog.PresentationState().list_scroll_anchor != poll->expected)
+      FailCc("fatal: GTK restoration/fallback rewrote LOCAL scroll preference\n");
+    if (missing) {
+      for (auto const& row : catalog.persisted.list->rows)
+        if (row.id() == poll->expected.row_id) FailCc("fatal: missing-anchor fixture still contains anchor\n");
+      if (gtk_adjustment_get_value(adjustment) != 0) return G_SOURCE_CONTINUE;
+    } else if (ReadNativeScroll(catalog) != poll->expected) return G_SOURCE_CONTINUE;
+    if (++poll->quiet < 12) return G_SOURCE_CONTINUE;
+    LogScroll(catalog, missing ? "WINDOW_CATALOG_GTK_SCROLL_MISSING_PRESERVED" : "WINDOW_CATALOG_GTK_SCROLL_COLD");
+  }
+  CloseMain(catalog); delete poll; return G_SOURCE_REMOVE;
+}
+
+void StartListScroll(WindowCatalog& catalog, LinuxWindowCatalogSessionAutomation mode) {
+  bool const create = mode == LinuxWindowCatalogSessionAutomation::ListScrollSave ||
+                      mode == LinuxWindowCatalogSessionAutomation::ListScrollSmall;
+  if (create) {
+    if (RowCount(catalog) != 0) FailCc("fatal: scroll fixture requires an isolated fresh profile\n");
+    auto const count = mode == LinuxWindowCatalogSessionAutomation::ListScrollSmall ? 2 : 36;
+    State().runtime->Post([id = catalog.obj_id, count](ae::Domain& domain) {
+      auto* model = domain.Find(id).as<WindowCatalog>();
+      for (int i = 0; i < count; ++i) {
+        model->AddWindow();
+        auto const& holder = static_cast<WindowHolder&>(*model->persisted.list->rows.back());
+        model->UserCloseWindow(holder.window.id());
+      }
+      model->ClearPendingFocusWindow();
+    });
+  }
+  auto* poll = new ScrollPoll{&catalog, mode};
+  if (!create) {
+    poll->expected = catalog.PresentationState().list_scroll_anchor;
+    if (!poll->expected.row_id.is_valid() || poll->expected.offset_dip <= 0)
+      FailCc("fatal: cold scroll fixture lacks its persisted LOCAL anchor/offset\n");
+  }
+  g_timeout_add(50, PollListScroll, poll);
+}
+
 }  // namespace
 
 LinuxWindowCatalogSessionAutomation ParseLinuxWindowCatalogSessionAutomation(
     std::string_view value) {
+  if (value == "list_scroll_save") return LinuxWindowCatalogSessionAutomation::ListScrollSave;
+  if (value == "list_scroll_cold") return LinuxWindowCatalogSessionAutomation::ListScrollCold;
+  if (value == "list_scroll_small") return LinuxWindowCatalogSessionAutomation::ListScrollSmall;
+  if (value == "list_scroll_missing_cold") return LinuxWindowCatalogSessionAutomation::ListScrollMissingCold;
   if (value == "native_geometry") {
     return LinuxWindowCatalogSessionAutomation::NativeGeometry;
   }
@@ -1068,6 +1211,13 @@ void LinuxWindowCatalogSessionAutomationHooks::OnAfterInitial(ae::Obj& ui_root) 
   }
 
   auto& catalog = AsCatalog(ui_root);
+  if (State().mode == LinuxWindowCatalogSessionAutomation::ListScrollSave ||
+      State().mode == LinuxWindowCatalogSessionAutomation::ListScrollCold ||
+      State().mode == LinuxWindowCatalogSessionAutomation::ListScrollSmall ||
+      State().mode == LinuxWindowCatalogSessionAutomation::ListScrollMissingCold) {
+    StartListScroll(catalog, State().mode);
+    return;
+  }
   if (State().mode == LinuxWindowCatalogSessionAutomation::NativeGeometry) {
     if (catalog.persisted.main_window->HasExplicitPosition()) {
       FailCc("fatal: initial graph must leave placement to the window manager\n");

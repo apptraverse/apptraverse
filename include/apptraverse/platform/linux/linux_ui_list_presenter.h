@@ -54,6 +54,32 @@ class LinuxListContainerPresenter : public UiListContainerPresenter {
   static void OnRowActivated(GtkListBox* box, GtkListBoxRow* row,
                              gpointer user_data);
 
+  GtkWidget* LayoutWidget() const { return scroll_viewport_ ? scroll_viewport_ : list_box_; }
+  std::optional<UiListScrollAnchor> CaptureNativeScroll() const;
+  void QueueScrollRestore();
+  void BeginNativeScroll();
+  void ObserveNativeScroll();
+  static void OnAdjustmentValueChanged(GtkAdjustment*, gpointer);
+  static void OnAdjustmentChanged(GtkAdjustment*, gpointer);
+  static void OnScrollSizeAllocated(GtkWidget*, GtkAllocation*, gpointer);
+  static gboolean OnNativeScrollInput(GtkWidget*, GdkEvent*, gpointer);
+  static gboolean OnRangeChangeValue(GtkRange*, GtkScrollType, gdouble, gpointer);
+  static gboolean OnRestoreScrollTick(GtkWidget*, GdkFrameClock*, gpointer);
+
+  GtkWidget* scroll_viewport_{nullptr};
+  GtkAdjustment* scroll_adjustment_{nullptr}; // borrowed from the owned scroller
+  guint scroll_tick_{0};
+  unsigned restore_wait_frames_{0};
+  int list_width_{0}, list_height_{0}, viewport_width_{0}, viewport_height_{0};
+  bool restoring_scroll_{false};
+  bool restored_scroll_{false};
+  bool pending_scroll_restore_{false};
+  bool unloading_{false};
+  std::optional<UiListScrollAnchor> restore_scroll_anchor_;
+  std::optional<UiListScrollAnchor> last_model_scroll_;
+  std::optional<UiListScrollAnchor> last_native_scroll_;
+  std::optional<UiListScrollAnchor> pending_native_scroll_;
+
   GtkWidget* list_box_{nullptr};
   std::vector<NativeRow> native_rows_;
   gulong row_selected_handler_{0};

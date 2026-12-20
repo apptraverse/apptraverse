@@ -25,6 +25,10 @@ enum class LinuxWindowCatalogSessionAutomation {
   L3ChildCloseSave,
   L3ChildCloseCold,
   NativeGeometry,
+  ListScrollSave,
+  ListScrollCold,
+  ListScrollSmall,
+  ListScrollMissingCold,
 };
 
 LinuxWindowCatalogSessionAutomation ParseLinuxWindowCatalogSessionAutomation(

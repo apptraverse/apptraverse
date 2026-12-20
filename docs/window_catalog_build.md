@@ -41,6 +41,13 @@ An existing destination LOCAL is retained, even when a seed is supplied.
 Normal Debug deliberately starts fresh; use `win32_window_catalog_demo_load_only`
 for restart/persistence checks.
 
+WindowCatalog stores the list viewport in LOCAL by the first visible row's
+object ID and its offset in logical pixels where the native control supports
+partial rows. A USER-only transfer keeps the destination's viewport. If that
+row is absent from the received catalog, the viewport opens at the start and
+the retained anchor can resolve again when the row returns. Regenerate the
+embedded supply for each platform before running the load-only consumer.
+
 ## Desktop Debug and embedded supply
 
 | Platform | Ordinary Debug | Cold-start test consumer | Debug supply exporter |
