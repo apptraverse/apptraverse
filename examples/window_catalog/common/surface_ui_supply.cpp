@@ -67,8 +67,11 @@ SurfaceApplication::ptr BuildSurfaceUi(ae::Domain& d, SurfaceFactories factories
   app->resources.language_label = MakeSurfaceLabel(d, *app, "RU", "EN", 0);
   auto initial = MakeSurfaceWindow(*app, 1);
   app->windows = {initial};
-  app->current = initial.id();
-  app->order = {initial.id()};
+  app->presentation = SurfacePresentationState::ptr::Create(
+      ae::CreateWith{d}.with_id(kSurfacePresentationId));
+  app->presentation->current = initial.id();
+  app->presentation->order = {initial.id()};
+  InitializeRuntimeNode(*app->presentation);
   InitializeRuntimeNode(*app);
   BuildSurfaceEventPrefabs(*app);
   return app;

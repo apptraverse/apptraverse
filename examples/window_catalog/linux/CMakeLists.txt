@@ -32,7 +32,8 @@ if(APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
   foreach(_surface_target linux_window_catalog linux_window_catalog_load_only)
     target_sources(${_surface_target} PRIVATE "${_surface_supply}")
     target_include_directories(${_surface_target} PRIVATE "${_surface_supply_dir}")
-    target_link_libraries(${_surface_target} PRIVATE surface_generic_ui apptraverse_ui_linux PkgConfig::GTK3)
+    target_link_libraries(${_surface_target} PRIVATE surface_generic_ui apptraverse_ui_linux
+      apptraverse_desktop_profiles PkgConfig::GTK3)
   endforeach()
 endif()
 

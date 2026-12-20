@@ -6,6 +6,7 @@
 #include "apptraverse/distill.h"
 #include "apptraverse/object_macros.h"
 #include "apptraverse/model_object_proxy.h"
+#include "apptraverse/single_file_user_storage.h"
 #include "apptraverse/ui/ui_presented_window_lifecycle.h"
 #include "surface_ui_session.h"
 namespace demo = apptraverse::example::surface_ui;
@@ -60,14 +61,19 @@ void CheckTypedEventPrefabs(bool v1) {
   app->SetImmediateEventCompaction(false);
   app->SetJournalCompactionBlocked(true);
   app->SetJournalRetentionPolicy({});
+  auto& presentation = *app->presentation;
+  presentation.SetImmediateEventCompaction(false);
+  presentation.SetJournalCompactionBlocked(true);
+  presentation.SetJournalRetentionPolicy({});
   std::set<ae::ObjId> occurrence_ids;
-  auto check_occurrence = [&](std::uint32_t origin, std::uint32_t class_id) {
-    CHECK(!app->journal.empty());
-    auto const& event = app->journal.back().event;
+  auto check_occurrence = [&](apptraverse::Node const& owner, std::uint32_t origin,
+                              std::uint32_t class_id) {
+    CHECK(!owner.journal.empty());
+    auto const& event = owner.journal.back().event;
     CHECK(event->GetClassId() == class_id);
     CHECK(event.id() != ae::ObjId{origin} && event->origin_id() == ae::ObjId{origin});
     CHECK(!event->object_scope().is_constant);
-    CHECK(event->object_scope().root_id == app.id());
+    CHECK(event->object_scope().root_id == owner.obj_id);
     CHECK(occurrence_ids.insert(event.id()).second);
     CHECK(!app->event_prefabs.is_loaded());
     for (auto id : prefab_ids) CHECK(!domain.Find(ae::ObjId{id}));
@@ -76,18 +82,27 @@ void CheckTypedEventPrefabs(bool v1) {
   auto first = app->windows.front().id();
   app->Add();
   auto second = app->windows.back().id();
-  check_occurrence(demo::kSurfaceAddEventPrefabId, demo::AddSurfaceUiEvent::kClassId);
+  check_occurrence(*app, demo::kSurfaceAddEventPrefabId, demo::AddSurfaceUiEvent::kClassId);
   CHECK(app->windows.back()->presenter->title->Resolve(0) == (v1 ? "Surface 2 [s2]" : "Surface 2"));
   app->Select(first);
-  check_occurrence(demo::kSurfaceSelectEventPrefabId, demo::SelectSurfaceUiEvent::kClassId);
+  check_occurrence(presentation, demo::kSurfaceSelectEventPrefabId, demo::SelectSurfaceUiEvent::kClassId);
   app->SetOrder({first.id(), second.id()});
-  check_occurrence(demo::kSurfaceOrderEventPrefabId, demo::OrderSurfaceUiEvent::kClassId);
+  check_occurrence(presentation, demo::kSurfaceOrderEventPrefabId, demo::OrderSurfaceUiEvent::kClassId);
   app->Remove(second);
-  check_occurrence(demo::kSurfaceRemoveEventPrefabId, demo::RemoveSurfaceUiEvent::kClassId);
+  check_occurrence(*app, demo::kSurfaceRemoveEventPrefabId, demo::RemoveSurfaceUiEvent::kClassId);
   app->ReplayFromBase();
+  presentation.ReplayFromBase();
   CHECK(app->windows.size() == 1 && app->windows.front().id() == first &&
-      app->current == first && app->order == std::vector<ae::ObjId>{first});
+      app->ActiveWindow() == first && app->WindowOrder() == std::vector<ae::ObjId>{first});
+  CHECK(app->journal.size() == 2 && presentation.journal.size() == 5);
   CHECK(demo::SaveSurfaceUi(*app) == 0);
+  CHECK(!user.state.contains(presentation.obj_id) && local.state.contains(presentation.obj_id));
+  for (auto const& record : app->journal) {
+    CHECK(user.state.contains(record.event.id()) && !local.state.contains(record.event.id()));
+  }
+  for (auto const& record : presentation.journal) {
+    CHECK(local.state.contains(record.event.id()) && !user.state.contains(record.event.id()));
+  }
   ae::Domain cold_domain{overlay};
   auto cold = apptraverse::LoadApplication<demo::SurfaceApplication>(cold_domain, demo::ApplicationId());
   CHECK(cold->object_scope().root_id == cold.id());
@@ -101,12 +116,67 @@ void CheckTypedEventPrefabs(bool v1) {
     CHECK(!local.state.contains(ae::ObjId{id}));
   }
 }
+
+std::vector<std::uint8_t> Archive(ae::RamDomainStorage const& storage) {
+  std::vector<std::uint8_t> bytes;
+  CHECK(apptraverse::SerializeUserStorage(storage, bytes));
+  return bytes;
+}
+
+void CheckUserTransferPreservesDevicePresentation() {
+  ae::RamDomainStorage backing, source_user, source_local, recipient_user, recipient_local;
+  demo::MakeSurfaceSupply(backing, Factories(), false);
+  ae::ObjId first, second, third;
+  Session(backing, source_user, source_local, [&](auto& app) {
+    first = app.windows.front().id();
+    app.Add();
+    second = app.windows.back().id();
+    CHECK(app.ActiveWindow() == second);
+  });
+
+  auto const original_user = Archive(source_user);
+  CHECK(apptraverse::DeserializeUserStorage(recipient_user, original_user));
+  Session(backing, recipient_user, recipient_local, [&](auto& app) {
+    app.Select(second);
+    app.SetOrder({first.id(), second.id()});
+    app.resources.device->SetAppearance({apptraverse::ui::UiThemeMode::kLight, false});
+  });
+  CHECK(Archive(recipient_user) == original_user);
+  auto const saved_recipient_local = Archive(recipient_local);
+
+  Session(backing, source_user, source_local, [&](auto& app) {
+    app.Add();
+    third = app.windows.back().id();
+    CHECK(app.ActiveWindow() == third);
+    CHECK(app.WindowOrder() == (std::vector{third, second, first}));
+  });
+  auto const transferred_user = Archive(source_user);
+  CHECK(apptraverse::DeserializeUserStorage(recipient_user, transferred_user));
+  Session(backing, recipient_user, recipient_local, [&](auto& app) {
+    CHECK(app.windows.size() == 3 && app.windows.back().id() == third);
+    CHECK(app.ActiveWindow() == second);
+    CHECK(app.WindowOrder() == (std::vector{first, second, third}));
+    CHECK(app.resources.device->appearance.theme == apptraverse::ui::UiThemeMode::kLight);
+  });
+  CHECK(Archive(recipient_local) == saved_recipient_local);
+
+  ae::RamDomainStorage smaller_user;
+  Session(backing, smaller_user, recipient_local, [&](auto& app) {
+    CHECK(app.ActiveWindow() == first && app.WindowOrder() == std::vector{first});
+  });
+  CHECK(Archive(recipient_local) == saved_recipient_local);
+  Session(backing, recipient_user, recipient_local, [&](auto& app) {
+    CHECK(app.ActiveWindow() == second && app.WindowOrder() == (std::vector{first, second, third}));
+  });
+}
+
 int main() {
   apptraverse::EnsureCoreObjectRegistration();
   apptraverse::ui::EnsureUiPresenterRegistration();
   demo::EnsureSurfaceUiRegistration();
   CheckTypedEventPrefabs(false);
   CheckTypedEventPrefabs(true);
+  CheckUserTransferPreservesDevicePresentation();
   {
     ae::RamDomainStorage scratch;
     ae::Domain domain{scratch};
@@ -165,7 +235,7 @@ int main() {
     app.Remove(removed); app.Select(removed);
     CHECK(app.Generation() == generation);
     app.SetOrder({retained.id(), first.id().id(), retained.id()});
-    CHECK(app.order.size() == 2 && app.order[0] == retained && app.order[1] == first.id());
+    CHECK(app.WindowOrder() == (std::vector{retained, first.id()}));
     app.Select(retained);
     app.SwitchLanguage();
     CHECK(app.resources.locale->language_index() == 1);
@@ -178,10 +248,11 @@ int main() {
     second->layout_state->SetOverride(layout);
     app.resources.device->SetAppearance({apptraverse::ui::UiThemeMode::kDark, true});
     // Replay adopts the prepared window identities; native factories are not
-    // called by Apply, and current selection/order remain ordinary Events.
-    auto ids = app.order;
+    // called by Apply, and the device presentation stays on its own model.
+    auto ids = app.WindowOrder();
     app.ReplayFromBase();
-    CHECK(app.windows.size() == 2 && app.windows[1].id() == retained && app.current == retained && app.order == ids);
+    CHECK(app.windows.size() == 2 && app.windows[1].id() == retained &&
+        app.ActiveWindow() == retained && app.WindowOrder() == ids);
   });
   CHECK(user.state.find(device) == user.state.end());
   CHECK(local.state.find(device) != local.state.end());

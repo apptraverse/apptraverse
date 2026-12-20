@@ -1,5 +1,6 @@
 #include "surface_ui_session.h"
 #include "apptraverse/application_model_session.h"
+#include "apptraverse/desktop_profile.h"
 #include "apptraverse/embedded_application_model_session.h"
 #include "apptraverse/single_file_user_storage.h"
 #include <iostream>
@@ -7,19 +8,38 @@
 namespace apptraverse::example::surface_ui {
 int SurfaceSession::Run(ApplicationPublishedCallback published) {
   auto directory = state_dir;
+  std::filesystem::path local_directory;
+  if (directory.empty()) {
+#if defined(APPTRAVERSE_SURFACE_UI_V1)
+    auto profile = ResolveDesktopProfile("SurfaceUIVariantS0");
+#else
+    auto profile = ResolveDesktopProfile("SurfaceUIS0");
+#endif
+    if (!profile) {
+      std::cerr << "Failed to resolve Surface profile directories\n";
+      return 1;
+    }
+    directory = profile->user;
+    local_directory = profile->local;
+  }
   ae::RamDomainStorage user, local;
 #if defined(APPTRAVERSE_SURFACE_UI_DEBUG_BOOTSTRAP)
   if (!load_only) {
-    directory /= "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
+    auto const run = "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
+    directory /= run;
+    if (!local_directory.empty()) local_directory /= run;
     directory /= "user";
   }
+#endif
+  // An explicitly supplied fixture owns both files under its isolated root.
+  if (local_directory.empty()) local_directory = directory / "local";
+#if defined(APPTRAVERSE_SURFACE_UI_DEBUG_BOOTSTRAP)
   if (load_only) {
 #endif
   if (!LoadUserStorageFile(user, directory)) {
     std::cerr << "Failed to load Surface USER: " << directory << '\n';
     return 1;
   }
-  auto const local_directory = directory / "local";
   std::error_code local_error;
   bool const has_local = std::filesystem::exists(local_directory / "user.bin", local_error);
   if (local_error) {
@@ -62,8 +82,8 @@ int SurfaceSession::Run(ApplicationPublishedCallback published) {
       std::cerr << "Failed to persist Surface USER: " << directory << '\n';
       return 1;
     }
-    if (!SaveUserStorageFile(local, directory / "local")) {
-      std::cerr << "Failed to persist Surface LOCAL: " << directory / "local" << '\n';
+    if (!SaveUserStorageFile(local, local_directory)) {
+      std::cerr << "Failed to persist Surface LOCAL: " << local_directory << '\n';
       return 1;
     }
     return 0;
