@@ -29,6 +29,8 @@ USER32.PostMessageW.argtypes = USER32.SendMessageW.argtypes
 USER32.IsWindowEnabled.argtypes = [wintypes.HWND]
 USER32.IsWindowVisible.argtypes = [wintypes.HWND]
 USER32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+USER32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+USER32.MoveWindow.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.BOOL]
 KERNEL32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 KERNEL32.OpenProcess.restype = wintypes.HANDLE
 KERNEL32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
@@ -125,6 +127,12 @@ def click(hwnd, control_id):
     USER32.SendMessageW(control, BM_CLICK, 0, 0)
 
 
+def native_frame(hwnd):
+    rect = wintypes.RECT()
+    assert USER32.GetWindowRect(hwnd, ctypes.byref(rect))
+    return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
+
+
 class Device:
     def __init__(self, args, app, directory=None):
         self.args = args
@@ -189,6 +197,27 @@ class Device:
             raise
 
 
+def verify_retarget(args):
+    device = Device(args, args.app, "retarget")
+    try:
+        device.start("native-retarget")
+        _, hwnd = device.wait("initial offer in a new device", lambda state: state["update"]["release"] == 3)
+        choose(hwnd, LANGUAGE_LIST, 1)
+        _, hwnd = device.wait("partial transfer before choosing another version", lambda state:
+            state["phase"] == "progress" and
+            any(f["id"] == "language/0/ru" and 0 < f["received"] < f["size"] for f in state["files"]))
+        choose(hwnd, RELEASE_LIST, 1)
+        changed, _ = device.wait("version selection starts during the partial transfer", lambda state:
+            state["phase"] == "activated" and state["ready"] and state["release"] == 1)
+        assert changed["language"] == "en"
+        assert "language/0/ru" not in changed["requested"]
+        assert any(f["id"] == "language/0/ru" and f["received"] > 0 for f in changed["files"]), changed
+        print("PASS selecting another version supersedes the pending transfer and keeps downloaded blocks", flush=True)
+        return changed
+    finally:
+        device.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", required=True, type=pathlib.Path)
@@ -233,7 +262,9 @@ def main():
         partial, hwnd = device.wait("partial Russian with the previous English greeting", lambda state:
             state["phase"] == "progress" and state["language"] == "en" and
             any(0 < f["received"] < f["size"] and f["id"].startswith("language/") for f in state["files"]))
-        assert partial["greeting"] == before["greeting"] and time.monotonic() - started >= 0.95
+        assert partial["greeting"] == before["greeting"]
+        received = sum(f["received"] for f in partial["files"] if f["id"].startswith("language/"))
+        assert before["rate"] > 0 and time.monotonic() - started + 0.02 >= received / before["rate"]
         if args.bitmap_cache:
             partial_paths, partial_times, check = assert_native_bitmaps(device, hwnd, partial, 1, 0, "partial RU keeps installed artwork")
             assert (partial_paths, partial_times) == (original_paths, original_times)
@@ -286,11 +317,20 @@ def main():
             bitmap_checks.append(check)
         print("PASS data-only button updates R0 to R3 on E0 and offers the E1 upgrade separately", flush=True)
 
+        old_frame = native_frame(hwnd)
+        x, y, width, height = old_frame
+        assert USER32.MoveWindow(hwnd, x + 12, y + 10, width + 24, height + 20, True)
+        updated_frame = native_frame(hwnd)
+        assert updated_frame != old_frame
         click(hwnd, EXE_BUTTON)
         full, hwnd = device.wait("update restarts with E1", lambda state:
             state["release"] == 3 and state["executable"] == 1 and state["ready"] and state["update"]["release"] == 3, 600)
         assert full["requested"] == ["executable/windows-x64/1"] and full["greeting"] == data["greeting"], full
         assert full["clone_ids"] == data["clone_ids"], full
+        restored_frame = native_frame(hwnd)
+        assert all(abs(expected - actual) <= 2 for expected, actual in zip(updated_frame, restored_frame)), (
+            updated_frame, restored_frame)
+        print("PASS EXE restart restores the native device-local window frame", flush=True)
         if args.bitmap_cache:
             full_paths, full_times, check = assert_native_bitmaps(device, hwnd, full, 2, 1, "EXE replacement reuses prepared artwork")
             assert (full_paths, full_times) == (data_paths, data_times)
@@ -322,30 +362,15 @@ def main():
         print("PASS from R1, one update action applies the bin chain and E1 together", flush=True)
 
         assert other.preview("independent")["update"]["release"] == 1
-        (args.run / "results.json").write_text(json.dumps({
+        results = {
             "before": before, "partial": partial, "paused": paused, "russian": russian, "data": data, "full": full, "back": back,
             "combined": combined, "alternate": alternate,
-            **({"bitmap_checks": bitmap_checks} if args.bitmap_cache else {})}, ensure_ascii=False, indent=2), encoding="utf-8")
+            **({"bitmap_checks": bitmap_checks} if args.bitmap_cache else {})}
     finally:
         device.close()
 
-    retarget = Device(args, args.app, "retarget")
-    try:
-        retarget.start("native-retarget")
-        _, hwnd = retarget.wait("initial offer in a new device", lambda state: state["update"]["release"] == 3)
-        choose(hwnd, LANGUAGE_LIST, 1)
-        _, hwnd = retarget.wait("partial transfer before choosing another version", lambda state:
-            state["phase"] == "progress" and
-            any(f["id"] == "language/0/ru" and 0 < f["received"] < f["size"] for f in state["files"]))
-        choose(hwnd, RELEASE_LIST, 1)
-        changed, _ = retarget.wait("version selection starts during the partial transfer", lambda state:
-            state["phase"] == "activated" and state["ready"] and state["release"] == 1)
-        assert changed["language"] == "en"
-        assert "language/0/ru" not in changed["requested"]
-        assert any(f["id"] == "language/0/ru" and f["received"] > 0 for f in changed["files"]), changed
-        print("PASS selecting another version supersedes the pending transfer and keeps downloaded blocks", flush=True)
-    finally:
-        retarget.close()
+    results["retarget"] = verify_retarget(args)
+    (args.run / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -169,6 +169,11 @@ bool SnapshotProfile(fs::path const& install, fs::path const& profile) {
   }
   return true;
 }
+bool RefreshStagedLocalState(fs::path const& install, fs::path const& profile) {
+  Installation journal;
+  return LoadInstallation(install, journal) && journal.phase == "staged" &&
+      CopyAtomic(profile / "local/user.bin", install / "rollback/local/user.bin");
+}
 bool RestoreProfile(fs::path const& install, fs::path const& profile) {
   for (auto const& relative : {fs::path{"user.bin"}, fs::path{"local/user.bin"}, fs::path{"local/installed.bin"}})
     if (!CopyAtomic(install / "rollback" / relative, profile / relative)) return false;

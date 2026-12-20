@@ -1,6 +1,7 @@
 #include "session.h"
 #include "install.h"
 #include "bitmap_cache.h"
+#include "native_view.h"
 #include "seed.h"
 #include "apptraverse/distill.h"
 #include "apptraverse/runtime_node.h"
@@ -13,6 +14,10 @@ void MergeInstalledBootstrap(ae::RamDomainStorage& storage) {
   if (!ApplyStatePackage(Bytes{std::begin(kInstalledBootstrap), std::end(kInstalledBootstrap)}, embedded, revision))
     Fail("installed bootstrap read failed");
   storage.state.merge(embedded.state); storage.object_scopes.merge(embedded.object_scopes);
+}
+void IncludeRuntimePrefabs(ae::RamDomainStorage& storage, ae::RamDomainStorage const& prefabs) {
+  storage.state.insert(prefabs.state.begin(), prefabs.state.end());
+  storage.object_scopes.insert(prefabs.object_scopes.begin(), prefabs.object_scopes.end());
 }
 void SaveNative(ae::RamDomainStorage const& storage, fs::path const& profile) {
   if (!apptraverse::SaveUserStorageFile(storage, profile)) Fail("native state save failed");
@@ -35,8 +40,11 @@ std::string Quote(std::string const& text) {
 }
 Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
     : options_{std::move(options)}, runtime_{runtime},
-      overlay_{user_store_, backing_, {kPrefabId, kSupplyId}}, domain_{overlay_},
-      local_domain_{local_store_}, transfer_domain_{transfer_store_}, scene_domain_{scene_store_} {
+      overlay_{user_store_, backing_, {kPrefabId, kSupplyId, kPrefabCatalogId, kUserChangedPrefabId,
+          kLocalChangedPrefabId, kDownloadChangedPrefabId}},
+      local_overlay_{local_store_, prefab_backing_, {kLocalChangedPrefabId}},
+      transfer_overlay_{transfer_store_, prefab_backing_, {kDownloadChangedPrefabId}},
+      domain_{overlay_}, local_domain_{local_overlay_}, transfer_domain_{transfer_overlay_}, scene_domain_{scene_store_} {
   scene_domain_.set_parent_domain(&transfer_domain_);
   unsigned version = 0;
   bool installed_files = !options_.app.empty() && ReadInstalled(options_.profile, installed_) &&
@@ -56,15 +64,23 @@ Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
   }
   if (!installed_files && !ReadLanguage(backing_, *FindLanguage(seed, "en"), language_))
     Fail("embedded language load failed");
-  if (!options_.app.empty()) {
-    bool loaded = LoadCachedState(cache, installed_.release.supply, backing_, version) && version == installed_.release.id;
-    if (!loaded && installed_files) Fail("installed application base is unavailable");
-    if (loaded) {
-      if (installed_files) MergeInstalledBootstrap(backing_);
-      auto english = FindLanguage(installed_.release, "en");
-      if (!english || !ReadLanguage(backing_, *english, language_)) Fail("application image has no English localization");
-    }
+  ae::RamDomainStorage installed_backing;
+  if (LoadCachedState(cache, installed_.release.supply, installed_backing, version) && version == installed_.release.id) {
+    // Fresh USER must clone from the installed release, including an initial
+    // installation of R3, even before the saved language is materialized.
+    backing_ = std::move(installed_backing);
+    if (installed_files) MergeInstalledBootstrap(backing_);
+    auto english = FindLanguage(installed_.release, "en");
+    if (!english || !ReadLanguage(backing_, *english, language_)) Fail("application image has no English localization");
+  } else if (installed_files) {
+    Fail("installed application base is unavailable");
   }
+  if (!ApplyStatePackage(Bytes{std::begin(kRuntimePrefabs), std::end(kRuntimePrefabs)}, prefab_backing_, version)
+      || version != 0) Fail("embedded prefab catalog load failed");
+  IncludeRuntimePrefabs(backing_, prefab_backing_);
+  auto prefabs = apptraverse::LoadApplication<PrefabCatalog>(domain_, kPrefabCatalogId);
+  text_prefab_ = prefabs->text;
+  supply_ = SupplyDefinition::ptr::Declare(ae::CreateWith{domain_}.with_id(kSupplyId));
   available_ = {installed_.release.id};
   if (!apptraverse::LoadUserStorageFile(user_store_, options_.profile) ||
       !apptraverse::LoadUserStorageFile(local_store_, options_.profile / "local") ||
@@ -72,8 +88,8 @@ Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
   if (user_store_.state.empty()) {
     user_ = UserState::ptr::Create(ae::CreateWith{domain_}.with_id(kUserId));
     user_->language = "en"; user_->note = ""; user_->release = installed_.release.id; user_->clones = {};
-    auto clone = ClonePrefab(domain_); clone->name = "A"; user_->clones.push_back(clone);
-    clone = ClonePrefab(domain_); clone->name = "B"; user_->clones.push_back(clone);
+    auto clone = ClonePrefab(domain_, text_prefab_); clone->name = "A"; user_->clones.push_back(clone);
+    clone = ClonePrefab(domain_, text_prefab_); clone->name = "B"; user_->clones.push_back(clone);
     apptraverse::InitializeRuntimeNode(*user_);
   } else user_ = apptraverse::LoadApplication<UserState>(domain_, kUserId);
   if (local_store_.state.empty()) {
@@ -87,9 +103,12 @@ Session::Session(Options options, apptraverse::ApplicationModelRuntime& runtime)
   } else local_ = apptraverse::LoadApplication<DeviceState>(local_domain_, kLocalId);
   if (transfer_store_.state.empty()) {
     download_ = DownloadNode::ptr::Create(ae::CreateWith{transfer_domain_}.with_id(kDownloadId));
-    download_->state = {0, {0, "en"}, "idle", "", {}, {}};
+    download_->state = {0, {0, "en", InstallMode::Preferred}, "idle", "", {}, {}};
     apptraverse::InitializeRuntimeNode(*download_);
   } else download_ = apptraverse::LoadApplication<DownloadNode>(transfer_domain_, kDownloadId);
+  user_->event_prefab = prefabs->user_changed;
+  local_->event_prefab = prefabs->local_changed;
+  download_->event_prefab = prefabs->download_changed;
   user_->SetImmediateEventCompaction(true); local_->SetImmediateEventCompaction(true); download_->SetImmediateEventCompaction(true);
   if (fs::exists(options_.profile / "local" / "rolled-back")) {
     auto state = download_->state; ++state.epoch; state.phase = "rolled-back";
@@ -140,6 +159,7 @@ void Session::LoadContent() {
   auto cache = Cache(options_.profile);
   unsigned version = 0;
   if (!LoadCachedState(cache, image.supply, backing_, version) || version != image.id) return;
+  IncludeRuntimePrefabs(backing_, prefab_backing_);
   if (image.supply.starts_with("supply-cache/")) MergeInstalledBootstrap(backing_);
   // Resolve direct links after composing every installed ownership partition.
   // A control and its image may belong to different declared placements.
@@ -172,22 +192,14 @@ void Session::LoadContent() {
   if (localized_scope != backing_.object_scopes.end() && localized_scope->second.root_id == ae::ObjId{resource->root} &&
       !bitmap(backing_, kLocalizedImageControlId, localized_bitmap_)) return;
 #if UPDATE_LAB_SCHEMA
-  for (auto const& c : user_->clones) {
-    auto clone = c.Load();
-    clone->owns_badge = user_store_.Load({c.id(), TextObject::kClassId, 1}).result == ae::DomainLoadResult::kLoaded;
-    if (backing_.Load({kPrefabId, TextObject::kClassId, 1}).result == ae::DomainLoadResult::kLoaded) {
-      ae::DomainGraph graph{&domain_};
-      auto result = graph.LoadVersion(ae::Version<1>{}, *clone, c.id());
-      if (result.IsErr()) Fail("S1 origin load failed");
-    }
-  }
+  for (auto const& clone : user_->clones) clone.Load()->RefreshInheritedBadge();
 #endif
   content_ready_ = true;
 }
 void Session::Project() {
   auto& data = view_->data;
   data.text = language_.text;
-  auto definition = SupplyDefinition::ptr::Declare(ae::CreateWith{domain_}.with_id(kSupplyId));
+  auto definition = supply_;
   data.languages = definition.Load()->languages;
   data.language = content_ready_ ? user_->language : "";
   data.note = user_->note; data.device = local_->device;
@@ -196,15 +208,23 @@ void Session::Project() {
   data.rate = local_->bytes_per_second; data.ready = content_ready_; data.restarting = restart_; data.commands_done = initial_done_ && !discovering_;
   data.distribution.releases = available_; data.distribution.offer = offer_; data.distribution.installed = installed_.resources;
   data.distribution.lifecycle = lifecycle_offer_;
+  if (view_->layout.children.empty() || data.artwork.bitmap.empty() != bitmap_.empty() ||
+      data.artwork.localized_bitmap.empty() != localized_bitmap_.empty()) {
+    view_->layout = BuildWindowLayout(!options_.app.empty(), !bitmap_.empty(), !localized_bitmap_.empty());
+  }
   data.artwork = {bitmap_, localized_bitmap_};
   data.clones.clear();
   data.clone_ids.clear();
+#if UPDATE_LAB_SCHEMA
+  bool show_badge = content_ready_ &&
+      backing_.Load({text_prefab_.id(), TextObject::kClassId, 1}).result == ae::DomainLoadResult::kLoaded;
+#endif
   for (auto const& c : user_->clones) {
     data.clone_ids.push_back(c.id().id());
     auto clone = c.Load();
     std::string value = clone->name;
 #if UPDATE_LAB_SCHEMA
-    if (content_ready_ && backing_.Load({kPrefabId, TextObject::kClassId, 1}).result == ae::DomainLoadResult::kLoaded) value += "  [" + clone->badge + "]";
+    if (show_badge && clone->badge_available) value += "  [" + clone->badge + "]";
 #endif
     data.clones.push_back(value);
   }
@@ -212,9 +232,8 @@ void Session::Project() {
   view_->Changed();
 }
 void Session::AddClone() {
-  auto clone = ClonePrefab(domain_);
-  clone->name = std::to_string(user_->clones.size() + 1);
-  user_->Change(2, "", 0, clone);
+  auto clone = ClonePrefab(domain_, text_prefab_);
+  user_->Change(2, std::to_string(user_->clones.size() + 1), 0, std::move(clone));
 }
 void Session::Initial() {
   if (initial_done_) return;
@@ -355,6 +374,18 @@ void Session::Import(fs::path const& path) {
 }
 void Session::Submit(Command command) {
   if (command.action == "initial") { Initial(); return; }
+  if (command.action == "frame") {
+    if (local_->x == command.a && local_->y == command.b && local_->width == command.c &&
+        local_->height == command.d) return;
+    local_->Change(command.a, command.b, command.c, command.d, local_->bytes_per_second);
+    if (restart_ && !imported_) {
+      // The native close records the final device frame before the launcher
+      // starts the candidate. Its rollback must restore that frame too.
+      Save(false);
+      if (!RefreshStagedLocalState(options_.install, options_.profile)) Fail("staged LOCAL snapshot update failed");
+    } else if (!restart_) Project();
+    return;
+  }
   if (restart_) return;
   if (command.action == "pause-download") TogglePause();
   else if (command.action == "language") {
@@ -371,7 +402,6 @@ void Session::Submit(Command command) {
   } else if (command.action == "broken") Request({user_->release, user_->language, InstallMode::BrokenFixture});
   else if (command.action == "note") user_->Change(1, command.text);
   else if (command.action == "clone") AddClone();
-  else if (command.action == "frame") local_->Change(command.a, command.b, command.c, command.d, local_->bytes_per_second);
   else if (command.action == "rate") {
     local_->Change(local_->x, local_->y, local_->width, local_->height, static_cast<unsigned>(command.a));
     if (download_->state.phase == "progress" || download_->state.phase == "catalog") Request(download_->state.intent);

@@ -3,13 +3,44 @@
 #include <array>
 #include "image_fixtures.h"
 namespace update_lab {
+ae::RamDomainStorage BuildRuntimePrefabs() {
+  ae::RamDomainStorage storage;
+  ae::Domain domain{storage};
+  auto user = UserChanged::ptr::Create(ae::CreateWith{domain}.with_id(kUserChangedPrefabId));
+  user->action = 0; user->value = 0; user->text = ""; user->clone = {};
+  user->SetObjectScope({kUserChangedPrefabId, {}, true});
+  user.Save();
+
+  auto local = LocalChanged::ptr::Create(ae::CreateWith{domain}.with_id(kLocalChangedPrefabId));
+  local->x = 0; local->y = 0; local->width = 0; local->height = 0; local->rate = 0;
+  local->SetObjectScope({kLocalChangedPrefabId, {}, true});
+  local.Save();
+
+  auto download = DownloadChanged::ptr::Create(ae::CreateWith{domain}.with_id(kDownloadChangedPrefabId));
+  download->next = {0, {0, "en", InstallMode::Preferred}, "idle", "", {}, {}};
+  download->SetObjectScope({kDownloadChangedPrefabId, {}, true});
+  download.Save();
+
+  // This executable-owned graph can be paired with a previously packaged
+  // release. Each release still owns the TextObject at this stable ID.
+  auto const lazy = ae::ObjFlags::kUnloadedByDefault | ae::ObjFlags::kUnloaded;
+  auto catalog = PrefabCatalog::ptr::Create(ae::CreateWith{domain}.with_id(kPrefabCatalogId));
+  catalog->text = TextObject::ptr::Declare(ae::CreateWith{domain}.with_id(kPrefabId).with_flags(lazy));
+  catalog->user_changed = UserChanged::ptr::Declare(ae::CreateWith{domain}.with_id(kUserChangedPrefabId).with_flags(lazy));
+  catalog->local_changed = LocalChanged::ptr::Declare(ae::CreateWith{domain}.with_id(kLocalChangedPrefabId).with_flags(lazy));
+  catalog->download_changed = DownloadChanged::ptr::Declare(ae::CreateWith{domain}.with_id(kDownloadChangedPrefabId).with_flags(lazy));
+  catalog->SetObjectScope({kPrefabCatalogId, {}, true});
+  catalog.Save();
+  return storage;
+}
 ae::RamDomainStorage BuildSupply(unsigned release, bool lifecycle) {
   ae::RamDomainStorage storage;
   ae::Domain domain{storage};
   auto p = TextObject::ptr::Create(ae::CreateWith{domain}.with_id(kPrefabId));
   p->name = "A";
 #if UPDATE_LAB_SCHEMA
-  p->badge = "S1 / prefab R3";
+  p->badge_available = !lifecycle && release >= 3;
+  if (p->badge_available) p->badge = "S1 / prefab R3";
 #endif
   p->SetObjectScope({kPrefabId, {}, true});
   auto definition = SupplyDefinition::ptr::Create(ae::CreateWith{domain}.with_id(kSupplyId));
@@ -18,7 +49,6 @@ ae::RamDomainStorage BuildSupply(unsigned release, bool lifecycle) {
                                     : std::vector<std::string>{"en", "ru", "de"};
   definition->SetObjectScope({kSupplyId, {}, true});
   p.Save(); definition.Save();
-  if (lifecycle || release < 3) storage.state[kPrefabId]->at(TextObject::kClassId).erase(1);
   return storage;
 }
 LanguagePack BuildLanguage(unsigned release, std::string const& language, std::string_view app) {

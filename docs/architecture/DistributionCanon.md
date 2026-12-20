@@ -1,14 +1,15 @@
 # AppTraverse versioning and distribution canon
 
-Apply this canon alongside the [application canon](ApplicationCanon.md) when
-an application supports version transitions, rollback, or managed delivery.
-Applications with independently installed releases can use the compatibility
-rules without opting into managed delivery.
+Apply this extension alongside the [application canon](ApplicationCanon.md)
+for an explicitly assigned versioned release, managed delivery, or isolated
+lifecycle experiment. Ordinary application prototypes follow the core S0
+profile contract. A lifecycle experiment uses its own fixtures, profiles, and
+entry points. Its compatibility and rollback scenarios apply only within the
+declared experiment.
 
 1. Define compatibility across executable versions, supply releases, object
-   schemas, and persistent state. Start prototypes with an explicit schema.
-   Declare which saved USER and LOCAL profiles each release can open and when a
-   migration is required.
+   schemas, and persistent state. Declare which saved USER and LOCAL profiles
+   each release or test fixture can open.
 2. Preserve existing instances across supply evolution. A saved instance layer
    takes precedence. If a compatible supply adds a layer that the instance
    lacks, resolve its initial data through stable origin and the compatible
