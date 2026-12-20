@@ -703,6 +703,9 @@ bool SharedSyncRuntime::QueueLocalEvents(SharedNode& node) {
       if (frame == nullptr) {
         // Old local metadata may have retained only IDs. It cannot recreate a
         // lost pre-Apply closure from newer dependency state. Never invent it.
+        // Queueing runs after insertion and may already have staged packets.
+        // Stop Service from sending them without a successful checkpoint.
+        failed_ = true;
         return false;
       }
       peer->QueuePacket(*frame);
