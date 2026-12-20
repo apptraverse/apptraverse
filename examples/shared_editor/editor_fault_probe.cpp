@@ -141,8 +141,9 @@ int main(int argc,char** argv){
     ByteSink good;SerializeInitialPublication(*root,good);
     ModelObjectProxy proxy{[](auto){std::abort();}};ApplicationUiSession mirror{good.bytes,nullptr,proxy,nullptr,false};
     if(mode=="crash-ui-logic"){
-      auto event=gui::CrashUiLogicEvent::ptr::Create(ae::CreateWith{domain});event->width=393;event->trigger_width=393;
-      if(event->CanApplyTo(*root))return 3;
+      auto event = gui::MakeUiLogicFaultEvent(*root, 393);
+      if (event->CanApplyTo(*root) || event.id() == event->origin_id() ||
+          event->origin_id() != gui::kUiLogicFaultEventPrefabId) return 3;
       record.source="native-crash";record.scenario="ui-logic-event";record.failure="Intentional UI logic viewport condition";record.target=gui::RootId();record.before=good.bytes;
       if(!SerializeSharedGraph(*event,record.event_or_publication)||!editor::WriteEditorDebugRecord(file,record))return 3;
       std::cout<<"Fault ingress durable before UI logic Apply"<<std::endl;

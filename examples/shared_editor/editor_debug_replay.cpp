@@ -9,8 +9,10 @@ bool ReplayEditorDebugRecord(EditorDebugRecord const& record){
     ModelObjectProxy proxy{[](auto){std::abort();}};ApplicationUiSession replay{record.before,nullptr,proxy,nullptr,false};
     if(replay.root().GetClassId()!=gui::EditorUi::kClassId||replay.root().obj_id!=record.target)return false;
     auto& root=static_cast<gui::EditorUi&>(replay.root());SharedGraphSnapshot ingress;ae::Ptr<ae::Obj> event;
+    SharedEventOrigins const origins{{gui::CrashUiLogicEvent::kClassId,
+                                     gui::kUiLogicFaultEventPrefabId}};
     if(!DeserializeSharedGraph(record.event_or_publication,ingress)||
-        !ImportSharedGraphNewObjects(ingress,*root.domain,root.domain->domain_storage(),event)||event->GetClassId()!=gui::CrashUiLogicEvent::kClassId)return false;
+        !ImportSharedGraphNewObjects(ingress,*root.domain,root.domain->domain_storage(),event,origins)||event->GetClassId()!=gui::CrashUiLogicEvent::kClassId)return false;
     root.ArmUiLogicFault();return root.ReplayUiDiagnosticEvent(static_cast<Event const&>(*event));
   }
   if(record.source=="ui-publication"){
