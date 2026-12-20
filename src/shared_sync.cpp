@@ -10,6 +10,7 @@
 
 #include "aether-miscpp/serialization/binary_archive.h"
 #include "aether-objects/obj/registry.h"
+#include "apptraverse/closed_event_graph.h"
 #include "apptraverse/runtime_node.h"
 
 namespace apptraverse {
@@ -529,6 +530,51 @@ SharedSyncRuntime::SharedSyncRuntime(ae::Domain& domain,
 }
 
 SharedSyncRuntime::~SharedSyncRuntime() { link_.SetReceiver({}); }
+
+bool SharedSyncRuntime::BindEventOrigin(std::uint32_t type, ae::ObjId id) {
+  auto const scope = storage_.ReadObjectScope(id);
+  if (!id.is_valid() || !scope || !scope->is_constant) return false;
+  auto const layers = storage_.Enumerate(id);
+  if (std::find(layers.begin(), layers.end(), type) == layers.end()) return false;
+  return event_origins_.emplace(type, id).second;
+}
+
+bool SharedSyncRuntime::ResolveEventOrigins(SharedGraphSnapshot& incoming) {
+  if (event_origins_.empty() || incoming.layers.empty()) return true;
+  // A sender cannot define a receiver's BACKING object, even with the same type.
+  for (auto const& [type, origin] : event_origins_) {
+    if (incoming.layers.contains(origin)) return false;
+  }
+  ae::RamDomainStorage scratch;
+  scratch.state = incoming.layers;
+  std::vector<StoredClassChainInfo> chains;
+  if (!ValidateStoredClassChains(scratch, &chains)) return false;
+  ae::DomainGraph supply{&domain_};
+  ae::Domain isolated{scratch};
+  ae::DomainGraph check{&isolated, ae::GraphSerializationScope::NetworkShared};
+  auto const root = scratch.state.find(incoming.root_id);
+  if (root == scratch.state.end() || !root->second) return false;
+  bool const standalone = root->second->contains(Event::kClassId);
+  for (auto const& chain : chains) {
+    auto const bound = event_origins_.find(chain.most_derived_class_id);
+    if (bound == event_origins_.end()) continue;
+    auto const origin = bound->second;
+    auto occurrence = check.LoadRoot(chain.obj_id);
+    if (!occurrence || occurrence->origin_id() != origin) return false;
+    // Standalone Event validation walks its loaded payload only. A complete
+    // node snapshot also checks the closure of unloaded journal references.
+    if (standalone || incoming.layers.contains(origin)) continue;
+    auto prefab = supply.LoadRoot(origin);
+    SharedGraphSnapshot leaf;
+    if (!prefab || prefab->GetClassId() != bound->first ||
+        !CaptureSharedGraph(*prefab, leaf) || leaf.layers.size() != 1 ||
+        !leaf.layers.contains(origin)) return false;
+    incoming.layers.merge(leaf.layers);
+  }
+  // Normal closed-graph validation and import still run. Import reuses the
+  // known constant and never copies its bytes to either writable store.
+  return true;
+}
 
 void SharedSyncRuntime::InitializeLocalState(SharedNode& node) {
   assert(!node.local_state.is_valid() && node.domain != nullptr);
@@ -1062,7 +1108,8 @@ void SharedSyncRuntime::OnBytes(std::string const& source,
   }
   SharedSyncMessage message;
   bool accepted = false;
-  if (DeserializeSharedSyncMessage(bytes, message) && source != local_endpoint_) {
+  if (DeserializeSharedSyncMessage(bytes, message) && source != local_endpoint_ &&
+      ResolveEventOrigins(message.graph)) {
     switch (message.kind) {
       case SharedSyncKind::InitialState: accepted = OnInitial(source, message); break;
       case SharedSyncKind::Event: accepted = OnEvent(source, message); break;
