@@ -22,12 +22,11 @@ combines donor USER with a receiver's distinct LOCAL and verifies the donor
 title with the receiver's theme and geometry. The Mac native fixture supports
 the same transfer using two isolated profiles and different native widths.
 
-The shared MinimalApp model still persists the Detail presentation flag in
-USER and keeps a legacy viewport and DPI representation in the USER root.
-The Apple host publishes device environment and native measurements through
-the LOCAL device state. Shared Open/Close and other MinimalApp Events still
-need to adopt typed lazy prefabs. Those shared changes affect the other
-backends and need a coordinated graph update.
+At the original fixture revision, the shared MinimalApp model persisted
+Detail visibility, viewport, and DPI in USER. The Apple host already
+published native device measurements through LOCAL. The shared model also
+constructed its Events directly. The split-S0 follow-up below records the
+shared changes and their verification.
 
 ## Native Debug verification
 
@@ -84,4 +83,38 @@ and `build/ios-device-debug/minimal-physical.rne2fbvz`.
 | iOS Simulator | N/A for this MinimalApp run. Physical acceptance covered the assigned device path. |
 | List scroll restoration | N/A for the authored two-row lists. |
 | Versioned release and distribution | N/A, ordinary S0 prototype. |
-| Shared model conformance | FAIL for the remaining USER presentation fields and direct application Event construction described above. |
+| Original shared model conformance | FAIL for the remaining USER presentation fields and direct application Event construction described above. |
+
+
+## Split-S0 follow-up
+
+Source tested on macOS Debug
+`697423a8a4347e8f491906a7db2180f8248af008`.
+
+MinimalApp authors a separate LOCAL presentation root for Detail visibility,
+viewport, and DPI. The USER root references it by identity. Detail control
+state is checkpointed before its lazy window graph is unloaded. Seven
+typed Event prefabs are cloned from the current BACKING supply. Native
+layout uses the shared layout definition and library presenters.
+
+**PASS, 2/2 macOS headless.** The transfer scenario created two fresh
+profiles. The Row A profile had Detail open and width 700. The Row B
+profile had Detail closed and width 800. Both USER transfers restored the
+donor title and the receiving LOCAL width, Detail visibility, and active
+page on cold startup. The scenario also checked LOCAL replay, initial
+publication membership, and rejection of a LOCAL partition lacking the
+S0 presentation root. The separate disk test verified that closing and
+reopening Detail preserves its edited title.
+
+```sh
+cmake --build build/macos-debug --parallel 2 --target \
+  apptraverse_minimal_app_headless_test \
+  apptraverse_unload_presented_window_minimal_disk_roundtrip_test
+ctest --test-dir build/macos-debug --no-tests=error --timeout 3600 --parallel 2 \
+  --output-on-failure \
+  -R '^apptraverse_(minimal_app_headless|unload_presented_window_minimal_disk_roundtrip)_test$'
+```
+
+The model test took 68.17 seconds. The disk round trip took 13.83 seconds.
+The local build and CTest logs are under
+`build/macos-debug/minimal-s0-20261219`.
