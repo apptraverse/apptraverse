@@ -109,6 +109,12 @@ public final class GenericChatInstrumentation extends Instrumentation {
         finish(Activity.RESULT_OK, result);
         return;
       }
+      if ("local_localized_layout".equals(mode)) {
+        verifyLocalizedLayout();
+        result.putString("stream", "PASS Android Russian appearance menu and single-line Send\n");
+        finish(Activity.RESULT_OK, result);
+        return;
+      }
       if ("long_text".equals(arguments.getString("mode"))) {
         verifyLongNativeInput();
         result.putString("stream",
@@ -313,6 +319,28 @@ public final class GenericChatInstrumentation extends Instrumentation {
   }
 
   private void selectNativeDarkTheme() throws Exception {
+    openNativeAppearanceMenu("Dark theme");
+  }
+
+  private void verifyLocalizedLayout() throws Exception {
+    await(this::nativeDarkChecked, "native LOCAL Dark after Russian USER import");
+    await(() -> onUi(() -> {
+      Button send = currentActivity().getWindow().getDecorView().findViewWithTag(108);
+      if (send == null || send.isLayoutRequested() || !send.isShown()
+          || !"Отправить".contentEquals(send.getText()))
+        return false;
+      android.text.Layout layout = send.getLayout();
+      return layout != null && layout.getLineCount() == 1 && layout.getEllipsisCount(0) == 0
+          && layout.getLineEnd(0) == layout.getText().length()
+          && layout.getLineWidth(0) <= send.getWidth()
+              - send.getCompoundPaddingLeft() - send.getCompoundPaddingRight();
+    }), "Russian native Send label fits on one line");
+    openNativeAppearanceMenu(null, "Системная тема", "Светлая тема", "Тёмная тема",
+        "Смягчить тёмную тему");
+  }
+
+  private void openNativeAppearanceMenu(String activate, String... expectedLabels)
+      throws Exception {
     UiAutomation automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
     AccessibilityServiceInfo service = automation.getServiceInfo();
     int originalFlags = service.flags;
@@ -323,38 +351,42 @@ public final class GenericChatInstrumentation extends Instrumentation {
         currentActivity().openOptionsMenu();
         return null;
       });
-      await(() -> clickDarkMenuItem(automation), "real native Dark menu action");
+      for (String label : expectedLabels)
+        await(() -> findNativeMenuItem(automation, label, false), "visible native menu " + label);
+      if (activate != null)
+        await(() -> findNativeMenuItem(automation, activate, true), "real native Dark menu action");
     } finally {
       service.flags = originalFlags;
       automation.setServiceInfo(service);
     }
   }
 
-  private boolean clickDarkMenuItem(UiAutomation automation) {
+  private boolean findNativeMenuItem(UiAutomation automation, String label, boolean activate) {
     List<AccessibilityWindowInfo> windows = automation.getWindows();
     try {
       for (AccessibilityWindowInfo window : windows) {
-        if (clickDarkMenuItem(window.getRoot()))
+        if (findNativeMenuItem(window.getRoot(), label, activate))
           return true;
       }
-      return windows.isEmpty() && clickDarkMenuItem(automation.getRootInActiveWindow());
+      return windows.isEmpty()
+          && findNativeMenuItem(automation.getRootInActiveWindow(), label, activate);
     } finally {
       for (AccessibilityWindowInfo window : windows)
         window.recycle();
     }
   }
 
-  private boolean clickDarkMenuItem(AccessibilityNodeInfo root) {
+  private boolean findNativeMenuItem(AccessibilityNodeInfo root, String label, boolean activate) {
     if (root == null)
       return false;
-    List<AccessibilityNodeInfo> items = root.findAccessibilityNodeInfosByText("Dark theme");
+    List<AccessibilityNodeInfo> items = root.findAccessibilityNodeInfosByText(label);
     try {
       String packageName = getTargetContext().getPackageName();
       for (AccessibilityNodeInfo item : items) {
         if (item.isVisibleToUser() && item.isEnabled()
             && TextUtils.equals(item.getPackageName(), packageName)
-            && TextUtils.equals(item.getText(), "Dark theme")
-            && clickItemOrRow(item, packageName))
+            && TextUtils.equals(item.getText(), label)
+            && (!activate || clickItemOrRow(item, packageName)))
           return true;
       }
       return false;
