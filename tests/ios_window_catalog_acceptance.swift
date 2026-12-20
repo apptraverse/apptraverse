@@ -10,9 +10,15 @@ private func require(_ value: @autoclosure () -> Bool, _ message: String) {
 private final class ListCommandSink: IosUiCommandSink {
     var selected: [Int] = []
     var activated: [Int] = []
+    var scrolls: [IosListScrollAnchor] = []
+    var scrollTokens: [UInt64] = []
     func clickButton(_ token: UInt64) {}
     func selectListRow(_ row: Int, token: UInt64) { selected.append(row) }
     func activateListRow(_ row: Int, token: UInt64) { activated.append(row) }
+    func reportListScrollRowIdentity(_ rowIdentity: UInt64, offsetDip: Int32, token: UInt64) {
+        scrolls.append(IosListScrollAnchor(rowIdentity: rowIdentity, offsetDip: offsetDip))
+        scrollTokens.append(token)
+    }
 }
 
 private func testDisplayedRowIdentity() {
@@ -32,6 +38,36 @@ private func testDisplayedRowIdentity() {
     adapter.activate(b.id)
     require(sink.selected == [0] && sink.activated == [0], "unloaded row reached command sink")
     print("PASS: SwiftUI list identity and detached callback boundary"); fflush(stdout)
+}
+
+private func testLocalListScrollBoundary() {
+    let sink = ListCommandSink()
+    let adapter = IosListAdapter(token: 124, commandSink: sink)
+    let a = IosListRowSnapshot(id: 1001, text: "A")
+    let b = IosListRowSnapshot(id: 1002, text: "B")
+    let saved = IosListScrollAnchor(rowIdentity: b.id, offsetDip: 13)
+    let observed = IosListScrollAnchor(rowIdentity: b.id, offsetDip: 27)
+
+    adapter.sync(rows: [a, b], selectedRow: nil, scrollAnchor: saved)
+    require(adapter.scrollAnchor == saved && sink.scrolls.isEmpty, "restoring an anchor sent user intent")
+    adapter.sync(rows: [a], selectedRow: nil, scrollAnchor: saved)
+    require(adapter.scrollAnchor == saved, "unavailable row lost its LOCAL preference")
+    adapter.recordScroll(observed)
+    adapter.flushScrollObservation()
+    require(sink.scrolls.isEmpty, "unavailable row reported a scroll command")
+
+    adapter.sync(rows: [b, a], selectedRow: nil, scrollAnchor: saved)
+    require(adapter.scrollAnchor == saved && sink.scrolls.isEmpty, "row reorder changed the restored anchor")
+    adapter.recordScroll(observed)
+    adapter.flushScrollObservation()
+    adapter.recordScroll(observed)
+    adapter.flushScrollObservation()
+    adapter.recordScroll(IosListScrollAnchor(rowIdentity: b.id, offsetDip: 31))
+    adapter.disconnect()
+    adapter.flushScrollObservation()
+    require(sink.scrolls == [observed] && sink.scrollTokens == [124],
+            "duplicate or unloaded scroll reached the command sink")
+    print("PASS: SwiftUI LOCAL list scroll identity and callback boundary"); fflush(stdout)
 }
 
 private struct Expected: Codable {
@@ -176,6 +212,7 @@ private final class Acceptance {
     func start() {
         guard !started else { return }; started = true
         testDisplayedRowIdentity()
+        testLocalListScrollBoundary()
         try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         if cold {
             expected = try! JSONDecoder().decode(Expected.self,
