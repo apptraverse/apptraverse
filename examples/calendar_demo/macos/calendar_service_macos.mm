@@ -631,7 +631,8 @@ std::vector<CalendarEvent> FixtureEvents(bool recovered) {
   std::vector<CalendarEvent> events{
       {"focus-day", recovered ? "Focus day after reconnect" : "Focus day",
        {}, midnight, midnight + 2 * day, true},
-      {"team-sync", kLongFixtureTitle, {}, now + 75, now + 1875, false},
+      // Keep the long meeting upcoming throughout the Debug acceptance steps.
+      {"team-sync", kLongFixtureTitle, {}, now + 600, now + 2400, false},
       {"design-review", "Design review", {}, now + 7200, now + 9000, false}};
   for (std::size_t i = events.size(); i < kFixtureEventCount; ++i) {
     auto const start = now + static_cast<std::int64_t>(i) * 7200;

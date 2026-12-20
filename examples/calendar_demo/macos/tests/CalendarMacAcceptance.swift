@@ -61,7 +61,10 @@ private final class CalendarAcceptance {
         }
         if recovery { await verifyRecovery() }
         else { await seed() }
-        desktop.host.requestStop()
+        let quit = Self.quitMenuItem
+        precondition(quit?.title == "Выйти из календаря", "The application menu must reflect the current Calendar language")
+        precondition(quit?.action.map { NSApp.sendAction($0, to: quit?.target, from: quit) } == true,
+                     "The native Cmd+Q menu item must shut down Calendar")
     }
 
     private func seed() async {
@@ -88,6 +91,10 @@ private final class CalendarAcceptance {
             return !clock.isEmpty && text != clock
         }
 
+        await wait("the English application menu exposes Calendar on Cmd+Q") {
+            Self.quitMenuItem?.title == "Quit Calendar"
+        }
+
         // These command numbers are the common CalendarSetting values.
         desktop.selectSetting(0, value: 1)  // Language
         desktop.selectSetting(1, value: 3)  // Soft dark
@@ -100,10 +107,6 @@ private final class CalendarAcceptance {
                 state.period == 3 && state.pinned && widget.level == .floating &&
                 host.windows[state.mainToken]?.softenDark == true
         }
-        await wait("the menu bar title follows the Russian language selection") { [self] in
-            desktop.statusMenuTitle == "Календарь Google"
-        }
-
         let workArea = main.screen!.visibleFrame
         let mainSize = CGSize(width: floor(workArea.width * 0.51),
                               height: min(500, floor(workArea.height * 0.62)))
@@ -117,6 +120,11 @@ private final class CalendarAcceptance {
         move(widget, token: state.widgetToken, to: widgetFrame)
         await wait("both native windows accept their respective test placement") {
             Self.same(main.frame, mainFrame) && Self.same(Self.topLeft(widget.frame), Self.topLeft(widgetFrame))
+        }
+        await verifyWidgetContentFit(in: widget, main: main)
+        await wait("the Calendar menu bar title and native Cmd+Q follow the Russian language selection") { [self] in
+            desktop.statusMenuTitle == "Календарь Google" &&
+                Self.quitMenuItem?.title == "Выйти из календаря"
         }
         await verifyScrollThroughRowReplacement(in: main)
 
@@ -196,6 +204,49 @@ private final class CalendarAcceptance {
         }
     }
 
+    private func verifyWidgetContentFit(in widget: NSWindow, main: NSWindow) async {
+        let mainFrame = main.frame
+        let widgetAnchor = Self.topLeft(widget.frame)
+        let host = desktop.host
+        let state = desktop.state!
+        func button(_ title: String) -> MacButtonAdapter? {
+            host.windows[state.mainToken]?.buttons.first { $0.title == title && $0.enabled }
+        }
+        func windowsRetainPlacement() -> Bool {
+            Self.same(main.frame, mainFrame) && Self.same(Self.topLeft(widget.frame), widgetAnchor)
+        }
+        func containsScrollView(_ view: NSView) -> Bool {
+            view is NSScrollView || view.subviews.contains(where: containsScrollView)
+        }
+        func widgetContentFits() -> Bool {
+            guard let view = widget.contentView, !containsScrollView(view),
+                  let measured = host.windows[state.widgetToken]?.fittedContentSize else { return false }
+            let viewport = widget.contentLayoutRect
+            return viewport.width + 1 >= measured.width && viewport.height + 1 >= measured.height
+        }
+
+        await wait("the long meeting title fits in a wrapped widget without a scroll view") { [self] in
+            desktop.state?.nextMeetingText.hasSuffix("End of meeting title.") == true &&
+                widget.frame.height > 160 && widgetContentFits() && windowsRetainPlacement() &&
+                button("Отключить") != nil
+        }
+        let expanded = widget.frame
+        button("Отключить")!.click()
+        await wait("the disconnected widget contracts at the same position") { [self] in
+            desktop.state?.meetingCount == 0 && expanded.height - widget.frame.height > 24 &&
+                widgetContentFits() && windowsRetainPlacement() && button("Подключить") != nil
+        }
+        let compact = widget.frame
+        button("Подключить")!.click()
+        await wait("the restored long title expands the widget without moving either window") { [self] in
+            desktop.state?.meetingCount == 24 &&
+                desktop.state?.nextMeetingText.hasSuffix("End of meeting title.") == true &&
+                widget.frame.height - compact.height > 24 && Self.same(widget.frame, expanded) &&
+                widgetContentFits() && windowsRetainPlacement()
+        }
+        print("PASS: Calendar widget native frames, expanded \(expanded), compact \(compact)")
+    }
+
     private func verifyScrollThroughRowReplacement(in main: NSWindow) async {
         await wait("the native meeting list has scrollable content at the current window size") { [self] in
             guard let state = desktop.state, let viewport = desktop.host.windows[state.mainToken]?.clientSize else {
@@ -225,6 +276,14 @@ private final class CalendarAcceptance {
             }
             identities = desktop.state!.rows.map(\.identity)
         }
+    }
+
+    private static var quitMenuItem: NSMenuItem? {
+        let items = NSApp.mainMenu?.items.first?.submenu?.items.filter {
+            $0.keyEquivalent == "q" &&
+                $0.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
+        }
+        return items?.count == 1 ? items?.first : nil
     }
 
     private static func meetingScrollView(in window: NSWindow) -> NSScrollView? {
@@ -274,7 +333,8 @@ private final class CalendarAcceptance {
     }
 
     private func wait(_ step: String, until ready: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(14)
+        // The Debug model compacts its journals on the model thread before publishing.
+        let deadline = ContinuousClock.now + .seconds(75)
         while !ready() {
             guard ContinuousClock.now < deadline else {
                 let state = desktop.state
@@ -288,7 +348,7 @@ private final class CalendarAcceptance {
                                     "with \(String(describing: state?.meetingCount)) meetings. " +
                                     "Language, theme, horizon, period and pin: \(String(describing: settings)). " +
                                     "Top row: \(String(describing: state?.topRow)), clip: \(String(describing: scrollBounds)). " +
-                                    "Windows \(windows)")
+                                    "Quit title: \(String(describing: Self.quitMenuItem?.title)). Windows \(windows)")
             }
             try! await Task.sleep(for: .milliseconds(30))
         }

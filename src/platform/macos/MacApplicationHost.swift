@@ -132,6 +132,8 @@ final class MacWindowAdapter: ObservableObject, Identifiable {
     private(set) var clientSize: CGSize?
     var nativeFullscreen = false
     var chromeMeasurement: (height: CGFloat, width: CGFloat, fullscreen: Bool)?
+    var contentFitMaximumWidth: CGFloat?
+    var fittedContentSize: CGSize?
 
     var title: String { windowState.title }
     var softenDark: Bool { windowState.softenDark }
@@ -434,6 +436,17 @@ private struct MacWindowContent: View {
         }
     }
 
+    @ViewBuilder
+    private func controls(windowMenu: MacWindowContextMenu) -> some View {
+        ForEach(snapshot.buttons) { MacButtonControl(adapter: $0) }
+        ForEach(snapshot.lists) { MacListControl(adapter: $0, windowMenu: windowMenu) }
+        ForEach(snapshot.custom.filter { $0.overlayControlID == 0 }) { item in
+            item.view.overlay(alignment: .bottom) {
+                ForEach(snapshot.custom.filter { $0.overlayControlID == item.controlID }) { $0.view }
+            }.layoutValue(key: AppleControlID.self, value: item.controlID)
+        }
+    }
+
     var body: some View {
         let windowMenu = MacWindowContextMenu(host: host, isPrimary: snapshot.state.isPrimary)
         GeometryReader { window in
@@ -469,15 +482,25 @@ private struct MacWindowContent: View {
                     })
                 }
                 GeometryReader { geometry in
-                    ScrollView([.horizontal, .vertical]) {
-                        if geometry.size.width >= 1, geometry.size.height >= 1 {
-                            AppleConstraintLayout(definition: snapshot.state.layout, viewport: geometry.size) {
-                                ForEach(snapshot.buttons) { MacButtonControl(adapter: $0) }
-                                ForEach(snapshot.lists) { MacListControl(adapter: $0, windowMenu: windowMenu) }
-                                ForEach(snapshot.custom.filter { $0.overlayControlID == 0 }) { item in
-                                    item.view.overlay(alignment: .bottom) {
-                                        ForEach(snapshot.custom.filter { $0.overlayControlID == item.controlID }) { $0.view }
-                                    }.layoutValue(key: AppleControlID.self, value: item.controlID)
+                    Group {
+                        if let width = adapter.contentFitMaximumWidth {
+                            AppleConstraintLayout(definition: snapshot.state.layout, fittingWidth: width) {
+                                controls(windowMenu: windowMenu)
+                            }
+                            .fixedSize()
+                            .background {
+                                GeometryReader { content in
+                                    Color.clear
+                                        .onAppear { host.observeFittedContent(content.size, adapter: adapter) }
+                                        .onChange(of: content.size) { host.observeFittedContent($0, adapter: adapter) }
+                                }
+                            }
+                        } else {
+                            ScrollView([.horizontal, .vertical]) {
+                                if geometry.size.width >= 1, geometry.size.height >= 1 {
+                                    AppleConstraintLayout(definition: snapshot.state.layout, viewport: geometry.size) {
+                                        controls(windowMenu: windowMenu)
+                                    }
                                 }
                             }
                         }
@@ -625,6 +648,11 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
         windows[parent]!.pendingCustom[token] = MacCustomContent(
             id: token, controlID: order, overlayControlID: overlayControl, view: view)
     }
+
+    public func setWindowContentFit(maximumWidth: CGFloat, token: UInt64) {
+        precondition(maximumWidth.isFinite && maximumWidth > 0)
+        windows[token]!.contentFitMaximumWidth = maximumWidth
+    }
     public func removeCustomContent(token: UInt64, parent: UInt64) {
         windows[parent]!.pendingCustom.removeValue(forKey: token)
     }
@@ -698,9 +726,10 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
     private func bindNativeWindow(_ id: UUID) {
         guard let native = nativeWindows[id], let adapter = window(for: id),
               let snapshot = adapter.snapshot, let bridge else { return }
-        // Wait for SwiftUI's native control measurement, including on a cold
-        // fullscreen mount. Applications without window chrome bind at once.
+        // Wait for SwiftUI to measure window chrome and fitted content before
+        // applying the initial native frame.
         if snapshot.state.display != nil && adapter.chromeMeasurement == nil { return }
+        if adapter.contentFitMaximumWidth != nil && adapter.fittedContentSize == nil { return }
         if boundScenes.insert(id).inserted {
             bridge.bindNativeWindow(native, token: adapter.id,
                                     chromeHeight: Double(adapter.chromeMeasurement?.height ?? 0))
@@ -716,6 +745,19 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
                 bridge.observeWindowChromeHeight(Double(chrome.height), width: Double(chrome.width), token: adapter.id,
                                                  fullscreen: chrome.fullscreen)
             }
+        }
+        if let size = adapter.fittedContentSize { bridge.fitNativeWindowContent(size, token: adapter.id) }
+    }
+
+    func observeFittedContent(_ size: CGSize, adapter: MacWindowAdapter) {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
+        // Moving the native frame can synchronously lay out SwiftUI again.
+        DispatchQueue.main.async { [weak self, weak adapter] in
+            guard let self, let adapter, !self.terminating, self.windows[adapter.id] === adapter,
+                  adapter.fittedContentSize != size else { return }
+            adapter.fittedContentSize = size
+            self.bindNativeWindow(adapter.sceneID)
+            self.schedulePresentations()
         }
     }
 

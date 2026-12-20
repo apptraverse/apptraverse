@@ -15,7 +15,7 @@ function(run_phase phase)
       "APPTRAVERSE_MAC_CALENDAR_TEST_PHASE=${phase}"
       "APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE=${offline_marker}"
       "${CALENDAR_MAC_FIXTURE}"
-    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors TIMEOUT 55)
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors TIMEOUT 240)
   file(WRITE "${run_root}/${phase}.log" "${output}${errors}")
   if(NOT "${result}" STREQUAL "0")
     message(FATAL_ERROR "macOS Calendar ${phase} failed (${result})\n${output}${errors}\nArtifacts at ${run_root}")

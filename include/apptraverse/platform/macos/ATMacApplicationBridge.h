@@ -124,6 +124,7 @@ typedef NS_ENUM(NSInteger, ATMacPublicationKind) {
                               token:(uint64_t)token;
 - (void)bindNativeWindow:(id)window token:(uint64_t)token
            chromeHeight:(double)chromeHeight;
+- (void)fitNativeWindowContent:(CGSize)size token:(uint64_t)token;
 - (void)observeWindowChromeHeight:(double)height width:(double)width token:(uint64_t)token
                       fullscreen:(BOOL)fullscreen;
 - (void)unbindNativeWindow:(uint64_t)token;
