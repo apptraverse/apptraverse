@@ -152,6 +152,7 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   void EditUpdateInput(unsigned role,std::string value);
   void AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr definition);
   void ReplaceText(std::uint64_t revision, std::string value, std::uint64_t sequence);
+  void AppendNativeText(std::uint64_t revision, std::string value, std::uint64_t sequence);
   void MoveCaret(std::uint64_t revision, std::uint64_t start, std::uint64_t end);
   void Action(unsigned action);
   void SubmitGoogle(bool link);
@@ -160,6 +161,7 @@ class EditorUi : public NodeFor<EditorUi, ui::UiDesktopWindow> {
   void SyncAccountLayout();
   // Worker-affine runtime capabilities. Never serialized or installed in UI mirrors.
   std::function<void(std::uint64_t, std::string, std::uint64_t)> edit;
+  std::function<void(std::uint64_t, std::string, std::uint64_t)> native_append;
   std::function<void(std::uint64_t, std::uint64_t, std::uint64_t)> caret;
   std::function<void(std::string)> join;
   std::function<void()> undo, redo;

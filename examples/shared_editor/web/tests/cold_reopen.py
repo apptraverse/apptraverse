@@ -1,7 +1,8 @@
-"""Real Chromium regression: native S0 USER -> edit/undo/redo -> pagehide -> cold reopen.
+"""Real Chromium regression for current S0 cold reopen and legacy rejection.
 
 Requires Python Playwright and its Chromium (or --channel chrome). The HTTP server
-serves an existing Web build; the native fixture writer creates an isolated seed.
+serves an existing Web build. The native legacy fixture is used only for the
+rejection case. The offline audit creates the editable current S0 profile.
 """
 import argparse
 import functools
@@ -12,7 +13,7 @@ import tempfile
 import threading
 import uuid
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect as expect_locator, sync_playwright
 
 
 class Response(http.server.SimpleHTTPRequestHandler):
@@ -57,12 +58,21 @@ def main():
 
 def run_browser(port, seed, channel):
     with sync_playwright() as engine:
-        launch = {"headless": True}
+        launch = {"headless": True, "args": [
+            "--disable-background-networking",
+            "--proxy-server=http://127.0.0.1:1",
+            "--proxy-bypass-list=127.0.0.1",
+        ]}
         if channel:
             launch["channel"] = channel
         browser = engine.chromium.launch(**launch)
         try:
-            context = browser.new_context()
+            context = browser.new_context(service_workers="block")
+            fixture_origin = f"http://127.0.0.1:{port}/"
+            context.route("**/*", lambda route: route.continue_()
+                          if route.request.url.startswith(fixture_origin) else route.abort())
+            # A routed socket stays mocked unless connected to its server.
+            context.route_web_socket("**/*", lambda _socket: None)
             page = context.new_page()
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
@@ -70,7 +80,7 @@ def run_browser(port, seed, channel):
                 f"[data-apptraverse-control-id='{number}']")
             profile = "cold-" + uuid.uuid4().hex
             base = (f"http://127.0.0.1:{port}/index.html?name=ColdAcceptance"
-                    "&role=host&profile=")
+                    "&role=host&offlineAudit=1&profile=")
 
             def boot(key):
                 page.goto(base + key, wait_until="domcontentloaded", timeout=80000)
@@ -82,7 +92,12 @@ def run_browser(port, seed, channel):
                     "'[data-apptraverse-control-id=\"206\"]').value === value",
                     arg=value, timeout=20000)
 
+            def expect_status(value):
+                expect_locator(control(207)).to_contain_text(value, timeout=20000)
+
+            rejected_profile = "old-" + profile
             boot("seed-" + profile)
+            expect_status("Offline audit - local document")
             page.evaluate("""async ({data, profile}) => {
                 const fs = Module.FS;
                 fs.mkdirTree('/shared-editor/' + profile + '/replica');
@@ -90,10 +105,28 @@ def run_browser(port, seed, channel):
                              new Uint8Array(data));
                 await new Promise((ok, bad) => fs.syncfs(false,
                     error => error ? bad(error) : ok()));
-            }""", {"data": list(seed), "profile": profile})
+            }""", {"data": list(seed), "profile": rejected_profile})
+            boot(rejected_profile)
+            expect_status("Unsupported editor replica format")
+            preserved = page.evaluate("""profile => {
+                const fs = Module.FS;
+                const replica = '/shared-editor/' + profile + '/replica';
+                if (fs.analyzePath(replica + '/local/checkpoint/user.bin').exists)
+                    throw Error('Rejected profile acquired a current S0 checkpoint');
+                return Array.from(fs.readFile(replica + '/user.bin'));
+            }""", rejected_profile)
+            if bytes(preserved) != seed:
+                raise AssertionError("Rejected replica was changed")
+
             boot(profile)
-            original = "legacy \U0001f30d"
+            expect_status("Offline audit - local document")
+            expect("")
+            original = "current \U0001f30d"
+            control(206).focus()
+            page.keyboard.insert_text(original)
             expect(original)
+            control(204).wait_for()
+            page.wait_for_function("() => !document.querySelector('[data-apptraverse-control-id=\"204\"]').disabled")
             control(206).focus()
             control(206).press("Control+End")
             control(206).press("X")
@@ -106,10 +139,11 @@ def run_browser(port, seed, channel):
             # no test-side syncfs/checkpoint may hide a missing lifecycle flush.
             page.goto("about:blank")
             boot(profile)
+            expect_status("Offline audit - local document")
             expect(original + "X")
             if errors:
                 raise AssertionError("Browser runtime errors: " + "; ".join(errors))
-            print("PASS native S0 USER, Unicode edit/Undo/Redo, real pagehide and IndexedDB cold reopen")
+            print("PASS legacy rejection with unchanged bytes, current S0 Unicode edit/Undo/Redo, real pagehide and IndexedDB cold reopen")
         finally:
             browser.close()
 

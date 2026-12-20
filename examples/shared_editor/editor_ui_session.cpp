@@ -47,7 +47,7 @@ struct Session::Impl {
     if(auto path=std::getenv("APPTRAVERSE_EDITOR_GOOGLE_PYTHON"))google_options.python=std::filesystem::u8path(path);
     if(auto path=std::getenv("APPTRAVERSE_EDITOR_GOOGLE_HELPER"))google_options.helper=std::filesystem::u8path(path);
   }
-  bool host{}, started{}, initial_action{};
+  bool host{}, started{}, initial_action{}, offline_audit{};
   bool editor_started{},editor_deferred{};
   std::string invite, display_name;
   std::filesystem::path ui_profile,session_profile;
@@ -58,6 +58,7 @@ struct Session::Impl {
   bool pending_push_remove{},push_started{};
   unsigned executable_revision{};
   std::optional<EditorUpdateOptions> update_options;
+  bool UsesManagedUpdates() const { return !offline_audit && update_options.has_value(); }
   GoogleBrowserOptions google_options;
   std::filesystem::path bitmap_profile;
   std::function<void()> changed;
@@ -73,14 +74,14 @@ struct Session::Impl {
   std::function<void(std::vector<std::uint8_t> const&)> capture;
   std::function<void(std::vector<std::uint8_t>&)> fault;
   std::mutex debug_metadata_mutex,debug_io_mutex,debug_pending_mutex;
-  std::string debug_locale;
+  std::string debug_locale{"en"};
   unsigned debug_release{},debug_executable{};
   std::atomic<std::uint64_t> debug_sequence{};
   bool debug_index_loaded{};
   std::atomic<bool> ui_fault_armed{false};
   struct PendingUiPublication{
     std::vector<std::uint8_t> original,ingress;
-    bool done{},saved{},faulted{};
+    bool done{},saved{};
   };
   std::unique_ptr<PendingUiPublication> pending_ui;
   std::thread debug_writer;
@@ -286,7 +287,14 @@ struct Session::Impl {
     std::set<ae::ObjId> constants;
     for (auto id : CollectStoredObjectIds(backing))
       if (backing.IsConstantObject(id)) constants.insert(id);
-    if(!LoadUserStorageFile(user,ui_profile)||!LoadUserStorageFile(local,ui_profile/"local"))std::abort();
+    if (UsesManagedUpdates() && !LoadUserStorageFile(user, ui_profile)) {
+      WriteFatalStderr("Could not load the managed SharedEditor UI USER profile\n");
+      std::abort();
+    }
+    if (!LoadUserStorageFile(local, ui_profile / "local")) {
+      WriteFatalStderr("Could not load the SharedEditor UI LOCAL profile\n");
+      std::abort();
+    }
     active_user=&user;
     active_local = &local;
     active_backing = &backing;
@@ -301,6 +309,9 @@ struct Session::Impl {
       title->utf8 = "SharedNode Editor - " + display_name;
       root.presenter->title->Commit(title);
       root.edit = [this](auto revision, std::string text, auto sequence) { editor.EditText(revision, std::move(text), sequence); };
+      root.native_append = [this](auto revision, std::string text, auto sequence) {
+        editor.EditText(revision, std::move(text), sequence, true);
+      };
       root.caret = [this](auto revision, auto start, auto end) { editor.MoveCaret(revision, start, end); };
       root.join = [this](std::string host_id) { editor.JoinRoom(std::move(host_id)); };
       root.undo = [this] { editor.Undo(); };
@@ -314,22 +325,33 @@ struct Session::Impl {
       root.update_action=[this](unsigned action,std::string argument){UpdateAction(action,std::move(argument));};
       root.diagnostic_action=[this,&root](unsigned action){DiagnosticAction(action,root);};
       root.edit_prefab_label=[this,&root](std::string label){ui_user->SetLabel(std::move(label));root.AcceptControlClone(ui_user->control);};
+      if (offline_audit) {
+        root.Accept(editor.View());
+        root.SyncAccountLayout();
+        editor.EnableOfflineAudit();
+        editor.Start();
+        editor_started = true;
+        StartupStage("offline-audit-started");
+        return;
+      }
       root.EnableDiagnostics();
       editor.SetFaultRecorder([this](EditorDebugRecord const& record){return RecordDebug(record);});
       // An actionable invite is runtime-only; the UI mirror carries no bearer.
       if(invite.find('#')==std::string::npos)root.EditInvite(invite);
       root.Accept(editor.View());
       root.SyncAccountLayout();
-      auto options=update_options.value_or(EditorUpdateOptions{});
-      if(options.profile.empty())options.profile=session_profile;
-      if(options.provider_uid.empty())options.provider_uid=root.deployment->provider_uid;
-      options.executable=executable_revision;
-      options.registration_parent_uid=root.deployment->registration_parent_uid;
-      if(!options.flush_profile)options.flush_profile=flush_profile;
-      bitmap_profile=options.profile;
-      editor_deferred=std::filesystem::is_regular_file(options.profile/"local"/"installed.bin");
-      updates=std::make_unique<EditorUpdateSession>(std::move(options),[this]{UpdateChanged();});
-      UpdateOnModel(updates->View(),*root.domain);
+      if (UsesManagedUpdates()) {
+        auto options = *update_options;
+        if (options.profile.empty()) options.profile = session_profile;
+        if (options.provider_uid.empty()) options.provider_uid = root.deployment->provider_uid;
+        options.executable = executable_revision;
+        options.registration_parent_uid = root.deployment->registration_parent_uid;
+        if (!options.flush_profile) options.flush_profile = flush_profile;
+        bitmap_profile = options.profile;
+        editor_deferred = std::filesystem::is_regular_file(options.profile / "local" / "installed.bin");
+        updates = std::make_unique<EditorUpdateSession>(std::move(options), [this] { UpdateChanged(); });
+        UpdateOnModel(updates->View(), *root.domain);
+      }
       registration_parent=root.deployment->registration_parent_uid;
       // Construct and initialize the collector before starting any SDK
       // participant. Its lifetime covers retries of every functional context.
@@ -337,7 +359,7 @@ struct Session::Impl {
           session_profile/"local"/"process-telemetry",registration_parent);
       StartupStage("collector-ready");
       if(!editor_deferred)StartEditor(root);
-      updates->Start();
+      if (updates) updates->Start();
       StartupStage("services-started");
     };
     hooks.persist = [this](EditorUi& root) {bool saved=Persist(root);ui_user.Reset();return saved?0:1;};
@@ -399,8 +421,17 @@ void Session::Checkpoint(std::function<void(bool)> completion) {
   })) (*shared)(false);
 }
 void Session::RemountPresentation() { if (impl_->ui) impl_->ui->RemountPresentation(); }
+void Session::EnableOfflineAudit() {
+  if (impl_->started) std::abort();
+  impl_->offline_audit = true;
+}
+void Session::EnableNativeInputBatching() {
+  if (impl_->started) std::abort();
+  impl_->editor.EnableNativeInputBatching();
+}
 void Session::Start() {
   if (impl_->started || impl_->stopping.load()) return;
+  impl_->debug_executable = impl_->executable_revision;
   impl_->started = true;
   impl_->worker = std::thread{[this] { impl_->Run(); }};
 }
@@ -432,20 +463,30 @@ bool Session::ApplyPublication(void* host) {
     bytes=impl_->runtime.TakePublishedCopyForUiApply();
     if(bytes.empty())return false;
     if(impl_->capture)impl_->capture(bytes);
-    auto pending=std::make_unique<Impl::PendingUiPublication>();pending->original=bytes;
-    if(impl_->fault)impl_->fault(bytes);
-    pending->faulted=impl_->ui_fault_armed.exchange(false);
-    if(pending->faulted&&bytes.size()>1)bytes.resize(bytes.size()/2);
-    pending->ingress=std::move(bytes);
-    EditorDebugRecord record;record.id=NewEditorDebugId();record.source="ui-publication";
-    record.scenario=pending->faulted?"local-ui-publication-fault":"native-ui-before-apply";
-    if(pending->faulted)record.failure="Intentional truncated native UI publication";
-    record.target=RootId();record.event_or_publication=pending->ingress;
-    record.before=impl_->ui_checkpoint;
-    auto* writing=pending.get();impl_->pending_ui=std::move(pending);
-    bool initial=!impl_->ui;if(initial)StartupStage("ui-recording-started");
-    impl_->QueueDebugWrite(writing,std::move(record),initial);
-    return false;
+    bool const faulted = impl_->ui_fault_armed.exchange(false);
+    // Managed acceptance records ingress continuously. Ordinary S0 UI
+    // observations publish from RAM, including offline model audits.
+    if (impl_->UsesManagedUpdates() || impl_->fault || faulted) {
+      auto pending = std::make_unique<Impl::PendingUiPublication>();
+      pending->original = bytes;
+      if (impl_->fault) impl_->fault(bytes);
+      if (faulted && bytes.size() > 1) bytes.resize(bytes.size() / 2);
+      pending->ingress = std::move(bytes);
+      EditorDebugRecord record;
+      record.id = NewEditorDebugId();
+      record.source = "ui-publication";
+      record.scenario = faulted ? "local-ui-publication-fault" : "native-ui-before-apply";
+      if (faulted) record.failure = "Intentional truncated native UI publication";
+      record.target = RootId();
+      record.event_or_publication = pending->ingress;
+      record.before = impl_->ui_checkpoint;
+      auto* writing = pending.get();
+      impl_->pending_ui = std::move(pending);
+      bool const initial = !impl_->ui;
+      if (initial) StartupStage("ui-recording-started");
+      impl_->QueueDebugWrite(writing, std::move(record), initial);
+      return false;
+    }
   }
   if (!impl_->ui){impl_->ui = std::make_unique<ApplicationUiSession>(bytes, host, impl_->proxy,
       [profile=impl_->bitmap_profile](ae::Obj& root){static_cast<EditorUi&>(root).logo->bitmap_profile=profile;});impl_->ui_checkpoint=bytes;}

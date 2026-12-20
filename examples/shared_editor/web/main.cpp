@@ -80,7 +80,7 @@ EM_JS(void, StartQuery, (), {
   const query=new URLSearchParams(location.search),profile=query.get('profile')||'default';
   if(!/^[A-Za-z0-9_-]+$/.test(profile))throw Error('Invalid profile');
   const values=[query.get('name')||'Web',query.get('invite')||'',profile,query.get('accountsService')||'',query.get('mailboxService')||'',query.get('updateProvider')||'',query.get('updateStore')||''].map(value=>stringToNewUTF8(value));
-  Module._EditorStart(values[0],values[1],values[2],query.get('role')==='client'?0:1,values[3],values[4],values[5],values[6]);
+  Module._EditorStart(values[0],values[1],values[2],query.get('role')==='client'?0:1,values[3],values[4],values[5],values[6],query.get('offlineAudit')==='1'?1:0);
   values.forEach(pointer=>_free(pointer));
 });
 }
@@ -123,25 +123,29 @@ EMSCRIPTEN_KEEPALIVE void EditorGoogleComplete(std::uint32_t request,char const*
   complete({std::move(token),std::move(reason)});
 }
 EMSCRIPTEN_KEEPALIVE void EditorStart(char const* who, char const* invited,
-                                    char const* profile, int is_host,char const* accounts,char const* mailbox,char const* update_provider,char const* update_store) {
+                                    char const* profile, int is_host,char const* accounts,char const* mailbox,char const* update_provider,char const* update_store,int offline_audit) {
   std::string name{who},invite{invited},key{profile},authority{accounts},store{mailbox},provider{update_provider},components{update_store};
-  apptraverse::web::MountIdbfsAndSyncLoad("/shared-editor", [name,invite,key,is_host,authority,store,provider,components] {
+  apptraverse::web::MountIdbfsAndSyncLoad("/shared-editor", [name,invite,key,is_host,authority,store,provider,components,offline_audit] {
     gui::EnsureUiRegistration();gui::ConfigureWebUi();
     mount=emscripten::val::global("document").call<emscripten::val>("getElementById",std::string{"editor"});
     host.mount=mount.as_handle();
     profile_root="/shared-editor/"+key;
     session=std::make_unique<gui::Session>(profile_root,name,is_host!=0,invite,Changed,
         apptraverse::example::shared_editor::EditorSession::PrepareProfile{},Flush);
-    apptraverse::example::shared_editor::GoogleBrowserOptions google;google.type="web";
-    google.interactive=StartGoogleInteractive;google.cancel_interactive=CancelGoogleInteractive;session->ConfigureGoogle(std::move(google));
-    if(!authority.empty())session->ConfigureAccounts(authority);
-    if(!store.empty())session->ConfigureMailbox(store);
-    if(!provider.empty()||!components.empty()){
-      apptraverse::example::shared_editor::EditorUpdateOptions options{"/shared-editor/"+key,{},components,provider,0};
-      options.flush_profile=Flush;session->ConfigureUpdates(std::move(options));
+    if (offline_audit) {
+      session->EnableOfflineAudit();
+    } else {
+      apptraverse::example::shared_editor::GoogleBrowserOptions google;google.type="web";
+      google.interactive=StartGoogleInteractive;google.cancel_interactive=CancelGoogleInteractive;session->ConfigureGoogle(std::move(google));
+      if(!authority.empty())session->ConfigureAccounts(authority);
+      if(!store.empty())session->ConfigureMailbox(store);
+      if(!provider.empty()||!components.empty()){
+        apptraverse::example::shared_editor::EditorUpdateOptions options{"/shared-editor/"+key,{},components,provider,0};
+        options.flush_profile=Flush;session->ConfigureUpdates(std::move(options));
+      }
     }
     session->Start();
-    emscripten_run_script("window.AppTraverseEditorPush.restore().catch(()=>{})");
+    if (!offline_audit) emscripten_run_script("window.AppTraverseEditorPush.restore().catch(()=>{})");
     InstallLifecycle();
     emscripten_run_script("document.getElementById('loading').hidden=true");
   }, [] { emscripten_run_script("document.getElementById('loading').textContent='Could not load editor profile'"); });

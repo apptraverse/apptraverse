@@ -314,6 +314,7 @@ Document::ptr CreateDocument(ae::Domain& domain,
                               std::string host_uid, std::string host_name) {
   EnsureEditorRegistration();
   auto document = Document::ptr::Create(ae::CreateWith{domain});
+  document->SetObjectScope({document.id(), {}, false});
   document->atoms.clear();
   document->tombstones.clear();
   document->max_lamport = 0;

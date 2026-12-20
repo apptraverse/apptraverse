@@ -22,5 +22,9 @@ inline char const* EditorEndpointClientName(EditorEndpointIdentity identity){
   return nullptr;
 }
 inline std::filesystem::path EditorEndpointSdkPath(std::filesystem::path const& profile){return profile/"sdk";}
+inline std::filesystem::path EditorReplicaCheckpointDirectory(
+    std::filesystem::path const& replica) {
+  return replica / "local" / "checkpoint";
+}
 inline std::filesystem::path EditorEndpointLockPath(std::filesystem::path const& profile){return profile/"editor-session.lock";}
 }
