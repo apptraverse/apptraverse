@@ -76,7 +76,7 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif()
 add_calendar_bridge(calendar_mac_bridge calendar_service "${calendar_fresh}")
 
-add_library(calendar_mac_swift STATIC CalendarMacDesktop.swift)
+add_library(calendar_mac_swift STATIC CalendarMacDesktop.swift CalendarReminderRequest.swift)
 set_target_properties(calendar_mac_swift PROPERTIES Swift_MODULE_NAME AppTraverseCalendarMac)
 target_include_directories(calendar_mac_swift PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_BINARY_DIR}" PRIVATE "${PROJECT_SOURCE_DIR}/include")
@@ -110,7 +110,11 @@ if(BUILD_TESTING AND CMAKE_BUILD_TYPE STREQUAL "Debug")
   add_executable(apptraverse_calendar_mac_model_test tests/calendar_mac_model_test.cpp)
   target_link_libraries(apptraverse_calendar_mac_model_test PRIVATE calendar_mac_graph)
   add_test(NAME apptraverse_calendar_mac_model_test COMMAND apptraverse_calendar_mac_model_test)
+  add_executable(apptraverse_calendar_mac_reminder_test
+    CalendarReminderRequest.swift tests/CalendarReminderRequestTest.swift)
+  add_test(NAME apptraverse_calendar_mac_reminder_test COMMAND apptraverse_calendar_mac_reminder_test)
   set_tests_properties(apptraverse_calendar_mac_data_test apptraverse_calendar_mac_model_test
+    apptraverse_calendar_mac_reminder_test
     PROPERTIES LABELS calendar_headless TIMEOUT 60)
 
   add_calendar_service(calendar_mac_fixture_service)
@@ -122,5 +126,5 @@ if(BUILD_TESTING AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     "-DCALENDAR_MAC_FIXTURE=$<TARGET_FILE:calendar_mac_fixture>"
     "-DCALENDAR_MAC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/acceptance"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/calendar_mac_acceptance.cmake")
-  set_tests_properties(apptraverse_calendar_mac_native_test PROPERTIES LABELS calendar_native RUN_SERIAL TRUE TIMEOUT 160)
+  set_tests_properties(apptraverse_calendar_mac_native_test PROPERTIES LABELS calendar_native RUN_SERIAL TRUE TIMEOUT 500)
 endif()

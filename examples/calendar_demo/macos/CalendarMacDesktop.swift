@@ -19,12 +19,14 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
     private var application: ATMacCalendarApplication!
     private var clock: Timer?
     private var appearanceObserver: NSKeyValueObservation?
+    private var activationObserver: NSObjectProtocol?
     private var windowObservers: [UInt64: [NSObjectProtocol]] = [:]
     private var stopping = false
     private var activateMain = false
     private var reminderInFlight = false
     private var deliveredReminder: UInt64 = 0
     private var nextReminderAttempt = Date.distantPast
+    private let reminderRequest = CalendarReminderRequest()
     private let notifications: UNUserNotificationCenter?
 
     public init(profileDirectory: String? = nil, enablesNotifications: Bool = false) {
@@ -41,11 +43,15 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
             self?.observeWindow(window, token: token)
         }
         host.willStopSession = { [weak self] in self?.stop() }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.updateApplicationQuitTitle() }
         notifications?.delegate = self
     }
 
     deinit {
         clock?.invalidate()
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         for observers in windowObservers.values {
             observers.forEach(NotificationCenter.default.removeObserver)
         }
@@ -74,6 +80,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         let previous = state
         objectWillChange.send()
         content.state = value
+        if previous?.language != value.language { updateApplicationQuitTitle() }
         if previous == nil {
             installContent(value)
             appearanceObserver = NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) {
@@ -104,6 +111,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         guard !stopping, let state else { return }
         let isWidget = token == state.widgetToken
         if isWidget { window.level = state.pinned ? .floating : .normal }
+        else { updateApplicationQuitTitle() }
         if (isWidget ? state.widgetMaximized : state.mainMaximized) && !window.isZoomed { window.zoom(nil) }
         removeWindowObservers(token)
         let center = NotificationCenter.default
@@ -131,6 +139,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
             view: AnyView(CalendarTextView(content: content, kind: .status)))
         host.setCustomContent(token: UInt64(state.listControl), parent: state.mainToken, order: state.listControl,
             view: AnyView(CalendarMeetingList(content: content, reportTopRow: { [weak self] in self?.reportTopRow($0) })))
+        host.setWindowContentFit(maximumWidth: 420, token: state.widgetToken)
         host.setCustomContent(token: UInt64(state.clockControl), parent: state.widgetToken, order: state.clockControl,
             view: AnyView(CalendarTextView(content: content, kind: .clock)))
         host.setCustomContent(token: UInt64(state.meetingControl), parent: state.widgetToken, order: state.meetingControl,
@@ -161,7 +170,6 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         content.title = localized("Upcoming meeting", "Ближайшая встреча")
         content.body = value.reminderTitle
         content.sound = .default
-        content.userInfo = ["meetingURL": value.reminderURL]
         notifications.requestAuthorization(options: [.alert, .sound]) { [weak self] allowed, error in
             if let error = error as NSError? {
                 NSLog("Calendar notification authorization failed (%@ %ld)", error.domain, error.code)
@@ -175,7 +183,8 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
                     self?.reminderInFlight = false
                     return
                 }
-                notifications.add(UNNotificationRequest(identifier: "calendar-\(sequence)", content: content, trigger: nil)) {
+                let identifier = self.reminderRequest.identifier(sequence: sequence)
+                notifications.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) {
                     [weak self] error in
                     if let error = error as NSError? {
                         NSLog("Calendar notification request failed (%@ %ld)", error.domain, error.code)
@@ -204,18 +213,36 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
 
     public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void) {
-        let value = response.notification.request.content.userInfo["meetingURL"] as? String
+        let identifier = response.notification.request.identifier
+        let isDefaultAction = response.actionIdentifier == UNNotificationDefaultActionIdentifier
         DispatchQueue.main.async { [weak self] in
-            if let value, let url = URL(string: value), url.scheme?.lowercased() == "https", url.host != nil {
+            defer { completionHandler() }
+            guard isDefaultAction, let self, let state = self.state, !self.stopping else { return }
+            if let url = self.reminderRequest.currentURL(for: identifier, sequence: state.reminderSequence,
+                                                         urlText: state.reminderURL) {
                 NSWorkspace.shared.open(url)
             } else {
-                self?.showCalendar()
+                self.showCalendar()
             }
-            completionHandler()
         }
     }
 
     public var statusMenuTitle: String { localized("Google Calendar", "Календарь Google") }
+    private var quitTitle: String { localized("Quit Calendar", "Выйти из календаря") }
+
+    private func updateApplicationQuitTitle() {
+        // Update the native label after SwiftUI mounts the standard command, preserving its action.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.stopping,
+                  let applicationMenu = NSApplication.shared.mainMenu?.items.first?.submenu,
+                  let quit = applicationMenu.items.first(where: {
+                      $0.keyEquivalent == "q" &&
+                          $0.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
+                  }) else { return }
+            let title = self.quitTitle
+            if quit.title != title { quit.title = title }
+        }
+    }
 
     public var statusMenu: some View {
         Group {
@@ -230,7 +257,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
             Button(localized("Refresh events", "Обновить события")) { self.application.refresh() }
                 .disabled(state?.refreshEnabled != true || stopping)
             Divider()
-            Button(localized("Quit Calendar", "Выйти из календаря"), action: host.requestStop)
+            Button(quitTitle, action: host.requestStop)
         }
     }
 }
