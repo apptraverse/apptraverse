@@ -47,7 +47,6 @@ int main(int argc, char** argv) {
   add(LanguageId(0, "ru"), "ru.ats", FullState(BuildEditorLocale("ru"), 0));
   add(LanguageId(1, "de"), "de.ats", FullState(BuildEditorLocale("de"), 1));
   add(DeltaId(0, 1), "forward.ats", DeltaState(graphs[0], graphs[1], 0, 1));
-  add(DeltaId(1, 0), "reverse.ats", DeltaState(graphs[1], graphs[0], 1, 0));
   CHECK(AtomicWrite(store / "catalog.bin", Encode(catalog)));
   auto profile = root / "profile";
   // A genuine independent collaborative USER graph stays byte-identical while
@@ -93,6 +92,9 @@ int main(int argc, char** argv) {
     session.SelectLocale("de");
     Until([&] { return session.View().locale == "de"; });
     CHECK(session.View().text.at(UpdateUndo) == "Rückgängig");
+    session.DownloadRelease(0);
+    Until([&] { return session.View().status == "Older releases require a retained local installation"; });
+    CHECK(session.View().ready && session.View().installed_release == 1 && session.View().locale == "de");
     session.Stop();
   }
   Bytes after;

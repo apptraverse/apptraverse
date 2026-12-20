@@ -86,6 +86,85 @@ int main() {
     Require(Resolve(catalog, query, plan).find(DeltaId(4,5)) != std::string::npos && plan.intent.release == 4,
             "missing adjacent edge fails without a full fallback or partial result");
   }
+  {
+    Catalog catalog{kCatalogFormat, 8, {}, {}, {{"test", {4, 5}}}, {}, {}};
+    catalog.releases = {{4, 0, "supply/4", {{"en", "", 1, 4}}},
+                        {5, 0, "supply/5", {{"en", "", 1, 5}}}};
+    catalog.textures[5] = {
+        {"full-source", TextureId(5, "full-source"), 70, 240, TextureFormat::Jpeg, 1},
+        {"compact-source", TextureId(5, "compact-source"), 70, 96, TextureFormat::Jpeg, 1},
+        {"ready-bc1", TextureId(5, "ready-bc1"), 70, 96, TextureFormat::Bc1Srgb, 3}};
+    catalog.components = {{DeltaId(4, 5), 10, ""},
+                          {DeltaId(5, 4), 11, ""},
+                          {catalog.textures[5][0].component, 100, ""},
+                          {catalog.textures[5][1].component, 80, ""},
+                          {catalog.textures[5][2].component, 60, ""}};
+    ResolveRequest query{"test", 4, 0, {5, "en"}, {}, {{TextureId(5, "ready-bc1"), 20}}};
+    query.device = {{TextureFormat::Jpeg, TextureFormat::Bc1Srgb}, 8192, true, TextureQuality::High};
+    UpdatePlan plan{};
+    Require(Resolve(catalog, query, plan).empty() && plan.catalog_generation == 8 && plan.image.texture &&
+            plan.image.texture->preset == "ready-bc1" && plan.image.texture->target_resolution == 96 &&
+            plan.image.texture->target_format == TextureFormat::Bc1Srgb &&
+            plan.texture && plan.texture->steps == std::vector<std::string>{TextureId(5, "ready-bc1")} &&
+            plan.remaining == 50 && plan.executable_id.empty(),
+            "forward update selects compatible prepared preset with exact byte credit");
+    catalog.textures[4] = {{"ready-bc1", TextureId(4, "ready-bc1"), 69, 96, TextureFormat::Bc1Srgb, 3}};
+    catalog.components.push_back({TextureDeltaId(4, 5, "ready-bc1"), 17, ""});
+    query.installed_texture = TextureId(4, "ready-bc1");
+    Require(Resolve(catalog, query, plan).empty() && plan.texture && plan.texture->base == query.installed_texture &&
+            plan.texture->steps == std::vector<std::string>{TextureDeltaId(4, 5, "ready-bc1")} &&
+            plan.remaining == 27, "installed same-preset resource advances using its adjacent native delta");
+    query.current = 5;
+    query.installed_texture = TextureId(5, "ready-bc1");
+    query.device = {{TextureFormat::Jpeg}, 8192, false, TextureQuality::Low};
+    Require(Resolve(catalog, query, plan).empty() && plan.image.texture &&
+            plan.image.texture->preset == "compact-source" && plan.bytes == 80 && plan.supply.steps.empty(),
+            "same release can replace only the incompatible texture component");
+    query.device.quality = TextureQuality::Medium;
+    query.installed_texture = TextureId(5, "full-source");
+    Require(Resolve(catalog, query, plan).empty() && plan.image.texture &&
+            plan.image.texture->preset == "full-source" && plan.image.texture->target_resolution == 160 &&
+            plan.image.texture->target_format == TextureFormat::Rgba8Srgb &&
+            plan.texture && plan.texture->steps.empty() && plan.bytes == 0,
+            "quality changes inside an installed source need only local conversion");
+    query.preset = "ready-bc1";
+    Require(!Resolve(catalog, query, plan).empty(), "pinned unsupported format rejected");
+    query.preset.clear();
+    query.target.release = 4;
+    query.has_current_supply = false;
+    Require(Resolve(catalog, query, plan).find("retained local installation") != std::string::npos &&
+            plan.intent.release == 5, "missing active supply never permits a network downgrade");
+    Catalog reopened{};
+    Require(ReadCatalog(Encode(catalog), reopened) && !FindComponent(reopened, DeltaId(5, 4)) &&
+            FindComponent(reopened, DeltaId(4, 5)), "backward components are excluded from serving");
+    Require(ValidTextureComponent(TextureId(5, "full-source"), "full-source") &&
+            !ValidTextureComponent("texture/../full-source", "full-source") &&
+            !ValidTextureComponent("texture/05/full-source", "full-source"),
+            "texture component IDs name an exact safe publication");
+    InstalledImage installed{};
+    Require(DecodeInstalledImage(EncodeInstalledImage(plan.image), installed) &&
+            installed.texture && installed.texture->target_resolution == 160,
+            "installed descriptor retains selected preset and effective resolution");
+    installed.texture.reset();
+    Require(DecodeInstalledImage(EncodeInstalledImage(installed), installed) && !installed.texture,
+            "unprofiled installed descriptor stays compatible with previous format");
+    ResolveRequest decoded{};
+    Require(DecodeResolveRequest(EncodeResolveRequest(query, kDeliveryProtocol), decoded, kDeliveryProtocol) &&
+            decoded.current == 5 && !decoded.has_current_supply && decoded.device.quality == TextureQuality::Medium,
+            "device request wire roundtrip preserves active release and quality");
+    Require(DecodeResolveRequest(EncodeResolveRequest(query, kLegacyDeliveryProtocol), decoded, kLegacyDeliveryProtocol) &&
+            decoded.current == kLatest && decoded.device.formats.empty(),
+            "legacy wire roundtrip still reads unprofiled request");
+    UpdatePlan decoded_plan{};
+    Require(DecodeUpdatePlan(EncodeUpdatePlan(plan, kDeliveryProtocol), decoded_plan) && decoded_plan.image.texture &&
+            decoded_plan.texture && decoded_plan.texture->target == TextureId(5, "full-source"),
+            "pinned update plan retains the exact selection after a restart");
+    plan.image.texture.reset();
+    plan.texture.reset();
+    Require(DecodeUpdatePlan(EncodeUpdatePlan(plan, kLegacyDeliveryProtocol), decoded_plan) &&
+            !decoded_plan.image.texture && !decoded_plan.texture && decoded_plan.intent.release == 5,
+            "legacy update plan remains readable");
+  }
   auto r0=BuildCompleteSupply(0);auto r1=BuildCompleteSupply(1);auto r2=BuildCompleteSupply(2);auto r3=BuildCompleteSupply(3);
   {
     StatePackage package;auto bytes=FullState(r0,0);

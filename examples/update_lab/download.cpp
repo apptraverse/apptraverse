@@ -12,6 +12,16 @@
 #endif
 namespace update_lab {
 using Clock = std::chrono::steady_clock;
+namespace {
+struct ResolvedTransfer {
+  Intent requested;
+  InstalledImage base;
+  DeviceProfile device;
+  unsigned protocol{};
+  UpdatePlan plan;
+  AE_REFLECT_MEMBERS(requested, base, device, protocol, plan)
+};
+}
 bool AppendDurable(fs::path const& path, Bytes const& bytes) {
 #ifdef _WIN32
   HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
@@ -77,6 +87,22 @@ void TransferWorker::Transfer(TransferRequest request) {
       state.phase = "error"; state.message = std::move(message); report();
     }
   };
+  if (request.cache_only) {
+    state.phase = "progress";
+    state.message = "Preparing local texture";
+    if (!report()) return;
+    if (!PrepareBitmapCache(profile_, request.installed, ExecutableDirectory() / BitmapHelperName(executable_basename_))) {
+      error("Local texture preparation failed");
+      return;
+    }
+    if (!canceled()) {
+      TransferResult result{state.epoch, state.intent};
+      result.plan.image = std::move(request.installed);
+      result.cache_only = true;
+      ready_(std::move(result));
+    }
+    return;
+  }
   std::unique_ptr<AetherPeer> peer;
   std::unique_ptr<Frame> incoming;
   std::uint64_t expected_request = 0;
@@ -123,7 +149,7 @@ void TransferWorker::Transfer(TransferRequest request) {
         auto frame = std::move(incoming);
         if (frame->request == request_frame.request) {
           response = std::move(*frame);
-          return response.protocol == kDeliveryProtocol && response.id == request_frame.id &&
+          return response.protocol == request_frame.protocol && response.id == request_frame.id &&
               response.chunk == request_frame.chunk && response.kind != ServiceError;
         }
       }
@@ -141,16 +167,31 @@ void TransferWorker::Transfer(TransferRequest request) {
   if (ec) { error("Cache directory creation failed"); return; }
 
   UpdatePlan plan{};
+  unsigned protocol = kDeliveryProtocol;
   auto prepared_path = cache / "prepared-plan.bin";
+  auto resolved_path = cache / "resolved-plan.bin";
   Bytes prepared;
+  Bytes resolved;
+  ResolvedTransfer pinned;
+  bool reuse = !request.preview && !request.prepared && ReadFile(resolved_path, resolved) &&
+      Decode(resolved, pinned) && Encode(pinned.base) == Encode(request.installed) &&
+      Encode(pinned.device) == Encode(request.device) &&
+      (Encode(pinned.requested) == Encode(state.intent) || Encode(pinned.plan.intent) == Encode(state.intent));
   if (request.prepared && fs::is_regular_file(prepared_path)) {
-    if (!ReadFile(prepared_path, prepared) || !Decode(prepared, plan)) { error("Prepared update unavailable"); return; }
+    if (!ReadFile(prepared_path, prepared) || !DecodeUpdatePlan(prepared, plan)) { error("Prepared update unavailable"); return; }
+  } else if (reuse) {
+    plan = std::move(pinned.plan);
+    protocol = pinned.protocol;
+    state.intent = plan.intent;
   } else {
     ResolveRequest query{Platform(), request.installed.release.id, request.current_executable,
                          state.intent, request.installed.resources, {}};
     // A profile can retain its native inventory across a codec change. Credit
     // only snapshots and partial files readable by this executable.
-    if (!HasCachedComponent(cache, request.installed.release.supply)) query.current = kLatest;
+    query.has_current_supply = HasCachedComponent(cache, request.installed.release.supply);
+    query.device = request.device;
+    if (request.installed.texture && HasCachedComponent(cache, request.installed.texture->component))
+      query.installed_texture = request.installed.texture->component;
     for (auto& [locale, revision] : query.installed) {
       if (!HasCachedComponent(cache, LanguageId(revision, locale))) revision = kLatest;
     }
@@ -186,9 +227,19 @@ void TransferWorker::Transfer(TransferRequest request) {
       }
     } else {
       auto kind = preview_offer ? PreviewUpdate : ResolveUpdate;
-      ok = fetch({kDeliveryProtocol, kind, "resolve-update", 0, Encode(query)}, response) &&
-          (preview_offer ? response.kind == UpdateOffered && Decode(response.payload, offer)
-                         : response.kind == UpdateResolved && Decode(response.payload, plan));
+      auto resolve = [&](unsigned version) {
+        return fetch({version, kind, "resolve-update", 0, EncodeResolveRequest(query, version)}, response) &&
+            (preview_offer ? response.kind == UpdateOffered && DecodeUpdateOffer(response.payload, offer)
+                           : response.kind == UpdateResolved && DecodeUpdatePlan(response.payload, plan));
+      };
+      ok = resolve(protocol);
+      if (!ok && !request.installed.texture &&
+          (response.protocol == kLegacyDeliveryProtocol ||
+           (response.kind == ServiceError && std::string{response.payload.begin(), response.payload.end()}.starts_with("Incompatible")))) {
+        protocol = kLegacyDeliveryProtocol;
+        if (!query.has_current_supply) query.current = kLatest;
+        ok = resolve(protocol);
+      }
       if (ok && preview_offer) plan = std::move(offer.preferred);
       if (!ok) message = response.kind == ServiceError && !response.payload.empty()
           ? std::string(response.payload.begin(), response.payload.end())
@@ -204,6 +255,8 @@ void TransferWorker::Transfer(TransferRequest request) {
       return;
     }
     if (!ok) { error(message); return; }
+    if (!AtomicWrite(resolved_path, Encode(ResolvedTransfer{state.intent, request.installed,
+            request.device, protocol, plan}))) { error("Cannot persist the selected distribution plan"); return; }
     state.intent = plan.intent; // Pin latest to a concrete release before the first chunk.
   }
 
@@ -230,7 +283,7 @@ void TransferWorker::Transfer(TransferRequest request) {
     if (fs::exists(partial)) fs::resize_file(partial, file.received, ec);
     else if (file.received) { error("Partial component file is missing"); return; }
     if (ec) { error("Cannot truncate uncommitted tail"); return; }
-    bool simulate_delay = !app_.empty() && id.starts_with("language/");
+    bool simulate_delay = !app_.empty() && (id.starts_with("language/") || id.starts_with("texture/"));
     auto rate = app_.empty() || simulate_delay ? request.bytes_per_second : 0;
     auto wait_for_rate = [&](Clock::time_point start, std::size_t size) {
       auto until = start + std::chrono::microseconds{size * 1000000 / rate};
@@ -246,7 +299,7 @@ void TransferWorker::Transfer(TransferRequest request) {
           error("Cannot read local component: " + id); return;
         }
       } else {
-        if (!fetch({kDeliveryProtocol, RequestChunk, id, block, {}}, response)) { error("Component download failed: " + id + (peer ? peer->Diagnostics() : "")); return; }
+        if (!fetch({protocol, RequestChunk, id, block, {}}, response)) { error("Component download failed: " + id + (peer ? peer->Diagnostics() : "")); return; }
         if (response.kind != Chunk || response.payload.size() != std::min(kChunkSize, file.size - block_start)) {
           error("Invalid component block: " + id); return;
         }
@@ -289,6 +342,7 @@ void TransferWorker::Transfer(TransferRequest request) {
   if (!materialize(plan.supply)) { error("Cannot apply base image chain"); return; }
   for (auto const& chain : plan.resources)
     if (!materialize(chain)) { error("Cannot apply resource chain: " + chain.target); return; }
+  if (plan.texture && !materialize(*plan.texture)) { error("Cannot apply texture chain: " + plan.texture->target); return; }
   Bytes exe;
   if (plan.executable != request.current_executable && !ReadFile(cache / FileId(plan.executable_id), exe)) {
     error("Executable cannot be read"); return;
@@ -311,6 +365,7 @@ void TransferWorker::Transfer(TransferRequest request) {
     if (canceled()) return;
   }
   if (!AtomicWrite(prepared_path, Encode(plan))) { error("Cannot save prepared plan"); return; }
+  fs::remove(resolved_path, ec);
   TransferResult result{state.epoch, plan.intent, std::move(plan), std::move(exe), resumed, false, {}};
   state.phase = "ready";
   if (report()) ready_(std::move(result));

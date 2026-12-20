@@ -20,7 +20,7 @@ using win::WideToUtf8;
 constexpr UINT kWindowDpiChanged = 0x02E0;  // WM_DPICHANGED on Windows newer than Win7.
 enum {
   LanguageList = 101, ReleaseList, NoteEdit, SaveNote, Add, SlowControl, Bad, ExportUser, ImportUser,
-  CheckUpdateButton, DataUpdateButton, ExeUpdateButton, PauseDownloadButton
+  CheckUpdateButton, DataUpdateButton, ExeUpdateButton, PauseDownloadButton, TextureQualityButton
 };
 struct ListDisplay {
   std::vector<std::string> rows;
@@ -37,8 +37,10 @@ class Window {
   int result{1};
   HWND window{}, greeting{}, language_label{}, release_label{}, note_label{}, note{}, languages{}, releases{}, clones{}, progress{}, status{}, slow{}, save{}, add{}, bad{}, export_button{}, import_button{};
   HWND installed{}, offer{}, refresh{}, update_data{}, update_exe{}, pause_download{};
-  std::array<HWND, static_cast<std::size_t>(Slot::Broken) + 1> controls{};
-  std::array<RECT, static_cast<std::size_t>(Slot::Broken) + 1> frames{};
+  HWND texture_quality{};
+  bool texture_quality_visible{};
+  std::array<HWND, static_cast<std::size_t>(Slot::TextureQuality) + 1> controls{};
+  std::array<RECT, static_cast<std::size_t>(Slot::TextureQuality) + 1> frames{};
   std::unique_ptr<win::WinUiEnvironment> environment;
   win::WinAccessibleName language_name, release_name, note_name, clone_name, progress_name;
   ListDisplay language_rows, release_rows, clone_rows;
@@ -54,7 +56,8 @@ class Window {
   int Scale(int value) const { return MulDiv(value, static_cast<int>(dpi), 96); }
   POINT MinimumFrame() const {
     bool artwork_visible = !artwork_path.empty() || !localized_artwork_path.empty();
-    return {Scale(Lifecycle() ? 580 : 650), Scale((Lifecycle() ? 465 : 585) + (artwork_visible ? 96 : 0))};
+    return {Scale(Lifecycle() ? 580 : 650),
+        Scale((Lifecycle() ? 465 : 585) + (artwork_visible ? 96 : 0) + (texture_quality_visible ? 40 : 0))};
   }
   void Send(Command c) { proxy.Invoke(kViewId, &LabView::Submit, std::move(c)); }
   HWND Control(Slot slot, wchar_t const* type, unsigned style = 0, int id = 0) {
@@ -124,6 +127,7 @@ class Window {
     }
     ShowWindow(artwork, artwork_path.empty() ? SW_HIDE : SW_SHOWNA);
     ShowWindow(localized_artwork, localized_artwork_path.empty() ? SW_HIDE : SW_SHOWNA);
+    ShowWindow(texture_quality, texture_quality_visible ? SW_SHOWNA : SW_HIDE);
   }
   void Create() {
     environment = std::make_unique<win::WinUiEnvironment>(window);
@@ -132,6 +136,7 @@ class Window {
     if (Lifecycle()) installed = Control(Slot::Installed, WC_STATICW);
     artwork = Control(Slot::Artwork, WC_STATICW, SS_BITMAP | SS_CENTERIMAGE);
     localized_artwork = Control(Slot::LocalizedArtwork, WC_STATICW, SS_BITMAP | SS_CENTERIMAGE);
+    texture_quality = Control(Slot::TextureQuality, WC_BUTTONW, BS_PUSHBUTTON | WS_TABSTOP, TextureQualityButton);
     language_label = Control(Slot::LanguageLabel, WC_STATICW);
     languages = Control(Slot::Languages, WC_LISTBOXW, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP, LanguageList);
     release_label = Control(Slot::ReleaseLabel, WC_STATICW);
@@ -253,6 +258,9 @@ class Window {
     };
     picture(artwork, d.artwork.bitmap, artwork_path, artwork_bitmap);
     picture(localized_artwork, d.artwork.localized_bitmap, localized_artwork_path, localized_artwork_bitmap);
+    texture_quality_visible = !d.artwork.preset.empty();
+    if (texture_quality_visible) Text(texture_quality, DescribeTextureQuality(d));
+    EnableWindow(texture_quality, texture_quality_visible && !d.restarting);
     auto minimum = MinimumFrame();
     if (!initialized) {
       initialized = true;
@@ -379,6 +387,7 @@ class Window {
     }
     else if (id == PauseDownloadButton) Send({"pause-download", "", 0, 0, 0, 0});
     else if (id == CheckUpdateButton) Send({"refresh", "", 0, 0, 0, 0});
+    else if (id == TextureQualityButton) Send({"texture-quality", "", 0, 0, 0, 0});
     else if (id == DataUpdateButton) Send({"update-data", "", 0, 0, 0, 0});
     else if (id == ExeUpdateButton) Send({"update-executable", "", 0, 0, 0, 0});
     else if (id == SaveNote) { int n = GetWindowTextLengthW(note); std::wstring value(n + 1, 0); GetWindowTextW(note, value.data(), n + 1); value.resize(n); Send({"note", WideToUtf8(value), 0, 0, 0, 0}); }

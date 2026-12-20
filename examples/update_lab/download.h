@@ -10,6 +10,8 @@ struct TransferRequest {
   InstalledImage installed;
   unsigned current_executable, bytes_per_second;
   bool preview, prepared;
+  DeviceProfile device;
+  bool cache_only{};
 };
 struct TransferResult {
   std::uint64_t epoch;
@@ -20,6 +22,7 @@ struct TransferResult {
   bool preview{};
   std::string error;
   std::optional<std::uint64_t> data_only_remaining{};
+  bool cache_only{};
 };
 class TransferWorker {
  public:
