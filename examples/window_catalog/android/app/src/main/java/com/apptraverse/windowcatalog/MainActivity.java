@@ -156,8 +156,8 @@ public final class MainActivity extends Activity
   }
 
   @Override protected void onStop() {
-    // Android may terminate a background process without another callback.
-    // Persist one USER file after accepted model work at this lifecycle boundary.
+    // Include the last visible list position in the existing background checkpoint.
+    com.apptraverse.ui.android.AppTraverseAndroidUi.finishPendingListScroll(findViewById(R.id.page_container));
     application().flushPendingBackgroundSaves();
     super.onStop();
   }
