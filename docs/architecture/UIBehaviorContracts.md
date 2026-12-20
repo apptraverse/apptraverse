@@ -13,11 +13,14 @@ strings separate from platform text representations.
 
 ## UI state and window placement
 
-Restore the full supported device-owned UI state from LOCAL. This includes
-appearance preferences, window visibility and state, size and position,
-preferred monitor, and scroll position when the control supports restoration.
-Persist the scroll position and its referent when both are needed to restore
-the user's place.
+Author distinct LOCAL model objects for device-owned UI state before
+distillation. Their fields and persisted Events follow the
+[application canon's storage ownership rule](ApplicationCanon.md). Restore
+the full supported device state from LOCAL. This includes appearance
+preferences, window visibility and state, size and position, preferred
+monitor, and scroll position when the control supports restoration. Persist
+the scroll position and its referent when both are needed to restore the
+user's place.
 
 Use the standard AppTraverse layout and platform window paths. Where applicable,
 let the operating system choose initial placement. Treat actual geometry,

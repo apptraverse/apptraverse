@@ -4,9 +4,9 @@
 
 The user explicitly authorized a separate Windows/Linux update prototype with
 persistent restart/resume, USER transfer, native S1/prefab upgrades, executable
-replacement/rollback and a component-store Æther client. This assignment lifts
-the historical S0-only/no-migration/no-recovery restrictions for the opt-in
-`examples/update_lab` scope only. Existing WindowCatalog defaults stay unchanged.
+replacement/rollback and a component-store Æther client. That experiment uses
+its own profiles, entry points and staged test releases. Its lifecycle rules
+apply only to the opt-in `examples/update_lab` targets.
 Downloads are persisted system Nodes with progress/ready/error Events. The user
 explicitly excludes application checksums/signatures: delivery is assumed correct.
 Full images and adjacent native state deltas use one compressed file each.
@@ -153,7 +153,11 @@ supersedes demo profile-restore acceptance; SDK identity storage is separate.
 - UI mirror and presenters must not mutate persistent model directly.
 - Keep presenters thin; one logical control → one presenter responsibility where practical.
 - Persistent vs runtime separation is mandatory (HWND, transport handles are runtime-only).
-- Windows USER uses ordinary RamDomainStorage over embedded BACKING. Child Close saves only to RAM; application shutdown writes one user.bin. Normal Debug always creates a fresh graph and does not load prior USER. No separate checkpoint sidecar.
+- Windows uses separate ordinary RAM stores for USER and LOCAL over embedded
+  BACKING. Child Close saves to RAM. Application shutdown persists each
+  writable layer in its own profile location. Normal WindowCatalog Debug
+  creates a fresh graph. The load-only path tests saved state with a matching
+  supply.
 - Prefer incremental **Debug** builds; do not clean/rebuild without cause. **No** Release by default, no fresh populate without user request.
 - Update [docs/versioning/PROGRESS.md](docs/versioning/PROGRESS.md) only after verified steps. Do not mark PASS without execution.
 - Standing user instruction (2026-11-18): publish completed, verified AppTraverse changes to `origin/main` by default. Follow a different destination or publication hold when the user specifies one for the task.
@@ -161,7 +165,11 @@ supersedes demo profile-restore acceptance; SDK identity storage is separate.
 - Distilled UI graph contract is mandatory (button, label, locale, window_presenter, links): do not re-validate with optional runtime checks, fallbacks, or silent skips in presenters.
 - Runtime lifecycle states (`ReadyForPresentation`, activated parent, disabled control, closed/lazy window) are real; do not conflate them with missing graph links.
 - Side effects (Save/Load/Inject, I/O, mutation) must not run only inside `assert`; execute once, store the result, assert on that result (must still run under `NDEBUG`).
-- **WindowCatalog prototype schema:** application classes stay **S0-only** for now. New fields go into existing S0 Load/Save; old experimental on-disk profiles are **not** migrated or auto-read. Application S1/S2 or migrations only by separate assignment — this does not remove library versioning or specialized versioning tests.
+- **Application prototype profiles:** author separate USER and LOCAL roots in
+  the S0 graph. Use a matching supply and isolated profiles for verification.
+  Keep earlier experimental profiles intact and outside the current
+  prototype's load contract. Explicitly scoped library tests and lifecycle
+  experiments use their own profiles and entry points.
 - Cold persistence tests must pair USER with the matching supply revision. WindowCatalog's independently produced platform supplies use deterministic IDs and common presenter schemas so that the same USER is portable. Older experimental schemas are not migrated. Preserve prior profiles instead of adding silent repair/reset paths.
 
 ## Porting and regression (backend / template work)
