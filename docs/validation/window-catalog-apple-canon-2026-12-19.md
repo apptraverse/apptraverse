@@ -49,7 +49,9 @@ saved separate USER and LOCAL stores.
 The composition fixture exercised the mounted SwiftUI windows through their
 presenters. The follow-up captured the native main and child windows before
 and after a cold start. The child has one fullscreen action. The main window
-also has the list and its three catalogue actions.
+also has the list and its three catalogue actions. In all three phases a
+native resize to 310 points put the actions below the list and the original
+frame restored its original viewport.
 
 The menu projection uses key-window notifications from the existing native
 host. SwiftUI renders the menus, and both menus use the shared graph commands.
@@ -81,7 +83,9 @@ tests=build/macos-debug/tests
 ## iOS
 
 Xcode 15.2 built the Intel Simulator Debug application, the embedded consumer
-and both native fixtures with the iOS 17.2 runtime. The embedded header has
+and both native fixtures with the iOS 17.2 SDK. It also built the ARM64 Debug
+application, embedded consumer and fixtures with the iPhoneOS 17.2 SDK.
+Both builds generated the same embedded header with
 SHA-256 `38888069ee9ccee91cc8f4041ecd3675cd704d4c10e9d616a356369e966a8fe7`.
 Independent export reproduced it, including the eight common Event prefabs
 and the iOS Settings event prefab.
@@ -98,6 +102,9 @@ cmake --build build/ios-simulator-debug --parallel 2 --target \
   ios_window_catalog_demo ios_window_catalog_demo_load_only
 python3 scripts/test_ios_window_catalog.py --build build/ios-simulator-debug \
   --device "$SIMULATOR_UDID" --artifacts "$EVIDENCE"
+cmake --build build/ios-device-debug --parallel 2 --target \
+  apptraverse_ios_window_catalog_acceptance_debug apptraverse_ios_window_catalog_acceptance_load_only \
+  ios_window_catalog_demo ios_window_catalog_demo_load_only
 ```
 
 ## Desktop and mobile coverage
@@ -106,7 +113,7 @@ python3 scripts/test_ios_window_catalog.py --build build/ios-simulator-debug \
 | --- | --- |
 | Windows | Source comparison against the shared graph and native presenter. |
 | Linux | Separate backend review. |
-| macOS | Debug and embedded builds, shared headless and Mac lifecycle tests, native main and child composition, embedded cold restart. |
+| macOS | Debug and embedded builds, shared headless and Mac lifecycle tests, native main and child composition and resize, embedded cold restart. |
 | Web | Separate backend review. |
 | Android | Separate backend review. |
-| iOS | Simulator Debug and embedded builds. CoreSimulator stopped the run before launch. |
+| iOS | Simulator and ARM64 Debug and embedded builds. CoreSimulator stopped the Simulator run before launch. |
