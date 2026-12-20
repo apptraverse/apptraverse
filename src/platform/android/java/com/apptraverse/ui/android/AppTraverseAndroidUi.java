@@ -370,42 +370,26 @@ public final class AppTraverseAndroidUi {
 
   /** Native viewport only for controls whose presenter opts into LOCAL scroll. */
   private static final class ListViewport extends ScrollView {
+    private static final long SCROLL_SETTLE_MS = 120;
     final LinearLayout list;
     long presenter;
-    boolean syncing = true, restored, userScrolling, touching, dispatchingInput;
+    boolean syncing, restored, userScrolling, userScrollChanged, touching, dispatchingInput;
     int layoutDepth, initialRow = -1, initialOffset, lastRow = -1, lastOffset;
-    int settleY, quietFrames;
-    final Runnable settle = new Runnable() {
-      @Override public void run() {
-        if (presenter == 0 || !userScrolling) return;
-        reportScroll();
-        quietFrames = getScrollY() == settleY ? quietFrames + 1 : 0;
-        settleY = getScrollY();
-        if (!touching && quietFrames >= 4) userScrolling = false;
-        else postOnAnimation(this);
+    final Runnable settle = this::finishUserScroll;
+    final android.view.ViewTreeObserver.OnPreDrawListener beforeDraw = this::restoreScroll;
+
+    boolean restoreScroll() {
+      if (presenter == 0 || restored || !isShown() || getHeight() <= 0 ||
+          isLayoutRequested() || list.isLayoutRequested() || list.getChildCount() == 0) return true;
+      if (initialRow >= 0 && initialRow < list.getChildCount()) {
+        View row = list.getChildAt(initialRow);
+        if (row.getHeight() <= 0) return true;
+        float density = getResources().getDisplayMetrics().density;
+        int offset = Math.min(Math.round(initialOffset * density), row.getHeight() - 1);
+        scrollTo(0, list.getTop() + row.getTop() + offset - viewportPaddingTop());
       }
-    };
-    final android.view.ViewTreeObserver.OnPreDrawListener beforeDraw = this::onBeforeDraw;
-    boolean onBeforeDraw() {
-      if (presenter == 0 || !isShown() || getHeight() <= 0 ||
-          isLayoutRequested() || list.isLayoutRequested()) return true;
-      if (!restored && list.getChildCount() > 0) {
-        layoutDepth++;
-        if (initialRow >= 0 && initialRow < list.getChildCount()) {
-          View row = list.getChildAt(initialRow);
-          float density = getResources().getDisplayMetrics().density;
-          int offset = Math.min(Math.max(0, Math.round(initialOffset * density)),
-              Math.max(0, row.getHeight() - 1));
-          scrollTo(0, row.getTop() + offset);
-        }
-        // Missing USER referent is a native fallback, never a LOCAL rewrite.
-        restored = true;
-        layoutDepth--;
-      }
-      if (syncing) {
-        syncing = false;
-        rememberScroll();
-      }
+      // Missing USER referent is a native fallback, never a LOCAL rewrite.
+      restored = true;
       return true;
     }
     ListViewport(Context context, LinearLayout rows, long nativePresenter) {
@@ -425,17 +409,19 @@ public final class AppTraverseAndroidUi {
     }
     @Override protected void onScrollChanged(int l, int t, int oldl, int oldt) {
       super.onScrollChanged(l, t, oldl, oldt);
-      reportScroll();
+      if (restored && userScrolling && !syncing && layoutDepth == 0 && t != oldt) {
+        userScrollChanged = true;
+        if (!touching) finishInput();
+      }
     }
     void beginInput() {
       removeCallbacks(settle);
       userScrolling = true;
-      quietFrames = 0;
-      settleY = getScrollY();
     }
     void finishInput() {
       removeCallbacks(settle);
-      postOnAnimation(settle);
+      // Coalesce native drag and fling positions before publishing the viewport.
+      postDelayed(settle, SCROLL_SETTLE_MS);
     }
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
       if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
@@ -480,31 +466,30 @@ public final class AppTraverseAndroidUi {
       boolean programmatic = !touching && !dispatchingInput;
       if (programmatic) layoutDepth++;
       super.requestChildFocus(child, focused);
-      if (programmatic) {
-        layoutDepth--;
-        rememberScroll();
-      }
+      if (programmatic) layoutDepth--;
     }
-    int[] currentAnchor() {
-      int y = getScrollY();
+    int viewportPaddingTop() {
+      return getClipToPadding() ? getPaddingTop() : 0;
+    }
+    void finishUserScroll() {
+      removeCallbacks(settle);
+      userScrolling = false;
+      if (!userScrollChanged) return;
+      userScrollChanged = false;
+      if (presenter == 0 || !restored || getHeight() <= 0) return;
+      int y = getScrollY() + viewportPaddingTop() - list.getTop();
+      float density = getResources().getDisplayMetrics().density;
       for (int i = 0; i < list.getChildCount(); ++i) {
         View row = list.getChildAt(i);
-        if (row.getBottom() > y) return new int[] {i,
-            Math.max(0, Math.round((y - row.getTop()) / getResources().getDisplayMetrics().density))};
+        if (row.getBottom() <= y) continue;
+        int offset = Math.max(0, Math.round((y - row.getTop()) / density));
+        if (i != lastRow || offset != lastOffset) {
+          lastRow = i;
+          lastOffset = offset;
+          nativeOnListScroll(presenter, i, offset);
+        }
+        return;
       }
-      return new int[] {-1, 0};
-    }
-    void rememberScroll() {
-      int[] anchor = currentAnchor();
-      lastRow = anchor[0]; lastOffset = anchor[1];
-    }
-    void reportScroll() {
-      if (presenter == 0 || !restored || syncing || layoutDepth != 0 ||
-          !userScrolling || !isShown()) return;
-      int[] anchor = currentAnchor();
-      if (anchor[0] < 0 || (anchor[0] == lastRow && anchor[1] == lastOffset)) return;
-      lastRow = anchor[0]; lastOffset = anchor[1];
-      nativeOnListScroll(presenter, lastRow, lastOffset);
     }
     void release() {
       presenter = 0;
@@ -512,6 +497,17 @@ public final class AppTraverseAndroidUi {
       removeCallbacks(settle);
       if (getViewTreeObserver().isAlive())
         getViewTreeObserver().removeOnPreDrawListener(beforeDraw);
+    }
+  }
+
+  /** Publish pending scroll observations before a host checkpoints its LOCAL state. */
+  public static void finishPendingListScroll(ViewGroup root) {
+    if (root instanceof ListViewport) {
+      ((ListViewport) root).finishUserScroll();
+      return;
+    }
+    for (int index = 0; index < root.getChildCount(); ++index) {
+      if (root.getChildAt(index) instanceof ViewGroup child) finishPendingListScroll(child);
     }
   }
 
@@ -531,8 +527,9 @@ public final class AppTraverseAndroidUi {
       if (!viewport.restored) {
         viewport.initialRow = row;
         viewport.initialOffset = offsetDip;
+        viewport.invalidate();
       }
-      viewport.invalidate();
+      viewport.syncing = false;
     }
   }
 
@@ -555,43 +552,44 @@ public final class AppTraverseAndroidUi {
   public static void bindListRow(LinearLayout list, int rowIndex, String label,
       boolean selected, long nativePresenter) {
     Context ctx = list.getContext();
-    float padPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12f,
+    int padding = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12f,
         ctx.getResources().getDisplayMetrics());
+    boolean added = rowIndex >= list.getChildCount();
     TextView row;
-    if (rowIndex < list.getChildCount()) {
-      row = (TextView) list.getChildAt(rowIndex);
-    } else {
+    if (added) {
       row = new TextView(ctx);
       row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
       listClientMount(list).textSizesSp.put(row, 16f);
       row.setClickable(true);
       row.setFocusable(true);
       list.addView(row, new LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT));
+          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+      row.setOnClickListener(view -> {
+        int index = list.indexOfChild(view);
+        if (index >= 0) nativeOnListSelection(nativePresenter, index);
+      });
+      // Native theme attributes retain focused/pressed/selected feedback.
+      row.setTextColor(themeColor(ctx, android.R.attr.textColorPrimary));
+      TypedValue selectable = new TypedValue();
+      ctx.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true);
+      row.setBackgroundResource(selectable.resourceId);
+    } else {
+      row = (TextView) list.getChildAt(rowIndex);
     }
-    row.setOnClickListener(new View.OnClickListener() {
-      @Override
-      public void onClick(View v) {
-        int index = list.indexOfChild(v);
-        if (index >= 0) {
-          nativeOnListSelection(nativePresenter, index);
-        }
-      }
-    });
-    row.setText(label);
-    row.setContentDescription(label);
-    row.setSelected(selected);
-
-    // Native theme attributes retain focused/pressed/selected feedback.
-    row.setTextColor(themeColor(ctx, android.R.attr.textColorPrimary));
-    TypedValue selectable = new TypedValue();
-    ctx.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true);
-    row.setBackgroundResource(selectable.resourceId);
-    row.setActivated(selected);
-    row.setTypeface(null, selected ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
-    row.setPadding((int) padPx, (int) padPx, (int) padPx, (int) padPx);
-    refreshParent(list);
+    boolean textChanged = added || !label.contentEquals(row.getText());
+    if (textChanged) {
+      row.setText(label);
+      row.setContentDescription(label);
+    }
+    boolean selectionChanged = added || row.isSelected() != selected;
+    if (selectionChanged) {
+      row.setSelected(selected);
+      row.setActivated(selected);
+      row.setTypeface(null, selected ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+    }
+    boolean paddingChanged = added || row.getPaddingTop() != padding;
+    if (paddingChanged) row.setPadding(padding, padding, padding, padding);
+    if (textChanged || selectionChanged || paddingChanged) refreshParent(list);
   }
 
   public static void clearListRows(LinearLayout list, int keepCount) {
