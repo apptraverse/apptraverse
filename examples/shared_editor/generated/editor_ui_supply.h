@@ -310,10 +310,9 @@ inline constexpr std::uint8_t kLayerBytes60[] = {
 };
 
 inline constexpr std::uint8_t kLayerBytes61[] = {
-    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x81, 0xbe, 0xff, 0x06,
-    0x4e, 0x78, 0xd0, 0x24, 0x45, 0x39, 0xfa, 0x6a, 0x8f, 0x42, 0x45, 0xa7,
-    0x32, 0x9e, 0x43, 0x97, 0x0e, 0x8a, 0x1b, 0x8d, 0x15, 0xa5, 0xff, 0xff,
-    0xfa, 0x8d, 0xa0, 0x00
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x7f, 0xbf, 0x07, 0x0e,
+    0x56, 0x75, 0x4e, 0xbe, 0x82, 0x0b, 0x3c, 0x8f, 0x27, 0xaf, 0xa5, 0x00,
+    0xd2, 0xd7, 0xff, 0xff, 0x64, 0x10, 0x00, 0x00
 };
 
 inline constexpr std::uint8_t kLayerBytes62[] = {
@@ -2067,10 +2066,9 @@ inline constexpr std::uint8_t kLayerBytes456[] = {
 };
 
 inline constexpr std::uint8_t kLayerBytes457[] = {
-    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x81, 0xbe, 0xff, 0x06,
-    0x4e, 0x78, 0xd0, 0x24, 0x45, 0x39, 0xfa, 0x6a, 0x8f, 0x42, 0x45, 0xa7,
-    0x32, 0x9e, 0x43, 0x97, 0x0e, 0x8a, 0x1b, 0x8d, 0x15, 0xa5, 0xff, 0xff,
-    0xfa, 0x8d, 0xa0, 0x00
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x7f, 0xbf, 0x07, 0x0e,
+    0x56, 0x75, 0x4e, 0xbe, 0x82, 0x0b, 0x3c, 0x8f, 0x27, 0xaf, 0xa5, 0x00,
+    0xd2, 0xd7, 0xff, 0xff, 0x64, 0x10, 0x00, 0x00
 };
 
 inline constexpr std::uint8_t kLayerBytes458[] = {
@@ -3334,7 +3332,68 @@ inline constexpr std::uint8_t kLayerBytes698[] = {
     0xff, 0xff, 0x8c, 0x7a, 0x00, 0x00
 };
 
-inline constexpr ae::ObjId::Type kSupplyConstantIds[] = {19503, 20608, 2116026626};
+inline constexpr std::uint8_t kLayerBytes699[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x7e, 0xfe, 0xfd, 0x7b,
+    0xff, 0xff, 0xf0, 0x00, 0x40, 0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes700[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0xeb, 0xbb, 0x3f,
+    0x45, 0x98, 0x61, 0xd0, 0xdb, 0xcb, 0x85, 0xff, 0xff, 0xf8, 0x93, 0xa0,
+    0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes701[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x7e, 0xfe, 0xfd, 0x7b,
+    0xff, 0xff, 0xf0, 0x00, 0x40, 0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes703[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x6f, 0x14, 0x46, 0x34, 0x39,
+    0xef, 0xee, 0xff, 0xff, 0xfd, 0xf0, 0x10, 0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes704[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xbe, 0x49, 0x62, 0x0c,
+    0x88, 0x3f, 0xff, 0xf0, 0x84, 0x80, 0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes705[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x7e, 0xfe, 0xfd, 0x7b,
+    0xff, 0xff, 0xf0, 0x00, 0x40, 0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes707[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x6a, 0xc0, 0x54, 0xf7, 0xff,
+    0xff, 0xe0, 0x00, 0x80, 0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes708[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x7e, 0xfe, 0xfd, 0x7b,
+    0xff, 0xff, 0xf0, 0x00, 0x40, 0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes710[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x7e, 0xfe, 0xfd, 0x7b,
+    0xff, 0xff, 0xf0, 0x00, 0x40, 0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes711[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x08, 0x80, 0x01, 0x66, 0x01, 0xe5,
+    0x2f, 0xba, 0xff, 0xff, 0xfd, 0xc1, 0x70, 0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes712[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x7e, 0xfe, 0xfd, 0x7b,
+    0xff, 0xff, 0xf0, 0x00, 0x40, 0x00
+};
+
+inline constexpr std::uint8_t kLayerBytes714[] = {
+    0x5d, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x68, 0x7e, 0xde, 0x1f, 0xaa,
+    0x9a, 0xcf, 0xff, 0xff, 0xf5, 0x73, 0x00, 0x00
+};
+
+inline constexpr ae::ObjId::Type kSupplyConstantIds[] = {19503, 20608, 2116026626, 2116157441, 2116157442, 2116157443, 2116157444, 2116157456, 2116157457};
 
 inline constexpr apptraverse::EmbeddedDistilledLayerRecord kLayers[] = {
     {19500u, 959714062u, static_cast<std::uint8_t>(0u), kLayerBytes0, sizeof(kLayerBytes0), 553},
@@ -3398,7 +3457,7 @@ inline constexpr apptraverse::EmbeddedDistilledLayerRecord kLayers[] = {
     {19515u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes58, sizeof(kLayerBytes58), 5},
     {19515u, 2869168373u, static_cast<std::uint8_t>(0u), kLayerBytes59, sizeof(kLayerBytes59), 14},
     {19516u, 454397374u, static_cast<std::uint8_t>(0u), kLayerBytes60, sizeof(kLayerBytes60), 83},
-    {19516u, 861210607u, static_cast<std::uint8_t>(0u), kLayerBytes61, sizeof(kLayerBytes61), 40},
+    {19516u, 861210607u, static_cast<std::uint8_t>(0u), kLayerBytes61, sizeof(kLayerBytes61), 32},
     {19516u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes62, sizeof(kLayerBytes62), 5},
     {19516u, 3486612257u, static_cast<std::uint8_t>(0u), kLayerBytes63, sizeof(kLayerBytes63), 9},
     {19517u, 262198775u, static_cast<std::uint8_t>(0u), &kEmptyLayerByte, 0},
@@ -3794,7 +3853,7 @@ inline constexpr apptraverse::EmbeddedDistilledLayerRecord kLayers[] = {
     {19732u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes454, sizeof(kLayerBytes454), 5},
     {19732u, 3486612257u, static_cast<std::uint8_t>(0u), kLayerBytes455, sizeof(kLayerBytes455), 9},
     {19758u, 454397374u, static_cast<std::uint8_t>(0u), kLayerBytes456, sizeof(kLayerBytes456), 83},
-    {19758u, 861210607u, static_cast<std::uint8_t>(0u), kLayerBytes457, sizeof(kLayerBytes457), 40},
+    {19758u, 861210607u, static_cast<std::uint8_t>(0u), kLayerBytes457, sizeof(kLayerBytes457), 32},
     {19758u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes458, sizeof(kLayerBytes458), 5},
     {19758u, 3486612257u, static_cast<std::uint8_t>(0u), kLayerBytes459, sizeof(kLayerBytes459), 9},
     {19784u, 454397374u, static_cast<std::uint8_t>(0u), kLayerBytes460, sizeof(kLayerBytes460), 83},
@@ -4036,9 +4095,25 @@ inline constexpr apptraverse::EmbeddedDistilledLayerRecord kLayers[] = {
     {2116026626u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes696, sizeof(kLayerBytes696), 5},
     {2116026626u, 3658420592u, static_cast<std::uint8_t>(0u), kLayerBytes697, sizeof(kLayerBytes697), 84},
     {2116026626u, 3658420592u, static_cast<std::uint8_t>(1u), kLayerBytes698, sizeof(kLayerBytes698), 40},
+    {2116157441u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes699, sizeof(kLayerBytes699), 5},
+    {2116157441u, 4127189516u, static_cast<std::uint8_t>(0u), kLayerBytes700, sizeof(kLayerBytes700), 15},
+    {2116157442u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes701, sizeof(kLayerBytes701), 5},
+    {2116157442u, 2738482936u, static_cast<std::uint8_t>(0u), &kEmptyLayerByte, 0},
+    {2116157442u, 3963049048u, static_cast<std::uint8_t>(0u), kLayerBytes703, sizeof(kLayerBytes703), 164},
+    {2116157443u, 2121969666u, static_cast<std::uint8_t>(0u), kLayerBytes704, sizeof(kLayerBytes704), 12},
+    {2116157443u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes705, sizeof(kLayerBytes705), 5},
+    {2116157443u, 2738482936u, static_cast<std::uint8_t>(0u), &kEmptyLayerByte, 0},
+    {2116157444u, 1699385982u, static_cast<std::uint8_t>(0u), kLayerBytes707, sizeof(kLayerBytes707), 8},
+    {2116157444u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes708, sizeof(kLayerBytes708), 5},
+    {2116157444u, 2738482936u, static_cast<std::uint8_t>(0u), &kEmptyLayerByte, 0},
+    {2116157456u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes710, sizeof(kLayerBytes710), 5},
+    {2116157456u, 4172049866u, static_cast<std::uint8_t>(0u), kLayerBytes711, sizeof(kLayerBytes711), 5},
+    {2116157457u, 2178182515u, static_cast<std::uint8_t>(0u), kLayerBytes712, sizeof(kLayerBytes712), 5},
+    {2116157457u, 2738482936u, static_cast<std::uint8_t>(0u), &kEmptyLayerByte, 0},
+    {2116157457u, 4238128386u, static_cast<std::uint8_t>(0u), kLayerBytes714, sizeof(kLayerBytes714), 10},
 };
 
-inline constexpr apptraverse::EmbeddedDistilledSupply kSupplyConstants = {kSupplyConstantIds, 3};
+inline constexpr apptraverse::EmbeddedDistilledSupply kSupplyConstants = {kSupplyConstantIds, 9};
 
 inline constexpr apptraverse::EmbeddedObjectScopeRecord kObjectScopes[] = {
     {19500u, 0u, 0u, false},
@@ -4252,9 +4327,15 @@ inline constexpr apptraverse::EmbeddedObjectScopeRecord kObjectScopes[] = {
     {21456u, 0u, 0u, false},
     {21482u, 0u, 0u, false},
     {2116026626u, 2116026626u, 0u, true},
+    {2116157441u, 2116157441u, 0u, true},
+    {2116157442u, 2116157442u, 2116157441u, true},
+    {2116157443u, 2116157443u, 2116157441u, true},
+    {2116157444u, 2116157444u, 2116157441u, true},
+    {2116157456u, 2116157456u, 0u, true},
+    {2116157457u, 2116157457u, 2116157456u, true},
 };
 
-inline constexpr apptraverse::EmbeddedDistilledGraph kEmbeddedGraph = {19500u, kSupplyConstants, kLayers, 699, kObjectScopes, 211, apptraverse::DecodeEmbeddedDistilledLayer};
+inline constexpr apptraverse::EmbeddedDistilledGraph kEmbeddedGraph = {19500u, kSupplyConstants, kLayers, 715, kObjectScopes, 217, apptraverse::DecodeEmbeddedDistilledLayer};
 
 }  // namespace shared_editor_ui
 }  // namespace embedded_distilled

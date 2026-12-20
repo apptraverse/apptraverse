@@ -24,20 +24,76 @@ APPTRAVERSE_REGISTER(EditorChoice);
 APPTRAVERSE_REGISTER(EditorChoiceEvent);
 namespace {
 std::optional<UiFactories> factories;
+constexpr ae::ObjId kEditorUiEventPrefabsId{0x7e220001};
+class EditorUiEventPrefabs final : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT(
+      "apptraverse::example::shared_editor::gui::EditorUiEventPrefabs",
+      EditorUiEventPrefabs, ae::Obj, 0)
+ protected:
+  EditorUiEventPrefabs() = default;
+ public:
+  explicit EditorUiEventPrefabs(ae::ObjProp prop) : Obj{prop} {}
+  EditorUiEvent::ptr editor;
+  EditorChoiceEvent::ptr choice;
+  ui::SetUiLocalizationSlotUtf8Event::ptr localization;
+  AE_OBJECT_REFLECT(AE_MMBR(editor), AE_MMBR(choice), AE_MMBR(localization))
+  template<class D> void Load(ae::Version<0>, D& d) {
+    d(base_, editor, choice, localization);
+  }
+  template<class D> void Save(ae::Version<0>, D& d) const {
+    d(base_, editor, choice, localization);
+  }
+};
+APPTRAVERSE_REGISTER(EditorUiEventPrefabs);
+
+EditorUiEventPrefabs::ptr UiEventPrefabs(ae::Domain& domain) {
+  return detail::LoadUiEventPrefabs<EditorUiEventPrefabs>(
+      domain, kEditorUiEventPrefabsId);
+}
+
 EditorUiEvent::ptr Make(EditorUi& root, UiAction action) {
-  auto event = EditorUiEvent::ptr::Create(ae::CreateWith{*root.domain});
+  auto prefabs = UiEventPrefabs(*root.domain);
+  auto event = detail::InstantiateUiEventPrefab(*root.domain, prefabs->editor);
   event->action = action;
-  event->view = EditorView{};
-  event->text.clear();
-  event->revision = 0;
-  event->start = 0;
-  event->end = 0;
-  event->command = 0;
-  event->update = EditorUpdateView{};
-  event->definition = {};
-  event->control_clone = {};
   return event;
 }
+
+ui::SetUiLocalizationSlotUtf8Event::ptr MakeLocalizationEvent(ae::Domain& domain) {
+  auto prefabs = UiEventPrefabs(domain);
+  return detail::InstantiateUiEventPrefab(domain, prefabs->localization);
+}
+
+#ifdef APPTRAVERSE_EDITOR_UI_PRODUCER
+template<class T>
+typename T::ptr AuthorUiEventPrefab(ae::Domain& domain, ae::ObjId id,
+                                   ae::ObjId owner) {
+  auto event = T::ptr::Create(ae::CreateWith{domain}.with_id(id));
+  event->SetObjectScope({id, owner, true});
+  event.SetFlags(event.flags() | ae::ObjFlags::kUnloadedByDefault);
+  return event;
+}
+
+void AuthorUiEventPrefabs(ae::Domain& domain) {
+  auto prefabs = EditorUiEventPrefabs::ptr::Create(
+      ae::CreateWith{domain}.with_id(kEditorUiEventPrefabsId));
+  prefabs->SetObjectScope({prefabs.id(), {}, true});
+  prefabs->editor = AuthorUiEventPrefab<EditorUiEvent>(
+      domain, ae::ObjId{0x7e220002}, prefabs.id());
+  prefabs->choice = AuthorUiEventPrefab<EditorChoiceEvent>(
+      domain, ae::ObjId{0x7e220003}, prefabs.id());
+  prefabs->localization = AuthorUiEventPrefab<ui::SetUiLocalizationSlotUtf8Event>(
+      domain, ae::ObjId{0x7e220004}, prefabs.id());
+  prefabs->localization->slot_index = 0;
+  SaveDistilledRoot(*prefabs);
+
+  auto user = EditorUiUserEventPrefabs::ptr::Create(
+      ae::CreateWith{domain}.with_id(kEditorUiUserEventPrefabsId));
+  user->SetObjectScope({user.id(), {}, true});
+  user->edit = AuthorUiEventPrefab<EditorUiUserEvent>(domain, ae::ObjId{0x7e220011}, user.id());
+  SaveDistilledRoot(*user);
+}
+#endif
+
 std::string InviteeEmailCaption(std::string const& locale) {
   if (locale == "ru") return "Email приглашённого";
   if (locale == "de") return "E-Mail des Gasts";
@@ -64,7 +120,7 @@ void SyncGoogleCaption(EditorUi& root) {
   }
   auto& label = *(*button)->label;
   if (label.Resolve(0) == caption) return;
-  auto event = ui::SetUiLocalizationSlotUtf8Event::ptr::Create(ae::CreateWith{*root.domain});
+  auto event = MakeLocalizationEvent(*root.domain);
   event->slot_index = 0;
   event->utf8 = std::move(caption);
   label.Commit(event);
@@ -81,6 +137,7 @@ void EnsureUiRegistration() {
   (void)&g_apptraverse_registrar_EditorLogoPresenter;
   (void)&g_apptraverse_registrar_EditorChoice;
   (void)&g_apptraverse_registrar_EditorChoiceEvent;
+  (void)&g_apptraverse_registrar_EditorUiEventPrefabs;
   EnsureEditorReleaseRegistration();
   EnsureEditorUiUserRegistration();
 }
@@ -116,7 +173,10 @@ void EditorChoice::SetOptions(std::vector<std::string> options,std::vector<std::
   bool same=options==values&&rows.size()==labels.size();
   if(same)for(std::size_t i=0;i<labels.size();++i)if(rows[i]->primary_text->Resolve(0)!=labels[i])same=false;
   if(same&&selection_index==index)return;
-  auto event=EditorChoiceEvent::ptr::Create(ae::CreateWith{*domain});event->values=std::move(options);event->selected=index;
+  auto prefabs = UiEventPrefabs(*domain);
+  auto event = detail::InstantiateUiEventPrefab(*domain, prefabs->choice);
+  event->values = std::move(options);
+  event->selected = index;
   if(same)event->rows=rows;
   else for(auto const& text:labels){
     auto row=ui::UiListRow::ptr::Create(ae::CreateWith{*domain});
@@ -192,7 +252,7 @@ void EditorUi::AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr defini
   if(!update.text.empty()){
     for(auto const& choice:choices){
       auto text=update.text.at(choice->role==kLocale?UpdateLanguage:UpdateReleaseCode);
-      if(choice->label->Resolve(0)!=text){auto event=ui::SetUiLocalizationSlotUtf8Event::ptr::Create(ae::CreateWith{*domain});event->slot_index=0;event->utf8=text;choice->label->Commit(event);}
+      if(choice->label->Resolve(0)!=text){auto event=MakeLocalizationEvent(*domain);event->slot_index=0;event->utf8=text;choice->label->Commit(event);}
     }
     for(auto const& button:buttons){
       unsigned slot=EditorUpdateTextCount;
@@ -204,7 +264,7 @@ void EditorUi::AcceptUpdate(EditorUpdateView value,ReleaseDefinition::ptr defini
         case kRestartApply:slot=UpdateRestartApply;break;case kPause:slot=UpdatePause;break;case kResume:slot=UpdateResume;break;
       }
       if(slot<EditorUpdateTextCount&&button->label->Resolve(0)!=update.text.at(slot)){
-        auto caption=ui::SetUiLocalizationSlotUtf8Event::ptr::Create(ae::CreateWith{*domain});
+        auto caption=MakeLocalizationEvent(*domain);
         caption->slot_index=0;caption->utf8=update.text.at(slot);button->label->Commit(caption);
       }
     }
@@ -510,6 +570,7 @@ void BuildUiBacking(ae::RamDomainStorage& backing) {
   FinalizeDistilledGraph(*root);
   StabilizeDistilledPersistentSnapshot(*root);
   SaveDistilledRoot(*root);
+  AuthorUiEventPrefabs(domain);
 }
 int ExportUiSupply(std::filesystem::path const& path) {
   std::error_code error;
