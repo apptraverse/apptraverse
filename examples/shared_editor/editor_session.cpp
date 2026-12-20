@@ -442,10 +442,22 @@ ae::ObjId BuildEditorSessionEventBacking(ae::RamDomainStorage& backing) {
 }
 #endif
 
-bool ResolveEditorUserEventOrigins(SharedGraphSnapshot& snapshot) {
+bool ValidateEditorUserGraph(SharedGraphSnapshot const& snapshot) {
+  if (snapshot.layers.contains(kSessionPrefabs) ||
+      snapshot.layers.contains(kCrashDocumentPrefab)) return false;
   ae::RamDomainStorage supply;
   InstallSessionEventBacking(supply);
-  return AddDocumentEventOrigins(snapshot, supply);
+  SharedEventOrigins origins;
+  for (auto const& [type, id] : kDocumentEventOrigins) {
+    auto const found = supply.state.find(id);
+    if (found == supply.state.end() || !found->second ||
+        !found->second->contains(type) || !supply.IsConstantObject(id)) return false;
+    origins.emplace(type, id);
+  }
+  for (auto const& [id, layers] : snapshot.layers) {
+    if (layers && layers->contains(CrashDocumentEvent::kClassId)) return false;
+  }
+  return ValidateSharedGraphSnapshot(snapshot, Document::kClassId, origins);
 }
 
 struct EditorSession::Impl {
@@ -1313,9 +1325,9 @@ struct EditorSession::Impl {
     deferred = std::make_unique<DeferredLink>();
     sync = std::make_unique<SharedSyncRuntime>(*domain, *model_storage, *deferred,
         Uid(), [this] { return Persist(); });
-    if (!sync->BindEventPrefab(prefabs->replace) ||
-        !sync->BindEventPrefab(prefabs->set_edit_enabled) ||
-        !sync->BindEventPrefab(prefabs->admit_peer)) {
+    if (!sync->BindEventPrefab(prefabs->replace, backing) ||
+        !sync->BindEventPrefab(prefabs->set_edit_enabled, backing) ||
+        !sync->BindEventPrefab(prefabs->admit_peer, backing)) {
       sync.reset();
       Error("Could not bind the editor's shared event prefabs");
       return false;
