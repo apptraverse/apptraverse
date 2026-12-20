@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 @testable import AppTraverseIosUI
 
 private final class MinimalScenario {
@@ -9,11 +10,21 @@ private final class MinimalScenario {
 
     init(directory: URL) {
         self.directory = directory
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         host = IosApplicationHost { ATCreateMinimalApplicationBridge(directory.path, $0) }
     }
 
     private func button(_ title: String) -> IosButtonAdapter {
         host.activeScene!.buttons.first { $0.title == title }!
+    }
+
+    @MainActor private func capture(_ name: String) {
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first { $0.isKeyWindow }!
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        try! image.pngData()!.write(to: directory.appendingPathComponent(name + ".png"))
     }
 
     @MainActor private func wait(_ name: String, until ready: () -> Bool) async {
@@ -26,9 +37,19 @@ private final class MinimalScenario {
         fflush(stdout)
     }
 
-    @MainActor func run() async {
+    @MainActor func run(cold: Bool) async {
         guard !started else { return }
         started = true
+        if cold {
+            await wait("cold MinimalApp restores the applied title and the disabled button") {
+                guard let main = self.host.activeScene, main.title == "Applied" else { return false }
+                return main.buttons.first { $0.controlID == 7101 }?.enabled == false &&
+                    main.lists.map(\.controlID) == [7102] && self.host.latestViewport.width > 0
+            }
+            capture("cold-main")
+            await finish("result-cold.txt")
+            return
+        }
         await wait("MinimalApp SwiftUI main layout mounts") {
             self.host.activeScene?.title == "Minimal App" &&
                 self.host.activeScene?.snapshot?.buttons.count == 2 &&
@@ -36,6 +57,9 @@ private final class MinimalScenario {
                 self.host.latestViewport.width > 0
         }
         let main = host.activeScene!
+        precondition(main.buttons.map(\.controlID).sorted() == [7101, 7103])
+        precondition(main.lists.map(\.controlID) == [7102])
+        capture("main")
         let list = main.lists[0]
         let row = list.rows[1].id
         list.select(row)
@@ -54,6 +78,9 @@ private final class MinimalScenario {
         }
         let detail = host.activeScene!
         precondition(detail !== main && host.pageTokens.count == 1)
+        precondition(detail.buttons.map(\.controlID).sorted() == [7201, 7203])
+        precondition(detail.lists.map(\.controlID) == [7202])
+        capture("detail")
         button("Close Detail").click()
         await wait("MinimalApp Close releases Detail and restores the same main state") {
             self.host.activeScene === main && self.host.scenes[detail.id] == nil &&
@@ -63,6 +90,10 @@ private final class MinimalScenario {
         await wait("MinimalApp saves separate USER and LOCAL on the continuing session") {
             self.host.lastBackgroundSaveExitCode() == 0 && self.host.activeScene === main
         }
+        await finish("result.txt")
+    }
+
+    @MainActor private func finish(_ result: String) async {
         let files = (FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)?
             .allObjects as? [URL] ?? []).filter { $0.lastPathComponent == "user.bin" }
         precondition(files.count == 2 && files.contains {
@@ -70,11 +101,11 @@ private final class MinimalScenario {
         })
         precondition(files.allSatisfy { !(try! Data(contentsOf: $0)).isEmpty })
         host.requestStop()
-        await wait("MinimalApp Debug stops and releases all presenters") {
+        await wait("MinimalApp stops and releases all presenters") {
             self.host.lastModelExitCode() == 0 && self.host.scenes.isEmpty &&
                 self.host.buttons.isEmpty && self.host.lists.isEmpty
         }
-        try! Data("PASS".utf8).write(to: directory.appendingPathComponent("result.txt"))
+        try! Data("PASS".utf8).write(to: directory.appendingPathComponent(result))
         exit(0)
     }
 }
@@ -83,10 +114,12 @@ private final class MinimalScenario {
 private struct MinimalIosAcceptance: App {
     @StateObject private var host: IosApplicationHost
     private let scenario: MinimalScenario
+    private let cold: Bool
 
     init() {
         ATRegisterMinimalIosApplication()
         let arguments = CommandLine.arguments
+        cold = arguments.contains("--cold")
         let run = arguments[arguments.firstIndex(of: "--run-id")! + 1]
         let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MinimalAppAcceptance")
@@ -98,7 +131,7 @@ private struct MinimalIosAcceptance: App {
 
     var body: some Scene {
         WindowGroup {
-            IosApplicationRootView(host: host).task { await scenario.run() }
+            IosApplicationRootView(host: host).task { await scenario.run(cold: cold) }
         }
     }
 }
