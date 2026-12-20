@@ -88,6 +88,17 @@ static std::vector<std::uint8_t> SaveDeviceProfile(
   return bytes;
 }
 
+static ae::ObjId CheckAuthoredEventOrigin(
+    Event::ptr const& event, ae::RamDomainStorage const& backing) {
+  auto loaded = event.Load();
+  CHECK(loaded);
+  auto const origin = loaded->origin_id();
+  CHECK(origin.is_valid() && origin != event.id());
+  CHECK(backing.state.contains(origin) && backing.IsConstantObject(origin));
+  CHECK(!backing.IsConstantObject(event.id()));
+  return origin;
+}
+
 static void TestEmbeddedUiLoadOnly() {
   auto const& graph = embedded_distilled::shared_editor_ui::kEmbeddedGraph;
   ae::RamDomainStorage first_supply;
@@ -113,6 +124,27 @@ static void TestEmbeddedUiLoadOnly() {
   CHECK(placement && placement->frame_dip == observation.frame_dip);
   CHECK(placement->preferred_monitor == observation.monitor_key);
   CHECK(app->device_state->appearance == appearance && user.state.empty());
+  auto user_prefabs = gui::EditorUiUserEventPrefabs::ptr::Declare(
+      ae::CreateWith{consumer}.with_id(gui::kEditorUiUserEventPrefabsId));
+  CHECK(user_prefabs.Load() && user_prefabs->edit.is_valid() &&
+        !user_prefabs->edit.is_loaded());
+  auto const authored_layers = supply.state;
+  editor::EditorView view;
+  view.ready = true;
+  view.in_room = true;
+  view.text = "From embedded BACKING";
+  view.revision = 1;
+  app->Accept(view);
+  app->EditAccount("from-supply@example.test");
+  CHECK(app->journal.size() == 2);
+  auto const& first = app->journal[0].event;
+  auto const& second = app->journal[1].event;
+  CHECK(first.id() != second.id());
+  auto const origin = CheckAuthoredEventOrigin(first, supply);
+  CHECK(CheckAuthoredEventOrigin(second, supply) == origin);
+  CHECK(app->TryReplayFromBase());
+  CHECK(app->view == view && app->account_input == "from-supply@example.test");
+  CHECK(supply.state == authored_layers);
   std::cout << "PASS embedded SharedEditor supply and cold LOCAL restore\n";
 }
 
@@ -294,6 +326,8 @@ int main(int argc, char** argv) {
   update.available_locales={"en","ru"};update.installed_locales={"en"};update.available_releases={0,1,2};update.text=strings->text;
   std::vector<std::pair<unsigned,std::string>> actions;root->update_action=[&](unsigned action,std::string value){actions.emplace_back(action,std::move(value));};
   root->AcceptUpdate(update,definition);CHECK((*locale)->values==update.available_locales);
+  CHECK(!(*locale)->journal.empty());
+  CheckAuthoredEventOrigin((*locale)->journal.back().event, backing);
   {
     auto signed_in = view;
     signed_in.signed_in = true;
@@ -311,6 +345,8 @@ int main(int argc, char** argv) {
       CHECK(translations);
       localized.text = translations->text;
       root->AcceptUpdate(std::move(localized), definition);
+      CHECK(!(*locale)->label->journal.empty());
+      CheckAuthoredEventOrigin((*locale)->label->journal.back().event, backing);
       CHECK(email_label->text == caption && email_input->accessible_label == email_label->text);
       CHECK(status->text.find("alice@example.test") != std::string::npos);
     }
@@ -341,15 +377,25 @@ int main(int argc, char** argv) {
     auto app=LoadApplication<gui::EditorUi>(model,gui::RootId());
     auto release=editor::BuildEditorRelease(0,APPTRAVERSE_EDITOR_TEST_ASSETS);editor::ReleaseDefinition::ptr supplied;
     std::vector<std::uint8_t> bytes;CHECK(SerializeNativeStorage(release,bytes)&&editor::AdoptEditorReleaseSupply(base,model,bytes,supplied));
-    auto prefs=gui::EditorUiUserRoot::ptr::Create(ae::CreateWith{model}.with_id(gui::UiUserRootId()));InitializeRuntimeNode(*prefs);prefs->SetImmediateEventCompaction(true);
+    auto prefs = gui::EditorUiUserRoot::ptr::Create(
+        ae::CreateWith{model}.with_id(gui::UiUserRootId()));
+    InitializeRuntimeNode(*prefs);
     auto clone=editor::CloneEditorControlPrefab(model);CHECK(clone.is_valid());prefs->Adopt(clone);app->AcceptControlClone(clone);
     app->edit_prefab_label=[&](std::string label){prefs->SetLabel(std::move(label));app->AcceptControlClone(prefs->control);};
     std::vector<ModelObjectProxy::ModelWork> queued;ModelObjectProxy native{[&](auto task){queued.push_back(std::move(task));}};
     native.Invoke(app.id(),&gui::EditorUi::EditPrefabLabel,std::string{"USER label \xF0\x9F\x8C\x8D"});queued.front()(model);
     CHECK(clone->label=="USER label \xF0\x9F\x8C\x8D"&&clone->badge.empty());
+    CHECK(prefs->journal.size() == 2);
+    auto const& adoption = prefs->journal[0].event;
+    auto const& label = prefs->journal[1].event;
+    CHECK(adoption.id() != label.id());
+    auto const user_event_origin = CheckAuthoredEventOrigin(adoption, base);
+    CHECK(CheckAuthoredEventOrigin(label, base) == user_event_origin);
+    prefs->SetImmediateEventCompaction(true);
     ae::RamDomainStorage own;CHECK(gui::SaveEditorUiUser(*prefs,user,own));
     CHECK(own.state.contains(gui::UiUserRootId())&&own.state.contains(clone.id()));
     CHECK(!own.state.contains(gui::RootId())&&!own.state.contains(editor::kEditorControlPrefabId));
+    CHECK(!own.state.contains(user_event_origin));
     std::vector<std::uint8_t> portable;CHECK(SerializeUserStorage(own,portable));
 
     ae::RamDomainStorage restored, latest, originating_local, receiving_local;

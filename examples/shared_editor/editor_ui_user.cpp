@@ -3,15 +3,33 @@
 namespace apptraverse::example::shared_editor::gui {
 APPTRAVERSE_REGISTER(EditorUiUserRoot);
 APPTRAVERSE_REGISTER(EditorUiUserEvent);
-void EnsureEditorUiUserRegistration(){(void)&g_apptraverse_registrar_EditorUiUserRoot;(void)&g_apptraverse_registrar_EditorUiUserEvent;}
-void EditorUiUserRoot::Adopt(ReleaseControlPrefab::ptr clone){
-  auto event=EditorUiUserEvent::ptr::Create(ae::CreateWith{*domain});
-  event->control=std::move(clone);event->label.clear();event->set_label=false;Commit(event);
+APPTRAVERSE_REGISTER(EditorUiUserEventPrefabs);
+void EnsureEditorUiUserRegistration() {
+  (void)&g_apptraverse_registrar_EditorUiUserRoot;
+  (void)&g_apptraverse_registrar_EditorUiUserEvent;
+  (void)&g_apptraverse_registrar_EditorUiUserEventPrefabs;
 }
-void EditorUiUserRoot::SetLabel(std::string label){
-  if(control->label==label)return;
-  auto event=EditorUiUserEvent::ptr::Create(ae::CreateWith{*domain});
-  event->control={};event->label=std::move(label);event->set_label=true;Commit(event);
+
+namespace {
+EditorUiUserEvent::ptr MakeUserEvent(ae::Domain& domain) {
+  auto prefabs = detail::LoadUiEventPrefabs<EditorUiUserEventPrefabs>(
+      domain, kEditorUiUserEventPrefabsId);
+  return detail::InstantiateUiEventPrefab(domain, prefabs->edit);
+}
+}  // namespace
+
+void EditorUiUserRoot::Adopt(ReleaseControlPrefab::ptr clone) {
+  auto event = MakeUserEvent(*domain);
+  event->control = std::move(clone);
+  event->set_label = false;
+  Commit(std::move(event));
+}
+void EditorUiUserRoot::SetLabel(std::string label) {
+  if (control->label == label) return;
+  auto event = MakeUserEvent(*domain);
+  event->label = std::move(label);
+  event->set_label = true;
+  Commit(std::move(event));
 }
 void EditorUiUserRoot::Apply(EditorUiUserEvent const& event){
   if(event.set_label)control->label=event.label;else control=event.control;
