@@ -185,7 +185,7 @@ FileLock::FileLock(fs::path const& path) {
   acquired_ = handle != INVALID_HANDLE_VALUE;
   handle_ = reinterpret_cast<std::intptr_t>(handle);
 #else
-  handle_ = open(path.c_str(), O_CREAT | O_RDWR, 0600);
+  handle_ = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   acquired_ = handle_ >= 0 && flock(static_cast<int>(handle_), LOCK_EX | LOCK_NB) == 0;
 #endif
 }

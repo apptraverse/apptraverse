@@ -214,12 +214,100 @@ int main() {
   Require(ApplyStatePackage(DeltaState(empty_before,empty_after,0,1),empty_before,empty_version),"empty native map delta apply");
   apptraverse::SerializeUserStorage(empty_before,exact);apptraverse::SerializeUserStorage(empty_after,expected);
   Require(exact==expected,"empty objects/classes and tombstone replacement preserved");
-  ae::RamDomainStorage user;apptraverse::OverlayDomainStorage overlay{user,r0,{kPrefabId,kSupplyId}};ae::Domain domain{overlay};
-  auto clone=ClonePrefab(domain);auto clone_id=clone.id();clone->name="custom";clone.Save();
+  auto runtime_prefabs = BuildRuntimePrefabs();
+  r0.state.insert(runtime_prefabs.state.begin(), runtime_prefabs.state.end());
+  r0.object_scopes.insert(runtime_prefabs.object_scopes.begin(), runtime_prefabs.object_scopes.end());
+  ae::RamDomainStorage user;
+  apptraverse::OverlayDomainStorage overlay{user, r0, {kPrefabId, kSupplyId}};
+  ae::Domain domain{overlay};
+  auto prefabs = apptraverse::LoadApplication<PrefabCatalog>(domain, kPrefabCatalogId);
+  Require(prefabs->text.is_valid() && !prefabs->text.is_loaded() &&
+          prefabs->user_changed.is_valid() && !prefabs->user_changed.is_loaded() &&
+          prefabs->local_changed.is_valid() && !prefabs->local_changed.is_loaded() &&
+          prefabs->download_changed.is_valid() && !prefabs->download_changed.is_loaded(),
+          "distilled prefab catalog retains lazy typed links");
+  auto clone = ClonePrefab(domain, prefabs->text);
+  auto clone_id = clone.id();
+  clone->name = "custom";
+  clone.Save();
+  Require(!clone->badge_available && !clone->owns_badge && clone->origin_id() == prefabs->text.id(),
+          "S0 clone has stable origin and no invented S1 layer");
+
+  auto owner = UserState::ptr::Create(ae::CreateWith{domain}.with_id(kUserId));
+  owner->language = "en"; owner->note = ""; owner->release = 0; owner->clones = {};
+  owner->event_prefab = prefabs->user_changed;
+  apptraverse::InitializeRuntimeNode(*owner);
+  owner->SetImmediateEventCompaction(false);
+  owner->Change(2, "initial", 0, clone);
+  owner->Change(1, "note after clone");
+  owner->Change(3, "custom", 0);
+  Require(owner->journal.size() == 3 && owner->journal.front().event->origin_id() == kUserChangedPrefabId &&
+          owner->journal.front().event.id() != owner->journal.back().event.id(),
+          "journal contains distinct native Event clones with a stable prefab origin");
+  owner.Save();
+  ae::Domain reloaded_domain{overlay};
+  auto reloaded = apptraverse::LoadApplication<UserState>(reloaded_domain, kUserId);
+  Require(reloaded->TryReplayFromBase() && reloaded->note == "note after clone" &&
+          reloaded->clones.size() == 1 && reloaded->clones.front().id() == clone_id &&
+          reloaded->clones.front().Load()->name == "custom",
+          "stored Event clones replay without producer bindings");
+
+  ae::RamDomainStorage local_store;
+  apptraverse::OverlayDomainStorage local_overlay{local_store, runtime_prefabs, {kLocalChangedPrefabId, kDownloadChangedPrefabId}};
+  ae::Domain local_domain{local_overlay};
+  auto local = DeviceState::ptr::Create(ae::CreateWith{local_domain}.with_id(kLocalId));
+  local->device = "test"; local->x = 0; local->y = 0; local->width = 1; local->height = 1; local->bytes_per_second = 0;
+  local->event_prefab = prefabs->local_changed;
+  apptraverse::InitializeRuntimeNode(*local);
+  local->Change(-20, 8, 300, 240, 6000);
+  auto download = DownloadNode::ptr::Create(ae::CreateWith{local_domain}.with_id(kDownloadId));
+  download->state = {0, {0, "en", InstallMode::Preferred}, "idle", "", {}, {}};
+  download->event_prefab = prefabs->download_changed;
+  apptraverse::InitializeRuntimeNode(*download);
+  download->Change({1, {1, "ru", InstallMode::Preferred}, "progress", "", {{"supply/1", 100, 20}}, {"supply/1"}});
+  Require(local->journal.size() == 1 && local->journal.front().event->origin_id() == kLocalChangedPrefabId &&
+          download->journal.size() == 1 && download->journal.front().event->origin_id() == kDownloadChangedPrefabId,
+          "LOCAL and download producers clone their authored Event roots");
+  local.Save();
+  download.Save();
+  Require(local_store.ReadObjectScope(local->journal.front().event.id()) == local->object_scope() &&
+          local_store.ReadObjectScope(download->journal.front().event.id()) == download->object_scope() &&
+          !user.state.contains(local.id()) && !user.state.contains(download.id()),
+          "LOCAL journal events retain ownership outside USER");
+  ae::Domain reloaded_local_domain{local_overlay};
+  auto reloaded_local = apptraverse::LoadApplication<DeviceState>(reloaded_local_domain, kLocalId);
+  auto reloaded_download = apptraverse::LoadApplication<DownloadNode>(reloaded_local_domain, kDownloadId);
+  Require(reloaded_local->TryReplayFromBase() && reloaded_local->x == -20 &&
+          reloaded_local->bytes_per_second == 6000 && reloaded_download->TryReplayFromBase() &&
+          reloaded_download->state.phase == "progress" && reloaded_download->state.files.front().received == 20,
+          "device frame, rate and download offsets restore through LOCAL replay");
+
   r0.state=r3.state;r0.object_scopes=r3.object_scopes;
-  ae::DomainGraph graph{&domain};auto loaded=graph.LoadVersion(ae::Version<1>{},*clone,clone.id());
-  Require(loaded.IsOk()&&clone->badge=="S1 / prefab R3","existing clone inherits new S1 through native origin");
+  r0.state.insert(runtime_prefabs.state.begin(), runtime_prefabs.state.end());
+  r0.object_scopes.insert(runtime_prefabs.object_scopes.begin(), runtime_prefabs.object_scopes.end());
+  clone->RefreshInheritedBadge();
+  Require(clone->badge_available && clone->badge=="S1 / prefab R3","existing clone inherits new S1 through native origin");
   Require(clone.id()==clone_id&&clone->name=="custom","clone identity and S0 override preserved");
   clone.Save();Require(user.Load({clone_id,TextObject::kClassId,1}).result==ae::DomainLoadResult::kEmpty,"inherited S1 not pinned in USER");
-  std::cout<<"PASS native localization, full/deltas, removals, base guard, S1 origin, identity, overrides, unordered/overlapping transport\n";
+  auto s1_clone = ClonePrefab(domain, prefabs->text);
+  s1_clone.Save();
+  Require(s1_clone->owns_badge && s1_clone->badge == "S1 / prefab R3" &&
+          user.Load({s1_clone.id(), TextObject::kClassId, 1}).result == ae::DomainLoadResult::kLoaded,
+          "S1 clone captures its own initial state at creation");
+  owner->Change(4, "unsaved user badge", 0);
+  clone->RefreshInheritedBadge();
+  Require(clone->badge == "unsaved user badge", "live S1 override survives a refresh before USER is saved");
+  {
+    ae::Domain publisher{r0};
+    auto next = apptraverse::LoadApplication<TextObject>(publisher, kPrefabId);
+    next->badge = "revised prefab";
+    next.Save();
+  }
+  ae::Domain revised_domain{overlay};
+  auto retained_clone = apptraverse::LoadApplication<TextObject>(revised_domain, s1_clone.id());
+  retained_clone->RefreshInheritedBadge();
+  auto new_clone = ClonePrefab(domain, prefabs->text);
+  Require(retained_clone->badge == "S1 / prefab R3" && new_clone->badge == "revised prefab",
+          "existing S1 layer beats revised prefab defaults used by new clones");
+  std::cout<<"PASS native localization, full/deltas, removals, base guard, typed prefab clone, Event replay, LOCAL ownership, S1 origin and overrides, unordered/overlapping transport\n";
 }
