@@ -19,6 +19,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
     private var application: ATMacCalendarApplication!
     private var clock: Timer?
     private var appearanceObserver: NSKeyValueObservation?
+    private var activationObserver: NSObjectProtocol?
     private var windowObservers: [UInt64: [NSObjectProtocol]] = [:]
     private var stopping = false
     private var activateMain = false
@@ -41,13 +42,16 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         host.nativeWindowDidBind = { [weak self] token, window in
             self?.observeWindow(window, token: token)
         }
-        host.setQuitTitle(quitTitle)
         host.willStopSession = { [weak self] in self?.stop() }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.updateApplicationQuitTitle() }
         notifications?.delegate = self
     }
 
     deinit {
         clock?.invalidate()
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         for observers in windowObservers.values {
             observers.forEach(NotificationCenter.default.removeObserver)
         }
@@ -76,7 +80,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         let previous = state
         objectWillChange.send()
         content.state = value
-        if previous?.language != value.language { host.setQuitTitle(quitTitle) }
+        if previous?.language != value.language { updateApplicationQuitTitle() }
         if previous == nil {
             installContent(value)
             appearanceObserver = NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) {
@@ -107,6 +111,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         guard !stopping, let state else { return }
         let isWidget = token == state.widgetToken
         if isWidget { window.level = state.pinned ? .floating : .normal }
+        else { updateApplicationQuitTitle() }
         if (isWidget ? state.widgetMaximized : state.mainMaximized) && !window.isZoomed { window.zoom(nil) }
         removeWindowObservers(token)
         let center = NotificationCenter.default
@@ -224,6 +229,20 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
 
     public var statusMenuTitle: String { localized("Google Calendar", "Календарь Google") }
     private var quitTitle: String { localized("Quit Calendar", "Выйти из календаря") }
+
+    private func updateApplicationQuitTitle() {
+        // Update the native label after SwiftUI mounts the standard command, preserving its action.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.stopping,
+                  let applicationMenu = NSApplication.shared.mainMenu?.items.first?.submenu,
+                  let quit = applicationMenu.items.first(where: {
+                      $0.keyEquivalent == "q" &&
+                          $0.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask) == .command
+                  }) else { return }
+            let title = self.quitTitle
+            if quit.title != title { quit.title = title }
+        }
+    }
 
     public var statusMenu: some View {
         Group {

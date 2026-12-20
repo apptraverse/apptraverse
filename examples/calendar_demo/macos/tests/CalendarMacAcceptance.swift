@@ -107,11 +107,6 @@ private final class CalendarAcceptance {
                 state.period == 3 && state.pinned && widget.level == .floating &&
                 host.windows[state.mainToken]?.softenDark == true
         }
-        await wait("the Calendar menu bar title and native Cmd+Q follow the Russian language selection") { [self] in
-            desktop.statusMenuTitle == "Календарь Google" &&
-                Self.quitMenuItem?.title == "Выйти из календаря"
-        }
-
         let workArea = main.screen!.visibleFrame
         let mainSize = CGSize(width: floor(workArea.width * 0.51),
                               height: min(500, floor(workArea.height * 0.62)))
@@ -127,6 +122,10 @@ private final class CalendarAcceptance {
             Self.same(main.frame, mainFrame) && Self.same(Self.topLeft(widget.frame), Self.topLeft(widgetFrame))
         }
         await verifyWidgetContentFit(in: widget, main: main)
+        await wait("the Calendar menu bar title and native Cmd+Q follow the Russian language selection") { [self] in
+            desktop.statusMenuTitle == "Календарь Google" &&
+                Self.quitMenuItem?.title == "Выйти из календаря"
+        }
         await verifyScrollThroughRowReplacement(in: main)
 
         desktop.windowAction(3)  // HideWidget

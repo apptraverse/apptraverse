@@ -339,7 +339,7 @@ private struct MacApplicationCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {}
         CommandGroup(replacing: .appTermination) {
-            Button(host.quitTitle, action: host.requestStop)
+            Button("Quit AppTraverse", action: host.requestStop)
                 .keyboardShortcut("q", modifiers: .command)
         }
         CommandGroup(after: .appSettings) {
@@ -400,7 +400,6 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
     @Published private(set) var menuGroups: [ATMacMenuGroupState] = []
     @Published private(set) var primaryWindowIsKey = false
     @Published private(set) var contextMenuItems: [ATMacMenuItemState] = []
-    @Published private(set) var quitTitle = "Quit AppTraverse"
     private(set) var buttons: [UInt64: MacButtonAdapter] = [:]
     private(set) var lists: [UInt64: MacListAdapter] = [:]
     let nativeWindows = MacNativeWindows()
@@ -421,10 +420,6 @@ public final class MacApplicationHost: NSObject, ObservableObject, ATMacApplicat
                                  view: AnyView, overlayControl: UInt32 = 0) {
         windows[parent]!.pendingCustom[token] = MacCustomContent(
             id: token, controlID: order, overlayControlID: overlayControl, view: view)
-    }
-
-    public func setQuitTitle(_ title: String) {
-        if quitTitle != title { quitTitle = title }
     }
 
     public func setWindowContentFit(maximumWidth: CGFloat, token: UInt64) {
