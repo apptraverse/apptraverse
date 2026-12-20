@@ -260,7 +260,7 @@ void WebListContainerPresenter::SyncFromMirror() {
   }
   if (notify_list_selection_change) {
     ApptraverseListApplySelection(dom_refs_->list_element,
-                                  container->selection_index);
+                                  container->PresentationSelectionIndex());
   }
   applying_mirror_sync_ = false;
 

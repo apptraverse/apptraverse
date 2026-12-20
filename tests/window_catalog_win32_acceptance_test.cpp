@@ -12,6 +12,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iomanip>
+#include <random>
+#include <sstream>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -180,10 +183,17 @@ struct ActiveDemoProcess {
   }
 };
 
+std::string NewProfileId() {
+  std::random_device random;
+  std::ostringstream id;
+  id << std::hex << std::setfill('0');
+  for (int i = 0; i != 4; ++i) id << std::setw(8) << random();
+  return id.str();
+}
+
 std::filesystem::path FreshStateDir(char const* tag) {
-  auto dir = std::filesystem::temp_directory_path() / "apptraverse_test" / tag;
+  auto dir = std::filesystem::temp_directory_path() / "apptraverse_test" / (std::string{tag} + "_" + NewProfileId());
   std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
   std::filesystem::create_directories(dir, ec);
   return dir;
 }
@@ -615,12 +625,8 @@ ae::ObjId CatalogLocaleObjId() {
 }
 
 std::filesystem::path NegativeStateDir(char const* suffix) {
-  auto dir = std::filesystem::temp_directory_path() / "apptraverse_test" /
-             ("window_catalog_win32_acceptance_" + std::string{suffix});
-  std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
-  std::filesystem::create_directories(dir, ec);
-  return dir;
+  auto const tag = "window_catalog_win32_acceptance_" + std::string{suffix};
+  return FreshStateDir(tag.c_str());
 }
 
 void CopyStateDir(std::filesystem::path const& from,
@@ -1742,7 +1748,7 @@ void RunMenuLocalPersistenceAcceptance() {
     ExpectListRows(main, {L"Окно 1"});
     CloseProcessGracefully(main, cold.pi); cold.Release();
   }
-  // USER-only transfer preserves windows but does not carry language or theme.
+  // USER-only transfer preserves entries; visibility, language and theme stay LOCAL.
   auto const portable_profile = FreshStateDir("window_catalog_menu_user_only");
   CHECK(std::filesystem::copy_file(profile / "user.bin", portable_profile / "user.bin"));
   auto const portable = ReadDemoProfile(portable_profile, false);
@@ -1751,7 +1757,8 @@ void RunMenuLocalPersistenceAcceptance() {
   {
     ActiveDemoProcess transferred{StartDemo(exe, portable_profile)};
     HWND main = WaitCatalogMainWindow(transferred.pi.dwProcessId, std::chrono::seconds{30});
-    CHECK(main); WaitChromeReady(main); ExpectChromeEn(main); ExpectListRows(main, {L"Window 1"});
+    CHECK(main); WaitChromeReady(main); ExpectChromeEn(main); ExpectListRows(main, {L"Window 1 (Closed)"});
+    CHECK(TopLevelWindowsForPid(transferred.pi.dwProcessId).size() == 1);
     CloseProcessGracefully(main, transferred.pi); transferred.Release();
   }
 }
@@ -1846,6 +1853,10 @@ void RunFullscreenRestartPersistenceAcceptance() {
     ActiveDemoProcess process{StartDemo(load_only, transfer)};
     HWND const main = WaitCatalogMainWindow(process.pi.dwProcessId, std::chrono::seconds{30});
     CHECK(main); WaitChromeReady(main);
+    ExpectListRows(main, {L"Window 1 (Closed)"});
+    CHECK(TopLevelWindowsForPid(process.pi.dwProcessId).size() == 1);
+    SelectListIndex(main, 0);
+    ClickControl(main, kOpenControlId);
     HWND child = nullptr;
     CHECK(WaitUntil(std::chrono::seconds{10}, [&] {
       child = FindTopLevelWithTitle(process.pi.dwProcessId, L"Window 1");

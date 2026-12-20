@@ -83,6 +83,7 @@ void WindowCatalogNativeRuntime::SetPresentationRoot(JNIEnv* env,
   if (!host_) {
     startup_environment_ = ui::android::CaptureAndroidDeviceEnvironment(env, activity);
     android::AndroidApplicationHostCallbacks callbacks;
+    callbacks.prepare_ui_presenters = PrepareWindowCatalogPresentation;
     callbacks.run_model = [this](ApplicationPublishedCallback on_published) {
       return RunWindowCatalogAndroidModel(profile_, runtime_,
                                           std::move(on_published), startup_environment_);

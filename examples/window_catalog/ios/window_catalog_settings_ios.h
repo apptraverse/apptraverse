@@ -4,6 +4,8 @@
 
 namespace apptraverse {
 
+inline constexpr ae::ObjId::Type kIosCatalogSettingsPresentedPrefabId = 900;
+
 class SetIosCatalogSettingsPresentedEvent;
 
 class IosCatalogUiState : public NodeFor<IosCatalogUiState, CatalogUiState> {
@@ -15,9 +17,14 @@ class IosCatalogUiState : public NodeFor<IosCatalogUiState, CatalogUiState> {
   explicit IosCatalogUiState(ae::ObjProp prop) : NodeFor{prop} {}
 
   bool settings_presented;
-  AE_OBJECT_REFLECT(AE_MMBR(settings_presented))
-  template<class D> void Load(ae::Version<0>, D& d) { d(base_, settings_presented); }
-  template<class D> void Save(ae::Version<0>, D& d) const { d(base_, settings_presented); }
+  ae::ObjPtr<SetIosCatalogSettingsPresentedEvent> settings_presented_prefab;
+  AE_OBJECT_REFLECT(AE_MMBR(settings_presented), AE_MMBR(settings_presented_prefab))
+  template<class D> void Load(ae::Version<0>, D& d) {
+    d(base_, settings_presented, settings_presented_prefab);
+  }
+  template<class D> void Save(ae::Version<0>, D& d) const {
+    d(base_, settings_presented, settings_presented_prefab);
+  }
 
   using CatalogUiState::Apply;
   void Apply(SetIosCatalogSettingsPresentedEvent const& event);

@@ -1,12 +1,36 @@
 #include "window_catalog_prepare.h"
 
 #include "window_catalog_model.h"
+#include "window_catalog_ids.h"
+#include "apptraverse/noninteractive_crt.h"
 
 #include "apptraverse/ui/ui_presented_window_lifecycle.h"
 
 namespace apptraverse {
 
+bool ValidateWindowCatalogPersistedPartitions(ae::RamDomainStorage const& user,
+                                               ae::RamDomainStorage const& local) {
+  auto has_layer = [](ae::RamDomainStorage const& partition, ae::ObjId id, std::uint32_t type) {
+    if (partition.state.empty() && partition.object_scopes.empty()) return true;
+    auto found = partition.state.find(id);
+    return found != partition.state.end() && found->second && found->second->contains(type);
+  };
+  if (!has_layer(user, ae::ObjId{window_catalog_demo::ToObjId(window_catalog_demo::ObjId::Catalog)},
+                 WindowCatalog::kClassId)) {
+    WriteFatalStderr("fatal: unsupported WindowCatalog USER prototype partition; preserve it and use a fresh isolated S0 profile\n");
+    return false;
+  }
+  if (!has_layer(local, ae::ObjId{window_catalog_demo::ToObjId(window_catalog_demo::ObjId::PresentationState)},
+                 CatalogPresentationState::kClassId)) {
+    WriteFatalStderr("fatal: unsupported WindowCatalog LOCAL prototype partition; preserve it and use a fresh isolated S0 profile\n");
+    return false;
+  }
+  return true;
+}
+
+
 void PrepareWindowCatalogForRun(WindowCatalog& catalog) {
+  catalog.PresentationState();
   catalog.persisted.device_state.Load();
   ui::LoadPresentedWindow(catalog.persisted.main_window);
   catalog.persisted.list.Load();
@@ -36,6 +60,7 @@ void PrepareWindowCatalogForRun(WindowCatalog& catalog) {
   catalog.MaterializeCatalogStrings(language);
   catalog.RefreshChromeButtonEnabledState();
   RestoreLoadedCatalogWindows(catalog);
+  catalog.EnableLocalWindowLifecycle();
 }
 
 }  // namespace apptraverse

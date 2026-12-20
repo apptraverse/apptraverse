@@ -128,7 +128,7 @@ std::vector<HWND> HwndsForCatalogDesktopZOrder(
   }
   std::vector<HWND> ordered;
   std::unordered_set<HWND> placed;
-  for (auto const& window_ref : catalog.persisted.window_order) {
+  for (auto const& window_ref : catalog.WindowOrder()) {
     auto const it = id_to_hwnd.find(window_ref.id().id());
     if (it == id_to_hwnd.end()) {
       continue;
@@ -148,7 +148,7 @@ std::vector<HWND> HwndsForCatalogDesktopZOrder(
 }
 
 void RestoreCatalogDesktopZOrder(apptraverse::WindowCatalog& catalog) {
-  if (catalog.persisted.window_order.empty()) {
+  if (catalog.WindowOrder().empty()) {
     return;
   }
   ApplyDesktopWindowsZOrderTopToBottom(HwndsForCatalogDesktopZOrder(catalog));
@@ -277,10 +277,11 @@ int main(int argc, char** argv) {
     auto& catalog =
         static_cast<apptraverse::WindowCatalog&>(application_root);
     RestoreCatalogDesktopZOrder(catalog);
-    auto& active = FindChildWindowPresenter(catalog, catalog.persisted.window_order.front().id());
+    auto& active = FindChildWindowPresenter(catalog, catalog.WindowOrder().front().id());
     SetForegroundWindow(active.hwnd());
   };
   callbacks.prepare_ui_presenters = [&session](ae::Obj& ui_root) {
+    apptraverse::PrepareWindowCatalogPresentation(ui_root);
     WireWindowCatalogMainNativeFrameQueue(ui_root,
                                           session.main_native_frame_queue);
   };

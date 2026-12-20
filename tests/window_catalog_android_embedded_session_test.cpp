@@ -1,5 +1,8 @@
 #include <cstdlib>
 #include <filesystem>
+#include <iomanip>
+#include <random>
+#include <sstream>
 #include <iostream>
 
 #include "aether-objects/domain_storage/ram_domain_storage.h"
@@ -7,6 +10,7 @@
 
 #include "apptraverse/single_file_user_storage.h"
 #include "apptraverse/distill.h"
+#include "apptraverse/client_local_state.h"
 #include "apptraverse/embedded_distilled_domain.h"
 #include "apptraverse/overlay_domain_storage.h"
 
@@ -37,27 +41,35 @@ WindowHolder* AsHolder(ui::UiListRow::ptr const& row) {
   return static_cast<WindowHolder*>(row.operator->());
 }
 
+std::string NewProfileId() {
+  std::random_device random;
+  std::ostringstream id;
+  id << std::hex << std::setfill('0');
+  for (int i = 0; i != 4; ++i) id << std::setw(8) << random();
+  return id.str();
+}
+
 std::filesystem::path TestDir(char const* name) {
   auto const dir =
-      std::filesystem::temp_directory_path() / "apptraverse_test" / name;
+      std::filesystem::temp_directory_path() / "apptraverse_test" / (std::string{name} + "_" + NewProfileId());
   std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
   std::filesystem::create_directories(dir, ec);
   return dir;
 }
 
 void SaveCatalogAtBackgroundBoundary(WindowCatalog& catalog,
                                      ae::RamDomainStorage& user,
+                                     ae::RamDomainStorage& local,
                                      std::filesystem::path const& user_dir) {
   SaveWindowCatalogPersistentSnapshot(catalog);
   CHECK(SaveUserStorageFile(user, user_dir));
+  CHECK(SaveUserStorageFile(local, user_dir / "local"));
   CHECK(std::filesystem::is_regular_file(user_dir / "user.bin"));
   std::size_t files = 0;
   for (auto const& entry : std::filesystem::recursive_directory_iterator(user_dir)) {
-    CHECK(entry.is_regular_file());
-    ++files;
+    if (entry.is_regular_file()) ++files;
   }
-  CHECK(files == 1);
+  CHECK(files == 2);
 }
 
 void ExpectNoLocalizationSupplyBodiesInUser(
@@ -96,9 +108,10 @@ void TestAndroidEmbeddedBackingUserColdLoadWithoutNormalize() {
 
   auto const user_dir =
       TestDir("window_catalog_android_embedded_session");
-  ae::RamDomainStorage user_storage;
+  ae::RamDomainStorage user_storage, local_storage;
+  ClientLocalDomainStorage routed{user_storage, local_storage, backing, CollectClientLocalRoots(backing)};
   OverlayDomainStorage overlay{
-      user_storage, backing,
+      routed, backing,
       EmbeddedSupplyConstantIdSet(
           embedded_distilled::window_catalog::kEmbeddedGraph)};
 
@@ -121,21 +134,43 @@ void TestAndroidEmbeddedBackingUserColdLoadWithoutNormalize() {
     holder1_id = AsHolder(catalog->persisted.list->rows[1])->obj_id;
     open_window_id = AsHolder(catalog->persisted.list->rows[1])->window.id();
     CHECK(std::filesystem::is_empty(user_dir));
-    SaveCatalogAtBackgroundBoundary(*catalog, user_storage, user_dir);
+    SaveCatalogAtBackgroundBoundary(*catalog, user_storage, local_storage, user_dir);
     ExpectNoLocalizationSupplyBodiesInUser(*catalog, overlay, user_storage);
     CHECK(backing.state == backing_snapshot);
     catalog.Reset();
   }
 
   {
+    ae::RamDomainStorage portable_user, own_local;
+    CHECK(LoadUserStorageFile(portable_user, user_dir));
+    ClientLocalDomainStorage portable_routed{portable_user, own_local, backing,
+                                            CollectClientLocalRoots(backing)};
+    OverlayDomainStorage portable_overlay{portable_routed, backing,
+        EmbeddedSupplyConstantIdSet(embedded_distilled::window_catalog::kEmbeddedGraph)};
+    ae::Domain destination{portable_overlay};
+    auto catalog = LoadApplication<WindowCatalog>(destination, kCatalogId);
+    PrepareWindowCatalogForRun(*catalog);
+    CHECK(catalog->persisted.list->rows.size() == 2);
+    CHECK(!catalog->SelectedHolder().is_valid());
+    CHECK(catalog->WindowOrder().size() == 1);
+    CHECK(catalog->ResolveActiveWindow().id() == catalog->persisted.main_window.id());
+    for (auto const& row : catalog->persisted.list->rows) {
+      CHECK(!catalog->IsHolderWindowOpen(*AsHolder(row)));
+      CHECK(!AsHolder(row)->window.is_loaded());
+    }
+  }
+
+  {
     // The second model has no objects or in-memory USER bytes from the first.
-    ae::RamDomainStorage cold_user;
+    ae::RamDomainStorage cold_user, cold_local;
     CHECK(LoadUserStorageFile(cold_user, user_dir));
+    CHECK(LoadUserStorageFile(cold_local, user_dir / "local"));
     ae::RamDomainStorage cold_backing;
     InstallEmbeddedDistilledBacking(
         cold_backing, embedded_distilled::window_catalog::kEmbeddedGraph);
+    ClientLocalDomainStorage cold_routed{cold_user, cold_local, cold_backing, CollectClientLocalRoots(cold_backing)};
     OverlayDomainStorage cold_overlay{
-        cold_user, cold_backing,
+        cold_routed, cold_backing,
         EmbeddedSupplyConstantIdSet(
             embedded_distilled::window_catalog::kEmbeddedGraph)};
     ae::Domain cold_domain{cold_overlay};
@@ -147,8 +182,10 @@ void TestAndroidEmbeddedBackingUserColdLoadWithoutNormalize() {
     CHECK(AsHolder(catalog->persisted.list->rows[1])->window.id() ==
           open_window_id);
     CHECK(!AsHolder(catalog->persisted.list->rows[0])->window.is_loaded());
+    CHECK(!AsHolder(catalog->persisted.list->rows[1])->window.is_loaded());
+    PrepareWindowCatalogForRun(*catalog);
     CHECK(AsHolder(catalog->persisted.list->rows[1])->window.is_loaded());
-    CHECK(catalog->persisted.list->selection_index == 1);
+    CHECK(catalog->persisted.list->PresentationSelectionIndex() == 1);
     CHECK(catalog->persisted.locale->language_index() == 0);
     CHECK(catalog->base.id() == catalog_base_id);
     CHECK(ResolveWindowCatalogHolderListRowText(
@@ -158,7 +195,7 @@ void TestAndroidEmbeddedBackingUserColdLoadWithoutNormalize() {
     catalog->AddWindow();
     catalog->persisted.list.Load();
     CHECK(catalog->persisted.list->rows.size() == 3);
-    SaveCatalogAtBackgroundBoundary(*catalog, cold_user, user_dir);
+    SaveCatalogAtBackgroundBoundary(*catalog, cold_user, cold_local, user_dir);
     CHECK(backing.state == backing_snapshot);
   }
 }
@@ -167,9 +204,10 @@ void TestAndroidClosePresentationFollowsBackend() {
   ae::RamDomainStorage backing;
   InstallEmbeddedDistilledBacking(
       backing, embedded_distilled::window_catalog::kEmbeddedGraph);
-  ae::RamDomainStorage user;
+  ae::RamDomainStorage user, local;
+  ClientLocalDomainStorage routed{user, local, backing, CollectClientLocalRoots(backing)};
   OverlayDomainStorage overlay{
-      user, backing, EmbeddedSupplyConstantIdSet(
+      routed, backing, EmbeddedSupplyConstantIdSet(
                          embedded_distilled::window_catalog::kEmbeddedGraph)};
   ae::Domain domain{overlay};
   auto catalog = LoadApplication<WindowCatalog>(domain, kCatalogId);

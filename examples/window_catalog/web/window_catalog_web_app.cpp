@@ -139,6 +139,7 @@ void WebWindowCatalogApp::Start(std::filesystem::path state_dir) {
 
   auto const environment = ui::web::ReadWebDeviceEnvironment();
   web::WebApplicationHostCallbacks callbacks;
+  callbacks.prepare_ui_presenters = PrepareWindowCatalogPresentation;
   callbacks.refresh_presentation_host = [](ui::web::WebPresentationHost& host) {
     host.mount = ApptraverseCatalogGetMountElement();
   };
@@ -150,7 +151,16 @@ void WebWindowCatalogApp::Start(std::filesystem::path state_dir) {
 #if !defined(APPTRAVERSE_WEB_CATALOG_FRESH_USER)
     if (!LoadUserStorageFile(user_storage_, state_dir_) ||
         !LoadUserStorageFile(local_storage_, state_dir_ / "local")) return 1;
-    if (local_storage_.state.empty()) {
+    std::error_code local_status_error;
+    bool const local_exists = std::filesystem::exists(
+        state_dir_ / "local" / "user.bin", local_status_error);
+    if (local_status_error) {
+      WriteFatalStderr("fatal: cannot inspect catalog LOCAL object state: ");
+      WriteFatalStderr(local_status_error.message().c_str());
+      WriteFatalStderr("\n");
+      return 1;
+    }
+    if (!local_exists) {
       // Optional initial LOCAL seed is a whole native object partition.
       // Existing LOCAL bypasses seed reads and wins in full.
       auto seed_dir = std::filesystem::path{"/persistent/local-seed"};
@@ -169,6 +179,7 @@ void WebWindowCatalogApp::Start(std::filesystem::path state_dir) {
     EM_ASM({ console.log('WINDOW_CATALOG_DEBUG_FRESH_USER'); });
 #endif
 
+    if (!ValidateWindowCatalogPersistedPartitions(user_storage_, local_storage_)) return 1;
     ApplicationModelSessionHooks<WindowCatalog> hooks;
     hooks.prepare = [environment](WindowCatalog& catalog) {
       catalog.persisted.device_state.Load();

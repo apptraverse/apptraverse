@@ -28,71 +28,45 @@ void WindowCatalog::NotifyChildCloseButtonFromUi(std::uint32_t window_obj_id) {
   button->NotifyClicked();
 }
 
+void WindowCatalog::SubmitWindowFrameFromUi(std::uint32_t window_obj_id,
+    std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height,
+    bool updates_restore_geometry) {
+  if (LiveWindowForNativeInput(*this, ae::ObjId{window_obj_id}) == nullptr) return;
+  // Native adapters report monitor, DPI and outer-frame DIPs through the
+  // ordinary UiDeviceState observation path. These client-pixel reports own
+  // only the viewport; they must not overwrite that precise LOCAL placement.
+  if (ae::ObjId{window_obj_id} == persisted.main_window.id())
+    SubmitMainClientViewportFromUi(width, height);
+  else SubmitHolderChildWindowClientSizeFromUi(window_obj_id, width, height);
+}
 void WindowCatalog::SubmitHolderChildWindowFrameFromUi(
     std::uint32_t window_obj_id, std::int32_t x, std::int32_t y,
     std::int32_t width, std::int32_t height, bool updates_restore_geometry) {
-  ae::ObjId const id{window_obj_id};
-  if (id == persisted.main_window.id() || width <= 0 || height <= 0) {
-    return;
-  }
-  auto* window = LiveWindowForNativeInput(*this, id);
-  if (window == nullptr) { return; }
-  window->SubmitFrameFromNative(x, y, width, height, updates_restore_geometry);
-  SubmitHolderChildWindowClientSizeFromUi(window_obj_id, width, height, 160);
+  SubmitWindowFrameFromUi(window_obj_id, x, y, width, height, updates_restore_geometry);
 }
-
 void WindowCatalog::SubmitWindowScreenFromUi(
     std::uint32_t window_obj_id, std::int32_t x, std::int32_t y,
     std::int32_t width, std::int32_t height) {
-  auto* window = LiveWindowForNativeInput(*this, ae::ObjId{window_obj_id});
-  if (window == nullptr) { return; }
-  window->SubmitScreenFromNative(x, y, width, height);
+  // Monitor/work-area topology is owned by UiDeviceState::ObserveEnvironment.
+  // The old screen callback no longer duplicates it on the portable window.
 }
-
 void WindowCatalog::SubmitHolderChildWindowClientSizeFromUi(
     std::uint32_t window_obj_id, std::int32_t width, std::int32_t height,
     std::int32_t density_dpi) {
-  if (width <= 0 || height <= 0) {
-    return;
-  }
-  ae::ObjId const wid{window_obj_id};
-  if (!wid.is_valid() || wid == persisted.main_window.id()) {
-    return;
-  }
-  // A queued native measurement may arrive after Close unloaded the graph.
-  // Validate current catalog membership before borrowing its window; Ptr::as
-  // requires a loaded object and cannot be called on an empty Domain::Find.
-  WindowHolder* holder = FindHolderForWindow(wid);
-  if (holder == nullptr || !IsHolderWindowOpen(*holder) ||
-      !holder->window.is_loaded()) {
-    return;
-  }
-  auto const& window = holder->window;
-  auto const layout = ComputeWindowCatalogChildCloseLayout(width, height, density_dpi);
-  auto const& presenter = *window->close_button_presenter;
-  if (window->client_width() == width && window->client_height() == height &&
-      presenter.layout_x == layout.x && presenter.layout_y == layout.y &&
-      presenter.layout_width == layout.width &&
-      presenter.layout_height == layout.height) {
-    return;
-  }
+  auto const id = ae::ObjId{window_obj_id};
+  if (width <= 0 || height <= 0 || id == persisted.main_window.id() ||
+      LiveWindowForNativeInput(*this, id) == nullptr) return;
+  auto& state = PresentationState();
+  auto const dpi = density_dpi > 0 ? density_dpi : 160;
+  for (auto const& value : state.child_viewports)
+    if (value.window_id == id && value.viewport.width == width &&
+        value.viewport.height == height && value.viewport.density_dpi == dpi) return;
   auto event = CloneCatalogEvent(*this, &CatalogEventPrefabs::child_viewport);
+  event->window_id = id;
   event->width = width;
   event->height = height;
-  event->density_dpi = density_dpi;
-  window->Commit(std::move(event));
-}
-
-void CatalogWindow::Apply(SetCatalogChildViewportEvent const& event) {
-  SetClientSizeInternal(event.width, event.height);
-  auto const layout = ComputeWindowCatalogChildCloseLayout(
-      event.width, event.height, event.density_dpi);
-  auto& presenter = *close_button_presenter;
-  presenter.layout_x = layout.x;
-  presenter.layout_y = layout.y;
-  presenter.layout_width = layout.width;
-  presenter.layout_height = layout.height;
-  NoteMaterializedChange();
+  event->density_dpi = dpi;
+  state.CommitPresentation(std::move(event));
 }
 
 }  // namespace apptraverse

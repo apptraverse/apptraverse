@@ -45,8 +45,9 @@ void BuildEventPrefabs(WindowCatalog& catalog) {
   p.selection = SetWindowCatalogSelectionEvent::ptr::Create(create(ObjId::SelectionEventPrefab));
   p.selection->holder = {};
   p.open = SetWindowCatalogOpenEvent::ptr::Create(create(ObjId::OpenEventPrefab));
-  p.open->holder = {};
+  p.open->window_id = {};
   p.open->open = false;
+  p.open->forget = false;
   p.order = SetWindowCatalogOrderEvent::ptr::Create(create(ObjId::OrderEventPrefab));
   p.order->ordered.clear();
   p.main_viewport = SetWindowCatalogMainClientViewportEvent::ptr::Create(create(ObjId::MainViewportEventPrefab));
@@ -54,6 +55,7 @@ void BuildEventPrefabs(WindowCatalog& catalog) {
   p.main_viewport->height = 0;
   p.main_viewport->density_dpi = 160;
   p.child_viewport = SetCatalogChildViewportEvent::ptr::Create(create(ObjId::ChildViewportEventPrefab));
+  p.child_viewport->window_id = {};
   p.child_viewport->width = 0;
   p.child_viewport->height = 0;
   p.child_viewport->density_dpi = 160;
@@ -195,7 +197,16 @@ WindowCatalog::ptr BuildWindowCatalogGraph(
 
   auto catalog = WindowCatalog::ptr::Create(
       ae::CreateWith{domain}.with_id(ToObjId(ObjId::Catalog)));
+  catalog->SetObjectScope({catalog.id(), {}, false});
+  domain.SetObjectScope(catalog.id());
   BuildEventPrefabs(*catalog);
+  auto presentation = CatalogPresentationState::ptr::Create(
+      ae::CreateWith{domain}.with_id(ToObjId(ObjId::PresentationState)));
+  presentation->selected = {};
+  presentation->window_order.clear();
+  presentation->main_client_viewport = {kMainClientWidth, kMainClientHeight, 160};
+  presentation->child_viewports.clear();
+  catalog->persisted.presentation_state = presentation;
 
   catalog->persisted.device_state = options.create_device
       ? options.create_device(domain, ae::ObjId{ToObjId(ObjId::DeviceState)})
@@ -204,7 +215,7 @@ WindowCatalog::ptr BuildWindowCatalogGraph(
   InitializeRuntimeNode(*catalog->persisted.device_state, *catalog);
 
   catalog->persisted.next_window_number = 1;
-  catalog->persisted.main_client_viewport = {kMainClientWidth, kMainClientHeight, 160};
+
 
   auto list = CatalogListContainer::ptr::Create(
       ae::CreateWith{domain}.with_id(ToObjId(ObjId::CatalogList)));
@@ -385,13 +396,14 @@ WindowCatalog::ptr BuildWindowCatalogGraph(
 
   list->catalog = catalog;
   catalog->persisted.list = list;
-  catalog->persisted.window_order.push_back(CatalogWindow::ptr::Declare(
+  presentation->window_order.push_back(CatalogWindow::ptr::Declare(
       ae::CreateWith{domain}.with_id(main_window.id()).with_flags(lazy_prefab_flags)));
 
-  catalog->persisted.main_client_viewport.width = kMainClientWidth;
-  catalog->persisted.main_client_viewport.height = kMainClientHeight;
-  catalog->persisted.main_client_viewport.density_dpi = 160;
+  presentation->main_client_viewport.width = kMainClientWidth;
+  presentation->main_client_viewport.height = kMainClientHeight;
+  presentation->main_client_viewport.density_dpi = 160;
 
+  InitializeRuntimeNode(*presentation, *catalog);
   InitializeRuntimeNode(*catalog);
   return catalog;
 }

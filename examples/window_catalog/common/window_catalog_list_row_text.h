@@ -11,7 +11,6 @@
 
 namespace apptraverse {
 
-bool IsWindowCatalogHolderWindowOpen(WindowHolder const& holder);
 
 std::string FormatWindowCatalogListRowText(WindowCatalogTexts const& texts,
                                            int language_index,

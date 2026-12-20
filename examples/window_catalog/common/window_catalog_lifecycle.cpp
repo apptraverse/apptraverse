@@ -91,7 +91,16 @@ int WindowCatalogModelSession::Run(
     WriteFatalStderr("fatal: cannot load catalog object state\n");
     return 1;
   }
-  if (local_storage.state.empty() && !local_seed_dir.empty()) {
+  std::error_code local_status_error;
+  bool const local_exists = std::filesystem::exists(
+      local_dir / "user.bin", local_status_error);
+  if (local_status_error) {
+    WriteFatalStderr("fatal: cannot inspect catalog LOCAL object state: ");
+    WriteFatalStderr(local_status_error.message().c_str());
+    WriteFatalStderr("\n");
+    return 1;
+  }
+  if (!local_exists && !local_seed_dir.empty()) {
     ae::RamDomainStorage seed;
     if (!LoadUserStorageFile(seed, local_seed_dir)) {
       WriteFatalStderr("fatal: cannot load initial LOCAL object state\n");
@@ -100,6 +109,7 @@ int WindowCatalogModelSession::Run(
     SeedClientLocalStorage(local_storage, seed);
   }
 #endif
+  if (!ValidateWindowCatalogPersistedPartitions(user_storage, local_storage)) return 1;
   hooks.prepare = [this](WindowCatalog& catalog) {
     catalog.persisted.device_state.Load();
     if (prepare_local_state) prepare_local_state(catalog);

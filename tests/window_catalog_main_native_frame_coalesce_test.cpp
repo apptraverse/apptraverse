@@ -2,6 +2,9 @@
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
+#include <iomanip>
+#include <random>
+#include <sstream>
 #include <iostream>
 #include <mutex>
 #include <thread>
@@ -40,11 +43,18 @@ namespace {
     }                                                                        \
   } while (false)
 
+std::string NewProfileId() {
+  std::random_device random;
+  std::ostringstream id;
+  id << std::hex << std::setfill('0');
+  for (int i = 0; i != 4; ++i) id << std::setw(8) << random();
+  return id.str();
+}
+
 std::filesystem::path TestDir(char const* name) {
   auto const dir =
-      std::filesystem::temp_directory_path() / "apptraverse_test" / name;
+      std::filesystem::temp_directory_path() / "apptraverse_test" / (std::string{name} + "_" + NewProfileId());
   std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
   std::filesystem::create_directories(dir, ec);
   return dir;
 }
@@ -117,10 +127,10 @@ void TestIndependentSessionsApplyDistinctFrames() {
   CHECK(posted_b.size() == 1);
   posted_a.front()(domain_a);
   posted_b.front()(domain_b);
-  CHECK(catalog_a->persisted.main_window->client_width() == 647);
-  CHECK(catalog_a->persisted.main_client_viewport.height == 480);
-  CHECK(catalog_b->persisted.main_window->client_width() == 327);
-  CHECK(catalog_b->persisted.main_client_viewport.height == 480);
+  CHECK(catalog_a->MainClientViewport().width == 647);
+  CHECK(catalog_a->MainClientViewport().height == 480);
+  CHECK(catalog_b->MainClientViewport().width == 327);
+  CHECK(catalog_b->MainClientViewport().height == 900);
   queue_a.ClosePosting();
   queue_b.ClosePosting();
 }
@@ -143,14 +153,15 @@ void TestCoalescedDrainAppliesFrameWithoutPersistingLocalLayout() {
                                    520, 880, false);
   CHECK(posted.size() == 1);
   posted.front()(domain);
-  CHECK(catalog->persisted.main_window->client_width() == 520);
-  CHECK(catalog->persisted.main_client_viewport.width == 640);
-  CHECK(catalog->persisted.main_client_viewport.height == 480);
+  CHECK(catalog->MainClientViewport().width == 520);
+  CHECK(catalog->MainClientViewport().height == 880);
+  CHECK(catalog->persisted.main_window->client_width() == 640);
+  CHECK(catalog->persisted.main_window->client_height() == 480);
   queue.ClosePosting();
 }
 
 
-void TestRestoreFrameSurvivesLaterLiveReports() {
+void TestCoalescedViewportReportsPreserveSemanticFrame() {
   struct Report {
     std::int32_t x;
     std::int32_t y;
@@ -177,6 +188,8 @@ void TestRestoreFrameSurvivesLaterLiveReports() {
     auto catalog = BuildWindowCatalogGraph(domain);
     PrepareWindowCatalogForRun(*catalog);
     auto window = catalog->persisted.main_window;
+    Report const authored{window->x(), window->y(), window->restore_client_width(),
+                          window->restore_client_height(), false};
     WindowCatalogMainNativeFrameQueue queue;
     std::deque<ModelObjectProxy::ModelWork> posted;
     queue.BindPostWork([&](ModelObjectProxy::ModelWork work) {
@@ -192,14 +205,12 @@ void TestRestoreFrameSurvivesLaterLiveReports() {
     posted.pop_front();
     work(domain);
     CHECK(posted.empty());
-    CHECK(window->x() == scenario.expected_restore.x);
-    CHECK(window->y() == scenario.expected_restore.y);
-    CHECK(window->restore_client_width() == scenario.expected_restore.width);
-    CHECK(window->restore_client_height() == scenario.expected_restore.height);
-    CHECK(window->client_width() == scenario.expected_live.width);
-    CHECK(window->client_height() == scenario.expected_live.height);
-    CHECK(catalog->persisted.main_client_viewport.width == 640);
-    CHECK(catalog->persisted.main_client_viewport.height == 480);
+    CHECK(window->x() == authored.x);
+    CHECK(window->y() == authored.y);
+    CHECK(window->restore_client_width() == authored.width);
+    CHECK(window->restore_client_height() == authored.height);
+    CHECK(catalog->MainClientViewport().width == scenario.expected_live.width);
+    CHECK(catalog->MainClientViewport().height == scenario.expected_live.height);
     queue.ClosePosting();
   }
 }
@@ -225,7 +236,7 @@ void TestReportsDuringDrainStayInAcceptedTask() {
     ae::ObjId window_id;
     bool posted{false};
   } context{queue, proxy, catalog->obj_id, window.id()};
-  window->BindMaterializedChangeNotifier(
+  catalog->PresentationState().BindMaterializedChangeNotifier(
       &context, [](void* opaque, Node&) {
         auto& ctx = *static_cast<DuringApply*>(opaque);
         if (ctx.posted) {
@@ -242,21 +253,17 @@ void TestReportsDuringDrainStayInAcceptedTask() {
   auto work = std::move(posted.front());
   posted.pop_front();
   work(domain);
-  window->ClearMaterializedChangeNotifier();
+  catalog->PresentationState().ClearMaterializedChangeNotifier();
   CHECK(context.posted);
   CHECK(task_count == 1);
   CHECK(posted.empty());
-  CHECK(window->x() == -211);
-  CHECK(window->y() == -123);
-  CHECK(window->restore_client_width() == 812);
-  CHECK(window->restore_client_height() == 610);
-  CHECK(window->client_width() == 1280);
-  CHECK(window->client_height() == 900);
-  CHECK(catalog->persisted.main_client_viewport.width == 640);
-  CHECK(catalog->persisted.main_client_viewport.height == 480);
+  CHECK(window->client_width() == 640);
+  CHECK(window->client_height() == 480);
+  CHECK(catalog->MainClientViewport().width == 1280);
+  CHECK(catalog->MainClientViewport().height == 900);
 
   // A subsequent live-only drain must not replay the consumed restore report.
-  window->SubmitFrameFromNative(-70, -80, 600, 400, true);
+  window->RequestFrame(-70, -80, 600, 400);
   queue.Post(&proxy, catalog->obj_id, window.id(), -8, -8, 1440, 960, false);
   CHECK(task_count == 2);
   CHECK(posted.size() == 1);
@@ -268,8 +275,10 @@ void TestReportsDuringDrainStayInAcceptedTask() {
   CHECK(window->y() == -80);
   CHECK(window->restore_client_width() == 600);
   CHECK(window->restore_client_height() == 400);
-  CHECK(window->client_width() == 1440);
-  CHECK(window->client_height() == 960);
+  CHECK(window->client_width() == 600);
+  CHECK(window->client_height() == 400);
+  CHECK(catalog->MainClientViewport().width == 1440);
+  CHECK(catalog->MainClientViewport().height == 960);
   queue.ClosePosting();
 }
 
@@ -280,7 +289,7 @@ void TestShutdownResizePersistAndColdLoad() {
       window_catalog_demo::ObjId::MainWindow)};
   auto const profile_dir = TestDir("wc_frame_shutdown_cold_embedded");
 
-  ae::RamDomainStorage model_storage;
+  ae::RamDomainStorage model_storage, model_local;
   ApplicationModelRuntime runtime;
   WindowCatalogMainNativeFrameQueue queue;
   queue.BindPostWork([&](ModelObjectProxy::ModelWork work) {
@@ -299,21 +308,25 @@ void TestShutdownResizePersistAndColdLoad() {
   };
   HoldSync hold;
   int session_result = 1;
+  ui::UiDisplayRect authored_frame;
 
   ApplicationModelSessionHooks<WindowCatalog> hooks;
   hooks.prepare = [&](WindowCatalog& catalog) {
     PrepareWindowCatalogForRun(catalog);
+    auto const& window = *catalog.persisted.main_window;
+    authored_frame = {window.x(), window.y(), window.restore_client_width(), window.restore_client_height()};
   };
   hooks.persist = [&](WindowCatalog& catalog) -> int {
     SaveWindowCatalogPersistentSnapshot(catalog);
     bool const saved = SaveUserStorageFile(model_storage, profile_dir);
     CHECK(saved);
+    CHECK(SaveUserStorageFile(model_local, profile_dir / "local"));
     return 0;
   };
 
   std::thread model_thread{[&] {
     session_result = RunEmbeddedApplicationModelSession(
-        model_storage, graph, runtime,
+        model_storage, model_local, graph, runtime,
         [&](ApplicationPublicationKind kind) {
           runtime.TakePublishedCopy();
           runtime.NotifyPublicationConsumed();
@@ -361,11 +374,13 @@ void TestShutdownResizePersistAndColdLoad() {
 
   ae::RamDomainStorage backing;
   InstallEmbeddedDistilledBacking(backing, graph);
-  ae::RamDomainStorage user_storage;
+  ae::RamDomainStorage user_storage, local_storage;
   bool const loaded = LoadUserStorageFile(user_storage, profile_dir);
   CHECK(loaded);
+  CHECK(LoadUserStorageFile(local_storage, profile_dir / "local"));
+  ClientLocalDomainStorage routed{user_storage, local_storage, backing, CollectClientLocalRoots(backing)};
   OverlayDomainStorage overlay{
-      user_storage, backing, EmbeddedSupplyConstantIdSet(graph)};
+      routed, backing, EmbeddedSupplyConstantIdSet(graph)};
   ae::Domain verify_domain{overlay};
   auto catalog = LoadApplication<WindowCatalog>(verify_domain, catalog_id);
   CHECK(catalog->obj_id == catalog_id);
@@ -374,14 +389,13 @@ void TestShutdownResizePersistAndColdLoad() {
   CHECK(main_window_id ==
         window_catalog_demo::ToObjId(window_catalog_demo::ObjId::MainWindow));
   catalog->persisted.main_window.Load();
-  CHECK(catalog->persisted.main_window->x() == -112);
-  CHECK(catalog->persisted.main_window->y() == 34);
-  CHECK(catalog->persisted.main_window->restore_client_width() == 812);
-  CHECK(catalog->persisted.main_window->restore_client_height() == 610);
-  CHECK(catalog->persisted.main_window->client_width() == 1280);
-  CHECK(catalog->persisted.main_window->client_height() == 900);
-  CHECK(catalog->persisted.main_client_viewport.width == 640);
-  CHECK(catalog->persisted.main_client_viewport.height == 480);
+  CHECK(catalog->persisted.main_window->x() == authored_frame.x);
+  CHECK(catalog->persisted.main_window->y() == authored_frame.y);
+  CHECK(catalog->persisted.main_window->restore_client_width() == authored_frame.width);
+  CHECK(catalog->persisted.main_window->restore_client_height() == authored_frame.height);
+  CHECK(catalog->MainClientViewport().width == 1280);
+  CHECK(catalog->MainClientViewport().height == 900);
+  for (auto const& [id, layers] : local_storage.state) CHECK(!user_storage.state.contains(id));
 }
 
 }  // namespace
@@ -392,7 +406,7 @@ int main() {
   apptraverse::test::TestIndependentSessionsApplyDistinctFrames();
   apptraverse::test::TestCoalescedQueuePostsSingleModelWork();
   apptraverse::test::TestCoalescedDrainAppliesFrameWithoutPersistingLocalLayout();
-  apptraverse::test::TestRestoreFrameSurvivesLaterLiveReports();
+  apptraverse::test::TestCoalescedViewportReportsPreserveSemanticFrame();
   apptraverse::test::TestReportsDuringDrainStayInAcceptedTask();
   apptraverse::test::TestShutdownResizePersistAndColdLoad();
   std::cout << "window_catalog_main_native_frame_coalesce_test OK\n";
