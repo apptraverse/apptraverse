@@ -30,6 +30,7 @@
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include "tests/calendar_fixture_events.h"
 #endif
 
@@ -641,6 +642,30 @@ std::vector<CalendarEvent> FixtureEvents(bool recovered) {
   }
   return events;
 }
+
+std::vector<CalendarEvent> FixtureSameLabelEvents() {
+  auto const minute = (UnixNow() / 60 + 30) * 60;
+  std::vector<CalendarEvent> events;
+  events.reserve(kFixtureEventCount);
+  for (std::size_t index = 0; index < kFixtureEventCount; ++index) {
+    auto const start = minute + 2 * static_cast<std::int64_t>(index);
+    events.push_back({"same-label-" + std::to_string(index), "Parallel meeting",
+                      {}, start, minute + 1800, false});
+  }
+  return events;
+}
+
+void ReorderFixtureEvents(std::vector<CalendarEvent>& events, std::filesystem::path const& root) {
+  std::ifstream marker{root / "reorder.marker"};
+  std::size_t anchor{};
+  if (!(marker >> anchor) || anchor == 0 || anchor >= events.size()) return;
+  auto& previous = events[anchor - 1];
+  auto& anchored = events[anchor];
+  // A repeated refresh must leave the already reordered events in place.
+  if (previous.id != "same-label-" + std::to_string(anchor - 1)) return;
+  previous.start_unix_seconds = anchored.start_unix_seconds + 1;
+  std::swap(previous, anchored);
+}
 #endif
 
 }  // namespace
@@ -808,7 +833,11 @@ class CalendarService::Impl {
       Publish(CalendarStatus::Offline);
       return;
     }
-    if (snapshot_.status != CalendarStatus::Ready) {
+    if (Environment("APPTRAVERSE_MAC_CALENDAR_TEST_PHASE") == "reorder") {
+      auto const root = Environment("APPTRAVERSE_MAC_CALENDAR_TEST_ROOT");
+      if (snapshot_.events.empty()) snapshot_.events = FixtureSameLabelEvents();
+      if (!root.empty()) ReorderFixtureEvents(snapshot_.events, root);
+    } else if (snapshot_.status != CalendarStatus::Ready) {
       snapshot_.events = FixtureEvents(snapshot_.status == CalendarStatus::Offline);
     }
     Publish(CalendarStatus::Ready);
