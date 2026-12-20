@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -77,17 +78,26 @@ class IosNativeViews final
     [owner_.delegate bridge:owner_ unloadButton:Token(presenter)];
   }
   void LoadListContainer(IosListContainerPresenter& presenter) override {
-    [owner_.delegate bridge:owner_ loadList:Token(presenter)];
+    auto const token = Token(presenter);
+    list_tokens_.insert(token);
+    [owner_.delegate bridge:owner_ loadList:token];
   }
   void SyncListContainer(IosListContainerPresenter& presenter) override {
     [owner_.delegate bridge:owner_ syncList:Token(presenter)];
   }
   void UnloadListContainer(IosListContainerPresenter& presenter) override {
-    [owner_.delegate bridge:owner_ unloadList:Token(presenter)];
+    auto const token = Token(presenter);
+    list_tokens_.erase(token);
+    [owner_.delegate bridge:owner_ unloadList:token];
+  }
+
+  bool OwnsList(uint64_t token) const {
+    return list_tokens_.contains(token);
   }
 
  private:
   __unsafe_unretained ATIosApplicationBridge* owner_;
+  std::unordered_set<uint64_t> list_tokens_;
 };
 
 }  // namespace
@@ -182,19 +192,28 @@ class IosNativeViews final
 - (instancetype)initWithParentToken:(uint64_t)parentToken
                                rows:(NSArray<ATIosListRowState*>*)rows
                         selectedRow:(NSInteger)selectedRow
-                          controlID:(uint32_t)controlID;
+                          controlID:(uint32_t)controlID
+                    restoresScroll:(BOOL)restoresScroll
+                   scrollRowIdentity:(uint64_t)scrollRowIdentity
+                     scrollOffsetDip:(int32_t)scrollOffsetDip;
 @end
 
 @implementation ATIosListState
 - (instancetype)initWithParentToken:(uint64_t)parentToken
                                rows:(NSArray<ATIosListRowState*>*)rows
                         selectedRow:(NSInteger)selectedRow
-                          controlID:(uint32_t)controlID {
+                          controlID:(uint32_t)controlID
+                    restoresScroll:(BOOL)restoresScroll
+                   scrollRowIdentity:(uint64_t)scrollRowIdentity
+                     scrollOffsetDip:(int32_t)scrollOffsetDip {
   if ((self = [super init])) {
     _parentToken = parentToken;
     _rows = rows;
     _selectedRow = selectedRow;
     _controlID = controlID;
+    _restoresScroll = restoresScroll;
+    _scrollRowIdentity = scrollRowIdentity;
+    _scrollOffsetDip = scrollOffsetDip;
   }
   return self;
 }
@@ -414,11 +433,15 @@ class IosNativeViews final
                                             presenter.ResolveListRowPrimaryText(
                                                     row, language_index))]];
   }
+  auto const anchor = presenter.PresentationScrollAnchor();
   return [[ATIosListState alloc]
       initWithParentToken:Token(*presenter.window_presenter)
                      rows:rows
               selectedRow:presenter.container->PresentationSelectionIndex()
-                controlID:presenter.control_id];
+                controlID:presenter.control_id
+           restoresScroll:anchor.has_value()
+         scrollRowIdentity:(anchor ? anchor->row_id.id() : 0)
+           scrollOffsetDip:(anchor ? anchor->offset_dip : 0)];
 }
 
 - (void)executeMenuGroup:(NSUInteger)group item:(NSUInteger)item {
@@ -447,6 +470,15 @@ class IosNativeViews final
   if (_stopping) return;
   FromToken<IosListContainerPresenter>(token)
       .SubmitListRowActivatedFromUi(static_cast<std::size_t>(row));
+}
+
+- (void)reportListScrollRowIdentity:(uint64_t)identity
+                           offsetDip:(int32_t)offsetDip
+                               token:(uint64_t)token {
+  if (_stopping || !_uiSession || !_nativeViews->OwnsList(token) || identity == 0 ||
+      identity > std::numeric_limits<ae::ObjId::Type>::max() || offsetDip < 0) return;
+  FromToken<IosListContainerPresenter>(token).SubmitListScrollFromUi(
+      {ae::ObjId{static_cast<ae::ObjId::Type>(identity)}, offsetDip});
 }
 
 - (void)submitViewportWidth:(double)width height:(double)height {
