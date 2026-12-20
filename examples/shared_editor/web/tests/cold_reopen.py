@@ -13,7 +13,7 @@ import tempfile
 import threading
 import uuid
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect as expect_locator, sync_playwright
 
 
 class Response(http.server.SimpleHTTPRequestHandler):
@@ -92,9 +92,12 @@ def run_browser(port, seed, channel):
                     "'[data-apptraverse-control-id=\"206\"]').value === value",
                     arg=value, timeout=20000)
 
+            def expect_status(value):
+                expect_locator(control(207)).to_contain_text(value, timeout=20000)
+
             rejected_profile = "old-" + profile
             boot("seed-" + profile)
-            page.get_by_text("Offline audit - local document", exact=False).wait_for()
+            expect_status("Offline audit - local document")
             page.evaluate("""async ({data, profile}) => {
                 const fs = Module.FS;
                 fs.mkdirTree('/shared-editor/' + profile + '/replica');
@@ -104,7 +107,7 @@ def run_browser(port, seed, channel):
                     error => error ? bad(error) : ok()));
             }""", {"data": list(seed), "profile": rejected_profile})
             boot(rejected_profile)
-            page.get_by_text("Unsupported editor replica format", exact=False).wait_for()
+            expect_status("Unsupported editor replica format")
             preserved = page.evaluate("""profile => {
                 const fs = Module.FS;
                 const replica = '/shared-editor/' + profile + '/replica';
@@ -116,7 +119,7 @@ def run_browser(port, seed, channel):
                 raise AssertionError("Rejected replica was changed")
 
             boot(profile)
-            page.get_by_text("Offline audit - local document", exact=False).wait_for()
+            expect_status("Offline audit - local document")
             expect("")
             original = "current \U0001f30d"
             control(206).focus()
@@ -136,7 +139,7 @@ def run_browser(port, seed, channel):
             # no test-side syncfs/checkpoint may hide a missing lifecycle flush.
             page.goto("about:blank")
             boot(profile)
-            page.get_by_text("Offline audit - local document", exact=False).wait_for()
+            expect_status("Offline audit - local document")
             expect(original + "X")
             if errors:
                 raise AssertionError("Browser runtime errors: " + "; ".join(errors))
