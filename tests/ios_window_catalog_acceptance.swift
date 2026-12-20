@@ -489,7 +489,7 @@ private final class Acceptance {
 @main
 private struct IosAcceptanceApp: App {
     @StateObject private var host: IosApplicationHost
-    private let scenario: Acceptance
+    private let scenario: Acceptance?
     init() {
         ATRegisterWindowCatalogIosApplication()
         let arguments = CommandLine.arguments
@@ -499,12 +499,15 @@ private struct IosAcceptanceApp: App {
         let application = ATWindowCatalogIosApplication(userDirectory: root.appendingPathComponent("profile").path)
         let host = IosApplicationHost { delegate in application.makeBridge(delegate) }
         _host = StateObject(wrappedValue: host)
-        scenario = Acceptance(root: root, cold: arguments.contains("--cold"),
-                              osBackground: arguments.contains("--os-background"), host: host)
+        // The XCTest drives this mode through the mounted controls. Keep the
+        // same isolated run directory on its second process launch.
+        scenario = arguments.contains("--mounted-scroll") ? nil : Acceptance(
+            root: root, cold: arguments.contains("--cold"),
+            osBackground: arguments.contains("--os-background"), host: host)
     }
     var body: some Scene {
         WindowGroup {
-            IosApplicationRootView(host: host, usesMaterialAppearance: true).onAppear { scenario.start() }
+            IosApplicationRootView(host: host, usesMaterialAppearance: true).onAppear { scenario?.start() }
         }
     }
 }
