@@ -12,6 +12,17 @@ section of [DistributionCanon](../architecture/DistributionCanon.md).
 Both examples use isolated fixture data. The S0 run uses the matching
 authored graph and independent profile directories.
 
+## Window composition
+
+The [Windows source inventory](shared-node-chat-apple-canon-2026-12-19.md#window-inventory-at-the-baseline)
+remains the desktop reference at the S0 handoff. Both desktop roles open one
+titled chat window. The client's top content row has the host ID field and Join.
+The host's top content row has its read-only Aether ID and Copy. Participants occupy
+the left column. Read-only Messages, Message and Send occupy the right
+column, with status below both columns. The Apple renderer uses the typed
+control presenters and shared layout on desktop. The narrow iPhone layout
+keeps the same roles, labels and actions.
+
 ## Ownership and declared behavior
 
 The chat session authors BACKING and uses a distinct LOCAL store for device
@@ -70,6 +81,27 @@ ctest --test-dir "$mac_build" -C Debug --output-on-failure -R \
 cmake --build "$mac_build" --parallel 2 --target apptraverse_shared_chat_macos_local_acceptance
 python3 tests/run_shared_chat_macos_local.py --screenshots --timeout 300 \
   --exe "$mac_build/examples/shared_node_chat/macos/apptraverse_shared_chat_macos_local_acceptance" \
-  --out "$evidence/macos"
+  --local-seed-profile "$evidence/checkpoint-profile/source" --out "$evidence/macos-draft"
+python3 tests/run_shared_chat_macos_local.py --screenshots --timeout 300 --scroll \
+  --exe "$mac_build/examples/shared_node_chat/macos/apptraverse_shared_chat_macos_local_acceptance" \
+  --out "$evidence/macos-scroll"
+python3 tests/run_shared_chat_macos_local.py --screenshots --timeout 300 \
+  --exe "$mac_build/examples/shared_node_chat/macos/apptraverse_shared_chat_macos_local_acceptance" \
+  --portable-seed-root "$evidence/checkpoint-profile" --out "$evidence/macos-portable-user"
 cmake --build "$device_build" --parallel 2 --target apptraverse_shared_chat_ios_local_acceptance
+app="$device_build/examples/shared_node_chat/ios/apptraverse_shared_chat_ios_local_acceptance.app"
+python3 tests/run_shared_chat_ios_device.py --app "$app" --profile "$fixture_profile" \
+  --entitlements "$fixture_entitlements" --xctestrun "$device_xctestrun" \
+  --out "$evidence/iphone-draft"
+python3 tests/run_shared_chat_ios_device.py --app "$app" --profile "$fixture_profile" \
+  --entitlements "$fixture_entitlements" --xctestrun "$device_xctestrun" \
+  --out "$evidence/iphone-scroll" --scroll
 ```
+
+The physical driver expects a development provision for the synthetic
+acceptance app and a signed arm64 XCTest runner generated with Xcode
+`build-for-testing` for generic iOS. The runner launches the separately
+installed fixture by bundle identifier. Each plan starts from a fresh
+fixture install, collects the XCResult and synthetic LOCAL file and
+removes the installs owned by that run. Signing inputs and device
+identifiers stay local.
