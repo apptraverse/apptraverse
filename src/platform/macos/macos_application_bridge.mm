@@ -381,6 +381,8 @@ class MacNativeViews final
           kind == ATMacPublicationKindInitial
               ? apptraverse::TakePublishedSidecarCallback{}
               : _callbacks.take_incremental_sidecar);
+  // Teardown can abandon the snapshot after this callback was dispatched.
+  if (publication.empty()) return;
   if (kind == ATMacPublicationKindInitial) {
     _uiSession = std::make_unique<apptraverse::ApplicationUiSession>(
         publication, _nativeViews.get(), *_proxy, [self](ae::Obj& root) {
