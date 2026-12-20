@@ -60,6 +60,18 @@ if(BUILD_TESTING)
         $<TARGET_FILE:calendar_embedded_fixture>)
     set_tests_properties(apptraverse_linux_calendar_offline_restore_test
       PROPERTIES TIMEOUT 80 LABELS calendar_native)
+    find_program(CALENDAR_OPENBOX openbox)
+    if(TARGET PkgConfig::X11 AND CALENDAR_OPENBOX)
+      add_executable(calendar_test_panel ../tests/calendar_test_panel.cpp)
+      target_link_libraries(calendar_test_panel PRIVATE PkgConfig::X11)
+      add_test(NAME apptraverse_linux_calendar_tray_loss_test
+        COMMAND "${CALENDAR_XVFB_RUN}" -a "${CALENDAR_BASH}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../tests/calendar_linux_tray_test.sh"
+          $<TARGET_FILE:calendar_embedded_fixture> $<TARGET_FILE:calendar_test_panel>
+          "${CALENDAR_OPENBOX}")
+      set_tests_properties(apptraverse_linux_calendar_tray_loss_test
+        PROPERTIES TIMEOUT 40 LABELS calendar_native)
+    endif()
   endif()
 endif()
 
