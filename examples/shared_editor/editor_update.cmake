@@ -8,11 +8,12 @@ if(APPTRAVERSE_BUILD_UPDATE_LAB)
   target_link_libraries(apptraverse_shared_editor_update_state INTERFACE update_lab_wire)
 else()
   add_library(apptraverse_shared_editor_update_state STATIC
-    ../update_lab/state_package.cpp ../update_lab/install.cpp ../update_lab/bitmap_cache.cpp)
+    ../update_lab/state_package.cpp ../update_lab/install.cpp ../update_lab/bitmap_cache.cpp
+    ../update_lab/device_texture_profile.cpp)
   target_include_directories(apptraverse_shared_editor_update_state PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
   target_link_libraries(apptraverse_shared_editor_update_state PUBLIC
-    apptraverse_shared_editor_account_wire)
+    apptraverse_shared_editor_account_wire PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 # Native offline converter is installed with the matching executable. Its
