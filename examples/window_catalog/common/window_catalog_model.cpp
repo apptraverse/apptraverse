@@ -139,7 +139,10 @@ void RequireWindowCatalogS0Shape(std::uint32_t shape) {
   }
 }
 void RequireWindowCatalogS0Links(WindowCatalog const& catalog) {
-  if (catalog.persisted.presentation_state.id() != ae::ObjId{
+  // An earlier eager dependency may have failed before DNV reached this field.
+  // Preserve that load error; mandatory preparation validates absent LOCAL state.
+  auto const id = catalog.persisted.presentation_state.id();
+  if (id.is_valid() && id != ae::ObjId{
       window_catalog_demo::ToObjId(window_catalog_demo::ObjId::PresentationState)}) {
     WriteFatalStderr("fatal: WindowCatalog S0 requires its authored LOCAL presentation root\n");
     std::abort();
