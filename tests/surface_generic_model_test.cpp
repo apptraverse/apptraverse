@@ -44,6 +44,7 @@ void CheckTypedEventPrefabs(bool v1) {
   apptraverse::OverlayDomainStorage overlay{routed, backing, constants};
   ae::Domain domain{overlay};
   auto app = apptraverse::LoadApplication<demo::SurfaceApplication>(domain, demo::ApplicationId());
+  CHECK(app->object_scope().root_id == app.id());
   CHECK(app->event_prefabs.id() == ae::ObjId{demo::kSurfaceEventPrefabsId});
   CHECK(!app->event_prefabs.is_loaded());
   {
@@ -89,6 +90,7 @@ void CheckTypedEventPrefabs(bool v1) {
   CHECK(demo::SaveSurfaceUi(*app) == 0);
   ae::Domain cold_domain{overlay};
   auto cold = apptraverse::LoadApplication<demo::SurfaceApplication>(cold_domain, demo::ApplicationId());
+  CHECK(cold->object_scope().root_id == cold.id());
   CHECK(cold->windows.size() == 1 && !cold->event_prefabs.is_loaded());
   demo::PrepareSurfaceUi(*cold, Factories());
   cold->Add();
