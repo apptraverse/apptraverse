@@ -5,6 +5,36 @@
 #include "apptraverse/distilled_domain_export.h"
 #endif
 namespace apptraverse::example::surface_ui {
+namespace {
+template<class T>
+void SaveSurfacePrefab(ae::ObjPtr<T>& prefab) {
+  auto scope = prefab->object_scope();
+  scope.is_constant = true;
+  prefab->SetObjectScope(scope);
+  SaveDistilledRoot(*prefab);
+  prefab.SetFlags(prefab.flags() | ae::ObjFlags::kUnloadedByDefault);
+  prefab.Reset();
+}
+void BuildSurfaceEventPrefabs(SurfaceApplication& app) {
+  auto& domain = *app.domain;
+  auto create = [&](std::uint32_t id) { return ae::CreateWith{domain}.with_id(id); };
+  auto prefabs = SurfaceEventPrefabs::ptr::Create(create(kSurfaceEventPrefabsId));
+  prefabs->add = AddSurfaceUiEvent::ptr::Create(create(kSurfaceAddEventPrefabId));
+  prefabs->add->window = {};
+  prefabs->remove = RemoveSurfaceUiEvent::ptr::Create(create(kSurfaceRemoveEventPrefabId));
+  prefabs->remove->window_id = {};
+  prefabs->select = SelectSurfaceUiEvent::ptr::Create(create(kSurfaceSelectEventPrefabId));
+  prefabs->select->window_id = {};
+  prefabs->order = OrderSurfaceUiEvent::ptr::Create(create(kSurfaceOrderEventPrefabId));
+  prefabs->order->ids.clear();
+  SaveSurfacePrefab(prefabs->add);
+  SaveSurfacePrefab(prefabs->remove);
+  SaveSurfacePrefab(prefabs->select);
+  SaveSurfacePrefab(prefabs->order);
+  SaveSurfacePrefab(prefabs);
+  BindSurfaceEventPrefabs(app);
+}
+} // namespace
 SurfaceApplication::ptr BuildSurfaceUi(ae::Domain& d, SurfaceFactories factories, bool v1) {
   ae::Domain::ObjectIdSequence ids{d, ae::ObjId{1000}, ae::ObjId{9999}};
   auto app = SurfaceApplication::ptr::Create(ae::CreateWith{d}.with_id(ApplicationId()));
@@ -39,6 +69,7 @@ SurfaceApplication::ptr BuildSurfaceUi(ae::Domain& d, SurfaceFactories factories
   app->current = initial.id();
   app->order = {initial.id()};
   InitializeRuntimeNode(*app);
+  BuildSurfaceEventPrefabs(*app);
   return app;
 }
 std::set<ae::ObjId> SurfaceSupplyConstants(ae::RamDomainStorage const& backing) {

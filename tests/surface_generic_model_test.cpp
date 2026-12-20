@@ -3,6 +3,7 @@
 #include "apptraverse/application_model_session.h"
 #include "apptraverse/embedded_application_model_session.h"
 #include "apptraverse/distilled_domain_export.h"
+#include "apptraverse/distill.h"
 #include "apptraverse/object_macros.h"
 #include "apptraverse/model_object_proxy.h"
 #include "apptraverse/ui/ui_presented_window_lifecycle.h"
@@ -28,10 +29,82 @@ void Session(ae::RamDomainStorage& backing, ae::RamDomainStorage& user, ae::RamD
       }, hooks);
   CHECK(result == 0);
 }
+void CheckTypedEventPrefabs(bool v1) {
+  ae::RamDomainStorage backing, user, local;
+  demo::MakeSurfaceSupply(backing, Factories(), v1);
+  auto const backing_before = backing.state;
+  auto const scopes_before = backing.object_scopes;
+  auto const constants = demo::SurfaceSupplyConstants(backing);
+  std::vector<std::uint32_t> const prefab_ids{demo::kSurfaceEventPrefabsId,
+      demo::kSurfaceAddEventPrefabId, demo::kSurfaceRemoveEventPrefabId,
+      demo::kSurfaceSelectEventPrefabId, demo::kSurfaceOrderEventPrefabId};
+  for (auto id : prefab_ids) CHECK(constants.contains(ae::ObjId{id}));
+  apptraverse::ClientLocalDomainStorage routed{user, local, backing,
+      apptraverse::CollectClientLocalRoots(backing)};
+  apptraverse::OverlayDomainStorage overlay{routed, backing, constants};
+  ae::Domain domain{overlay};
+  auto app = apptraverse::LoadApplication<demo::SurfaceApplication>(domain, demo::ApplicationId());
+  CHECK(app->event_prefabs.id() == ae::ObjId{demo::kSurfaceEventPrefabsId});
+  CHECK(!app->event_prefabs.is_loaded());
+  {
+    auto bundle = app->event_prefabs;
+    auto loaded = bundle.Load();
+    CHECK(loaded);
+    CHECK(loaded->add.is_valid() && !loaded->add.is_loaded());
+    CHECK(loaded->remove.is_valid() && !loaded->remove.is_loaded());
+    CHECK(loaded->select.is_valid() && !loaded->select.is_loaded());
+    CHECK(loaded->order.is_valid() && !loaded->order.is_loaded());
+  }
+  demo::PrepareSurfaceUi(*app, Factories());
+  app->SetImmediateEventCompaction(false);
+  app->SetJournalCompactionBlocked(true);
+  app->SetJournalRetentionPolicy({});
+  std::set<ae::ObjId> occurrence_ids;
+  auto check_occurrence = [&](std::uint32_t origin, std::uint32_t class_id) {
+    CHECK(!app->journal.empty());
+    auto const& event = app->journal.back().event;
+    CHECK(event->GetClassId() == class_id);
+    CHECK(event.id() != ae::ObjId{origin} && event->origin_id() == ae::ObjId{origin});
+    CHECK(!event->object_scope().is_constant);
+    CHECK(event->object_scope().root_id == app.id());
+    CHECK(occurrence_ids.insert(event.id()).second);
+    CHECK(!app->event_prefabs.is_loaded());
+    for (auto id : prefab_ids) CHECK(!domain.Find(ae::ObjId{id}));
+    CHECK(backing.state == backing_before && backing.object_scopes == scopes_before);
+  };
+  auto first = app->windows.front().id();
+  app->Add();
+  auto second = app->windows.back().id();
+  check_occurrence(demo::kSurfaceAddEventPrefabId, demo::AddSurfaceUiEvent::kClassId);
+  CHECK(app->windows.back()->presenter->title->Resolve(0) == (v1 ? "Surface 2 [s2]" : "Surface 2"));
+  app->Select(first);
+  check_occurrence(demo::kSurfaceSelectEventPrefabId, demo::SelectSurfaceUiEvent::kClassId);
+  app->SetOrder({first.id(), second.id()});
+  check_occurrence(demo::kSurfaceOrderEventPrefabId, demo::OrderSurfaceUiEvent::kClassId);
+  app->Remove(second);
+  check_occurrence(demo::kSurfaceRemoveEventPrefabId, demo::RemoveSurfaceUiEvent::kClassId);
+  app->ReplayFromBase();
+  CHECK(app->windows.size() == 1 && app->windows.front().id() == first &&
+      app->current == first && app->order == std::vector<ae::ObjId>{first});
+  CHECK(demo::SaveSurfaceUi(*app) == 0);
+  ae::Domain cold_domain{overlay};
+  auto cold = apptraverse::LoadApplication<demo::SurfaceApplication>(cold_domain, demo::ApplicationId());
+  CHECK(cold->windows.size() == 1 && !cold->event_prefabs.is_loaded());
+  demo::PrepareSurfaceUi(*cold, Factories());
+  cold->Add();
+  CHECK(cold->windows.size() == 2 && !cold->event_prefabs.is_loaded());
+  CHECK(backing.state == backing_before && backing.object_scopes == scopes_before);
+  for (auto id : prefab_ids) {
+    CHECK(!user.state.contains(ae::ObjId{id}));
+    CHECK(!local.state.contains(ae::ObjId{id}));
+  }
+}
 int main() {
   apptraverse::EnsureCoreObjectRegistration();
   apptraverse::ui::EnsureUiPresenterRegistration();
   demo::EnsureSurfaceUiRegistration();
+  CheckTypedEventPrefabs(false);
+  CheckTypedEventPrefabs(true);
   {
     ae::RamDomainStorage scratch;
     ae::Domain domain{scratch};
