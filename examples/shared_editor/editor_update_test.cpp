@@ -172,6 +172,19 @@ int main(int argc, char** argv) {
     CHECK(durable_offset>0 && durable_offset<source_bytes.size() && durable_offset<kChunkSize);
     session.Stop();
   }
+  {
+    ae::RamDomainStorage user, local;
+    CHECK(LoadUserStorageFile(user, slow.profile));
+    CHECK(LoadUserStorageFile(local, slow.profile / "local"));
+    constexpr ae::ObjId preferences_id{0x7e210001}, transfer_id{0x7e210002};
+    CHECK(user.state.contains(preferences_id) && !local.state.contains(preferences_id));
+    CHECK(local.state.contains(transfer_id) && !user.state.contains(transfer_id));
+    for (auto raw_id : {0x7e230020U, 0x7e230021U, 0x7e230022U, 0x7e230023U}) {
+      auto const id = ae::ObjId{raw_id};
+      CHECK(!user.state.contains(id) && !local.state.contains(id));
+      CHECK(!user.ReadObjectScope(id) && !local.ReadObjectScope(id));
+    }
+  }
   auto partial = Cache(slow.profile)/FileId(LanguageId(0,"ru")); partial += ".part";
   Bytes prefix; CHECK(ReadFile(partial,prefix) && prefix.size()>=durable_offset && prefix.size()<source_bytes.size());
   CHECK(std::equal(prefix.begin(),prefix.end(),source_bytes.begin()));

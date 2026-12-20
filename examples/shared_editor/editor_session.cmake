@@ -21,7 +21,8 @@ target_include_directories(apptraverse_shared_editor_session PUBLIC
 if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN AND
    (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug"))
   add_executable(apptraverse_shared_editor_event_supply_exporter EXCLUDE_FROM_ALL
-    export_event_supply.cpp editor_session.cpp editor_push_local.cpp)
+    export_event_supply.cpp editor_session.cpp editor_push_local.cpp
+    editor_mailbox.cpp editor_update.cpp)
   target_compile_definitions(apptraverse_shared_editor_event_supply_exporter PRIVATE
     APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER)
   target_link_libraries(apptraverse_shared_editor_event_supply_exporter PRIVATE
@@ -30,6 +31,8 @@ if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN AND
     COMMAND $<TARGET_FILE:apptraverse_shared_editor_event_supply_exporter>
       "${CMAKE_CURRENT_SOURCE_DIR}/generated/editor_session_event_supply.h"
       "${CMAKE_CURRENT_SOURCE_DIR}/generated/editor_push_event_supply.h"
+      "${CMAKE_CURRENT_SOURCE_DIR}/generated/editor_mailbox_event_supply.h"
+      "${CMAKE_CURRENT_SOURCE_DIR}/generated/editor_update_event_supply.h"
     DEPENDS apptraverse_shared_editor_event_supply_exporter VERBATIM)
 endif()
 

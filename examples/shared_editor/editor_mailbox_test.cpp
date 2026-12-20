@@ -11,6 +11,7 @@
 #include "apptraverse/memory_link.h"
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/shared_sync.h"
+#include "apptraverse/single_file_user_storage.h"
 
 using namespace apptraverse;
 using namespace apptraverse::example::shared_editor;
@@ -165,8 +166,18 @@ void TestLostRepliesScopeAndRestart() {
   CHECK(service->Stats().stored == 1 && service->Stats().delivered == 1);
   CHECK(a.Stats().delivered == 0);
   service.reset();
+
+  ae::RamDomainStorage checkpoint;
+  CHECK(LoadUserStorageFile(checkpoint, temporary.path));
+  CHECK(checkpoint.state.contains(ae::ObjId{0x7e000002}));
+  for (auto const& entry : checkpoint.state) {
+    CHECK(!checkpoint.IsConstantObject(entry.first));
+  }
+
   service = std::make_unique<EditorMailboxService>(native_s, temporary.path);
   CHECK(service->Stats().stored == 1 && service->Stats().delivered == 1);
+  service->Service(0);
+  CHECK(network.PendingPackets().empty() && callbacks == 2);
   CHECK(a.Send("B", bytes));
   Drain(network);
   CHECK(a.Stats().stored == 1 && a.Stats().delivered == 1);

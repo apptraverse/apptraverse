@@ -20,10 +20,10 @@ factories and runs headlessly. To deliberately regenerate the checked-in
 header, build `apptraverse_generate_editor_ui_supply`.
 
 Build `apptraverse_shared_editor_event_supply_exporter` in Debug to generate the
-session and private push Event catalogs. The exporter takes two output headers,
-in that order. The ordinary session and push consumer load the resulting
-immutable catalogs from their embedded supply. To deliberately regenerate both
-checked-in headers, build `apptraverse_generate_editor_event_supply`.
+session, private push, mailbox and updater Event catalogs. The exporter takes
+their output headers in that order. The ordinary consumers load the immutable
+catalogs from their embedded supply. To regenerate all four checked-in headers,
+build `apptraverse_generate_editor_event_supply`.
 
 ## Check cold restore
 

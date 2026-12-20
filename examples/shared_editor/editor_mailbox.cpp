@@ -10,15 +10,26 @@
 #include "aether-objects/domain_storage/ram_domain_storage.h"
 #include "apptraverse/event_for.h"
 #include "apptraverse/node_for.h"
+#include "apptraverse/object_clone.h"
 #include "apptraverse/object_serialization.h"
+#include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/shared_sync.h"
 #include "apptraverse/single_file_user_storage.h"
 #include "../update_lab/wire.h"
 
+#ifndef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+#include "generated/editor_mailbox_event_supply.h"
+#endif
+
 namespace apptraverse::example::shared_editor {
 namespace {
 constexpr ae::ObjId kMailboxRootId{0x7e000002};
+// The private supply IDs stay below the generated ID range of the service store.
+constexpr ae::ObjId kMailboxEventPrefabs{1};
+constexpr ae::ObjId kRegisterScopePrefab{2};
+constexpr ae::ObjId kStorePacketPrefab{3};
+constexpr ae::ObjId kDeliverPacketPrefab{4};
 constexpr std::uint64_t kRetry = 1000000;
 enum class Operation : std::uint8_t {
   Register = 1, Put, Poll, Relay, Receipt, Stored, Delivered, Rejected
@@ -138,6 +149,30 @@ class DeliverPacketEvent : public EventFor<MailboxRoot, DeliverPacketEvent> {
   std::string app_id;
   Key key;
 };
+
+class MailboxEventPrefabs final : public ae::Obj {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::shared_editor::MailboxEventPrefabs",
+                           MailboxEventPrefabs, ae::Obj, 0)
+ protected:
+  MailboxEventPrefabs() = default;
+
+ public:
+  explicit MailboxEventPrefabs(ae::ObjProp prop) : Obj{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(register_scope), AE_MMBR(store_packet), AE_MMBR(deliver_packet))
+  template <typename Archive>
+  void Load(ae::Version<0>, Archive& archive) {
+    archive(base_, register_scope, store_packet, deliver_packet);
+  }
+  template <typename Archive>
+  void Save(ae::Version<0>, Archive& archive) const {
+    archive(base_, register_scope, store_packet, deliver_packet);
+  }
+
+  RegisterScopeEvent::ptr register_scope;
+  StorePacketEvent::ptr store_packet;
+  DeliverPacketEvent::ptr deliver_packet;
+};
+
 void MailboxRoot::Apply(RegisterScopeEvent const& event) {
   auto found = std::find_if(scopes.begin(), scopes.end(), [&](auto const& scope) {
     return scope.app_id == event.scope.app_id && scope.document == event.scope.document;
@@ -159,14 +194,53 @@ APPTRAVERSE_REGISTER(MailboxRoot);
 APPTRAVERSE_REGISTER(RegisterScopeEvent);
 APPTRAVERSE_REGISTER(StorePacketEvent);
 APPTRAVERSE_REGISTER(DeliverPacketEvent);
+APPTRAVERSE_REGISTER(MailboxEventPrefabs);
+
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+template <typename EventType>
+ae::ObjPtr<EventType> AuthorMailboxPrefab(ae::Domain& author, ae::ObjId id,
+                                         ae::ObjectScope const& scope) {
+  auto event = ae::ObjPtr<EventType>::Create(ae::CreateWith{author}.with_id(id));
+  event->SetObjectScope(scope);
+  event.SetFlags(event.flags() | ae::ObjFlags::kUnloadedByDefault);
+  return event;
+}
+#endif
 }  // namespace
+
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+ae::ObjId BuildEditorMailboxEventBacking(ae::RamDomainStorage& backing) {
+  backing = {};
+  ae::RamDomainStorage scratch;
+  ae::Domain author{scratch};
+  auto prefabs = MailboxEventPrefabs::ptr::Create(
+      ae::CreateWith{author}.with_id(kMailboxEventPrefabs));
+  auto const scope = ae::ObjectScope{kMailboxEventPrefabs, {}, true};
+  prefabs->SetObjectScope(scope);
+  prefabs->register_scope = AuthorMailboxPrefab<RegisterScopeEvent>(
+      author, kRegisterScopePrefab, scope);
+  prefabs->register_scope->scope = Scope{};
+  prefabs->store_packet = AuthorMailboxPrefab<StorePacketEvent>(
+      author, kStorePacketPrefab, scope);
+  prefabs->store_packet->record = Record{};
+  prefabs->deliver_packet = AuthorMailboxPrefab<DeliverPacketEvent>(
+      author, kDeliverPacketPrefab, scope);
+  prefabs->deliver_packet->app_id.clear();
+  prefabs->deliver_packet->key = Key{};
+  SavePersistedObjectGraphToRam(*prefabs, backing);
+  return kMailboxEventPrefabs;
+}
+#endif
 
 struct EditorMailboxService::Impl {
   IByteLink& transport;
   std::filesystem::path store;
   std::string app_id;
   ae::RamDomainStorage storage;
+  ae::RamDomainStorage backing;
+  std::unique_ptr<OverlayDomainStorage> overlay;
   std::unique_ptr<ae::Domain> domain;
+  MailboxEventPrefabs::ptr prefabs;
   MailboxRoot::ptr root;
   std::unique_ptr<update_lab::FileLock> lock;
   bool failed{}, bound{};
@@ -177,12 +251,33 @@ struct EditorMailboxService::Impl {
     lock = std::make_unique<update_lab::FileLock>(store / "mailbox-service.lock");
     if (!lock->acquired()) { failed = true; return; }
     if (!LoadUserStorageFile(storage, store)) { failed = true; return; }
-    domain = std::make_unique<ae::Domain>(storage);
+#ifdef APPTRAVERSE_EDITOR_EVENT_SUPPLY_PRODUCER
+    BuildEditorMailboxEventBacking(backing);
+#else
+    InstallEmbeddedDistilledBacking(
+        backing, embedded_distilled::shared_editor_mailbox_events::kEmbeddedGraph);
+#endif
+    overlay = std::make_unique<OverlayDomainStorage>(storage, backing,
+        std::set<ae::ObjId>{kMailboxEventPrefabs, kRegisterScopePrefab,
+                            kStorePacketPrefab, kDeliverPacketPrefab});
+    domain = std::make_unique<ae::Domain>(*overlay);
+    ae::DomainGraph graph{domain.get()};
+    auto supply = graph.LoadRoot(kMailboxEventPrefabs);
+    if (!supply || supply->GetClassId() != MailboxEventPrefabs::kClassId) {
+      failed = true;
+      return;
+    }
+    prefabs = MailboxEventPrefabs::ptr{domain.get(), kMailboxEventPrefabs, {},
+                                     std::move(supply)};
+    if (!prefabs->register_scope.is_valid() || !prefabs->store_packet.is_valid() ||
+        !prefabs->deliver_packet.is_valid()) {
+      failed = true;
+      return;
+    }
     if (storage.state.empty()) {
       root = MailboxRoot::ptr::Create(ae::CreateWith{*domain}.with_id(kMailboxRootId));
       InitializeRuntimeNode(*root);
     } else {
-      ae::DomainGraph graph{domain.get()};
       auto held = graph.LoadRoot(kMailboxRootId);
       if (!held || held->GetClassId() != MailboxRoot::kClassId) { failed = true; return; }
       root = MailboxRoot::ptr{domain.get(), kMailboxRootId, {}, held};
@@ -192,7 +287,23 @@ struct EditorMailboxService::Impl {
     transport.SetReceiver([this](auto const& source, auto const& bytes) { Incoming(source, bytes); });
     bound = true;
   }
-  ~Impl() { if (bound) transport.SetReceiver({}); root.Reset(); domain.reset(); }
+  ~Impl() {
+    if (bound) transport.SetReceiver({});
+    root.Reset();
+    prefabs.Reset();
+    domain.reset();
+  }
+  template <typename EventType>
+  ae::ObjPtr<EventType> Instantiate(ae::ObjPtr<EventType> source) {
+    auto prefab = source.Load();
+    if (!prefab) { failed = true; return {}; }
+    auto clone = CloneCanonicalRoot(*domain, *prefab, *domain,
+        {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
+    if (!clone) { failed = true; return {}; }
+    auto event = ae::ObjPtr<EventType>{std::move(clone.root)};
+    event->SetObjectScope(root->object_scope());
+    return event;
+  }
   bool Persist() {
     ae::RamDomainStorage snapshot;
     SavePersistedObjectGraphToRam(*root, snapshot);
@@ -234,7 +345,8 @@ struct EditorMailboxService::Impl {
       }
       Scope proposed{app_id, source, frame.key.document, frame.members};
       if (!scope || *scope != proposed) {
-        auto event = RegisterScopeEvent::ptr::Create(ae::CreateWith{*domain});
+        auto event = Instantiate(prefabs->register_scope);
+        if (!event.is_valid()) return;
         event->scope = std::move(proposed); root->Commit(std::move(event));
         if (!Persist()) return;
       }
@@ -257,7 +369,8 @@ struct EditorMailboxService::Impl {
         Reply(source, frame.key, Operation::Rejected); return;
       }
       if (!record) {
-        auto event = StorePacketEvent::ptr::Create(ae::CreateWith{*domain});
+        auto event = Instantiate(prefabs->store_packet);
+        if (!event.is_valid()) return;
         event->record = {app_id, frame.key, frame.payload, false};
         root->Commit(std::move(event));
         if (!Persist()) return;
@@ -270,7 +383,8 @@ struct EditorMailboxService::Impl {
         Reply(source, frame.key, Operation::Rejected); return;
       }
       if (!record->delivered) {
-        auto event = DeliverPacketEvent::ptr::Create(ae::CreateWith{*domain});
+        auto event = Instantiate(prefabs->deliver_packet);
+        if (!event.is_valid()) return;
         event->app_id = app_id; event->key = frame.key;
         root->Commit(std::move(event));
         if (!Persist()) return;
