@@ -215,6 +215,9 @@ struct UiFactories {
 void ConfigureFactories(UiFactories factories);
 void EnsureUiRegistration();
 void PrepareUiDevice(EditorUi& root);
+void SetLocalizedCaption(ui::UiLocalizationString& label, std::string caption);
+inline constexpr ae::ObjId kUiLogicFaultEventPrefabId{0x7e220005};
+CrashUiLogicEvent::ptr MakeUiLogicFaultEvent(EditorUi& root, std::int32_t width);
 void BuildUiBacking(ae::RamDomainStorage& backing);
 int ExportUiSupply(std::filesystem::path const& path);
 } // namespace apptraverse::example::shared_editor::gui

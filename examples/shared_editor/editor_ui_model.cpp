@@ -36,12 +36,14 @@ class EditorUiEventPrefabs final : public ae::Obj {
   EditorUiEvent::ptr editor;
   EditorChoiceEvent::ptr choice;
   ui::SetUiLocalizationSlotUtf8Event::ptr localization;
-  AE_OBJECT_REFLECT(AE_MMBR(editor), AE_MMBR(choice), AE_MMBR(localization))
+  CrashUiLogicEvent::ptr ui_logic_fault;
+  AE_OBJECT_REFLECT(AE_MMBR(editor), AE_MMBR(choice), AE_MMBR(localization),
+                    AE_MMBR(ui_logic_fault))
   template<class D> void Load(ae::Version<0>, D& d) {
-    d(base_, editor, choice, localization);
+    d(base_, editor, choice, localization, ui_logic_fault);
   }
   template<class D> void Save(ae::Version<0>, D& d) const {
-    d(base_, editor, choice, localization);
+    d(base_, editor, choice, localization, ui_logic_fault);
   }
 };
 APPTRAVERSE_REGISTER(EditorUiEventPrefabs);
@@ -101,6 +103,10 @@ void AuthorUiEventPrefabs(ae::Domain& domain) {
       domain, ae::ObjId{0x7e220004}, prefabs.id());
   prefabs->localization->slot_index = 0;
   prefabs->localization->utf8.clear();
+  prefabs->ui_logic_fault = AuthorUiEventPrefab<CrashUiLogicEvent>(
+      domain, kUiLogicFaultEventPrefabId, prefabs.id());
+  prefabs->ui_logic_fault->width = 0;
+  prefabs->ui_logic_fault->trigger_width = 0;
   SaveDistilledRoot(*prefabs);
 
   auto user = EditorUiUserEventPrefabs::ptr::Create(
@@ -140,13 +146,26 @@ void SyncGoogleCaption(EditorUi& root) {
                                       : root.update.text.at(UpdateGoogleSignIn);
   }
   auto& label = *(*button)->label;
+  SetLocalizedCaption(label, std::move(caption));
+}
+}
+
+void SetLocalizedCaption(ui::UiLocalizationString& label, std::string caption) {
   if (label.Resolve(0) == caption) return;
-  auto event = MakeLocalizationEvent(*root.domain);
+  auto event = MakeLocalizationEvent(*label.domain);
   event->slot_index = 0;
   event->utf8 = std::move(caption);
   label.Commit(event);
 }
+
+CrashUiLogicEvent::ptr MakeUiLogicFaultEvent(EditorUi& root, std::int32_t width) {
+  auto prefabs = UiEventPrefabs(*root.domain);
+  auto event = detail::InstantiateUiEventPrefab(*root.domain, prefabs->ui_logic_fault);
+  event->width = width;
+  event->trigger_width = width;
+  return event;
 }
+
 void EnsureUiRegistration() {
   EnsureObjectRegistration();
   ui::EnsureUiControlRegistration();

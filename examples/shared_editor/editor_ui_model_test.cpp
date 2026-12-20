@@ -129,6 +129,15 @@ static void TestEmbeddedUiLoadOnly() {
   CHECK(user_prefabs.Load() && user_prefabs->edit.is_valid() &&
         !user_prefabs->edit.is_loaded());
   auto const authored_layers = supply.state;
+  auto& title = *app->presenter->title;
+  auto const initial_events = title.journal.size();
+  gui::SetLocalizedCaption(title, "SharedNode Editor - Test profile");
+  gui::SetLocalizedCaption(title, "SharedNode Editor - Test profile");
+  gui::SetLocalizedCaption(title, "SharedNode Editor - Testprofil");
+  CHECK(title.Resolve(0) == "SharedNode Editor - Testprofil");
+  CHECK(title.journal.size() == initial_events + 2);
+  auto const title_origin = CheckAuthoredEventOrigin(title.journal[initial_events].event, supply);
+  CHECK(CheckAuthoredEventOrigin(title.journal.back().event, supply) == title_origin);
   editor::EditorView view;
   view.ready = true;
   view.in_room = true;
