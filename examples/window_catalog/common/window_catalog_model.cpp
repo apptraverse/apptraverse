@@ -138,6 +138,12 @@ void RequireWindowCatalogS0Shape(std::uint32_t shape) {
     std::abort();
   }
 }
+void RequireCatalogPresentationS0Shape(std::uint32_t shape) {
+  if (shape != 0x57434c30u) {
+    WriteFatalStderr("fatal: unsupported WindowCatalog LOCAL prototype profile shape; preserve this profile and use a fresh isolated S0 profile\n");
+    std::abort();
+  }
+}
 void RequireWindowCatalogS0Links(WindowCatalog const& catalog) {
   // An earlier eager dependency may have failed before DNV reached this field.
   // Preserve that load error; mandatory preparation validates absent LOCAL state.
@@ -211,6 +217,10 @@ void CatalogPresentationState::Apply(SetWindowCatalogSelectionEvent const& event
   selected = event.holder;
   selected.SetFlags(kLazyPrefabLinkFlags);
   selected.Reset();
+  NoteMaterializedChange();
+}
+void CatalogPresentationState::Apply(SetWindowCatalogListScrollEvent const& event) {
+  list_scroll_anchor = event.anchor;
   NoteMaterializedChange();
 }
 std::int32_t CatalogListContainer::PresentationSelectionIndex() const {
@@ -451,6 +461,23 @@ WindowHolder* FindCurrentHolderById(WindowCatalog& catalog, ae::ObjId holder_id)
 }
 }  // namespace
 
+void WindowCatalog::SubmitListScrollFromUi(ui::UiListScrollAnchor anchor) {
+  persisted.list.Load();
+  if (anchor.offset_dip < 0) return;
+  if (anchor.row_id.is_valid()) {
+    // The command identifies the displayed row, never an index into an older
+    // mirror. A queued scroll cannot resurrect a removed portable identity.
+    if (!FindCurrentHolderById(*this, anchor.row_id)) return;
+  } else if (anchor.offset_dip != 0 || !persisted.list->rows.empty()) {
+    return;
+  }
+  auto& state = PresentationState();
+  if (state.list_scroll_anchor == anchor) return;
+  auto event = CloneCatalogEvent(*this, &CatalogEventPrefabs::list_scroll);
+  event->anchor = anchor;
+  state.CommitPresentation(std::move(event));
+}
+
 void WindowCatalog::SubmitSelectionByIdFromUi(ae::ObjId holder_id) {
   if (auto* holder = FindCurrentHolderById(*this, holder_id)) {
     SelectHolder(WindowHolder::ptr::MakeFromThis(holder));
@@ -571,6 +598,16 @@ void WindowCatalog::DeleteSelected() {
   forget->open = false;
   forget->forget = true;
   PresentationState().CommitPresentation(std::move(forget));
+  if (PresentationState().list_scroll_anchor.row_id == target.id()) {
+    auto const index = RowIndexForHolder(*target);
+    auto const& rows = persisted.list->rows;
+    ae::ObjId next_row;
+    if (index + 1 < rows.size()) next_row = rows[index + 1].id();
+    else if (index > 0) next_row = rows[index - 1].id();
+    auto scroll = CloneCatalogEvent(*this, &CatalogEventPrefabs::list_scroll);
+    scroll->anchor = {next_row, 0};
+    PresentationState().CommitPresentation(std::move(scroll));
+  }
   SelectHolder({});
   auto remove = CloneCatalogEvent(*this, &CatalogEventPrefabs::remove);
   remove->holder = target;
