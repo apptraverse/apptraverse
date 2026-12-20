@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -465,6 +466,7 @@ struct DeviceProfile {
     if (path.empty()) return;
     DeleteFileW((path + L"\\user.bin").c_str());
     DeleteFileW((path + L"\\offline.marker").c_str());
+    DeleteFileW((path + L"\\offline.marker.reorder").c_str());
     DeleteFileW((path + L"\\local\\user.bin").c_str());
     RemoveDirectoryW((path + L"\\local").c_str());
     RemoveDirectoryW(path.c_str());
@@ -531,6 +533,10 @@ int VerifyOfflineRestore(wchar_t const* executable) {
   } restore{previous_value};
   if (_wputenv_s(L"APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE", marker.c_str()))
     return Fail("Could not set fixture environment");
+  {
+    std::ofstream reorder{std::filesystem::path{marker + L".reorder"}};
+    if (!(reorder << std::time(nullptr))) return Fail("Could not create the fixture's shared time marker");
+  }
   auto status_contains = [](HWND main, std::wstring_view expected) {
     std::array<wchar_t, 1024> text{};
     DWORD_PTR length{};
@@ -538,23 +544,38 @@ int VerifyOfflineRestore(wchar_t const* executable) {
                 reinterpret_cast<LPARAM>(text.data()), length) &&
            std::wstring_view{text.data()}.find(expected) != std::wstring_view::npos;
   };
-  std::wstring initial_row;
-  auto first_row = [](HWND main) {
-    std::array<wchar_t, 2048> row{};
-    DWORD_PTR length{};
-    if (!Send(GetDlgItem(main, 105), LB_GETTEXTLEN, 0, 0, length) ||
-        length == static_cast<DWORD_PTR>(LB_ERR) || length >= row.size() ||
-        !Send(GetDlgItem(main, 105), LB_GETTEXT, 0,
-              reinterpret_cast<LPARAM>(row.data()), length)) return std::wstring{};
-    return std::wstring{row.data()};
+  constexpr unsigned old_top = 4;
+  constexpr unsigned new_top = 3;
+  auto read_rows = [](HWND main) {
+    auto const list = GetDlgItem(main, 105);
+    std::vector<std::wstring> rows;
+    for (std::size_t i = 0; i < apptraverse::example::calendar::kFixtureEventCount; ++i) {
+      std::array<wchar_t, 2048> row{};
+      DWORD_PTR length{}, copied{};
+      if (!Send(list, LB_GETTEXTLEN, i, 0, length) || length == 0 || length >= row.size() ||
+          !Send(list, LB_GETTEXT, i, reinterpret_cast<LPARAM>(row.data()), copied) ||
+          copied != length) return std::vector<std::wstring>{};
+      rows.emplace_back(row.data(), length);
+    }
+    return rows;
   };
+  DWORD_PTR top{static_cast<DWORD_PTR>(LB_ERR)};
+  auto read_top = [&](HWND main) {
+    return Send(GetDlgItem(main, 105), LB_GETTOPINDEX, 0, 0, top);
+  };
+  std::vector<std::wstring> initial_rows;
   {
     ChildProcess online;
     if (!online.Start(executable, profile.path)) return Fail("Could not start online USER producer");
     AppWindows app{online.info.dwProcessId};
     if (!WaitForDemo(online, app)) return Fail("Online producer did not receive fixture events");
-    initial_row = first_row(app.main);
-    if (initial_row.empty() || !online.Stop(app.main)) return Fail("Could not persist online USER");
+    initial_rows = read_rows(app.main);
+    if (initial_rows.empty() || initial_rows[new_top] != initial_rows[old_top])
+      return Fail("Fixture did not present two identical adjacent meeting labels");
+    DWORD_PTR result{};
+    if (!Send(GetDlgItem(app.main, 105), LB_SETTOPINDEX, old_top, 0, result) ||
+        !read_top(app.main) || top != old_top || !online.Stop(app.main))
+      return Fail("Could not scroll the native list to index 4 and persist it");
   }
   WIN32_FILE_ATTRIBUTE_DATA file{};
   if (!GetFileAttributesExW((profile.path + L"\\user.bin").c_str(), GetFileExInfoStandard, &file) ||
@@ -566,18 +587,23 @@ int VerifyOfflineRestore(wchar_t const* executable) {
   ChildProcess offline;
   if (!offline.Start(executable, profile.path)) return Fail("Could not start offline USER consumer");
   AppWindows app{offline.info.dwProcessId};
-  if (!WaitForDemo(offline, app) || first_row(app.main) != initial_row ||
+  if (!WaitForDemo(offline, app) ||
       !offline.Wait([&] { return status_contains(app.main, L"Offline") &&
-          status_contains(app.main, L"Last synced"); }))
-    return Fail("Offline startup did not preserve the saved calendar or report its status");
+          status_contains(app.main, L"Last synced") && read_top(app.main) && top == old_top; }) ||
+      read_rows(app.main) != initial_rows)
+    return Fail("Offline startup did not restore the saved rows and native top index 4");
   if (!VerifyClock(offline, app.widget)) return Fail("Offline widget clock stopped");
   if (!DeleteFileW(marker.c_str()) || !Click(app.main, 103) ||
-      !offline.Wait([&] { return status_contains(app.main, L"connected") &&
-          RowCount(app.main, apptraverse::example::calendar::kFixtureEventCount) &&
-          first_row(app.main).find(L"Focus day after reconnect") != std::wstring::npos; }))
-    return Fail("Calendar did not recover after connectivity returned and Refresh");
+      !offline.Wait([&] { return status_contains(app.main, L"Google Calendar connected") &&
+          read_top(app.main) && top == new_top; })) {
+    std::fprintf(stderr, "Native top index after Refresh: %lld\n", static_cast<long long>(top));
+    return Fail("Refresh did not move the native viewport back to index 3");
+  }
+  if (!RowCount(app.main, apptraverse::example::calendar::kFixtureEventCount) ||
+      read_rows(app.main) != initial_rows)
+    return Fail("Refresh changed the native row labels or their order");
   if (!offline.Stop(app.main)) return Fail("Could not exit recovered calendar");
-  std::printf("Native USER cold offline restore and refresh recovery passed\n");
+  std::printf("Native offline restore and Refresh passed: LB_GETTOPINDEX 4 -> 3, identical row labels\n");
   return 0;
 }
 
