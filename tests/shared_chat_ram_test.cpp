@@ -11,6 +11,8 @@
 #include <mutex>
 #include <thread>
 #include "apptraverse/chat_session.h"
+#include "apptraverse/shared_node.h"
+#include "apptraverse/single_file_user_storage.h"
 using namespace apptraverse;
 using namespace std::chrono_literals;
 #define CHECK(x)                                            \
@@ -118,6 +120,113 @@ void Until(F ready) {
     CHECK(std::chrono::steady_clock::now() < limit);
     std::this_thread::sleep_for(2ms);
   }
+}
+void TestSharedTextProfileOwnership(std::filesystem::path const& path) {
+  Hub hub;
+  auto make_transport = [&hub](std::string uid) {
+    return [&hub, uid = std::move(uid)](auto const&) {
+      return ConnectionAdapters{std::make_unique<Transport>(&hub, uid),
+                                std::make_unique<Presence>(&hub)};
+    };
+  };
+  std::string const owner_uid = "a1111111-1111-4111-8111-111111111111";
+  std::string const reader_uid = "b2222222-2222-4222-8222-222222222222";
+  auto const owner_path = path / "owner";
+  auto const reader_path = path / "reader";
+  chat::ChatSession owner{owner_path / "sdk", "Owner", {}, {}, {}, make_transport(owner_uid)};
+  chat::ChatSession reader{reader_path / "sdk", "Reader", {}, {}, {}, make_transport(reader_uid)};
+  for (auto* session : {&owner, &reader}) session->EnableSharedText();
+  owner.SetReplicaStore(owner_path / "replica");
+  reader.SetReplicaStore(reader_path / "replica");
+  owner.Start();
+  reader.Start();
+  Until([&] { return owner.View().ready && reader.View().ready; });
+  owner.CreateRoom();
+  Until([&] { return owner.View().in_room; });
+  reader.JoinRoom(owner_uid);
+  Until([&] { return reader.View().in_room; });
+  reader.Stop();
+
+  std::promise<bool> appended;
+  auto done = appended.get_future();
+  owner.AppendText("portable text", [&](bool ok) { appended.set_value(ok); });
+  CHECK(done.wait_for(5s) == std::future_status::ready && done.get());
+  owner.Stop();
+
+  auto checkpoint = [](auto const& profile) {
+    return profile / "replica" / "local" / "checkpoint";
+  };
+  ae::RamDomainStorage source;
+  ae::RamDomainStorage destination;
+  CHECK(LoadUserStorageFile(source, checkpoint(owner_path)));
+  CHECK(LoadUserStorageFile(destination, checkpoint(reader_path)));
+  auto delivery = [](ae::RamDomainStorage saved) {
+    ae::Domain domain{saved};
+    ae::DomainGraph graph{&domain};
+    for (auto const& [id, layers] : saved.state) {
+      if (!layers || !layers->contains(SharedNodeLocalState::kClassId)) continue;
+      auto held = graph.LoadRoot(id);
+      CHECK(held && held->GetClassId() == SharedNodeLocalState::kClassId);
+      if (held.as<SharedNodeLocalState>()->base.is_valid()) return id;
+    }
+    return ae::ObjId{};
+  };
+  auto const from_delivery = delivery(source);
+  auto const to_delivery = delivery(destination);
+  CHECK(from_delivery.is_valid() && to_delivery.is_valid() && from_delivery != to_delivery);
+  auto const local_root = destination.ReadObjectScope(to_delivery)->root_id;
+  CHECK(source.ReadObjectScope(from_delivery)->root_id == local_root);
+  std::erase_if(destination.state, [&](auto const& entry) {
+    return destination.ReadObjectScope(entry.first)->root_id != local_root;
+  });
+  std::erase_if(destination.object_scopes, [&](auto const& entry) {
+    return entry.second.root_id != local_root;
+  });
+  ae::RamDomainStorage exported;
+  for (auto const& [id, layers] : source.state) {
+    auto const scope = source.ReadObjectScope(id);
+    CHECK(scope);
+    if (scope->root_id == local_root) continue;
+    exported.state.emplace(id, layers);
+    exported.object_scopes.emplace(id, *scope);
+  }
+  CHECK(!exported.state.empty() && !delivery(exported).is_valid());
+  CHECK(SaveUserStorageFile(exported, path / "portable"));
+  CHECK(LoadUserStorageFile(exported, path / "portable"));
+  std::size_t const copied = exported.state.size();
+  destination.state.merge(exported.state);
+  destination.object_scopes.merge(exported.object_scopes);
+  CHECK(copied != 0 && exported.state.empty());
+  CHECK(SaveUserStorageFile(destination, checkpoint(reader_path)));
+
+  reader.Start();
+  Until([&] { return reader.View().ready && reader.View().in_room; });
+  CHECK(reader.View().local_uid == reader_uid);
+  CHECK(reader.View().document_text == "portable text\n");
+  reader.Stop();
+  CHECK(LoadUserStorageFile(destination, checkpoint(reader_path)));
+  CHECK(delivery(destination) == to_delivery);
+  CHECK(!destination.state.contains(from_delivery));
+
+  auto const old = path / "old-replica";
+  std::filesystem::create_directories(old);
+  std::ofstream{old / "user.bin"} << "older experimental profile";
+  chat::ChatSession unsupported{path / "old-sdk", "Earlier", {}, {}, {},
+      [](auto const&) -> ConnectionAdapters {
+        CHECK(false && "An unsupported profile must not start the adapter");
+        return {};
+      }};
+  unsupported.EnableSharedText();
+  unsupported.SetReplicaStore(old);
+  unsupported.Start();
+  Until([&] { return unsupported.View().status_code == chat::ChatStatus::OpenProfileFailed; });
+  unsupported.Stop();
+  std::ifstream old_file{old / "user.bin"};
+  std::string preserved;
+  std::getline(old_file, preserved);
+  CHECK(preserved == "older experimental profile");
+  CHECK(!std::filesystem::exists(old / "local"));
+  std::cout << "PASS SharedText S0 USER transplant, destination LOCAL and old profile rejection\n";
 }
 }  // namespace
 int main() {
@@ -342,6 +451,7 @@ int main() {
     host.Stop();
     std::cout << "PASS shared text append, timestamp, snapshot, removal, leave and restart\n";
   }
+  TestSharedTextProfileOwnership(path / "shared-text-s0");
   std::filesystem::remove_all(path);
   std::cout << "PASS chat RAM commit/checkpoint, same-identity "
                "restart/rejoin/send and ignored business disk file\n";

@@ -50,10 +50,17 @@ have one running replica. Stop any older copy before reusing its profile.
 After an interrupted process exits, the next owner
 reopens its saved replica and resets the transient control directory.
 
-The replica under PROFILE/replica contains the native shared document and
-delivery state. The identity under PROFILE/aether belongs to this installation.
-Reuse a profile with the same role and host. This example has no managed update
-or rollback path.
+The shared document is USER. The endpoint identity, attachment and delivery
+ledger belong to LOCAL. The private native checkpoint at
+`PROFILE/replica/local/checkpoint/user.bin` commits both scoped partitions
+together before delivery acknowledgement. A transfer uses the document's USER
+layers and retains the destination's LOCAL layers. The headless fixture checks
+this with two replicas of the same document.
+
+The SDK identity under `PROFILE/aether` belongs to this installation. Reuse
+a current profile with the same role and host. If startup reports an earlier
+experimental profile, keep the files and choose a new profile. This example
+has no managed update or rollback path.
 
 Clients print historical lines as `SNAPSHOT` and live lines as `APPEND` with the
 elapsed microseconds from event creation to local publication. This includes

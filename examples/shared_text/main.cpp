@@ -159,6 +159,13 @@ void ReportPeers(ChatView const& view, std::map<std::string, ParticipantView>& p
 
 int Run(fs::path const& profile, bool host, std::string name, std::string host_uid) {
   std::error_code error;
+  bool const old_profile = fs::exists(profile / "replica" / "user.bin", error);
+  if (error || old_profile) {
+    std::cerr << (error ? "Cannot inspect replica profile: " + error.message()
+                        : "This profile belongs to an earlier experiment. Choose a new profile.")
+              << '\n';
+    return 1;
+  }
   fs::create_directories(profile, error);
   if (error) {
     std::cerr << "Cannot create profile: " << error.message() << '\n';
@@ -216,6 +223,11 @@ int Run(fs::path const& profile, bool host, std::string name, std::string host_u
     if (!view.status.empty() && view.status != last_status) {
       last_status = view.status;
       std::cerr << last_status << '\n';
+    }
+    if (view.status_code == apptraverse::chat::ChatStatus::OpenProfileFailed ||
+        view.status_code == apptraverse::chat::ChatStatus::InitializationFailed) {
+      session.Stop();
+      return 1;
     }
     if (view.ready && !started) {
       started = true;
