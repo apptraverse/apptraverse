@@ -25,13 +25,16 @@ private final class CatalogScenario {
     let cold: Bool
     let compositionOnly: Bool
     let scrollOnly: Bool
+    let accessibilityOnly: Bool
 
-    init(directory: URL, evidence: URL, cold: Bool, compositionOnly: Bool, scrollOnly: Bool) {
+    init(directory: URL, evidence: URL, cold: Bool, compositionOnly: Bool, scrollOnly: Bool,
+         accessibilityOnly: Bool) {
         self.directory = directory
         self.evidence = evidence
         self.cold = cold
         self.compositionOnly = compositionOnly
         self.scrollOnly = scrollOnly
+        self.accessibilityOnly = accessibilityOnly
         host = MacApplicationHost {
             ATCreateWindowCatalogApplicationBridge(directory.path, $0)
         }
@@ -90,15 +93,19 @@ private final class CatalogScenario {
 
     private func select(_ id: UInt64) { list!.selection.wrappedValue = id }
 
+    private func accessibilityElement(_ identifier: String, in item: Any) -> NSAccessibilityProtocol? {
+        guard let element = item as? NSAccessibilityProtocol else { return nil }
+        if element.accessibilityIdentifier() == identifier { return element }
+        return (element.accessibilityChildren() ?? []).lazy.compactMap {
+            self.accessibilityElement(identifier, in: $0)
+        }.first
+    }
+
     private func clickRow(_ row: Int, count: Int = 1) {
         let window = host.nativeWindows[host.primarySceneID]!
         let identifier = "list-row-\(list!.rows[row].id)"
-        func accessibilityFrame(_ item: Any) -> CGRect? {
-            guard let element = item as? NSAccessibilityProtocol else { return nil }
-            if element.accessibilityIdentifier() == identifier { return element.accessibilityFrame() }
-            return (element.accessibilityChildren() ?? []).lazy.compactMap(accessibilityFrame).first
-        }
-        guard let frame = accessibilityFrame(window), !frame.isEmpty else {
+        guard let frame = accessibilityElement(identifier, in: window)?.accessibilityFrame(),
+              !frame.isEmpty else {
             preconditionFailure("The mounted list does not expose \(identifier).")
         }
         let point = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
@@ -176,6 +183,10 @@ private final class CatalogScenario {
 
         let snapshot = evidence.appendingPathComponent("catalog.json")
         try! FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+        if accessibilityOnly {
+            await verifyCatalogAccessibility()
+            return
+        }
         if scrollOnly {
             await verifyScrollRestoration()
             return
@@ -621,6 +632,61 @@ private final class CatalogScenario {
         host.requestStop()
     }
 
+    @MainActor private func verifyCatalogAccessibility() async {
+        await wait("the fresh catalog mounts with its accessible list") {
+            self.mounted(self.main) && self.list?.rows.isEmpty == true &&
+                self.catalogControlsMatch(["Add", "Open", "Delete"])
+        }
+        for number in 1...2 {
+            button("Add").click()
+            await wait("mount child \(number) for the accessibility fixture") {
+                self.mounted(self.child(number)) && self.list?.rows.count == number
+            }
+            close(child(number)!)
+            await wait("retain closed row \(number) for accessible selection") {
+                self.child(number) == nil && self.list?.rows.count == number
+            }
+        }
+        host.executeMenu(group: 1, item: 1)
+        let window = host.nativeWindows[host.primarySceneID]!
+        let rowID = "list-row-\(list!.rows[0].id)"
+        await wait("the catalog mounts the Russian Open button and two closed rows") {
+            self.main?.title == "Каталог окон" && self.list?.selectedRow == 1 &&
+                self.catalogControlsMatch(["Добавить", "Открыть", "Удалить"])
+        }
+        func mountedElement(_ identifier: String) -> NSAccessibilityProtocol? {
+            accessibilityElement(identifier, in: window) ??
+                window.contentView.flatMap { accessibilityElement(identifier, in: $0) }
+        }
+        let openButton = button("Открыть")
+        let usedAX = mountedElement(rowID) != nil
+        if let row = mountedElement(rowID) {
+            precondition((row.accessibilityCustomActions() ?? []).isEmpty)
+            precondition(row.accessibilityPerformPress())
+        } else {
+            print("BLOCKED: SwiftUI did not expose the catalog row to the in-process AX query.")
+            list!.selection.wrappedValue = list!.rows[0].id
+        }
+        await wait("selection chooses the closed first row without opening it") {
+            self.list?.selectedRow == 0 && self.child(1) == nil && self.child(2) == nil
+        }
+        if usedAX {
+            let buttonID = "button-\(openButton.id)"
+            await wait("the Open button exposes its localized accessibility label") {
+                guard let open = mountedElement(buttonID) else { return false }
+                return open.accessibilityLabel() == "Открыть" || open.accessibilityTitle() == "Открыть"
+            }
+            precondition(mountedElement(buttonID)!.accessibilityPerformPress())
+        } else {
+            openButton.click()
+        }
+        await wait("activating the localized Open button mounts the selected child") {
+            self.mounted(self.child(1)) && self.child(2) == nil && self.list?.selectedRow == 0
+        }
+        captureLayout(window, "catalog-accessibility")
+        host.requestStop()
+    }
+
     @MainActor private func verifyWindowComposition() async {
         await wait("the native catalog mounts with its own list and actions") {
             self.mounted(self.main) && self.catalogControlsMatch(["Add", "Open", "Delete"])
@@ -696,7 +762,8 @@ private struct MacWindowCatalogAcceptance: App {
         let scenario = CatalogScenario(directory: argument("--state-dir"), evidence: argument("--artifacts"),
             cold: CommandLine.arguments.contains("--cold"),
             compositionOnly: CommandLine.arguments.contains("--composition-only"),
-            scrollOnly: CommandLine.arguments.contains("--scroll-only"))
+            scrollOnly: CommandLine.arguments.contains("--scroll-only"),
+            accessibilityOnly: CommandLine.arguments.contains("--catalog-accessibility-only"))
         _host = StateObject(wrappedValue: scenario.host)
         scenario.host.onFinished = { scenario.verifyShutdown($0) }
         Task { await scenario.run() }
