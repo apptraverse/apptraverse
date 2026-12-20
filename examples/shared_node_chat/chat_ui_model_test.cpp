@@ -269,7 +269,26 @@ int main() {
           static_cast<apptraverse::ui::UiWindow*>(&*loaded));
     CHECK(loaded->native.text.front()->owner.id() == RootId());
     CHECK(loaded->layout_state && loaded->device_state);
+    auto const& prefabs = loaded->profile_state.events;
+    auto const title_prefab = prefabs.title.id();
+    auto const participants_prefab = prefabs.participants.id();
+    CHECK(overlay.IsConstantObject(title_prefab) &&
+          overlay.IsConstantObject(participants_prefab));
+    CHECK(!prefabs.title.is_loaded() && !prefabs.participants.is_loaded());
 #ifdef _WIN32
+    auto& window =
+        static_cast<chat::ChatDesktopWindowPresenter&>(*loaded->presenter);
+    auto window_state = window.show_state.Load();
+    auto const prefab_id = window.maximized_event_prefab.id();
+    CHECK(window_state && !window_state->maximized);
+    CHECK(overlay.IsConstantObject(prefab_id));
+    window_state->SetMaximized(prefab_id, true);
+    CHECK(window_state->maximized && window_state->journal.size() == 1);
+    auto occurrence = window_state->journal.front().event.Load();
+    CHECK(occurrence && occurrence->origin_id() == prefab_id);
+    CHECK(!window.maximized_event_prefab.Load()->value);
+    CHECK(window_state->TryReplayFromBase() && window_state->maximized);
+
     loaded->PrepareLanguage(ui::UiLanguage::kRussian);
     loaded->Configure(false, "Embedded", "");
     CHECK(loaded->presenter->title->Resolve(1) == "Чат SharedNode - Embedded");
@@ -290,7 +309,20 @@ int main() {
 #else
     loaded->Configure(true, "Embedded", "");
     CHECK(loaded->Title() == "SharedNode Chat - Embedded");
+    chat::ChatView remote;
+    remote.participants.push_back({"Zoë", "", chat::Presence::Unknown});
+    loaded->AcceptTransport(remote);
 #endif
+    auto title = loaded->presenter->title.Load();
+    CHECK(title->journal.size() == 1);
+    CHECK(title->journal.front().event.Load()->origin_id() == title_prefab);
+    CHECK(loaded->participants->journal.size() == 1);
+    CHECK(loaded->participants->journal.front().event.Load()->origin_id() ==
+          participants_prefab);
+    CHECK(prefabs.title.Load()->utf8.empty() &&
+          prefabs.participants.Load()->rows.empty());
+    CHECK(loaded->participants->TryReplayFromBase() &&
+          loaded->participants->rows.size() == 1);
   }
   std::cout << "Chat UI model PASS: send ACK revisions, RAM serialization, "
                "local constraints, typed controls/mirror\n";

@@ -1,10 +1,7 @@
 #include "chat_ui_model.h"
 
 #ifdef APPTRAVERSE_CHAT_UI_PRODUCER
-#  include <filesystem>
-
 #  include "apptraverse/distill.h"
-#  include "apptraverse/distilled_domain_export.h"
 
 namespace apptraverse::chat::gui {
 void BuildUiBacking(ae::RamDomainStorage& backing) {
@@ -18,19 +15,5 @@ void BuildUiBacking(ae::RamDomainStorage& backing) {
   StabilizeDistilledPersistentSnapshot(*root);
   SaveDistilledRoot(*root);
 }
-int ExportUiSupply(std::filesystem::path const& path) {
-  ae::RamDomainStorage backing;
-  BuildUiBacking(backing);
-  auto const objects = CollectStoredObjectIds(backing);
-  std::vector<ae::ObjId> ids;
-  for (auto id : objects)
-    if (backing.IsConstantObject(id)) ids.push_back(id);
-  return WriteEmbeddedDistilledSupplyHeader(
-             path, "shared_chat_ui", "APPTRAVERSE_SHARED_CHAT_UI_SUPPLY_H_",
-             RootId(), ids, backing, objects)
-             ? 0
-             : 1;
-}
-
 }  // namespace apptraverse::chat::gui
 #endif

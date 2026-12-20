@@ -46,6 +46,23 @@ void EnsureUiRegistration() {
 }
 namespace {
 std::optional<UiFactories> factories;
+
+template <class T>
+ae::ObjPtr<T> CloneChatEventPrefab(ae::Domain& domain,
+                                   ae::ObjPtr<T> source) {
+  auto prefab = source.Load();
+  if (!prefab) {
+    WriteFatalStderr("cannot load the authored chat event prefab\n");
+    std::abort();
+  }
+  auto result = CloneCanonicalRoot(domain, *prefab, domain,
+      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
+  if (!result) {
+    WriteFatalStderr("cannot clone the authored chat event prefab\n");
+    std::abort();
+  }
+  return ae::ObjPtr<T>{result.root};
+}
 }
 UiFactories HeadlessUiFactories() {
   UiFactories value;
@@ -167,15 +184,14 @@ ControlState const& ChatUi::Get(Control c) const {
   return controls.at(static_cast<unsigned>(c));
 }
 void ChatUi::BindCompanionSupply() {
-  event_prefab_ = ChatUiEvent::ptr::Declare(ae::CreateWith{*domain}.with_id(EventPrefabId()));
   if (!profile_state.preferences.Load() || !profile_state.transcript.Load() ||
       !profile_state.window_mode.Load()) {
     WriteFatalStderr("cannot load the authored S0 chat profile roots\n");
     std::abort();
   }
-  profile_state.transcript->BindScrollPrefab();
+  profile_state.transcript->BindScrollPrefab(profile_state.events.transcript);
   profile_state.transcript->SetImmediateEventCompaction(true);
-  profile_state.window_mode->BindPrefab();
+  profile_state.window_mode->BindPrefab(profile_state.events.window_mode);
   profile_state.window_mode->SetImmediateEventCompaction(true);
 }
 
@@ -224,26 +240,14 @@ void ChatUi::ObserveTranscriptScroll(TranscriptAnchor value) {
   profile_state.transcript->Observe(std::move(value));
 }
 
-void ChatTranscriptState::BindScrollPrefab() {
-  prefab_ = ChatTranscriptScrollEvent::ptr::Declare(
-      ae::CreateWith{*domain}.with_id(TranscriptScrollPrefabId()));
+void ChatTranscriptState::BindScrollPrefab(
+    ae::ObjPtr<ChatTranscriptScrollEvent> prefab) {
+  prefab_ = std::move(prefab);
 }
 
 void ChatTranscriptState::Observe(TranscriptAnchor value) {
   if (value == anchor) return;
-  auto source = prefab_;
-  auto prefab = source.Load();
-  if (!prefab) {
-    WriteFatalStderr("cannot load the authored chat scroll event prefab\n");
-    std::abort();
-  }
-  auto result = CloneCanonicalRoot(*domain, *prefab, *domain,
-      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
-  if (!result) {
-    WriteFatalStderr("cannot clone the chat scroll event prefab\n");
-    std::abort();
-  }
-  ChatTranscriptScrollEvent::ptr event{result.root};
+  auto event = CloneChatEventPrefab(*domain, prefab_);
   event->anchor = std::move(value);
   CommitLocal(event);
 }
@@ -253,26 +257,13 @@ void ChatTranscriptState::Apply(ChatTranscriptScrollEvent const& event) {
   NoteMaterializedChange();
 }
 
-void ChatWindowModeState::BindPrefab() {
-  prefab_ = ChatWindowModeEvent::ptr::Declare(
-      ae::CreateWith{*domain}.with_id(WindowModePrefabId()));
+void ChatWindowModeState::BindPrefab(ae::ObjPtr<ChatWindowModeEvent> prefab) {
+  prefab_ = std::move(prefab);
 }
 
 void ChatWindowModeState::Observe(bool value) {
   if (maximized == value) return;
-  auto source = prefab_;
-  auto prefab = source.Load();
-  if (!prefab) {
-    WriteFatalStderr("cannot load the authored chat window mode event prefab\n");
-    std::abort();
-  }
-  auto result = CloneCanonicalRoot(*domain, *prefab, *domain,
-      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
-  if (!result) {
-    WriteFatalStderr("cannot clone the chat window mode event prefab\n");
-    std::abort();
-  }
-  ChatWindowModeEvent::ptr event{result.root};
+  auto event = CloneChatEventPrefab(*domain, prefab_);
   event->maximized = value;
   CommitLocal(event);
 }
@@ -284,20 +275,7 @@ void ChatWindowModeState::Apply(ChatWindowModeEvent const& event) {
 
 void ChatPreferences::SetLanguage(std::optional<ui::UiLanguage> choice) {
   if (language == choice) return;
-  auto source = language_event;
-  auto prefab = source.Load();
-  if (!prefab) {
-    WriteFatalStderr("cannot load the chat language event prefab\n");
-    std::abort();
-  }
-  auto const source_id = source.id();
-  auto result = CloneCanonicalRoot(*domain, *prefab, *domain,
-      {.stable_origin = source_id, .stable_prefab_ids = {source_id}});
-  if (!result) {
-    WriteFatalStderr("cannot clone the chat language event prefab\n");
-    std::abort();
-  }
-  ChatLanguageEvent::ptr event{result.root};
+  auto event = CloneChatEventPrefab(*domain, language_event);
   event->SetObjectScope(object_scope());
   event->language = choice;
   Commit(event);
@@ -309,19 +287,7 @@ void ChatPreferences::Apply(ChatLanguageEvent const& event) {
 }
 
 ChatUiEvent::ptr ChatUi::MakeEvent(Action action) {
-  auto source = event_prefab_;
-  auto prefab = source.Load();
-  if (!prefab) {
-    WriteFatalStderr("cannot load the authored chat UI event prefab\n");
-    std::abort();
-  }
-  auto result = CloneCanonicalRoot(*domain, *prefab, *domain,
-      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
-  if (!result) {
-    WriteFatalStderr("cannot clone the chat UI event prefab\n");
-    std::abort();
-  }
-  ChatUiEvent::ptr event{result.root};
+  auto event = CloneChatEventPrefab(*domain, profile_state.events.ui);
   event->action = action;
   return event;
 }
@@ -355,8 +321,7 @@ void ChatUi::Configure(bool host, std::string name, std::string initial_host) {
   e->text = std::move(name);
   e->second = std::move(initial_host);
   Commit(e);
-  auto title_event =
-      ui::SetUiLocalizationSlotUtf8Event::ptr::Create(ae::CreateWith{*domain});
+  auto title_event = CloneChatEventPrefab(*domain, profile_state.events.title);
   title_event->slot_index = presenter->locale->language_index();
   title_event->utf8 = Title();
   presenter->title->Commit(title_event);
@@ -438,11 +403,12 @@ void ChatUi::AcceptTransport(ChatTransportUpdate update) {
   }
   if (next != connection || update.message_ids != message_ids) {
     if (next.people != connection.people) {
-      auto replacement =
-          ui::ReplaceUiListRowsEvent::ptr::Create(ae::CreateWith{*domain});
+      auto replacement = CloneChatEventPrefab(*domain, profile_state.events.participants);
       replacement->selection_index = -1;
       for (auto const& name : next.people) {
         auto row = ui::UiListRow::ptr::Create(ae::CreateWith{*domain});
+        row->delete_button.Reset();
+        row->presenter.Reset();
         auto label =
             ui::UiLocalizationString::ptr::Create(ae::CreateWith{*domain});
         auto text = ui::UiString::ptr::Create(ae::CreateWith{*domain});
@@ -580,7 +546,16 @@ void ChatUi::RefreshControls() {
 }
 
 #ifdef APPTRAVERSE_CHAT_UI_PRODUCER
-void AuthorChatUiCompanionSupply(ae::Domain& domain) {
+namespace {
+template <class T>
+ae::ObjPtr<T> AuthoredLazyPrefab(ae::ObjPtr<T> const& prefab) {
+  auto const flags = static_cast<ae::ObjFlags::Type>(
+      prefab.flags() | ae::ObjFlags::kUnloadedByDefault);
+  return {prefab.domain(), prefab.id(), flags, {}};
+}
+}  // namespace
+
+ChatEventPrefabs AuthorChatUiCompanionSupply(ae::Domain& domain) {
   auto language_event = ChatLanguageEvent::ptr::Create(
       ae::CreateWith{domain}.with_id(LanguagePrefabId()));
   language_event->language = std::nullopt;
@@ -609,6 +584,18 @@ void AuthorChatUiCompanionSupply(ae::Domain& domain) {
   event->connection = {};
   event->message_ids.clear();
   SaveDistilledRoot(*event);
+  auto title = ui::SetUiLocalizationSlotUtf8Event::ptr::Create(
+      ae::CreateWith{domain}.with_id(TitleEventPrefabId()));
+  title->SetObjectScope({{}, {}, true});
+  title->slot_index = 0;
+  title->utf8.clear();
+  SaveDistilledRoot(*title);
+  auto participants = ui::ReplaceUiListRowsEvent::ptr::Create(
+      ae::CreateWith{domain}.with_id(ParticipantsEventPrefabId()));
+  participants->SetObjectScope({{}, {}, true});
+  participants->rows.clear();
+  participants->selection_index = -1;
+  SaveDistilledRoot(*participants);
   auto scroll = ChatTranscriptScrollEvent::ptr::Create(
       ae::CreateWith{domain}.with_id(TranscriptScrollPrefabId()));
   scroll->SetObjectScope({{}, {}, true});
@@ -636,12 +623,16 @@ void AuthorChatUiCompanionSupply(ae::Domain& domain) {
   FinalizeDistilledGraph(*mode);
   StabilizeDistilledPersistentSnapshot(*mode);
   SaveDistilledRoot(*mode);
+  return {AuthoredLazyPrefab(event), AuthoredLazyPrefab(title),
+          AuthoredLazyPrefab(participants), AuthoredLazyPrefab(scroll),
+          AuthoredLazyPrefab(mode_event)};
 }
 
 ChatUi::ptr BuildUi(ae::Domain& domain) {
-  AuthorChatUiCompanionSupply(domain);
+  auto event_prefabs = AuthorChatUiCompanionSupply(domain);
   ae::Domain::ObjectIdSequence ids{domain, ae::ObjId{9501}, ae::ObjId{9999}};
   auto app = ChatUi::ptr::Create(ae::CreateWith{domain}.with_id(RootId()));
+  app->profile_state.events = std::move(event_prefabs);
   app->profile_state.preferences = ChatPreferences::ptr::Declare(
       ae::CreateWith{domain}.with_id(PreferencesId()));
   app->profile_state.transcript = ChatTranscriptState::ptr::Declare(

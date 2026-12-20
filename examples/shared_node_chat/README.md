@@ -44,16 +44,19 @@ offset to restore when peer history arrives. The SDK identity belongs to the
 transport's separate profile. Keep earlier experimental files for the build
 that authored them.
 
-The Windows GUI reopens its profile's UI LOCAL in both Debug and Release.
-Other Debug hosts use fresh UI LOCAL under `debug-run-*` unless their load-only
-mode is selected.
-Shipping consumers use the matching embedded supply; the Debug exporter prepares
-that supply without adding application migrations.
+On Windows and GTK an ordinary Debug run builds a fresh UI graph under
+`debug-run-*`. Pass `--load-only` to use the embedded S0 supply and reopen
+the selected UI profile in Debug. Shipping consumers use the embedded supply
+and reopen the selected profile. The transport identity has its own directory
+in both modes.
 
-The embedded UI supply includes its S0 profile roots and Event prefabs. Use
-`shared_node_chat --distill-only OUTPUT.h` on GTK to regenerate the Linux,
-Web and Android supply. On Windows use the same product command or pass
-`--windows OUTPUT.h` to the standalone `apptraverse_chat_apple_ui_exporter`.
+The embedded UI supply includes its S0 profile roots and Event prefabs.
+To regenerate the checked-in header for the desktop backend, build the Debug
+target `apptraverse_generate_chat_ui_supply`. This runs the standalone
+`apptraverse_chat_apple_ui_exporter` with `--windows OUTPUT.h` on Windows
+or `--gtk OUTPUT.h` on Linux. The GTK-produced supply also serves Web
+and Android. Run the exporter directly with a scratch output path to check
+its result.
 Regenerate the session's application-local Event prefabs with
 `apptraverse_chat_supply_exporter --local-events examples/shared_node_chat/generated/chat_local_events.h`.
 

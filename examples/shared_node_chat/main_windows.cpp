@@ -102,8 +102,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     DWORD const error = GetLastError();
     apptraverse::FatalWin32("CommandLineToArgvW chat", error);
   }
-  bool is_host = false, role_seen = false, valid = true;
-  std::filesystem::path distill_output;
+  bool is_host = false, role_seen = false, valid = true, load_only = false;
   std::wstring name, profile_argument, host_id;
   for (int i = 1; i < argc && valid; ++i) {
     std::wstring const arg = argv[i];
@@ -139,10 +138,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
       }
       continue;
     }
-    if (arg == L"--load-only")
-      continue;  // Windows reopens the selected profile in every build.
-    if (arg == L"--distill-only" && i + 1 < argc) {
-      distill_output = argv[++i];
+    if (arg == L"--load-only") {
+      load_only = true;
       continue;
     }
     if (arg == L"--host" || arg == L"--client") {
@@ -169,18 +166,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     help +=
         L"\nshared_node_chat.exe [--host | --client [HOST-AETHER-ID]] "
         L"[--profile PATH] [--name NAME] [--lang system|en|ru] "
-        L"[--theme system|light|dark|soft-dark]";
+        L"[--theme system|light|dark|soft-dark] [--load-only]";
     MessageBoxW(nullptr, help.c_str(), caption, MB_OK | MB_ICONERROR);
     return 1;
   }
   ConfigureChatWindowsPresentation(language, appearance);
-  if (!distill_output.empty()) {
-#ifdef APPTRAVERSE_CHAT_UI_PRODUCER
-    return gui::ExportUiSupply(distill_output);
-#else
-    return 1;
-#endif
-  }
   if (name.empty())
     name = is_host ? (russian ? L"Хост" : L"Host")
                    : (russian ? L"Клиент" : L"Client");
@@ -253,7 +243,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         messages.NotifyPublished(
             apptraverse::ApplicationPublicationKind::Incremental);
       },
-      true);
+      load_only);
   if (language_preference)
     session->SetStartupLanguagePreference(*language_preference);
   // The common message host owns native keyboard/navigation and publication
