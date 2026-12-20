@@ -25,7 +25,7 @@ class ChatWindowModeState : public NodeFor<ChatWindowModeState, ClientLocalState
   template <class D>
   void Save(ae::Version<0>, D& d) const { d(base_, maximized); }
 
-  void BindPrefab();
+  void BindPrefab(ae::ObjPtr<ChatWindowModeEvent> prefab);
   void Observe(bool value);
   void Apply(ChatWindowModeEvent const& event);
 
