@@ -12,6 +12,10 @@
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/single_file_user_storage.h"
 #include "chat_ui_session.h"
+#ifdef _WIN32
+#  include "apptraverse/platform/windows/win_ui_presenters.h"
+#  include "chat_windows_presenter.h"
+#endif
 #include "../../tests/chat_memory_transport.h"
 using namespace apptraverse;
 using namespace apptraverse::chat::gui;
@@ -32,7 +36,7 @@ void Until(Session& session, std::chrono::seconds wait_budget,
       std::cerr << "Failed waiting for " << operation << '\n';
       std::abort();
     }
-    session.ApplyPublication(static_cast<void*>(nullptr));
+    session.ApplyPublication(nullptr, false);
     std::this_thread::sleep_for(2ms);
   }
 }
@@ -49,6 +53,10 @@ int main(int argc, char** argv) {
   auto const wait_budget = std::chrono::seconds{wait_seconds};
   EnableNoninteractiveCrt();
   EnsureUiRegistration();
+#ifdef _WIN32
+  ui::windows::EnsureWinControlPresenterRegistration();
+  chat::EnsureChatWindowsPresenterRegistration();
+#endif
   ConfigureUiFactories(HeadlessUiFactories());
   auto profile = std::filesystem::absolute(argv[1]);
   CHECK(!std::filesystem::exists(profile));

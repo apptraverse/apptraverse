@@ -104,11 +104,8 @@ class ChatParticipantsPresenter
       : WinListContainerPresenter{prop} {}
   template <typename D> void Load(ae::Version<0>, D& d) { d(base_); }
   template <typename D> void Save(ae::Version<0>, D& d) const { d(base_); }
-  void OnLoad() override;
-  void OnUnload() override;
-
  private:
-  ui::windows::WinAccessibleName accessible_name_;
+  std::string ResolveAccessibleName(int language_index) const override;
 };
 
 void EnsureChatWindowsPresenterRegistration();

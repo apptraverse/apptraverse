@@ -301,14 +301,15 @@ void Session::Checkpoint(std::function<void(bool)> completion) {
 bool Session::ApplyPublication(Presentation& host) {
   return ApplyPublication(static_cast<void*>(&host));
 }
-bool Session::ApplyPublication(void* host) {
+bool Session::ApplyPublication(void* host, bool mount_initial_presentation) {
   if (impl_->stopping.load()) return false;
 
   auto bytes = impl_->runtime.TakePublishedCopyForUiApply();
   if (bytes.empty()) return false;
   if (!impl_->ui)
     impl_->ui =
-        std::make_unique<ApplicationUiSession>(bytes, host, impl_->proxy);
+        std::make_unique<ApplicationUiSession>(bytes, host, impl_->proxy,
+                                               nullptr, mount_initial_presentation);
   else
     impl_->ui->ApplyStructural(bytes);
   impl_->runtime.NotifyPublicationConsumed();

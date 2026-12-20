@@ -174,15 +174,9 @@ void ChatDesktopWindowPresenter::ObserveMaximized(bool maximized) {
                       maximized_event_prefab.id(), maximized);
 }
 
-void ChatParticipantsPresenter::OnLoad() {
-  WinListContainerPresenter::OnLoad();
+std::string ChatParticipantsPresenter::ResolveAccessibleName(int) const {
   auto const& chat = static_cast<gui::ChatUi const&>(*window_presenter->window);
-  accessible_name_.Set(hwnd(), chat.Text(gui::Label::People));
-}
-
-void ChatParticipantsPresenter::OnUnload() {
-  accessible_name_.Clear(hwnd());
-  WinListContainerPresenter::OnUnload();
+  return chat.Text(gui::Label::People);
 }
 
 APPTRAVERSE_REGISTER(ChatParticipantsPresenter);

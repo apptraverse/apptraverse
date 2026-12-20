@@ -5,17 +5,26 @@ function(add_shared_chat_ui target)
   target_compile_definitions(${target} PRIVATE "$<$<CONFIG:Debug>:APPTRAVERSE_CHAT_UI_PRODUCER>")
 endfunction()
 
-add_shared_chat_ui(apptraverse_shared_chat_ui)
-target_link_libraries(apptraverse_shared_chat_ui PRIVATE apptraverse_shared_aether)
-if(WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN))
-  target_compile_definitions(apptraverse_shared_chat_ui PRIVATE APPTRAVERSE_CHAT_UI_DESKTOP_LOAD_ONLY)
+if(APPTRAVERSE_BUILD_SHARED_NODE_CHAT)
+  add_shared_chat_ui(apptraverse_shared_chat_ui)
+  target_link_libraries(apptraverse_shared_chat_ui PRIVATE apptraverse_shared_aether)
+  if(WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN))
+    target_compile_definitions(apptraverse_shared_chat_ui PRIVATE APPTRAVERSE_CHAT_UI_DESKTOP_LOAD_ONLY)
+  endif()
 endif()
 
 if((WIN32 AND BUILD_TESTING) OR EMSCRIPTEN)
   add_shared_chat_ui(apptraverse_shared_chat_ui_fixture EXCLUDE_FROM_ALL)
   target_compile_definitions(apptraverse_shared_chat_ui_fixture PRIVATE APPTRAVERSE_CHAT_UI_LOCAL_ONLY)
+  if(WIN32)
+    target_compile_definitions(apptraverse_shared_chat_ui_fixture PRIVATE APPTRAVERSE_CHAT_UI_DESKTOP_LOAD_ONLY)
+    add_executable(apptraverse_shared_chat_win32_local_test EXCLUDE_FROM_ALL
+      ../../tests/shared_chat_win32_local_test.cpp chat_windows_presenter.cpp)
+    target_link_libraries(apptraverse_shared_chat_win32_local_test PRIVATE
+      apptraverse_shared_chat_ui_fixture apptraverse_ui_windows user32 gdi32 oleacc oleaut32 ole32 uuid)
+  endif()
 endif()
-if(NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
+if(APPTRAVERSE_BUILD_SHARED_NODE_CHAT AND NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
   add_executable(shared_node_chat_headless main_headless.cpp)
   target_link_libraries(shared_node_chat_headless PRIVATE apptraverse_shared_chat_session apptraverse_shared_aether)
   if(CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug")
@@ -49,7 +58,9 @@ if(BUILD_TESTING AND (WIN32 OR (APPLE AND NOT IOS)) AND
   # LOCAL isolation acceptance exercises the session with a private profile.
   add_executable(apptraverse_shared_chat_ui_checkpoint_test EXCLUDE_FROM_ALL chat_ui_checkpoint_test.cpp)
   if(WIN32)
-    target_link_libraries(apptraverse_shared_chat_ui_checkpoint_test PRIVATE apptraverse_shared_chat_ui_fixture)
+    target_sources(apptraverse_shared_chat_ui_checkpoint_test PRIVATE chat_windows_presenter.cpp)
+    target_link_libraries(apptraverse_shared_chat_ui_checkpoint_test PRIVATE
+      apptraverse_shared_chat_ui_fixture apptraverse_ui_windows)
   else()
     target_link_libraries(apptraverse_shared_chat_ui_checkpoint_test PRIVATE apptraverse_shared_chat_ui)
   endif()
@@ -72,6 +83,9 @@ if(BUILD_TESTING AND (WIN32 OR (APPLE AND NOT IOS)) AND
     EXCLUDE_FROM_DEFAULT_BUILD_MINSIZEREL TRUE)
   add_test(NAME apptraverse_shared_chat_ui_model_test
     COMMAND apptraverse_shared_chat_ui_model_test CONFIGURATIONS Debug)
+endif()
+if(NOT APPTRAVERSE_BUILD_SHARED_NODE_CHAT)
+  return()
 endif()
 if(ANDROID)
   # The Android parent owns the JNI shared target and packaging.
@@ -99,10 +113,6 @@ target_link_libraries(shared_node_chat PRIVATE
 
 # Cloud validation is explicit; normal CTest must not create SDK identities.
 if(BUILD_TESTING)
-  add_executable(apptraverse_shared_chat_win32_local_test EXCLUDE_FROM_ALL
-    ../../tests/shared_chat_win32_local_test.cpp chat_windows_presenter.cpp)
-  target_link_libraries(apptraverse_shared_chat_win32_local_test PRIVATE
-    apptraverse_shared_chat_ui_fixture apptraverse_ui_windows user32 gdi32 oleacc oleaut32 ole32 uuid)
   add_executable(apptraverse_shared_chat_latency_worker EXCLUDE_FROM_ALL
     ../../tests/shared_chat_latency_worker.cpp)
   target_link_libraries(apptraverse_shared_chat_latency_worker PRIVATE

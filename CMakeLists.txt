@@ -32,6 +32,8 @@ endif()
 
 option(APPTRAVERSE_BUILD_SHARED_NODE_CHAT
   "Build the native SharedNode chat over Aether" OFF)
+option(APPTRAVERSE_BUILD_WIN32_CHAT_FIXTURES
+  "Enable offline Windows chat tests without the transport SDK" OFF)
 option(APPTRAVERSE_BUILD_SHARED_EDITOR
   "Build the native SharedNode collaborative editor model and headless acceptance" OFF)
 # Chat exercises many native text updates; verbose per-object Debug diagnostics
@@ -605,6 +607,8 @@ if(APPTRAVERSE_BUILD_SHARED_NODE_CHAT)
     message(FATAL_ERROR "SharedNode chat requires APPTRAVERSE_BUILD_AETHER_LINK")
   endif()
   add_subdirectory(examples/shared_node_chat)
+elseif(WIN32 AND BUILD_TESTING AND APPTRAVERSE_BUILD_WIN32_CHAT_FIXTURES)
+  add_subdirectory(examples/shared_node_chat EXCLUDE_FROM_ALL)
 endif()
 if(APPTRAVERSE_BUILD_AETHER_LINK AND NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
   add_subdirectory(examples/shared_text)
