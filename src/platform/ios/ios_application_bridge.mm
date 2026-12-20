@@ -358,6 +358,8 @@ class IosNativeViews final
           kind == ATIosPublicationKindInitial
               ? apptraverse::TakePublishedSidecarCallback{}
               : _callbacks.take_incremental_sidecar);
+  // Teardown can abandon the snapshot after this callback was dispatched.
+  if (publication.empty()) return;
   _activeWindowToken = 0;
   if (kind == ATIosPublicationKindInitial) {
     _uiSession = std::make_unique<apptraverse::ApplicationUiSession>(
@@ -487,7 +489,12 @@ class IosNativeViews final
 - (void)requestStop {
   if (_stopping) return;
   _stopping = true;
-  _runtime->RequestStop();
+  if (self.delegate != nil && _callbacks.on_application_quit && _uiSession) {
+    _callbacks.on_application_quit(_uiSession->root(), *_proxy,
+                                  [self] { _runtime->RequestStop(); });
+  } else {
+    _runtime->RequestStop();
+  }
 }
 
 - (NSInteger)finishTeardown {
