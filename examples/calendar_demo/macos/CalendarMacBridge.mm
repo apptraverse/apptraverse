@@ -1,7 +1,8 @@
 #import "CalendarMacBridge.h"
 
-#include <filesystem>
+#include <atomic>
 #include <cstdlib>
+#include <filesystem>
 
 #include "apptraverse/desktop_profile.h"
 #include "apptraverse/embedded_application_model_session.h"
@@ -168,6 +169,17 @@ struct CalendarMacSession {
   DesktopProfileDirectories profile;
   ApplicationModelRuntime runtime;
   ModelObjectProxy proxy{[this](auto work) { runtime.Post(std::move(work)); }};
+  std::atomic_bool clock_pending{false};
+
+  void Tick() {
+    // Advancing uses the current wall time, so pending ticks can share one model command.
+    if (clock_pending.exchange(true)) return;
+    bool const accepted = runtime.TryPost([this](ae::Domain& domain) {
+      domain.Find(kCalendarRootId).as<CalendarApplication>()->AdvanceClock();
+      clock_pending.store(false);
+    });
+    if (!accepted) clock_pending.store(false);
+  }
 
   int Run(ApplicationPublishedCallback publish, ui::UiDeviceEnvironment const& startup) {
     ae::RamDomainStorage user, local;
@@ -304,7 +316,7 @@ void ATRegisterMacCalendarApplication(void) { RegisterMacCalendar(); }
         environment, ui::UiEnvironmentReason::kSystemNotification);
   });
 }
-- (void)tick { _session->proxy.Invoke(kCalendarRootId, &CalendarApplication::AdvanceClock); }
+- (void)tick { _session->Tick(); }
 - (void)acknowledge:(uint64_t)sequence {
   _session->proxy.Invoke(kCalendarRootId, &CalendarApplication::AcknowledgeReminder, sequence);
 }
