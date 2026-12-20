@@ -363,23 +363,48 @@ public final class AppTraverseAndroidUi {
 
   /** Native viewport only for controls whose presenter opts into LOCAL scroll. */
   private static final class ListViewport extends ScrollView {
+    private static final String SCROLL_LOG_TAG = "AppTraverseList";
     private static final long SCROLL_SETTLE_MS = 120;
     final LinearLayout list;
     long presenter;
+    boolean restoringInitialAnchor = true;
     boolean syncing, restored, userScrolling, userScrollChanged, touching, dispatchingInput;
     int layoutDepth, initialRow = -1, initialOffset, lastRow = -1, lastOffset;
+    int appliedTarget = -1, appliedViewportHeight, appliedContentHeight;
     final Runnable settle = this::finishUserScroll;
     final android.view.ViewTreeObserver.OnPreDrawListener beforeDraw = this::restoreScroll;
 
     boolean restoreScroll() {
-      if (presenter == 0 || restored || !isShown() || getHeight() <= 0 ||
+      if (presenter == 0 || !restoringInitialAnchor || !isShown() || getHeight() <= 0 ||
           isLayoutRequested() || list.isLayoutRequested() || list.getChildCount() == 0) return true;
+      int target = 0;
+      int rowHeight = 0;
       if (initialRow >= 0 && initialRow < list.getChildCount()) {
         View row = list.getChildAt(initialRow);
-        if (row.getHeight() <= 0) return true;
+        rowHeight = row.getHeight();
+        if (rowHeight <= 0) return true;
         float density = getResources().getDisplayMetrics().density;
-        int offset = Math.min(Math.round(initialOffset * density), row.getHeight() - 1);
-        scrollTo(0, list.getTop() + row.getTop() + offset - viewportPaddingTop());
+        int offset = Math.min(Math.round(initialOffset * density), rowHeight - 1);
+        target = list.getTop() + row.getTop() + offset - viewportPaddingTop();
+      }
+      int viewportHeight = getHeight();
+      int contentHeight = list.getHeight();
+      if (appliedTarget != target || appliedViewportHeight != viewportHeight ||
+          appliedContentHeight != contentHeight) {
+        // The first measured rows can use the pre-constraint width. Re-evaluate
+        // the authored anchor when the native layout publishes its final sizes.
+        appliedTarget = target;
+        appliedViewportHeight = viewportHeight;
+        appliedContentHeight = contentHeight;
+        layoutDepth++;
+        scrollTo(0, target);
+        layoutDepth--;
+        if (android.util.Log.isLoggable(SCROLL_LOG_TAG, android.util.Log.DEBUG)) {
+          android.util.Log.i(SCROLL_LOG_TAG, "restore row=" + initialRow + " dip=" + initialOffset
+              + " rowHeight=" + rowHeight + " target=" + target + " actual=" + getScrollY()
+              + " width=" + getWidth() + " viewportHeight=" + viewportHeight
+              + " contentHeight=" + contentHeight);
+        }
       }
       // Missing USER referent is a native fallback, never a LOCAL rewrite.
       restored = true;
@@ -409,6 +434,8 @@ public final class AppTraverseAndroidUi {
     }
     void beginInput() {
       removeCallbacks(settle);
+      restoringInitialAnchor = false;
+      restored = true;
       userScrolling = true;
     }
     void finishInput() {
@@ -479,6 +506,12 @@ public final class AppTraverseAndroidUi {
         if (i != lastRow || offset != lastOffset) {
           lastRow = i;
           lastOffset = offset;
+          if (android.util.Log.isLoggable(SCROLL_LOG_TAG, android.util.Log.DEBUG)) {
+            android.util.Log.i(SCROLL_LOG_TAG, "settled row=" + i + " dip=" + offset
+                + " rowHeight=" + row.getHeight() + " actual=" + getScrollY()
+                + " width=" + getWidth() + " viewportHeight=" + getHeight()
+                + " contentHeight=" + list.getHeight());
+          }
           nativeOnListScroll(presenter, i, offset);
         }
         return;
@@ -517,7 +550,8 @@ public final class AppTraverseAndroidUi {
   public static void finishListContainerUpdate(LinearLayout list, int row, int offsetDip) {
     if (list.getParent() instanceof ListViewport) {
       ListViewport viewport = (ListViewport) list.getParent();
-      if (!viewport.restored) {
+      if (viewport.restoringInitialAnchor && (!viewport.restored ||
+          viewport.initialRow != row || viewport.initialOffset != offsetDip)) {
         viewport.initialRow = row;
         viewport.initialOffset = offsetDip;
         viewport.invalidate();
