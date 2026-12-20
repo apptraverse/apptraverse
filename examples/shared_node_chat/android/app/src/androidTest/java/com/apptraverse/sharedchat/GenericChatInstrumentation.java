@@ -9,6 +9,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -111,7 +112,8 @@ public final class GenericChatInstrumentation extends Instrumentation {
       }
       if ("local_localized_layout".equals(mode)) {
         verifyLocalizedLayout();
-        result.putString("stream", "PASS Android Russian appearance menu and single-line Send\n");
+        result.putString("stream",
+            "PASS Android Russian appearance menu, single-line Send and fully visible room status\n");
         finish(Activity.RESULT_OK, result);
         return;
       }
@@ -335,8 +337,35 @@ public final class GenericChatInstrumentation extends Instrumentation {
           && layout.getLineWidth(0) <= send.getWidth()
               - send.getCompoundPaddingLeft() - send.getCompoundPaddingRight();
     }), "Russian native Send label fits on one line");
+    verifyLocalizedStatus();
     openNativeAppearanceMenu(null, "Системная тема", "Светлая тема", "Тёмная тема",
         "Смягчить тёмную тему");
+  }
+
+  private void verifyLocalizedStatus() throws Exception {
+    String expected = "В сети | Комната создана. Передайте участникам свой Aether ID";
+    await(() -> expected.equals(text(109)), "connected host status in Russian");
+    onUi(() -> {
+      TextView label = currentActivity().getWindow().getDecorView().findViewWithTag(109);
+      android.text.Layout layout = label.getLayout();
+      check(layout != null && layout.getLineCount() > 0, "native room status text layout");
+      int lastLine = layout.getLineCount() - 1;
+      check(layout.getLineEnd(lastLine) == expected.length(), "all room status text laid out");
+      for (int i = 0; i <= lastLine; ++i)
+        check(layout.getEllipsisCount(i) == 0, "no abbreviated room status text");
+      int requiredHeight = label.getCompoundPaddingTop() + layout.getHeight()
+          + label.getCompoundPaddingBottom();
+      check(label.getHeight() >= requiredHeight, "room status height "
+          + label.getHeight() + " < native text height " + requiredHeight);
+      Rect bounds = new Rect(0, 0, label.getWidth(), label.getHeight());
+      Rect visible = new Rect();
+      if (!label.getLocalVisibleRect(visible) || !visible.contains(bounds))
+        label.requestRectangleOnScreen(bounds, true);
+      check(label.getLocalVisibleRect(visible) && visible.contains(bounds),
+          "native scroll exposes room status " + visible + " of " + bounds);
+      status("ROOM_STATUS_VISIBLE lines=" + layout.getLineCount() + " bounds=" + visible);
+      return null;
+    });
   }
 
   private void openNativeAppearanceMenu(String activate, String... expectedLabels)
