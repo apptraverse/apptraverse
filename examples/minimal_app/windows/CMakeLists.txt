@@ -13,7 +13,6 @@ add_executable(apptraverse_export_minimal_distilled_graph_windows EXCLUDE_FROM_A
 target_link_libraries(apptraverse_export_minimal_distilled_graph_windows PRIVATE
   minimal_app_windows_graph)
 
-set(_minimal_app_win_sources minimal_app_main.cpp minimal_app_model_session.cpp)
 set(_minimal_embed_dir "${CMAKE_CURRENT_BINARY_DIR}/generated_distilled")
 if(CMAKE_CONFIGURATION_TYPES)
   string(APPEND _minimal_embed_dir "/$<CONFIG>")
@@ -37,16 +36,29 @@ endif()
 add_custom_target(apptraverse_minimal_app_embedded_supply DEPENDS "${_minimal_embed_header}")
 set(APPTRAVERSE_MINIMAL_APP_EMBED_INCLUDE_DIR "${_minimal_embed_dir}" CACHE INTERNAL "")
 
-add_executable(win32_minimal_app ${_minimal_app_win_sources})
+# Keep the generated header on the embedded session target. In a
+# multi-config generator CMake otherwise adds the header's order dependency
+# to the ordinary application in Debug too.
+add_library(minimal_app_windows_embedded_session STATIC EXCLUDE_FROM_ALL
+  minimal_app_model_session.cpp "${_minimal_embed_header}")
+target_include_directories(minimal_app_windows_embedded_session PRIVATE "${_minimal_embed_dir}")
+target_link_libraries(minimal_app_windows_embedded_session PRIVATE minimal_app_windows)
+add_dependencies(minimal_app_windows_embedded_session apptraverse_minimal_app_embedded_supply)
+if(MSVC)
+  target_compile_options(minimal_app_windows_embedded_session PRIVATE /utf-8)
+  target_link_libraries(minimal_app_windows_embedded_session PRIVATE apptraverse_compile_policy)
+endif()
+
+add_executable(win32_minimal_app minimal_app_main.cpp
+  "$<$<CONFIG:Debug>:${CMAKE_CURRENT_SOURCE_DIR}/minimal_app_model_session.cpp>")
 target_compile_definitions(win32_minimal_app PRIVATE
   "$<$<CONFIG:Debug>:APPTRAVERSE_MINIMAL_APP_DEBUG_BOOTSTRAP>")
-target_link_libraries(win32_minimal_app PRIVATE "$<$<CONFIG:Debug>:minimal_app_windows_graph>")
-target_sources(win32_minimal_app PRIVATE "$<$<NOT:$<CONFIG:Debug>>:${_minimal_embed_header}>")
-target_include_directories(win32_minimal_app PRIVATE "${_minimal_embed_dir}")
+target_link_libraries(win32_minimal_app PRIVATE
+  "$<$<CONFIG:Debug>:minimal_app_windows_graph>"
+  "$<$<NOT:$<CONFIG:Debug>>:minimal_app_windows_embedded_session>")
 
-add_executable(win32_minimal_app_load_only ${_minimal_app_win_sources} "${_minimal_embed_header}")
-target_include_directories(win32_minimal_app_load_only PRIVATE "${_minimal_embed_dir}")
-add_dependencies(win32_minimal_app_load_only apptraverse_minimal_app_embedded_supply)
+add_executable(win32_minimal_app_load_only minimal_app_main.cpp)
+target_link_libraries(win32_minimal_app_load_only PRIVATE minimal_app_windows_embedded_session)
 
 foreach(_minimal_demo win32_minimal_app win32_minimal_app_load_only)
   target_link_libraries(${_minimal_demo} PRIVATE
