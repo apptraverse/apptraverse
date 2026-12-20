@@ -13,6 +13,7 @@ import shutil
 HOST_ID = "00000000-0000-4000-8000-000000000001"
 PROBE = "fixture UI: Привет 🌍 你好"
 REPLY = "fixture peer: Здравствуйте 🌎 世界"
+DRAFT = "fixture unsent draft"
 
 
 class NativeChat:
@@ -132,6 +133,15 @@ def verify_composition(state, role):
     print(f"PASS {role} composition, labels and control ownership", flush=True)
 
 
+def draft_text(state):
+    return next((control["text"] for control in state.get("controls", [])
+                 if control["id"] == 107), None)
+
+
+def draft_is_visible(state):
+    return draft_text(state) == DRAFT and DRAFT in state.get("visible_strings", [])
+
+
 async def main(args):
     if args.exe.name != "apptraverse_shared_chat_macos_local_acceptance":
         raise RuntimeError("Expected the local macOS acceptance executable")
@@ -159,6 +169,16 @@ async def main(args):
                           all(any(text in entry for entry in state.get("visible_strings", []))
                               for text in (PROBE, REPLY)))
         await client.capture("client-conversation", args.screenshots)
+        messages = client.state["messages"]
+        await client.command("draft", text=DRAFT)
+        await client.wait("native input renders the unsent model draft", draft_is_visible)
+        await client.command("hide")
+        await client.wait("AppKit hides the fixture application", lambda state: state.get("application_hidden"))
+        await client.command("show")
+        await client.wait("native draft and conversation survive hide and unhide", lambda state:
+                          state.get("application_hidden") is False and draft_is_visible(state)
+                          and state.get("messages") == messages)
+        await client.capture("client-draft-after-unhide", args.screenshots)
 
     async with NativeChat(args.exe, args.out, "host") as host:
         await host.wait("host with Copy and Send", lambda state: state.get("in_room")
@@ -187,9 +207,12 @@ async def main(args):
                                  zip(state.get("window_frame", (0, 0, 0, 0)), resized)))
         await restarted.capture("host-cold-reopen", args.screenshots)
     async with NativeChat(args.exe, args.out, "client") as restarted:
-        await restarted.wait("cold client starts with a fresh conversation", lambda state:
+        await restarted.wait("cold client starts with an empty draft and conversation", lambda state:
                              state.get("ready") and state.get("join_enabled")
-                             and not state["in_room"] and not state["messages"])
+                             and not state["in_room"] and not state["messages"]
+                             and draft_text(state) == "" and DRAFT not in state.get("visible_strings", []))
+        await restarted.capture("client-cold-empty", args.screenshots)
+    restarted.verify_local_profile()
 
     if args.local_seed_profile:
         source = args.local_seed_profile / "local" / "user.bin"

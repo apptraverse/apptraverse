@@ -40,6 +40,7 @@ extension ChatHost {
         }
         state["dark_appearance"] = content.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         state["application_dark_appearance"] = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        state["application_hidden"] = NSApp.isHidden
         if let frame = window?.frame {
             state["window_frame"] = [frame.minX, frame.minY, frame.width, frame.height]
         }
@@ -66,6 +67,9 @@ extension ChatHost {
                     content.layoutSubtreeIfNeeded()
                     precondition(ATChatPress(content, "chat." + action), "SwiftUI button not accessible: " + action)
                 }
+            case "draft": presenter.input = command["text"]!
+            case "hide": NSApp.hide(nil)
+            case "show": NSApp.unhideWithoutActivation()
             case "snapshot": presenter.refresh()
             case "copy":
                 guard let content else { preconditionFailure("Missing chat window") }
