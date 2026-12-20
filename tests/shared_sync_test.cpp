@@ -1173,6 +1173,53 @@ void TestSimultaneousBackpressureDoesNotStarveDurableAcks() {
 }
 
 }  // namespace
+void TestFailedAdmissionDoesNotSendUnpersistedSnapshot() {
+  Pair pair;
+  MemoryLink third{pair.network, "C"};
+  auto const id = pair.AddRoom();
+  pair.Bootstrap(id);
+  auto const earlier = pair.h->Append(id, "frozen", 10);
+  auto const* earlier_frame = pair.h->Room(id).local_state->FindLocalFrame(earlier);
+  CHECK(earlier_frame);
+  auto const frozen_bytes = earlier_frame->bytes;
+
+  // An older LOCAL checkpoint can contain an authored Event ID without its
+  // pre-Apply frame. Persist that shape and reopen it without regenerating it.
+  auto old = AppendSyncTextEvent::ptr::Create(ae::CreateWith{*pair.h->domain});
+  old->text = "unframed";
+  old->room_reference = pair.h->runtime->FindNode(id);
+  auto const old_id = old.id();
+  CHECK(pair.h->Room(id).TryInsertJournalEvent(
+      EventRecord{.event = old, .order = {.timestamp_us = 20}}));
+  old.Reset();
+  pair.h->Room(id).local_state->NoteLocalEvent(old_id);
+  CHECK(pair.h->Persist());
+  pair.RestartH();
+  CHECK(pair.h->Room(id).local_state->FindLocalFrame(old_id) == nullptr);
+
+  auto link = SharedLinkDescriptor::ptr::Create(ae::CreateWith{*pair.h->domain});
+  link->endpoint_uid = "C";
+  InitializeRuntimeNode(*link);
+  auto join = AddSharedLinkEvent::ptr::Create(ae::CreateWith{*pair.h->domain});
+  join->link = std::move(link);
+  auto const saves = pair.disk_h.saves;
+  CHECK(!pair.h->runtime->AdmitPeer(id, std::move(join), "C", 30));
+  CHECK(pair.disk_h.saves == saves);
+
+  auto const sent = pair.sent.size();
+  pair.h->runtime->Service(pair.network.NowUs());
+  CHECK(std::none_of(pair.sent.begin() + sent, pair.sent.end(), [](auto const& frame) {
+    return frame.destination == "C";
+  }));
+  CHECK(pair.h->runtime->failed());
+
+  pair.RestartH();
+  CHECK(pair.h->Room(id).links.size() == 2);
+  auto const* restored = pair.h->Room(id).local_state->FindLocalFrame(earlier);
+  CHECK(restored && restored->bytes == frozen_bytes);
+  CHECK(pair.h->Room(id).local_state->FindLocalFrame(old_id) == nullptr);
+}
+
 }  // namespace apptraverse::test
 
 int main() {
@@ -1193,5 +1240,6 @@ int main() {
   apptraverse::test::TestWrongAckOfflinePacingAndNodeIsolation();
   apptraverse::test::TestDuplicateInitialDoesNotReplaceLiveReplica();
   apptraverse::test::TestUnsupportedVersionDoesNotMutateOrAcknowledge();
+  apptraverse::test::TestFailedAdmissionDoesNotSendUnpersistedSnapshot();
   std::cout << "shared_sync_test OK\n";
 }

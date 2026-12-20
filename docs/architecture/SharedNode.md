@@ -284,7 +284,9 @@ QueueSharedPacketEvent/RememberSharedLocalFrameEvent inline-layout loaders.
 Existing frozen pending bytes are not rewritten or attributed guessed indexes.
 S1 origin IDs that never retained a pre-Apply frame cannot supply uncovered old
 history to a newly added peer; the runtime refuses to invent that frame from
-newer dependency state.
+newer dependency state. If post-insertion queueing encounters a missing frame,
+the runtime stops sending. Packets staged by the failed operation are not
+committed to the checkpoint and must not be sent.
 
 ## Memory stand
 
