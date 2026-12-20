@@ -255,3 +255,28 @@ in the build has SHA-256
 `64d3d879e2a3f74435b06d59a2d0c0fee8901e3839141a4b84d89351550466e9`.
 The iOS header under the log directory's `ios-backing` has SHA-256
 `84b9b67d68ca6b6ece9d4ea8b7747d427c19265d001ae8621728ae4611dc56ca`.
+
+### Physical iPhone preflight on December 20
+
+| Check | Result |
+| --- | --- |
+| USB and development access | PASS on iPhone 11 Pro with iOS 18.5. CoreDevice reported a wired tunnel, Developer Mode and DDI services enabled. Its lock-state request reported `passcodeRequired: false` and `unlockedSinceBoot: true`. |
+| Dedicated test signing | PASS. The existing acceptance provisioning profile covers the phone and a valid local signing identity. |
+| Dedicated test installation | Absent. The bundle-filtered CoreDevice query returned no apps on retry after the initial 15-second timeout. |
+| Current ARM64 Debug fixture | BLOCKED. The available Debug and embedded acceptance executables were built from `a6ee052c` with common graph `8dd21b96`. Both predate the LOCAL scroll change. The incremental embedded fixture dry run scheduled 39 steps, including C++ and Swift compilation. Compilation was deferred while the Mac was running other jobs. |
+| Mounted scroll and cold restart | BLOCKED. The fixture source checks the new adapter with a fake sink. The existing XCTest swipes between pages on the ordinary app. There is no prepared isolated native test for the overflowing catalog list. |
+
+The native scenario requires enough rows to overflow the catalog viewport,
+a drag that leaves a partially visible top row, and a background checkpoint
+followed by process termination and a cold launch in the same isolated test
+profile. Compare the row identity and clipped offset before and after launch.
+This preflight made no installation or profile changes.
+
+```sh
+xcrun devicectl list devices --timeout 15
+python3 -B build/ios-device-debug/run_catalog_physical_canon.py --device-name Trubadur
+ninja -C build/ios-device-debug -n apptraverse_ios_window_catalog_acceptance_load_only
+```
+
+The local evidence is under `build/macos-debug/windowcatalog-apple-scroll-20261219`
+in `iphone-physical-*.log`.
