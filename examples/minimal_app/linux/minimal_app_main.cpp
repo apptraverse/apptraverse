@@ -1,8 +1,12 @@
 #include <filesystem>
 #include <iostream>
+#include <string>
 #include <string_view>
+#include <utility>
 
+#include "aether-objects/obj/obj_id.h"
 #include "apptraverse/application_model_runtime.h"
+#include "apptraverse/desktop_profile.h"
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/linux/linux_application_host.h"
 
@@ -16,26 +20,22 @@
 #include "apptraverse/ui/ui_window_presenter.h"
 #include "apptraverse/platform/linux/linux_ui_window_presenter.h"
 
-namespace {
-
-std::filesystem::path DefaultStateDir() {
-  return std::filesystem::path{"minimal_app_s1_controls_state"};
-}
-
-}  // namespace
-
 int main(int argc, char** argv) {
   apptraverse::EnableNoninteractiveCrt();
   apptraverse::example::minimal::RegisterLinuxMinimalApplicationTypes();
 
-  std::filesystem::path state_dir = DefaultStateDir();
+  std::filesystem::path state_dir;
 #ifdef APPTRAVERSE_MINIMAL_LINUX_TEST_HOOKS
   apptraverse::example::minimal::LinuxMinimalSessionAutomation automation =
       apptraverse::example::minimal::LinuxMinimalSessionAutomation::None;
 #endif
   for (int i = 1; i < argc; ++i) {
     std::string_view arg{argv[i]};
-    if (arg == "--state-dir" && i + 1 < argc) {
+    if (arg == "--state-dir") {
+      if (i + 1 == argc || std::string_view{argv[i + 1]}.empty()) {
+        apptraverse::WriteFatalStderr("MinimalApp Linux --state-dir requires a path\n");
+        return 1;
+      }
       state_dir = argv[++i];
     }
 #ifdef APPTRAVERSE_MINIMAL_LINUX_TEST_HOOKS
@@ -45,6 +45,23 @@ int main(int argc, char** argv) {
               argv[++i]);
     }
 #endif
+  }
+
+  apptraverse::DesktopProfileDirectories profile;
+  if (state_dir.empty()) {
+    auto standard_profile = apptraverse::ResolveDesktopProfile("MinimalApp");
+    if (!standard_profile) {
+      apptraverse::WriteFatalStderr("cannot resolve MinimalApp Linux USER and LOCAL profile directories\n");
+      return 1;
+    }
+    profile = std::move(*standard_profile);
+#ifdef APPTRAVERSE_DEBUG_FRESH_START
+    auto const run = "debug-run-" + std::to_string(ae::ObjId::GenerateUnique().id());
+    profile.user /= run;
+    profile.local /= run;
+#endif
+  } else {
+    profile = {state_dir, state_dir / "local"};
   }
 
   gtk_init(nullptr, nullptr);
@@ -60,7 +77,7 @@ int main(int argc, char** argv) {
 #endif
   callbacks.run_model = [&](apptraverse::ApplicationPublishedCallback on_published) {
     model_exit_status = apptraverse::example::minimal::RunMinimalApplicationModel(
-        state_dir, runtime, on_published, environment);
+        profile, runtime, on_published, environment);
     if (model_exit_status == 0) {
 #ifdef APPTRAVERSE_MINIMAL_LINUX_TEST_HOOKS
       std::cerr << "MINIMAL_APP_SHUTDOWN_PERSIST_OK\n";
