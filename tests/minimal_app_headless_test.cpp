@@ -952,6 +952,15 @@ void TestMinimalAppLazyDetailPublishesThroughModelRuntime() {
     session.ApplyStructural(bytes);
   };
 
+  proxy.Invoke(ui_app.obj_id, &MinimalApplication::SubmitViewport, 700, 400, 160, true);
+  apply_incremental();
+  CHECK(ui_app.PresentationState().viewport.width == 700);
+  CHECK(ui_app.PresentationState().viewport.single_page);
+  proxy.Invoke(ui_app.obj_id, &MinimalApplication::SubmitDesktopEnvironment, 120);
+  apply_incremental();
+  CHECK(ui_app.PresentationState().viewport.density_dpi == 120);
+  CHECK(!ui_app.PresentationState().viewport.hosted);
+
   UiAuxiliaryOpenerPresenter(ui_app).NotifyClickedFromUi();
   apply_incremental();
   CHECK(ui_app.AuxiliaryIsOpen());

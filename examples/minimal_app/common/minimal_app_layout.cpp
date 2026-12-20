@@ -26,6 +26,7 @@ void MinimalPresentationState::Apply(MinimalViewportEvent const& event) {
   viewport.hosted = true;
   viewport.single_page = event.requires_single_page ||
       static_cast<std::int64_t>(event.width) * 160 < 600ll * event.dpi;
+  NoteMaterializedChange();
 }
 
 void MinimalApplication::SubmitDesktopEnvironment(int dpi) {
@@ -42,5 +43,6 @@ void MinimalPresentationState::Apply(MinimalDesktopEnvironmentEvent const& event
   viewport.density_dpi = event.dpi;
   viewport.hosted = false;
   viewport.single_page = false;
+  NoteMaterializedChange();
 }
 }  // namespace apptraverse::example::minimal
