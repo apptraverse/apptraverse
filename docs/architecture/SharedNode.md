@@ -302,6 +302,9 @@ Heartbeat generation and timeout detection are not implemented by this stand.
 
 ## Optional Aether transport
 
+See [Managed SharedNode IPC](ManagedSharedNodeIpc.md) for the Linux transport
+adapter and headless runtime that connect to a trusted hosting process.
+
 `APPTRAVERSE_BUILD_AETHER_LINK=ON` adds `apptraverse_shared_aether` and
 `AetherByteLink`; the option defaults OFF. Ordinary model/UI builds and the
 existing memory check do not acquire the SDK. The separate

@@ -32,13 +32,16 @@ endif()
 
 option(APPTRAVERSE_BUILD_SHARED_NODE_CHAT
   "Build the native SharedNode chat over Aether" OFF)
+option(APPTRAVERSE_BUILD_MANAGED_SHARED_NODE
+  "Build the Linux SharedNode IPC adapter and headless managed chat" OFF)
 option(APPTRAVERSE_BUILD_WIN32_CHAT_FIXTURES
   "Enable offline Windows chat tests without the transport SDK" OFF)
 option(APPTRAVERSE_BUILD_SHARED_EDITOR
   "Build the native SharedNode collaborative editor model and headless acceptance" OFF)
 # Chat exercises many native text updates; verbose per-object Debug diagnostics
 # are opt-in. Preserve an explicit consumer override and all Debug codegen flags.
-if(APPTRAVERSE_BUILD_SHARED_NODE_CHAT AND NOT DEFINED AE_NO_DEBUG_LOG)
+if((APPTRAVERSE_BUILD_SHARED_NODE_CHAT OR APPTRAVERSE_BUILD_MANAGED_SHARED_NODE)
+    AND NOT DEFINED AE_NO_DEBUG_LOG)
   set(AE_NO_DEBUG_LOG ON CACHE BOOL "Disable verbose per-object Debug diagnostics")
 endif()
 
@@ -197,6 +200,9 @@ add_library(apptraverse_shared_node STATIC EXCLUDE_FROM_ALL
 )
 target_link_libraries(apptraverse_shared_node PUBLIC apptraverse)
 
+add_library(apptraverse_managed_ipc STATIC EXCLUDE_FROM_ALL src/managed_ipc.cpp)
+target_link_libraries(apptraverse_managed_ipc PUBLIC apptraverse)
+
 option(APPTRAVERSE_BUILD_AETHER_LINK
   "Build the opt-in SharedNode Aether transport and headless cloud worker" OFF)
 if(APPTRAVERSE_BUILD_AETHER_LINK)
@@ -231,6 +237,14 @@ endif()
 
 add_library(apptraverse_shared_chat_session STATIC EXCLUDE_FROM_ALL src/chat_session.cpp)
 target_link_libraries(apptraverse_shared_chat_session PUBLIC apptraverse_shared_node)
+if(APPTRAVERSE_BUILD_MANAGED_SHARED_NODE)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "The managed SharedNode demo requires Linux")
+  endif()
+  add_executable(shared_node_chat_managed examples/shared_node_chat/main_managed.cpp)
+  target_link_libraries(shared_node_chat_managed PRIVATE
+    apptraverse_shared_chat_session apptraverse_managed_ipc)
+endif()
 set(APPTRAVERSE_CHAT_SUPPLY_HEADER "" CACHE FILEPATH "Chat supply prepared by the Debug exporter")
 if(APPTRAVERSE_CHAT_SUPPLY_HEADER)
   if(NOT EXISTS "${APPTRAVERSE_CHAT_SUPPLY_HEADER}")

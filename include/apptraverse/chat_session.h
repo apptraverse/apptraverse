@@ -119,6 +119,7 @@ struct ChatView {
   int push_notify_status{-1};
   std::uint64_t push_notify_request{};
   bool ready{false};
+  bool failed{false};
   bool in_room{false};
   bool locally_online{false};
   bool tcp_path_verified{false};

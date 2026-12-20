@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <filesystem>
+#include <functional>
 
 #include "apptraverse/connection_runtime.h"
 namespace apptraverse {
@@ -12,7 +13,8 @@ std::shared_ptr<AetherConnection> OpenAetherConnection(
     std::string telemetry_keeper_uid = {}, bool telemetry_owner = true,
     bool connect_client = true,
     std::shared_ptr<std::atomic<bool>> network_requested = {},
-    std::string registration_parent_uid = {});
+    std::string registration_parent_uid = {},
+    std::function<bool(std::string const&)> allow_peer = {});
 std::unique_ptr<IConnectionTransport> MakeAetherTransport(
     std::shared_ptr<AetherConnection>);
 std::unique_ptr<IPresenceSource> MakeAetherPresence(

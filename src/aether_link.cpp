@@ -218,7 +218,7 @@ struct AetherByteLink::Impl {
             return;
           }
           auto* peer = Get(handle.destination());
-          if (peer->attached) {
+          if (!peer || peer->attached) {
             return;
           }
           if (IsRawService(peer->uid) && peer->raw) {
@@ -248,6 +248,7 @@ struct AetherByteLink::Impl {
 
   Peer* Get(ae::Uid const& uid) {
     auto const key = UidText(uid);
+    if (!Allows(key)) return nullptr;
     auto found = peers.find(key);
     if (found == peers.end()) {
       auto peer = std::make_unique<Peer>(uid, options.max_message_bytes);
@@ -255,6 +256,9 @@ struct AetherByteLink::Impl {
       found = peers.emplace(key, std::move(peer)).first;
     }
     return found->second.get();
+  }
+  bool Allows(std::string const& key) const {
+    return !options.allow_peer || options.allow_peer(key);
   }
   bool IsRawService(ae::Uid const& uid) const {
     return raw_services.Contains(UidText(uid));
@@ -272,7 +276,7 @@ struct AetherByteLink::Impl {
       return nullptr;
     }
     auto* peer = Get(uid);
-    if (!peer->Stream() && UsesDefaultPort(uid)) {
+    if (peer && !peer->Stream() && UsesDefaultPort(uid)) {
       Bind(*peer, client->message_stream_manager().CreatePort(uid));
     }
     return peer;
@@ -600,6 +604,7 @@ bool AetherByteLink::AttachRawStream(ae::HierarchicalStream& stream) {
     return false;
   }
   auto* peer = impl_->Get(uid);
+  if (!peer) return false;
   if (peer->attached != &stream) {
     impl_->Bind(*peer, stream);
   }
@@ -695,6 +700,7 @@ void AetherByteLink::SetRawServiceReceiver(Receiver receiver, std::function<void
 void AetherByteLink::ConfigureRawService(std::string endpoint) {
   ae::Uid parsed;
   if (ParseUid(endpoint, parsed)) endpoint = UidText(parsed);
+  if (!impl_->Allows(endpoint)) return;
   impl_->options.raw_service_uid = endpoint;
   impl_->raw_services.Configure(std::move(endpoint),{});
 }
@@ -703,6 +709,7 @@ bool AetherByteLink::ConfigureRawService(std::string endpoint, Receiver receiver
   ae::Uid parsed;
   if (!ParseUid(endpoint,parsed) || parsed==impl_->client->uid()) return false;
   endpoint = UidText(parsed);
+  if (!impl_->Allows(endpoint)) return false;
   impl_->raw_services.Configure(endpoint,std::move(receiver),std::move(reset));
   return WatchPeer(endpoint);
 }
