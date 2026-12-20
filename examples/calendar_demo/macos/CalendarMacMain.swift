@@ -38,7 +38,7 @@ struct CalendarMacMain: App {
     }
 
     var body: some Scene {
-        MacApplicationScenes(host: desktop.host)
+        MacApplicationScenes(host: desktop.host, quitTitle: desktop.quitTitle)
         MenuBarExtra(desktop.statusMenuTitle, systemImage: "calendar") { desktop.statusMenu }
     }
 }

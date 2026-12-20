@@ -110,6 +110,7 @@ struct NativeWindow {
   bool pending_requested_frame{};
   double chrome_height{};
   std::optional<double> applied_chrome_height;
+  std::optional<NSPoint> content_fit_anchor;
   std::optional<bool> fullscreen_transition;
   std::optional<bool> awaiting_native_intent;
 };
@@ -528,6 +529,35 @@ class MacNativeViews final
 
 - (void)unbindNativeWindow:(uint64_t)token { _windows.erase(token); }
 
+- (void)fitNativeWindowContent:(CGSize)size token:(uint64_t)token {
+  auto const found = _windows.find(token);
+  if (_stopping || found == _windows.end()) return;
+  auto& native = found->second;
+  NSWindow* window = native.window;
+  if (!window || native.applying_frame || InFullscreen(native) || native.moving ||
+      window.inLiveResize || window.isMiniaturized || window.isZoomed) return;
+  auto const current = window.frame;
+  auto const anchor = native.content_fit_anchor.value_or(NSMakePoint(NSMinX(current), NSMaxY(current)));
+  native.content_fit_anchor = anchor;
+  auto const content = ContentSizeForViewport(window, std::ceil(size.width), std::ceil(size.height),
+                                               native.chrome_height);
+  auto frame = [window frameRectForContentRect:NSMakeRect(0, 0, content.width, content.height)];
+  frame.origin = NSMakePoint(anchor.x, anchor.y - frame.size.height);
+  if (NSScreen* screen = window.screen) {
+    auto const work = screen.visibleFrame;
+    frame.origin.x = std::clamp(frame.origin.x, NSMinX(work),
+                                std::max(NSMinX(work), NSMaxX(work) - frame.size.width));
+    frame.origin.y = std::clamp(frame.origin.y, std::min(NSMinY(work), NSMaxY(work) - frame.size.height),
+                                NSMaxY(work) - frame.size.height);
+  }
+  if (NSEqualRects(frame, current)) return;
+  native.applying_frame = true;
+  [window setFrame:frame display:YES];
+  native.applying_frame = false;
+  // Report the fitted frame while preserving the user's stored position and monitor.
+  [self observeNativeWindow:token commit:NO];
+}
+
 - (void)observeWindowChromeHeight:(double)height width:(double)width token:(uint64_t)token
                       fullscreen:(BOOL)fullscreen {
   auto const found = _windows.find(token);
@@ -673,6 +703,7 @@ class MacNativeViews final
     auto& presenter = FromToken<MacDesktopWindowPresenter>(token);
     auto const* placement = presenter.LocalDeviceState()->PlacementFor(presenter.window.id());
     if (placement) native.placement_revision = placement->revision;
+    native.content_fit_anchor.reset();
     [self observeNativeWindow:token commit:YES];
   } else if (![self applyLocalPlacement:token]) {
     [self observeNativeWindow:token commit:NO];
@@ -702,12 +733,14 @@ class MacNativeViews final
   native.applying_frame = false;
   if (!applied) return NO;
   native.placement_revision = revision;
+  native.content_fit_anchor.reset();
   [self observeNativeWindow:token commit:NO];
   return YES;
 }
 
 - (void)placeSemanticFrame:(uint64_t)token {
   auto& native = _windows.at(token);
+  native.content_fit_anchor.reset();
   NSWindow* window = native.window;
   auto const desktop = FromToken<MacDesktopWindowPresenter>(token).desktop_window();
   auto const size = ContentSizeForViewport(window, desktop->restore_client_width(),
