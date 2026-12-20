@@ -10,6 +10,7 @@ get_filename_component(APPTRAVERSE_REPO_ROOT "${APPTRAVERSE_CMAKE_DIR}/.." ABSOL
 # directory hash follows this list of file names, not their contents, so a
 # changed patch needs a new file name.
 set(APPTRAVERSE_AETHER_OBJECTS_PATCH_NAMES
+  ptr-ref-tree-index-v1
   obj-id-thread-safe-v1
 )
 set(APPTRAVERSE_AETHER_OBJECTS_PATCHES)
@@ -64,6 +65,10 @@ if(_objects_source)
   file(READ "${_objects_source}/src/aether-objects/obj/obj_id.cpp" _objects_id_source)
   if(NOT _objects_id_source MATCHES "std::lock_guard[^{;]*\\{rng_mutex\\}")
     message(FATAL_ERROR "Local Objects source must include obj-id-thread-safe-v1; prepare a separate caller-owned source, never patch an active/shared cache")
+  endif()
+  file(READ "${_objects_source}/src/aether-objects/ptr/ref_tree.cpp" _objects_ref_tree_source)
+  if(NOT _objects_ref_tree_source MATCHES "node_indices_->find\\(pointer\\)")
+    message(FATAL_ERROR "Local Objects source must include ptr-ref-tree-index-v1; prepare a separate caller-owned source, never patch an active/shared cache")
   endif()
   set(CPM_aether-objects_SOURCE "${_objects_source}")
   set(FETCHCONTENT_SOURCE_DIR_AETHER-OBJECTS "${_objects_source}")

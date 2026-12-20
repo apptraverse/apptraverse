@@ -1,0 +1,61 @@
+diff --git a/src/aether-objects/ptr/ref_tree.cpp b/src/aether-objects/ptr/ref_tree.cpp
+index ad60ec7..5e9cced 100644
+--- a/src/aether-objects/ptr/ref_tree.cpp
++++ b/src/aether-objects/ptr/ref_tree.cpp
+@@ -55,6 +55,17 @@ RefTree::Node& RefTree::Emplace(std::uintptr_t pointer,
+   node.tree_ = this;
+   auto& inserted = nodes_.PushBack(node);
+   inserted.tree_ = this;
++  if (node_indices_) {
++    node_indices_->emplace(pointer, inserted.index);
++  } else if (size == ref_tree_internal::kRefTreeLocalNodeCapacity) {
++    NodeIndices indices;
++    indices.reserve(nodes_.Size());
++    for (std::size_t i = 0; i < nodes_.Size(); ++i) {
++      auto const& entry = nodes_.At(i);
++      indices.emplace(entry.value.pointer, entry.index);
++    }
++    node_indices_.emplace(std::move(indices));
++  }
+   return inserted;
+ }
+ 
+@@ -132,7 +143,12 @@ RefTree::Node& RefTree::get(Index index) {
+ }
+ 
+ RefTree::Node* RefTree::FindNode(std::uintptr_t pointer) noexcept {
+-  for (std::size_t i = 0; i < nodes_.Size(); ++i) {
++  auto const size = nodes_.Size();
++  if (node_indices_ && node_indices_->size() == size) {
++    auto const it = node_indices_->find(pointer);
++    return it == node_indices_->end() ? nullptr : &nodes_.At(it->second);
++  }
++  for (std::size_t i = 0; i < size; ++i) {
+     auto& node = nodes_.At(i);
+     if (node.value.pointer == pointer) {
+       return &node;
+diff --git a/src/aether-objects/ptr/ref_tree.h b/src/aether-objects/ptr/ref_tree.h
+index 08fe2c4..2d98819 100644
+--- a/src/aether-objects/ptr/ref_tree.h
++++ b/src/aether-objects/ptr/ref_tree.h
+@@ -22,7 +22,9 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <limits>
++#include <optional>
+ #include <type_traits>
++#include <unordered_map>
+ #include <utility>
+ #include <variant>
+ #include <vector>
+@@ -142,6 +144,10 @@ class RefTree {
+   bool IsReachableFrom(Node const& node, Index target, std::size_t visit_index);
+   Node* FindNode(std::uintptr_t pointer) noexcept;
+ 
++  // Small reference graphs keep the direct lookup in local node storage.
++  // Larger ones index addresses by node number, which survives reallocation.
++  using NodeIndices = std::unordered_map<std::uintptr_t, Index>;
++  std::optional<NodeIndices> node_indices_;
+   ref_tree_internal::NodeStorage nodes_{};
+   ref_tree_internal::EdgeStorage edges_{};
+   std::size_t next_for_each_visit_index_{1};
