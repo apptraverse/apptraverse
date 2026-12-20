@@ -37,11 +37,12 @@ std::vector<std::uint32_t> CaptureOrder(demo::SurfaceApplication& app) {
 }
 void RestoreOrder(demo::SurfaceApplication& app) {
   auto map = WindowMap(app);
-  for (auto it = app.order.rbegin(); it != app.order.rend(); ++it) {
+  auto const order = app.WindowOrder();
+  for (auto it = order.rbegin(); it != order.rend(); ++it) {
     for (auto const& [hwnd, id] : map) if (id == *it)
       SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
   }
-  for (auto const& [hwnd, id] : map) if (!app.order.empty() && id == app.order.front()) SetForegroundWindow(hwnd);
+  for (auto const& [hwnd, id] : map) if (!order.empty() && id == order.front()) SetForegroundWindow(hwnd);
 }
 }
 int main(int argc, char** argv) {
@@ -50,9 +51,6 @@ int main(int argc, char** argv) {
   demo::EnsureSurfaceUiRegistration();
   demo::SurfaceSession session;
   session.factories = demo::SurfaceUiNativeFactories();
-#if defined(APPTRAVERSE_SURFACE_UI_V1)
-  session.state_dir = "surface_generic_v1_s0_state";
-#endif
   auto has_path_value = [&](int index) {
     return index + 1 < argc && argv[index + 1][0] != '\0' && argv[index + 1][0] != '-';
   };

@@ -13,13 +13,14 @@ namespace {
 APPTRAVERSE_REGISTER(SurfaceApplication);
 APPTRAVERSE_REGISTER(SurfaceWindow);
 APPTRAVERSE_REGISTER(SurfaceAction);
+APPTRAVERSE_REGISTER(SurfacePresentationState);
 APPTRAVERSE_REGISTER(AddSurfaceUiEvent);
 APPTRAVERSE_REGISTER(RemoveSurfaceUiEvent);
 APPTRAVERSE_REGISTER(SelectSurfaceUiEvent);
 APPTRAVERSE_REGISTER(OrderSurfaceUiEvent);
 APPTRAVERSE_REGISTER(SurfaceEventPrefabs);
 template<class T>
-ae::ObjPtr<T> CloneSurfaceEvent(SurfaceApplication& app,
+ae::ObjPtr<T> CloneSurfaceEvent(SurfaceApplication& app, Node& owner,
     ae::ObjPtr<T> SurfaceEventPrefabs::* member) {
   // Copies own temporary lazy materialization. Neither the application's
   // runtime binding nor the immutable BACKING event is edited or retained.
@@ -41,9 +42,8 @@ ae::ObjPtr<T> CloneSurfaceEvent(SurfaceApplication& app,
     WriteFatalStderr("fatal: Surface typed event prefab Clone failed\n");
     std::abort();
   }
-  // Clone creates an independent root. A committed occurrence belongs to the
-  // topology journal, while the typed source remains constant in BACKING.
-  clone.root->SetObjectScope(app.object_scope());
+  // A committed occurrence follows its owner while the source stays in BACKING.
+  clone.root->SetObjectScope(owner.object_scope());
   return ae::ObjPtr<T>{clone.root};
 }
 ui::UiLocalizationString::ptr Label(ae::Domain& d, Node& parent, std::string en, std::string ru, int language) {
@@ -94,6 +94,21 @@ SurfaceWindow::ptr NewWindow(SurfaceApplication& app, std::uint32_t number) {
 bool HasWindow(SurfaceApplication const& app, ae::ObjId id) {
   return std::any_of(app.windows.begin(), app.windows.end(), [id](auto const& w) { return w.id() == id; });
 }
+
+std::vector<ae::ObjId> NormalizeWindowOrder(SurfaceApplication const& app,
+                                           std::vector<ae::ObjId> const& order) {
+  std::vector<ae::ObjId> result;
+  result.reserve(app.windows.size());
+  for (auto id : order) {
+    if (HasWindow(app, id) && std::find(result.begin(), result.end(), id) == result.end())
+      result.push_back(id);
+  }
+  for (auto const& window : app.windows) {
+    if (std::find(result.begin(), result.end(), window.id()) == result.end())
+      result.push_back(window.id());
+  }
+  return result;
+}
 }
 ui::UiLocalizationString::ptr MakeSurfaceLabel(ae::Domain& d, Node& parent, std::string en, std::string ru, int language) {
   return Label(d, parent, std::move(en), std::move(ru), language);
@@ -102,12 +117,22 @@ SurfaceWindow::ptr MakeSurfaceWindow(SurfaceApplication& app, std::uint32_t numb
   return NewWindow(app, number);
 }
 ae::ObjId ApplicationId() { return ae::ObjId{0x793001}; }
+void RequireSurfaceS0Shape(std::uint32_t shape) {
+  if (shape != SurfaceApplication::kS0Shape) {
+    WriteFatalStderr("fatal: unsupported Surface profile shape; preserve it and use a fresh S0 profile\n");
+    std::abort();
+  }
+}
 void BindSurfaceEventPrefabs(SurfaceApplication& app) {
   app.event_prefabs = SurfaceEventPrefabs::ptr::Declare(
       ae::CreateWith{*app.domain}.with_id(kSurfaceEventPrefabsId)
           .with_flags(ae::ObjFlags::kUnloadedByDefault | ae::ObjFlags::kUnloaded));
 }
-void EnsureSurfaceUiRegistration() { (void)&g_apptraverse_registrar_SurfaceApplication; }
+void EnsureSurfaceUiRegistration() {
+  EnsureClientLocalStateRegistration();
+  (void)&g_apptraverse_registrar_SurfaceApplication;
+  (void)&g_apptraverse_registrar_SurfacePresentationState;
+}
 void SurfaceAction::HandlePushButtonClicked() {
   application->PerformAction(window_id, role);
 }
@@ -123,56 +148,71 @@ void SurfaceApplication::PerformAction(ae::ObjId window_id, std::uint32_t role) 
 void SurfaceApplication::Apply(AddSurfaceUiEvent const& e) {
   windows.push_back(e.window);
   next_number = e.window->number + 1;
-  current = e.window.id();
-  order.insert(order.begin(), current);
   NoteMaterializedChange();
 }
 void SurfaceApplication::Apply(RemoveSurfaceUiEvent const& e) {
   std::erase_if(windows, [&](auto const& w) { return w.id() == e.window_id; });
-  std::erase(order, e.window_id);
   next_number = 1;
   for (auto const& w : windows) next_number = std::max(next_number, w->number + 1);
-  if (current == e.window_id) current = windows.empty() ? ae::ObjId{} : windows.back().id();
   NoteMaterializedChange();
 }
-void SurfaceApplication::Apply(SelectSurfaceUiEvent const& e) {
+void SurfacePresentationState::Apply(SelectSurfaceUiEvent const& e) {
   current = e.window_id;
   NoteMaterializedChange();
 }
-void SurfaceApplication::Apply(OrderSurfaceUiEvent const& e) { order = e.ids; NoteMaterializedChange(); }
+void SurfacePresentationState::Apply(OrderSurfaceUiEvent const& e) {
+  order = e.ids;
+  NoteMaterializedChange();
+}
 void SurfaceApplication::Add() {
-  auto event = CloneSurfaceEvent(*this, &SurfaceEventPrefabs::add);
+  auto event = CloneSurfaceEvent(*this, *this, &SurfaceEventPrefabs::add);
   event->window = NewWindow(*this, next_number);
-  auto focus = event->window.id();
+  auto const focus = event->window.id();
+  auto order = WindowOrder();
+  order.insert(order.begin(), focus);
   Commit(event);
+  CommitSelection(focus);
+  CommitOrder(std::move(order));
   focus_request = focus;
 }
 void SurfaceApplication::Remove(ae::ObjId id) {
   if (!HasWindow(*this, id)) return;
-  auto event = CloneSurfaceEvent(*this, &SurfaceEventPrefabs::remove);
+  auto event = CloneSurfaceEvent(*this, *this, &SurfaceEventPrefabs::remove);
   event->window_id = id;
   Commit(event);
-  focus_request = current;
+  if (presentation->current == id) CommitSelection(ActiveWindow());
+  CommitOrder(WindowOrder());
+  focus_request = ActiveWindow();
   if (windows.empty() && stop_when_empty) stop_when_empty();
 }
 void SurfaceApplication::Select(ae::ObjId id) {
-  if (!HasWindow(*this, id) || current == id) return;
-  auto event = CloneSurfaceEvent(*this, &SurfaceEventPrefabs::select);
+  if (HasWindow(*this, id)) CommitSelection(id);
+}
+ae::ObjId SurfaceApplication::ActiveWindow() const {
+  auto const selected = presentation->current;
+  if (HasWindow(*this, selected)) return selected;
+  return windows.empty() ? ae::ObjId{} : windows.back().id();
+}
+std::vector<ae::ObjId> SurfaceApplication::WindowOrder() const {
+  return NormalizeWindowOrder(*this, presentation->order);
+}
+void SurfaceApplication::CommitSelection(ae::ObjId id) {
+  if (presentation->current == id) return;
+  auto event = CloneSurfaceEvent(*this, *presentation, &SurfaceEventPrefabs::select);
   event->window_id = id;
-  Commit(event);
+  presentation->Commit(event);
 }
 void SurfaceApplication::SetOrder(std::vector<std::uint32_t> ids) {
-  std::vector<ae::ObjId> complete;
-  for (auto raw : ids) {
-    auto id = ae::ObjId{raw};
-    if (HasWindow(*this, id) && std::find(complete.begin(), complete.end(), id) == complete.end()) complete.push_back(id);
-  }
-  for (auto const& w : windows)
-    if (std::find(complete.begin(), complete.end(), w.id()) == complete.end()) complete.push_back(w.id());
-  if (order == complete) return;
-  auto event = CloneSurfaceEvent(*this, &SurfaceEventPrefabs::order);
-  event->ids = std::move(complete);
-  Commit(event);
+  std::vector<ae::ObjId> order;
+  order.reserve(ids.size());
+  for (auto id : ids) order.emplace_back(id);
+  CommitOrder(NormalizeWindowOrder(*this, order));
+}
+void SurfaceApplication::CommitOrder(std::vector<ae::ObjId> order) {
+  if (presentation->order == order) return;
+  auto event = CloneSurfaceEvent(*this, *presentation, &SurfaceEventPrefabs::order);
+  event->ids = std::move(order);
+  presentation->Commit(event);
 }
 void SurfaceApplication::SwitchLanguage() {
   auto language = 1 - resources.locale->language_index();
@@ -182,6 +222,10 @@ void SurfaceApplication::SwitchLanguage() {
 }
 void PrepareSurfaceUi(SurfaceApplication& app, SurfaceFactories factories) {
   app.factories = std::move(factories);
+  if (app.presentation.id() != ae::ObjId{kSurfacePresentationId} || !app.presentation.Load()) {
+    WriteFatalStderr("fatal: Surface requires its authored LOCAL presentation root\n");
+    std::abort();
+  }
   app.resources.locale.Load();
   app.resources.device.Load();
   app.resources.definition.Load();

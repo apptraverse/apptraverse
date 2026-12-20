@@ -24,9 +24,10 @@ std::vector<std::uint32_t> CaptureOrder(demo::SurfaceApplication& app) {
   return result;
 }
 void RestoreOrder(demo::SurfaceApplication& app) {
-  for (auto it = app.order.rbegin(); it != app.order.rend(); ++it)
+  auto const order = app.WindowOrder();
+  for (auto it = order.rbegin(); it != order.rend(); ++it)
     for (auto const& w : app.windows) if (w.id() == *it) gdk_window_raise(gtk_widget_get_window(NativeWindow(*w)));
-  for (auto const& w : app.windows) if (!app.order.empty() && w.id() == app.order.front()) gtk_window_present(GTK_WINDOW(NativeWindow(*w)));
+  for (auto const& w : app.windows) if (!order.empty() && w.id() == order.front()) gtk_window_present(GTK_WINDOW(NativeWindow(*w)));
 }
 }
 int main(int argc, char** argv) {

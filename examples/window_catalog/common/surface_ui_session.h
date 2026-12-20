@@ -8,7 +8,7 @@ namespace apptraverse::example::surface_ui {
 struct SurfaceSession {
   ApplicationModelRuntime runtime;
   SurfaceFactories factories;
-  std::filesystem::path state_dir{"surface_generic_s0_state"};
+  std::filesystem::path state_dir;
   std::filesystem::path local_seed_dir;
   ui::UiDeviceEnvironment environment;
   ae::ObjId pending_focus_for_ui;

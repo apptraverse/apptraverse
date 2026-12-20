@@ -2,6 +2,7 @@
 #define APPTRAVERSE_EXAMPLES_SURFACE_UI_MODEL_H_
 #include <functional>
 #include <vector>
+#include "apptraverse/client_local_state.h"
 #include "apptraverse/node_for.h"
 #include "apptraverse/ui/ui_desktop_window.h"
 #include "apptraverse/ui/ui_presenters.h"
@@ -50,6 +51,23 @@ class AddSurfaceUiEvent;
 class RemoveSurfaceUiEvent;
 class SelectSurfaceUiEvent;
 class OrderSurfaceUiEvent;
+class SurfacePresentationState : public NodeFor<SurfacePresentationState, ClientLocalState> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::example::surface_ui::PresentationState",
+                           SurfacePresentationState, ClientLocalState, 0)
+ protected:
+  SurfacePresentationState() = default;
+ public:
+  explicit SurfacePresentationState(ae::ObjProp prop) : NodeFor{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(current), AE_MMBR(order))
+  template <class D> void Load(ae::Version<0>, D& d) { d(base_, current, order); }
+  template <class D> void Save(ae::Version<0>, D& d) const { d(base_, current, order); }
+  ae::ObjId current;
+  std::vector<ae::ObjId> order;
+  void Apply(SelectSurfaceUiEvent const&);
+  void Apply(OrderSurfaceUiEvent const&);
+};
+
+void RequireSurfaceS0Shape(std::uint32_t shape);
 struct SurfaceResources {
   ui::UiLocaleSettings::ptr locale;
   ui::UiDeviceState::ptr device;
@@ -63,19 +81,25 @@ class SurfaceApplication : public NodeFor<SurfaceApplication> {
   SurfaceApplication() = default;
  public:
   explicit SurfaceApplication(ae::ObjProp prop) : NodeFor{prop} {}
-  AE_OBJECT_REFLECT(AE_MMBR(windows), AE_MMBR(current), AE_MMBR(order), AE_MMBR(next_number), AE_MMBR(v1), AE_MMBR(resources))
+  AE_OBJECT_REFLECT(AE_MMBR(windows), AE_MMBR(presentation), AE_MMBR(next_number), AE_MMBR(v1), AE_MMBR(resources))
   template <class D> void Load(ae::Version<0>, D& d) {
-    d(base_, windows, current, order, next_number, v1, resources);
+    std::uint32_t shape{};
+    d(base_, shape);
+    RequireSurfaceS0Shape(shape);
+    d(windows, presentation, next_number, v1, resources);
     BindSurfaceEventPrefabs(*this);
   }
-  template <class D> void Save(ae::Version<0>, D& d) const { d(base_, windows, current, order, next_number, v1, resources); }
+  template <class D> void Save(ae::Version<0>, D& d) const {
+    std::uint32_t const shape = kS0Shape;
+    d(base_, shape, windows, presentation, next_number, v1, resources);
+  }
   std::vector<SurfaceWindow::ptr> windows;
-  ae::ObjId current;
-  std::vector<ae::ObjId> order;
+  SurfacePresentationState::ptr presentation;
   std::uint32_t next_number;
   bool v1;
   SurfaceResources resources;
   void CollectHistoricalCaptureLiveReferenceIds(std::set<ae::ObjId>& ids) const override {
+    ids.insert(presentation.id());
     ids.insert(resources.device.id());
     ids.insert(resources.definition.id());
   }
@@ -87,12 +111,16 @@ class SurfaceApplication : public NodeFor<SurfaceApplication> {
   void PerformAction(ae::ObjId window_id, std::uint32_t role);
   void Remove(ae::ObjId id);
   void Select(ae::ObjId id);
+  ae::ObjId ActiveWindow() const;
+  std::vector<ae::ObjId> WindowOrder() const;
   void SetOrder(std::vector<std::uint32_t> ids);
   void SwitchLanguage();
   void Apply(AddSurfaceUiEvent const&);
   void Apply(RemoveSurfaceUiEvent const&);
-  void Apply(SelectSurfaceUiEvent const&);
-  void Apply(OrderSurfaceUiEvent const&);
+  static constexpr std::uint32_t kS0Shape = 0x53555330u;
+ private:
+  void CommitSelection(ae::ObjId id);
+  void CommitOrder(std::vector<ae::ObjId> order);
 };
 class AddSurfaceUiEvent : public EventFor<SurfaceApplication, AddSurfaceUiEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::surface_ui::Add", AddSurfaceUiEvent, Event, 0)
@@ -110,7 +138,7 @@ class RemoveSurfaceUiEvent : public EventFor<SurfaceApplication, RemoveSurfaceUi
   AE_OBJECT_REFLECT(AE_MMBR(window_id))
   ae::ObjId window_id;
 };
-class SelectSurfaceUiEvent : public EventFor<SurfaceApplication, SelectSurfaceUiEvent> {
+class SelectSurfaceUiEvent : public EventFor<SurfacePresentationState, SelectSurfaceUiEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::surface_ui::Select", SelectSurfaceUiEvent, Event, 0)
  protected: SelectSurfaceUiEvent() = default;
  public:
@@ -118,7 +146,7 @@ class SelectSurfaceUiEvent : public EventFor<SurfaceApplication, SelectSurfaceUi
   AE_OBJECT_REFLECT(AE_MMBR(window_id))
   ae::ObjId window_id;
 };
-class OrderSurfaceUiEvent : public EventFor<SurfaceApplication, OrderSurfaceUiEvent> {
+class OrderSurfaceUiEvent : public EventFor<SurfacePresentationState, OrderSurfaceUiEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::example::surface_ui::Order", OrderSurfaceUiEvent, Event, 0)
  protected: OrderSurfaceUiEvent() = default;
  public:
@@ -147,6 +175,7 @@ inline constexpr std::uint32_t kSurfaceAddEventPrefabId = 0x793003;
 inline constexpr std::uint32_t kSurfaceRemoveEventPrefabId = 0x793004;
 inline constexpr std::uint32_t kSurfaceSelectEventPrefabId = 0x793005;
 inline constexpr std::uint32_t kSurfaceOrderEventPrefabId = 0x793006;
+inline constexpr std::uint32_t kSurfacePresentationId = 0x793007;
 ui::UiLocalizationString::ptr MakeSurfaceLabel(ae::Domain&, Node&, std::string, std::string, int);
 SurfaceWindow::ptr MakeSurfaceWindow(SurfaceApplication&, std::uint32_t);
 ae::ObjId ApplicationId();

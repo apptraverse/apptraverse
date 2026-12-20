@@ -36,7 +36,7 @@ apptraverse::ApplicationModelRuntime runtime;
 apptraverse::ui::web::WebPresentationHost presentation;
 std::unique_ptr<apptraverse::web::WebApplicationHost> host;
 ae::RamDomainStorage user, local;
-std::filesystem::path state_dir{"/persistent/surface_generic_s0_state"};
+std::filesystem::path state_dir{"/persistent/SurfaceUIS0"};
 void FinishShutdown(void* succeeded) {
   if (presentation.mount != nullptr) {
     apptraverse::ui::web::ReleaseOwnedEmvalHandle(presentation.mount);
@@ -57,7 +57,7 @@ void Render(ae::Obj& root) {
       client.parentElement.dataset.surfaceId = String($1 >>> 0);
     }, presenter.ClientMountHandle(), w.id().id());
   }
-  EM_ASM({ SurfaceUi.render(UTF8ToString(Number($0)), $1 >>> 0); }, ids.c_str(), app.current.id());
+  EM_ASM({ SurfaceUi.render(UTF8ToString(Number($0)), $1 >>> 0); }, ids.c_str(), app.ActiveWindow().id());
 }
 #endif
 }
