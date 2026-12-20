@@ -74,6 +74,7 @@ final class LocalSharedChatUi: XCTestCase {
     private let hostID = "00000000-0000-4000-8000-000000000001"
     private let probe = "fixture keyboard message"
     private let reply = "fixture peer: Здравствуйте 🌎 世界"
+    private let draft = "fixture unsent draft"
 
     override func setUp() {
         super.setUp()
@@ -145,12 +146,16 @@ final class LocalSharedChatUi: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         capture("client-landscape")
         XCUIDevice.shared.orientation = .portrait
+        input.tap()
+        input.typeText(draft)
+        XCTAssertEqual(input.value as? String, draft)
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15))
         app.activate()
         XCTAssertTrue(message(reply).waitForExistence(timeout: 10))
         XCTAssertFalse(join.isEnabled)
         waitUntilEnabled(input)
+        XCTAssertEqual(input.value as? String, draft, "The native draft should survive ordinary deactivation")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "chat.send").count == 1)
         capture("client-after-background")
 
@@ -160,11 +165,17 @@ final class LocalSharedChatUi: XCTestCase {
         XCTAssertFalse(message(probe).exists)
         XCTAssertFalse(message(reply).exists)
         XCTAssertFalse(send.isEnabled)
+        XCTAssertTrue(input.exists)
+        let coldDraft = input.value as? String ?? ""
+        XCTAssertTrue(coldDraft.isEmpty || coldDraft == input.placeholderValue,
+                      "A cold launch should clear the unsent draft")
+        capture("client-cold-empty")
         invite.tap()
         invite.typeText(hostID + "\n")
         waitUntilEnabled(input)
         input.tap()
         input.typeText("fixture button message")
+        XCTAssertEqual(input.value as? String, "fixture button message")
         waitUntilEnabled(send)
         send.tap()
         XCTAssertTrue(message("fixture button message").waitForExistence(timeout: 10))
