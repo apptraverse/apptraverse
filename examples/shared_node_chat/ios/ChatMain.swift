@@ -27,7 +27,7 @@ final class PhoneChatHost: ObservableObject {
         }
         let role: ChatRole = args.contains("--host") ? .host : .client
         let profile = value("--profile") ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("AppTraverse/SharedNodeChat/" + (role == .host ? "host" : "client")).path
+            .appendingPathComponent("AppTraverse/SharedNodeChat/s0/" + (role == .host ? "host" : "client")).path
         presenter = ChatPresenter(profile: profile, name: value("--name") ?? "iPhone", role: role,
                                   initialHost: value("--client") ?? "")
     }

@@ -3,13 +3,17 @@ package com.apptraverse.sharedchat;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.FrameLayout;
 import java.lang.ref.WeakReference;
+import com.apptraverse.ui.android.AppTraverseAndroidUi;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends Activity
+    implements AppTraverseAndroidUi.ActivityAppearanceHost {
+  private static final String PRESENTED_THEME = "presentedChatTheme";
   static {
     System.loadLibrary("shared_chat_android");
   }
@@ -18,6 +22,9 @@ public final class MainActivity extends Activity {
   private static boolean queued;
   private FrameLayout surface;
   private boolean menuReady;
+  private int presentedTheme;
+  private boolean mountedDark;
+  private boolean themeRecreationPosted;
   static native void registerPushTokenNative(String token);
   static void registerPushToken(String token) {
     UI.post(() -> {
@@ -27,7 +34,7 @@ public final class MainActivity extends Activity {
   }
   private native void startNative(String path, String name, boolean host, String invite,
       boolean loadOnly, String pushServiceUid);
-  private native void renderNative(boolean remount);
+  private native void renderNative();
   private native boolean checkpointNative();
   private native void stopNative();
 
@@ -40,7 +47,7 @@ public final class MainActivity extends Activity {
         queued = false;
         MainActivity activity = current.get();
         if (activity != null) {
-          activity.renderNative(false);
+          activity.renderNative();
           if (!activity.menuReady) {
             activity.menuReady = true;
             activity.invalidateOptionsMenu();
@@ -51,6 +58,9 @@ public final class MainActivity extends Activity {
   }
   @Override
   public void onCreate(Bundle saved) {
+    presentedTheme = saved == null ? 0 : saved.getInt(PRESENTED_THEME);
+    mountedDark = isDark(presentedTheme);
+    setTheme(mountedDark ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light);
     super.onCreate(saved);
     surface = new FrameLayout(this);
     setContentView(surface);
@@ -71,24 +81,54 @@ public final class MainActivity extends Activity {
         getIntent().getBooleanExtra("host", true), invite,
         getIntent().getBooleanExtra("loadOnly", false), BuildConfig.PUSH_SERVICE_UID);
     PushSetup.start(this);
-    renderNative(true);
+    renderNative();
   }
   public android.view.ViewGroup contentRoot() {
     return surface;
   }
-  public void copyUid(String uid) {
-    ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-        .setPrimaryClip(ClipData.newPlainText("SharedNode ID", uid));
+  public boolean copyUid(String uid) {
+    ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+    if (clipboard == null)
+      return false;
+    try {
+      clipboard.setPrimaryClip(ClipData.newPlainText("SharedNode ID", uid));
+      return true;
+    } catch (SecurityException denied) {
+      return false;
+    }
+  }
+  private boolean isDark(int mode) {
+    int systemMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+    return mode == 2 || (mode == 0 && systemMode == Configuration.UI_MODE_NIGHT_YES);
+  }
+  @Override
+  public void setPresentedAppearance(int mode, boolean soften) {
+    presentedTheme = mode;
+    if (mountedDark == isDark(mode) || themeRecreationPosted)
+      return;
+    // Apply the model publication before Android recreates its themed chrome.
+    themeRecreationPosted = true;
+    surface.post(() -> {
+      themeRecreationPosted = false;
+      if (current.get() == this && !isFinishing() && !isDestroyed()
+          && mountedDark != isDark(presentedTheme))
+        recreate();
+    });
+  }
+  @Override
+  protected void onSaveInstanceState(Bundle saved) {
+    saved.putInt(PRESENTED_THEME, presentedTheme);
+    super.onSaveInstanceState(saved);
   }
   @Override
   public boolean onCreateOptionsMenu(android.view.Menu menu) {
-    com.apptraverse.ui.android.AppTraverseAndroidUi.populateAppearanceMenu(surface, menu);
+    AppTraverseAndroidUi.populateAppearanceMenu(surface, menu);
     return true;
   }
   @Override
   public boolean onPrepareOptionsMenu(android.view.Menu menu) {
     menu.clear();
-    com.apptraverse.ui.android.AppTraverseAndroidUi.populateAppearanceMenu(surface, menu);
+    AppTraverseAndroidUi.populateAppearanceMenu(surface, menu);
     return true;
   }
   @Override
@@ -98,9 +138,10 @@ public final class MainActivity extends Activity {
   }
   @Override
   protected void onStop() {
-    if (!checkpointNative())
-      throw new IllegalStateException("Could not save device preferences");
+    boolean saved = checkpointNative();
     super.onStop();
+    if (!saved)
+      throw new IllegalStateException("Could not save device preferences");
   }
   @Override
   protected void onDestroy() {

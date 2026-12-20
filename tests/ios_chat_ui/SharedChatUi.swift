@@ -1,4 +1,6 @@
 import XCTest
+import UIKit
+import Vision
 
 final class SharedChatUi: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "org.apptraverse.SharedNodeChat.ios")
@@ -66,5 +68,229 @@ final class SharedChatUi: XCTestCase {
         visible(token + " Mac confirms restart")
         capture("iphone-cold-restore")
         app.terminate()
+    }
+}
+
+final class LocalSharedChatUi: XCTestCase {
+    private let app = XCUIApplication(bundleIdentifier: "org.apptraverse.SharedNodeChat.ios.acceptance")
+    private let hostID = "00000000-0000-4000-8000-000000000001"
+    private let probe = "fixture keyboard message"
+    private let reply = "fixture peer: Здравствуйте 🌎 世界"
+    private let draft = "fixture unsent draft"
+
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+        executionTimeAllowance = 180
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() {
+        if app.state != .notRunning { app.terminate() }
+        XCUIDevice.shared.orientation = .portrait
+        super.tearDown()
+    }
+
+    private func control(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "chat." + name).firstMatch
+    }
+
+    private func waitUntilEnabled(_ control: XCUIElement) {
+        let expected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == true"), object: control)
+        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 20), .completed, app.debugDescription)
+    }
+
+    private func message(_ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "(identifier == %@ AND value CONTAINS %@) OR label CONTAINS %@",
+            "chat.messages", text, text)).firstMatch
+    }
+
+    private func capture(_ name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = name + "-accessibility"
+        tree.lifetime = .keepAlways
+        add(tree)
+    }
+
+    func testKeyboardDeliveryBackgroundAndColdRestart() {
+        app.launchArguments = ["--client", "--name", "Fixture iPhone", "--load-only",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let invite = control("invite"), join = control("join")
+        let input = control("input"), send = control("send")
+        waitUntilEnabled(join)
+        XCTAssertFalse(control("copy").exists)
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertTrue(control("participants").exists)
+        XCTAssertTrue(control("messages").exists)
+        XCTAssertTrue(control("status").exists)
+        capture("client-before-join")
+
+        invite.tap()
+        invite.typeText(hostID)
+        XCTAssertEqual(invite.value as? String, hostID)
+        join.tap()
+        waitUntilEnabled(input)
+        XCTAssertFalse(join.isEnabled)
+        input.tap()
+        input.typeText(probe)
+        XCTAssertEqual(input.value as? String, probe)
+        input.typeText("\n")
+        XCTAssertTrue(message(reply).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(message(probe).exists)
+        XCTAssertTrue(message("Fixture Host").exists)
+        capture("client-unicode-conversation")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        capture("client-landscape")
+        XCUIDevice.shared.orientation = .portrait
+        input.tap()
+        input.typeText(draft)
+        XCTAssertEqual(input.value as? String, draft)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15))
+        app.activate()
+        XCTAssertTrue(message(reply).waitForExistence(timeout: 10))
+        XCTAssertFalse(join.isEnabled)
+        waitUntilEnabled(input)
+        XCTAssertEqual(input.value as? String, draft, "The native draft should survive ordinary deactivation")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "chat.send").count == 1)
+        capture("client-after-background")
+
+        app.terminate()
+        app.launch()
+        waitUntilEnabled(join)
+        XCTAssertFalse(message(probe).exists)
+        XCTAssertFalse(message(reply).exists)
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertTrue(input.exists)
+        let coldDraft = input.value as? String ?? ""
+        XCTAssertTrue(coldDraft.isEmpty || coldDraft == input.placeholderValue,
+                      "A cold launch should clear the unsent draft")
+        capture("client-cold-empty")
+        invite.tap()
+        invite.typeText(hostID + "\n")
+        waitUntilEnabled(input)
+        input.tap()
+        input.typeText("fixture button message")
+        XCTAssertEqual(input.value as? String, "fixture button message")
+        waitUntilEnabled(send)
+        send.tap()
+        XCTAssertTrue(message("fixture button message").waitForExistence(timeout: 10))
+        capture("client-cold-reopen")
+    }
+
+    func testHostCompositionAndCopy() {
+        app.launchArguments = ["--host", "--name", "Fixture iPhone Host", "--load-only",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let copy = control("copy")
+        waitUntilEnabled(copy)
+        waitUntilEnabled(control("send"))
+        XCTAssertFalse(control("join").exists)
+        XCTAssertFalse(control("invite").exists)
+        XCTAssertTrue(control("participants").exists)
+        XCTAssertTrue(control("messages").exists)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "chat.copy").count, 1)
+        copy.tap()
+        XCTAssertTrue(message("Aether ID copied").waitForExistence(timeout: 10), app.debugDescription)
+        capture("host-copy")
+    }
+
+    private typealias VisibleRow = (marker: String, top: CGFloat, textHeight: CGFloat)
+
+    private func visibleTranscriptRows() throws -> [VisibleRow] {
+        let image = try XCTUnwrap(control("messages").screenshot().image.cgImage)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.recognitionLanguages = ["en-US"]
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        let height = CGFloat(image.height)
+        let observations = try XCTUnwrap(request.results)
+        return observations.compactMap { observation -> VisibleRow? in
+            guard let text = observation.topCandidates(1).first?.string.lowercased(),
+                  let marker = text.range(of: #"fixture scroll row \d+"#, options: .regularExpression) else {
+                return nil
+            }
+            return (String(text[marker]), (1 - observation.boundingBox.maxY) * height,
+                    observation.boundingBox.height * height)
+        }.sorted { $0.top < $1.top }
+    }
+
+    private func waitForTranscriptRow(_ expected: VisibleRow) -> Bool {
+        let deadline = Date().addingTimeInterval(15)
+        repeat {
+            // Restoration aligns the first visual line. A swipe may have
+            // initially left part of that line clipped at the top.
+            if let rows = try? visibleTranscriptRows(), let restored = rows.first(where: {
+                $0.marker == expected.marker && abs($0.top - expected.top) <= expected.textHeight * 1.5
+            }) {
+                print("Restored visible \(restored.marker) at \(restored.top), expected \(expected.top)")
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        return false
+    }
+
+    private func joinFixture() {
+        let invite = control("invite"), join = control("join")
+        waitUntilEnabled(join)
+        invite.tap()
+        invite.typeText(hostID)
+        join.tap()
+        waitUntilEnabled(control("input"))
+    }
+
+    func testTranscriptScrollBackgroundAndColdRejoin() throws {
+        let finalRow = "fixture scroll row 18"
+        app.launchArguments = ["--client", "--name", "Fixture iPhone Scroll", "--load-only",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["APPTRAVERSE_CHAT_ACCEPTANCE_SCROLL_FIXTURE"] = "1"
+        app.launch()
+        joinFixture()
+        let input = control("input")
+        input.tap()
+        input.typeText("fixture seed scroll history\n")
+        XCTAssertTrue(message(finalRow).waitForExistence(timeout: 30))
+        let transcript = control("messages")
+        let tail = try XCTUnwrap(visibleTranscriptRows().first)
+        var earlier: VisibleRow?
+        for _ in 0..<3 {
+            transcript.swipeDown()
+            if let first = try visibleTranscriptRows().first, first.marker != tail.marker {
+                earlier = first
+                break
+            }
+        }
+        let anchored = try XCTUnwrap(earlier)
+        XCTAssertNotEqual(anchored.marker, tail.marker, "A native swipe must show earlier messages")
+        print("Anchored visible \(anchored.marker) at \(anchored.top), tail showed \(tail.marker)")
+        capture("transcript-anchored")
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15))
+        app.activate()
+        XCTAssertTrue(message(finalRow).waitForExistence(timeout: 20))
+        XCTAssertTrue(waitForTranscriptRow(anchored),
+                      "Background and foreground must preserve the visible transcript")
+        capture("transcript-after-background")
+
+        app.terminate()
+        app.launch()
+        waitUntilEnabled(control("join"))
+        XCTAssertFalse(message(finalRow).exists)
+        capture("transcript-cold-empty")
+        joinFixture()
+        XCTAssertTrue(message(finalRow).waitForExistence(timeout: 30))
+        XCTAssertTrue(waitForTranscriptRow(anchored),
+                      "Rejoining the original peer must restore the visible transcript")
+        capture("transcript-cold-restored")
     }
 }

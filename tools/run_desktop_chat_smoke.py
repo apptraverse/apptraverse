@@ -1,199 +1,136 @@
 #!/usr/bin/env python3
-"""Shared desktop chat smoke runner (protocol + native GUI rows).
-
-Uses stdlib only. On Linux requires GTK3 + optional xvfb-run for headless GUI.
-On Windows runs protocol row always; GUI row when the Win32 smoke binary exists.
-"""
-
-from __future__ import annotations
+"""Run the supported desktop chat checks with local peers."""
 
 import argparse
+from dataclasses import asdict, dataclass
 import json
 import os
+from pathlib import Path
 import platform
 import shutil
+import signal
 import subprocess
-import sys
-import time
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Literal
-
-ResultStatus = Literal["PASS", "FAIL", "NOT_RUN", "BLOCKED"]
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_BUILD = ROOT / "build" / "linux-x64-ninja-gcc-debug"
-DEFAULT_WIN_BUILD = ROOT / "build" / "win64-ninja-msvc-debug"
+DEFAULT_BUILD = ROOT / "build" / (
+    "win64-ninja-msvc-debug" if platform.system() == "Windows" else "linux-x64-ninja-gcc-debug"
+)
 
 
 @dataclass
-class SmokeRow:
+class Check:
     name: str
-    status: ResultStatus
-    detail: str = ""
-    duration_sec: float = 0.0
+    status: str
+    detail: str
 
 
-@dataclass
-class SmokeReport:
-    host: str
-    timestamp: str
-    rows: list[SmokeRow] = field(default_factory=list)
-
-    def add(self, row: SmokeRow) -> None:
-        self.rows.append(row)
-
-
-def _which(name: str) -> str | None:
-    return shutil.which(name)
+def binary(build, directory, target, config):
+    suffix = ".exe" if platform.system() == "Windows" else ""
+    for relative in (Path(directory) / config, Path(directory)):
+        candidate = build / relative / (target + suffix)
+        if candidate.is_file():
+            return candidate
+    return None
 
 
-def _run(cmd: list[str], *, cwd: Path, timeout_sec: int, env: dict[str, str] | None = None) -> tuple[int, str]:
-    proc = subprocess.run(
-        cmd,
-        cwd=str(cwd),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout_sec,
-    )
-    out = (proc.stdout or "") + (proc.stderr or "")
-    return proc.returncode, out
-
-
-def _probe_gtk() -> bool:
-    if _which("pkg-config") is None:
-        return False
-    code, _ = _run(["pkg-config", "--exists", "gtk+-3.0"], cwd=ROOT, timeout_sec=10)
-    return code == 0
-
-
-def _probe_xvfb() -> bool:
-    return _which("xvfb-run") is not None
-
-
-def protocol_row(build_dir: Path, timeout_sec: int) -> SmokeRow:
-    name = "protocol_shared_sync"
-    exe = build_dir / "tests" / "apptraverse_shared_sync_protocol_test"
-    if platform.system() == "Windows":
-        exe = build_dir / "tests" / "apptraverse_shared_sync_protocol_test.exe"
-    if not exe.is_file():
-        return SmokeRow(name, "NOT_RUN", f"missing {exe}")
-    start = time.monotonic()
+def run(name, executable, target, command, build, timeout, env=None):
+    if executable is None:
+        return Check(name, "NOT_RUN", f"Build {target} in {build}")
+    private_group = os.name == "posix"
     try:
-        code, out = _run([str(exe)], cwd=build_dir, timeout_sec=timeout_sec)
-    except subprocess.TimeoutExpired:
-        return SmokeRow(name, "FAIL", "timeout", time.monotonic() - start)
-    dur = time.monotonic() - start
-    if code == 0:
-        return SmokeRow(name, "PASS", "exit 0", dur)
-    tail = out.strip()[-800:]
-    return SmokeRow(name, "FAIL", f"exit {code}: {tail}", dur)
+        with subprocess.Popen(command, cwd=build, env=env, text=True, errors="replace",
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              start_new_session=private_group) as process:
+            try:
+                output, _ = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                if private_group:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    process.kill()
+                process.communicate()
+                return Check(name, "FAIL", f"Timed out after {timeout}s")
+            code = process.returncode
+    except OSError as error:
+        return Check(name, "BLOCKED", str(error))
+    status = "PASS" if code == 0 else "FAIL"
+    return Check(name, status, output.strip() or f"Exit {code}")
 
 
-def session_integration_row(build_dir: Path, timeout_sec: int) -> SmokeRow:
-    name = "protocol_chat_session_integration"
-    exe = build_dir / "tests" / "apptraverse_chat_session_integration_test"
-    if platform.system() == "Windows":
-        exe = build_dir / "tests" / "apptraverse_chat_session_integration_test.exe"
-    if not exe.is_file():
-        return SmokeRow(name, "NOT_RUN", f"missing {exe}")
-    start = time.monotonic()
-    try:
-        code, out = _run([str(exe)], cwd=build_dir, timeout_sec=timeout_sec)
-    except subprocess.TimeoutExpired:
-        return SmokeRow(name, "FAIL", "timeout", time.monotonic() - start)
-    dur = time.monotonic() - start
-    if code == 0:
-        return SmokeRow(name, "PASS", "exit 0", dur)
-    tail = out.strip()[-800:]
-    return SmokeRow(name, "FAIL", f"exit {code}: {tail}", dur)
+def desktop_checks(build, config, timeout):
+    build = build.resolve()
+    results = []
+    for target in ("apptraverse_shared_sync_test", "apptraverse_shared_chat_ram_test"):
+        executable = binary(build, "tests", target, config)
+        results.append(run(target, executable, target, [str(executable)], build, timeout))
 
-
-def linux_gui_row(build_dir: Path, timeout_sec: int) -> SmokeRow:
-    name = "gui_linux_gtk_smoke"
-    if platform.system() != "Linux":
-        return SmokeRow(name, "NOT_RUN", "requires Linux host")
-    if not _probe_gtk():
-        return SmokeRow(name, "NOT_RUN", "GTK3 pkg-config unavailable")
-    exe = build_dir / "tests" / "apptraverse_chat_linux_smoke_test"
-    if not exe.is_file():
-        return SmokeRow(name, "NOT_RUN", f"missing {exe}")
-    cmd = [str(exe)]
-    env = os.environ.copy()
-    display = env.get("DISPLAY", "")
-    if not display:
-        if not _probe_xvfb():
-            return SmokeRow(name, "NOT_RUN", "no DISPLAY and no xvfb-run")
-        cmd = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] + cmd
-    start = time.monotonic()
-    try:
-        code, out = _run(cmd, cwd=build_dir, timeout_sec=timeout_sec, env=env)
-    except subprocess.TimeoutExpired:
-        return SmokeRow(name, "FAIL", "timeout", time.monotonic() - start)
-    dur = time.monotonic() - start
-    if code == 0:
-        return SmokeRow(name, "PASS", "exit 0", dur)
-    tail = out.strip()[-1200:]
-    return SmokeRow(name, "FAIL", f"exit {code}: {tail}", dur)
-
-
-def windows_gui_row(build_dir: Path, timeout_sec: int) -> SmokeRow:
-    name = "gui_win32_smoke"
-    if platform.system() != "Windows":
-        return SmokeRow(name, "NOT_RUN", "requires Windows host")
-    exe = build_dir / "tests" / "apptraverse_chat_windows_smoke_test.exe"
-    if not exe.is_file():
-        return SmokeRow(name, "NOT_RUN", f"missing {exe}")
-    start = time.monotonic()
-    try:
-        code, out = _run([str(exe)], cwd=build_dir, timeout_sec=timeout_sec)
-    except subprocess.TimeoutExpired:
-        return SmokeRow(name, "FAIL", "timeout", time.monotonic() - start)
-    dur = time.monotonic() - start
-    if code == 0:
-        return SmokeRow(name, "PASS", "exit 0", dur)
-    tail = out.strip()[-1200:]
-    return SmokeRow(name, "FAIL", f"exit {code}: {tail}", dur)
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Desktop chat smoke runner")
-    parser.add_argument("--build-dir", type=Path, default=None)
-    parser.add_argument("--timeout-sec", type=int, default=120)
-    parser.add_argument("--json-out", type=Path, default=None)
-    args = parser.parse_args()
-
-    if args.build_dir is not None:
-        build_dir = args.build_dir
-    elif platform.system() == "Windows":
-        build_dir = DEFAULT_WIN_BUILD
+    system = platform.system()
+    if system == "Windows":
+        target = "apptraverse_shared_chat_win32_local_test"
+        directory = "examples/shared_node_chat"
+    elif system == "Linux":
+        target = "apptraverse_shared_chat_linux_native_test"
+        directory = "examples/shared_node_chat/linux"
     else:
-        build_dir = DEFAULT_BUILD
+        return results + [Check("native desktop", "NOT_RUN",
+                                f"Use the dedicated {system} runner")]
 
-    report = SmokeReport(
-        host=platform.platform(),
-        timestamp=datetime.now(timezone.utc).isoformat(),
-    )
+    executable = binary(build, directory, target, config)
+    if not executable:
+        return results + [Check(target, "NOT_RUN", f"Build {target} in {build}")]
+    with tempfile.TemporaryDirectory(prefix="shared-chat-smoke-") as path:
+        command = [str(executable), str(Path(path) / "profile")]
+        env = os.environ.copy()
+        env.pop("APPTRAVERSE_PUSH_SERVICE_UID", None)
+        if system == "Linux":
+            tools = ("dbus-run-session", "openbox", "xvfb-run", "xdotool")
+            missing = [name for name in tools if shutil.which(name) is None]
+            if missing:
+                detail = "Missing native fixture dependencies: " + ", ".join(missing)
+                return results + [Check(target, "BLOCKED", detail)]
+            env["GDK_BACKEND"] = "x11"
+            command = [
+                "dbus-run-session", "--", "xvfb-run", "-a", "-s", "-screen 0 1280x850x24",
+                "sh", "-c",
+                'openbox >"$3" 2>&1 & wm=$!; trap \'kill "$wm" 2>/dev/null || true\' EXIT; "$1" "$2"',
+                "fixture", *command, str(Path(path) / "openbox.log"),
+            ]
+        results.append(run(target, executable, target, command, build, timeout, env))
+    return results
 
-    report.add(protocol_row(build_dir, args.timeout_sec))
-    report.add(session_integration_row(build_dir, args.timeout_sec))
-    report.add(linux_gui_row(build_dir, args.timeout_sec))
-    report.add(windows_gui_row(build_dir, args.timeout_sec))
 
-    print("Desktop chat smoke report")
-    print(f"  build_dir={build_dir}")
-    for row in report.rows:
-        print(f"  [{row.status:7}] {row.name}: {row.detail} ({row.duration_sec:.1f}s)")
+def exit_code(results):
+    if any(row.status == "FAIL" for row in results):
+        return 1
+    if any(row.status != "PASS" for row in results):
+        return 77
+    return 0
 
-    if args.json_out is not None:
-        args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(asdict(report), indent=2), encoding="utf-8")
 
-    failed = [r for r in report.rows if r.status == "FAIL"]
-    return 1 if failed else 0
+def report(results, json_out):
+    for row in results:
+        print(f"[{row.status}] {row.name}: {row.detail}")
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps([asdict(row) for row in results], indent=2),
+                            encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD)
+    parser.add_argument("--config", default="Debug")
+    parser.add_argument("--timeout-sec", type=int, default=120)
+    parser.add_argument("--json-out", type=Path)
+    args = parser.parse_args()
+    results = desktop_checks(args.build_dir, args.config, args.timeout_sec)
+    report(results, args.json_out)
+    return exit_code(results)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

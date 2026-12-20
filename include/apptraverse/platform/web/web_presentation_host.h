@@ -11,6 +11,8 @@ struct WebPresentationHost {
   emscripten::EM_VAL mount{nullptr};
   // Main-thread notifications stop at save/shutdown lifecycle barriers.
   bool accepts_runtime_observations{true};
+  // Keep the newest native edit while a model acknowledgement is in flight.
+  bool coalesce_native_text_edits{};
 };
 
 }  // namespace apptraverse::ui::web

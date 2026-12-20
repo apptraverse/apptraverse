@@ -5,8 +5,9 @@
 #include "apptraverse/model_object_proxy.h"
 #include "chat_ui_model.h"
 namespace apptraverse::chat::gui {
-// Chat business/UI state stays in RAM. Only native UI LOCAL is persisted;
-// SDK identity belongs to the independent transport session under
+// Room, transcript contents and drafts stay in RAM. Portable preferences and
+// device-owned UI state are stored separately. SDK identity belongs to the
+// independent transport session under
 // profile/transport.
 class Session {
  public:
@@ -14,7 +15,8 @@ class Session {
           std::string initial_host, std::function<void()> changed,
           bool load_only = false,
           ChatSession::FlushProfile flush_transport = {},
-          std::filesystem::path transport_profile = {});
+          std::filesystem::path transport_profile = {},
+          ChatSession::AdaptersFactory adapters = {});
   ~Session();
   Session(Session const&) = delete;
   void ConfigurePush(std::string service_uid);
@@ -23,6 +25,7 @@ class Session {
   // Capture native settings on the UI thread before Start; the model applies
   // this session's baseline after loading LOCAL and before first publication.
   void PrepareDeviceEnvironment(ui::UiDeviceEnvironment environment);
+  void SetStartupLanguagePreference(std::optional<ui::UiLanguage> language);
   // Entry points register the chat graph and configure their presenter
   // factories before starting any session.
   void Start();
@@ -31,8 +34,10 @@ class Session {
   // Main/UI thread after the first publication; RAM only. Browser lifecycle
   // handlers commit these bytes directly without waiting for filesystem I/O.
   // Do not overlap with Checkpoint/Stop, which can perform filesystem I/O.
-  // Legacy portable capture returns an empty native storage table.
-  bool CaptureUser(std::vector<std::uint8_t>& bytes);
+  // USER can be exported at any time. Its lifecycle path is empty until
+  // the profile has an explicit or imported portable preference.
+  bool CaptureUser(std::vector<std::uint8_t>& bytes,
+                   std::filesystem::path* output_file = nullptr);
   bool CaptureLocal(std::vector<std::uint8_t>& bytes,
                     std::filesystem::path* output_file = nullptr);
   // GUI thread only: consume publication, then activate/update standard
