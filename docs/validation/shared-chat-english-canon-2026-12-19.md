@@ -181,8 +181,13 @@ the origin from the room journal, a frozen event and a pending packet in
 separate copies. Each rejected checkpoint retained its original bytes.
 
 The RAM test also reopens an opt-in native replica profile and checks that
-the client restores the same room and first message identity. It passed with
-Debug-authored prefabs and with the existing shipping application supply.
+the client restores the same room and first message identity. At `0ef837b5`,
+both the Debug-authored and embedded tests transferred the portable room
+between two installations with different delivery identities. The recipient
+retained its own delivery root. Corrupting an Event origin or assigning a
+portable Event to LOCAL caused startup to fail without rewriting the input.
+The isolated Apple transcript fixture now uses the partitioned checkpoint
+path. The earlier Apple native run predates that change.
 
 ```powershell
 cmake --build build/canon-windows --config Debug --parallel 1 --target apptraverse_chat_supply_exporter apptraverse_shared_chat_ram_test
@@ -362,7 +367,14 @@ The first build installed on the Galaxy A01. Its `fixture_join` run reached
 the enabled Join button and failed the invite visibility assertion while the
 device was locked. The tag and model role of field 103 match in the source.
 The fixture reads the button's enabled flag and the invite field's visibility
-separately. The retry with the screen unlocked is pending.
+separately. On the unlocked Galaxy A01 the integrated ARM32 build from
+`95b2edcf94808a2d683d33c381614a9fdeb1ee60` passed all five instrumentation
+modes. Each printed its own PASS and returned `INSTRUMENTATION_CODE: -1`.
+`fixture_host` and `fixture_join` used a local peer. The cold test ran
+`local_prepare`, stopped the fixture process, and checked its UID and new PID
+in `local_verify`. With a separate Russian USER and dark Android LOCAL,
+`local_localized_layout` checked the visible localized menu, single-line
+Send button and full status text before scrolling.
 
 The following artifacts are the rebuild from the grouped-reflection source
 at `1a831332`. Their local directory is
@@ -406,6 +418,6 @@ and pass the prepare run's printed `expectedUid` and `oldPid` to verify.
 | Windows x64 | Win32 | Debug native local fixture and headless suites passed. Ordinary entry point compiled. |
 | Linux x64 | GTK | Debug native X11 and Wayland, SharedSync and RAM passed. Cold maximization, unmaximize and legacy LOCAL passed. Release remains unverified. |
 | Web | Emscripten/DOM | Debug local WASM fixture passed in Chrome, including fast full-ID input, paste, pending draft and transcript remount, and cold LOCAL restore. Performance timings use the in-memory peer. |
-| Android ARM32 | Android native views | Fixture APKs built and signed. Initial artifacts installed on Galaxy A01. Native acceptance pending an unlocked-screen run. |
-| macOS | SwiftUI | Separate Apple owner. No native run in this audit. |
-| iOS | SwiftUI | Separate Apple owner. No native run in this audit. |
+| Android ARM32 | Android native views | Physical Galaxy A01 passed both roles, cold preparation and restore, and localized layout at `95b2edcf`. |
+| macOS | SwiftUI | [Apple acceptance](shared-node-chat-apple-s0-2026-12-19.md) covers native host, client, cold restart and USER transfer. |
+| iOS | SwiftUI | [Apple acceptance](shared-node-chat-apple-s0-2026-12-19.md) records physical launch and large-text Join. On-device XCTest input remains unverified. |

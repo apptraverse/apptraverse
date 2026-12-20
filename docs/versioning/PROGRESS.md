@@ -1,3 +1,22 @@
+## S0 canon integration, 2026-12-20
+
+The [integration review](../validation/canon-integration-2026-12-19.md) lists
+the source revisions, canon coverage and limits of the selected suites.
+Windows Debug passed 25 tests, Windows MinSizeRel passed 10 and Linux Debug
+passed 73. These totals describe separate test selections.
+
+Calendar uses one matching S0 supply and separate USER and LOCAL owners.
+Current desktop builds keep their CalendarS0 profiles separate from earlier
+prototype data. The old prototype files stay untouched. Windows and GTK
+native tests verified the accessible names of all four dropdowns through
+English, Russian and English again. GTK also recovered from losing its
+system tray while the main window was hidden.
+
+The optional ChatSession replica checkpoint now separates the room's USER
+graph from the installation's delivery ledger at one durable commit.
+Tests transferred the room while retaining the receiver's delivery identity
+and rejected incorrect ownership without overwriting the input file.
+
 ## Calendar — application and UI canon conformance, 2026-12-19
 
 The three desktop supplies author typed lazy references to Calendar Event and
