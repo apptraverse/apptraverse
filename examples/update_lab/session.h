@@ -33,9 +33,11 @@ class Session {
   void Import(fs::path const&);
   Options options_;
   apptraverse::ApplicationModelRuntime& runtime_;
-  ae::RamDomainStorage backing_, user_store_, local_store_, transfer_store_, scene_store_;
-  apptraverse::OverlayDomainStorage overlay_;
+  ae::RamDomainStorage backing_, prefab_backing_, user_store_, local_store_, transfer_store_, scene_store_;
+  apptraverse::OverlayDomainStorage overlay_, local_overlay_, transfer_overlay_;
   ae::Domain domain_, local_domain_, transfer_domain_, scene_domain_;
+  TextObject::ptr text_prefab_;
+  SupplyDefinition::ptr supply_;
   UserState::ptr user_;
   DeviceState::ptr local_;
   DownloadNode::ptr download_;
