@@ -99,6 +99,9 @@ typedef NS_ENUM(NSInteger, ATMacPublicationKind) {
 @property(nonatomic, readonly) NSArray<ATMacListRowState*>* rows;
 @property(nonatomic, readonly) NSInteger selectedRow;
 @property(nonatomic, readonly) uint32_t controlID;
+@property(nonatomic, readonly) BOOL restoresScroll;
+@property(nonatomic, readonly) uint64_t scrollRowIdentity;
+@property(nonatomic, readonly) int32_t scrollOffsetDip;
 @end
 
 @interface ATMacApplicationBridge : NSObject
@@ -116,6 +119,9 @@ typedef NS_ENUM(NSInteger, ATMacPublicationKind) {
 - (void)submitWindowFullscreen:(BOOL)fullscreen token:(uint64_t)token;
 - (void)selectListRow:(NSInteger)row token:(uint64_t)token;
 - (void)activateListRow:(NSInteger)row token:(uint64_t)token;
+- (void)reportListScrollRowIdentity:(uint64_t)rowIdentity
+                          offsetDip:(int32_t)offsetDip
+                              token:(uint64_t)token;
 - (void)bindNativeWindow:(id)window token:(uint64_t)token
            chromeHeight:(double)chromeHeight;
 - (void)observeWindowChromeHeight:(double)height width:(double)width token:(uint64_t)token

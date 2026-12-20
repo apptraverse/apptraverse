@@ -6,6 +6,7 @@ protocol IosUiCommandSink: AnyObject {
     func clickButton(_ token: UInt64)
     func selectListRow(_ row: Int, token: UInt64)
     func activateListRow(_ row: Int, token: UInt64)
+    func reportListScrollRowIdentity(_ identity: UInt64, offsetDip: Int32, token: UInt64)
 }
 
 extension ATIosApplicationBridge: IosUiCommandSink {}
@@ -13,6 +14,11 @@ extension ATIosApplicationBridge: IosUiCommandSink {}
 struct IosListRowSnapshot: Identifiable, Equatable {
     let id: UInt64
     let text: String
+}
+
+struct IosListScrollAnchor: Equatable {
+    let rowIdentity: UInt64
+    let offsetDip: Int32
 }
 
 final class IosButtonAdapter: ObservableObject, Identifiable {
@@ -45,7 +51,11 @@ final class IosListAdapter: ObservableObject, Identifiable {
     weak var commandSink: IosUiCommandSink?
     @Published var rows: [IosListRowSnapshot] = []
     @Published private(set) var selectedRow: Int?
+    @Published private(set) var scrollAnchor: IosListScrollAnchor?
     private(set) var controlID: UInt32 = 0
+    private var pendingScroll: IosListScrollAnchor?
+    private var lastReportedScroll: IosListScrollAnchor?
+    private var scrollReport: Task<Void, Never>?
 
     init(token: UInt64, commandSink: IosUiCommandSink) {
         id = token
@@ -54,13 +64,30 @@ final class IosListAdapter: ObservableObject, Identifiable {
 
     func sync(_ state: ATIosListState) {
         controlID = state.controlID
-        rows = state.rows.map { IosListRowSnapshot(id: $0.identity, text: $0.text) }
-        selectedRow = state.selectedRow >= 0 ? state.selectedRow : nil
+        sync(rows: state.rows.map { IosListRowSnapshot(id: $0.identity, text: $0.text) },
+             selectedRow: state.selectedRow >= 0 ? state.selectedRow : nil,
+             scrollAnchor: state.restoresScroll
+                ? IosListScrollAnchor(rowIdentity: state.scrollRowIdentity, offsetDip: state.scrollOffsetDip)
+                : nil)
+    }
+
+    func sync(rows: [IosListRowSnapshot], selectedRow: Int?, scrollAnchor: IosListScrollAnchor?) {
+        if self.rows != rows { self.rows = rows }
+        if self.selectedRow != selectedRow { self.selectedRow = selectedRow }
+        if self.scrollAnchor != scrollAnchor { self.scrollAnchor = scrollAnchor }
     }
 
     var selectedIdentity: UInt64? {
         guard let row = selectedRow, rows.indices.contains(row) else { return nil }
         return rows[row].id
+    }
+
+    var anchorForRestoration: IosListScrollAnchor? {
+        if let observed = pendingScroll ?? lastReportedScroll,
+           rows.contains(where: { $0.id == observed.rowIdentity }) {
+            return observed
+        }
+        return scrollAnchor
     }
 
     func select(_ identity: UInt64) {
@@ -75,7 +102,37 @@ final class IosListAdapter: ObservableObject, Identifiable {
         }
     }
 
-    func disconnect() { commandSink = nil }
+    func recordScroll(_ anchor: IosListScrollAnchor) {
+        guard commandSink != nil, scrollAnchor != nil, anchor != pendingScroll,
+              anchor.rowIdentity != 0, anchor.offsetDip >= 0,
+              rows.contains(where: { $0.id == anchor.rowIdentity }) else { return }
+        pendingScroll = anchor
+        scrollReport?.cancel()
+        scrollReport = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(120)) }
+            catch { return }
+            self?.flushScrollObservation()
+        }
+    }
+
+    func flushScrollObservation() {
+        scrollReport?.cancel()
+        scrollReport = nil
+        guard let anchor = pendingScroll else { return }
+        pendingScroll = nil
+        guard let commandSink, let scrollAnchor,
+              anchor != (lastReportedScroll ?? scrollAnchor),
+              rows.contains(where: { $0.id == anchor.rowIdentity }) else { return }
+        lastReportedScroll = anchor
+        commandSink.reportListScrollRowIdentity(anchor.rowIdentity, offsetDip: anchor.offsetDip, token: id)
+    }
+
+    func disconnect() {
+        commandSink = nil
+        scrollReport?.cancel()
+        scrollReport = nil
+        pendingScroll = nil
+    }
 }
 
 struct IosWindowSnapshot {
@@ -179,33 +236,230 @@ private struct IosListControl: View {
     @ObservedObject var adapter: IosListAdapter
     @Environment(\.materialAppearance) private var material
 
+    private func rowContent(_ row: IosListRowSnapshot) -> some View {
+        let selected = adapter.selectedIdentity == row.id
+        return Text(row.text)
+            .font(material ? .body.weight(selected ? .semibold : .regular) : .body)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+            .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { tap in
+                switch tap {
+                case .first: adapter.activate(row.id)
+                case .second: adapter.select(row.id)
+                }
+            })
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { adapter.select(row.id) }
+            .accessibilityIdentifier("row-\(row.id)")
+    }
+
+    private func rowBackground(_ row: IosListRowSnapshot) -> Color {
+        adapter.selectedIdentity == row.id ? Color.accentColor.opacity(0.17) : .clear
+    }
+
     var body: some View {
-        List(adapter.rows) { row in
-            let selected = adapter.selectedIdentity == row.id
-            Text(row.text)
-                .font(material ? .body.weight(selected ? .semibold : .regular) : .body)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-                .gesture(TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { tap in
-                    switch tap {
-                    case .first: adapter.activate(row.id)
-                    case .second: adapter.select(row.id)
-                    }
-                })
-                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-                .accessibilityAction { adapter.select(row.id) }
-                .accessibilityIdentifier("row-\(row.id)")
-                .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
-                .listRowSeparator(material ? .hidden : .automatic)
-                .listRowBackground(selected ? Color.accentColor.opacity(0.17) : Color.clear)
+        Group {
+            if adapter.scrollAnchor != nil {
+                IosRestorableList(adapter: adapter) { row in
+                    rowContent(row)
+                        .padding(.horizontal, 12)
+                        .background(rowBackground(row))
+                        .overlay(alignment: .bottom) {
+                            if !material && row.id != adapter.rows.last?.id {
+                                Divider().padding(.leading, 12)
+                            }
+                        }
+                }
+            } else {
+                List(adapter.rows) { row in
+                    rowContent(row)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
+                        .listRowSeparator(material ? .hidden : .automatic)
+                        .listRowBackground(rowBackground(row))
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .overlay {
             if !material { Rectangle().strokeBorder(.secondary, lineWidth: 1).allowsHitTesting(false) }
         }
         .accessibilityIdentifier("list-\(adapter.id)")
         .layoutValue(key: AppleControlID.self, value: adapter.controlID)
+    }
+}
+
+private struct IosListScrollGeometry: Equatable {
+    var rows: [UInt64: CGRect] = [:]
+    var offsetMarker: UInt64? = nil
+}
+
+private struct IosListScrollGeometryKey: PreferenceKey {
+    static let defaultValue = IosListScrollGeometry()
+
+    static func reduce(value: inout IosListScrollGeometry, nextValue: () -> IosListScrollGeometry) {
+        let next = nextValue()
+        value.rows.merge(next.rows) { _, new in new }
+        if let marker = next.offsetMarker { value.offsetMarker = marker }
+    }
+}
+
+private struct IosListScrollContext: Equatable {
+    let rows: [IosListRowSnapshot]
+    let size: CGSize
+    let textSize: DynamicTypeSize
+}
+
+private struct IosListOffsetMarker: Hashable {
+    let rowIdentity: UInt64
+}
+
+private struct IosRestorableList<RowContent: View>: View {
+    @ObservedObject var adapter: IosListAdapter
+    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var offsetMarker: IosListScrollAnchor?
+    @State private var waitingForOffset = false
+    @State private var restoring = true
+    @State private var restoreRequest = 0
+    @State private var restoreContext: IosListScrollContext?
+    @State private var lastVisibleAnchor: IosListScrollAnchor?
+    @State private var settleRestore: Task<Void, Never>?
+    let rowContent: (IosListRowSnapshot) -> RowContent
+
+    init(adapter: IosListAdapter, @ViewBuilder rowContent: @escaping (IosListRowSnapshot) -> RowContent) {
+        self.adapter = adapter
+        self.rowContent = rowContent
+    }
+
+    private var coordinateSpace: String { "list-scroll-\(adapter.id)" }
+
+    private func reportAfterRestore() {
+        guard !waitingForOffset else { return }
+        settleRestore?.cancel()
+        settleRestore = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(120)) }
+            catch { return }
+            restoring = false
+        }
+    }
+
+    private func restore(_ reader: ScrollViewProxy, context: IosListScrollContext) {
+        settleRestore?.cancel()
+        restoring = true
+        waitingForOffset = false
+        offsetMarker = nil
+        restoreContext = context
+        lastVisibleAnchor = nil
+        restoreRequest += 1
+        let request = restoreRequest
+        DispatchQueue.main.async {
+            guard restoreRequest == request else { return }
+            if let anchor = adapter.anchorForRestoration,
+               adapter.rows.contains(where: { $0.id == anchor.rowIdentity }) {
+                if anchor.offsetDip > 0 {
+                    offsetMarker = anchor
+                    waitingForOffset = true
+                }
+                reader.scrollTo(anchor.rowIdentity, anchor: .top)
+            } else if let first = adapter.rows.first {
+                // A USER transfer may leave the receiver's LOCAL row absent.
+                reader.scrollTo(first.id, anchor: .top)
+            }
+            reportAfterRestore()
+        }
+    }
+
+    private func observe(_ geometry: IosListScrollGeometry,
+                         context: IosListScrollContext, reader: ScrollViewProxy) {
+        let height = context.size.height
+        guard restoreContext == context, height > 0 else { return }
+        let top = geometry.rows
+            .filter { $0.value.maxY > 0 && $0.value.minY < height }
+            .min { $0.value.minY < $1.value.minY }
+        let visibleAnchor = top.flatMap { row -> IosListScrollAnchor? in
+            guard row.value.minY.isFinite else { return nil }
+            let points = min(CGFloat(Int32.max), max(0, -row.value.minY).rounded(.down))
+            return IosListScrollAnchor(rowIdentity: row.key, offsetDip: Int32(points))
+        }
+        let previousAnchor = lastVisibleAnchor
+        lastVisibleAnchor = visibleAnchor
+        if waitingForOffset, let marker = offsetMarker {
+            if let first = adapter.rows.first.flatMap({ geometry.rows[$0.id] }),
+               let last = adapter.rows.last.flatMap({ geometry.rows[$0.id] }),
+               last.maxY - first.minY <= height {
+                // An enlarged viewport may fit all rows from a saved profile.
+                waitingForOffset = false
+                offsetMarker = nil
+            } else if geometry.offsetMarker == marker.rowIdentity {
+                waitingForOffset = false
+                let request = restoreRequest
+                DispatchQueue.main.async {
+                    guard restoreRequest == request else { return }
+                    reader.scrollTo(IosListOffsetMarker(rowIdentity: marker.rowIdentity), anchor: .top)
+                    reportAfterRestore()
+                }
+                return
+            }
+        }
+        if restoring {
+            reportAfterRestore()
+            return
+        }
+        if let previousAnchor, let visibleAnchor, previousAnchor != visibleAnchor {
+            adapter.recordScroll(visibleAnchor)
+        }
+    }
+
+    @ViewBuilder
+    private func measurement(for row: IosListRowSnapshot) -> some View {
+        GeometryReader { item in
+            Color.clear.preference(key: IosListScrollGeometryKey.self,
+                value: IosListScrollGeometry(rows: [row.id: item.frame(in: .named(coordinateSpace))]))
+            if let marker = offsetMarker, marker.rowIdentity == row.id {
+                // The marker lives inside the row and is mounted only after the
+                // lazy stack has resolved the first, row-level scroll request.
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: min(CGFloat(marker.offsetDip), max(0, item.size.height - 1)))
+                    Color.clear.frame(width: 1, height: 1)
+                        .id(IosListOffsetMarker(rowIdentity: row.id))
+                        .preference(key: IosListScrollGeometryKey.self,
+                                    value: IosListScrollGeometry(offsetMarker: row.id))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    var body: some View {
+        GeometryReader { viewport in
+            let context = IosListScrollContext(rows: adapter.rows, size: viewport.size, textSize: textSize)
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(adapter.rows) { row in
+                            rowContent(row)
+                                .background { measurement(for: row) }
+                                .id(row.id)
+                        }
+                    }
+                }
+                .coordinateSpace(name: coordinateSpace)
+                .scrollBounceBehavior(.basedOnSize)
+                .onAppear { restore(reader, context: context) }
+                .onChange(of: context) { restore(reader, context: context) }
+                .onPreferenceChange(IosListScrollGeometryKey.self) {
+                    observe($0, context: context, reader: reader)
+                }
+            }
+        }
+        .onDisappear {
+            restoreRequest += 1
+            restoring = true
+            restoreContext = nil
+            settleRestore?.cancel()
+            adapter.flushScrollObservation()
+        }
     }
 }
 
@@ -597,6 +851,7 @@ public final class IosApplicationHost: NSObject, ObservableObject, ATIosApplicat
     public func requestStop() {
         manualStop = true
         guard started && !stopping else { return }
+        for list in lists.values { list.flushScrollObservation() }
         stopping = true
         bridge.requestStop()
     }
@@ -616,6 +871,7 @@ public final class IosApplicationHost: NSObject, ObservableObject, ATIosApplicat
 
     public func requestBackgroundCheckpoint() {
         guard started && !stopping else { return }
+        for list in lists.values { list.flushScrollObservation() }
         lastBackgroundSaveStatus = nil
         if pendingBackgroundSaves == 0 { backgroundSaveFailure = nil }
         pendingBackgroundSaves += 1
