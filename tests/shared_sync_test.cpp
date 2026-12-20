@@ -1068,6 +1068,60 @@ void TestLocalDeliveryMetadataHasBoundedHistory() {
   CHECK(pair.h->Room(id).text == "room:|durable");
 }
 
+void TestEventOriginsUseOnlyReceiverSupply() {
+  Pair pair;
+  auto const id = pair.AddRoom();
+  pair.Bootstrap(id);
+  auto prefab = AppendSyncTextEvent::ptr::Create(ae::CreateWith{*pair.b->domain});
+  prefab->text.clear();
+  prefab->room_reference = {};
+  prefab.Save();
+  CHECK(!pair.b->runtime->BindEventPrefab(prefab));
+  prefab->SetObjectScope({{}, {}, true});
+  prefab.Save();
+  CHECK(pair.b->runtime->BindEventPrefab(prefab));
+  auto event = AppendSyncTextEvent::ptr::Create(ae::CreateWith{*pair.h->domain});
+  event->SetOriginId(prefab.id());
+  event->text = "|from prefab";
+  event->room_reference = {};
+  CHECK(pair.h->runtime->CommitLocal(id, event, 100));
+  pair.Service(0);
+  auto const data = pair.Packet(SharedSyncKind::Event, "H", event.id());
+  auto const valid = pair.Decode(data);
+  CHECK(!valid.graph.layers.contains(prefab.id()));
+  CHECK(pair.network.Drop(data.id));
+  auto const before = pair.b->storage.state;
+  auto reject = [&](SharedSyncMessage invalid) {
+    std::vector<std::uint8_t> bytes;
+    CHECK(SerializeSharedSyncMessage(invalid, bytes));
+    auto const rejected = pair.b->runtime->rejected_messages();
+    auto const writes = pair.disk_b.saves;
+    CHECK(pair.h->endpoint->Send("B", bytes));
+    pair.Drain();
+    CHECK(pair.b->runtime->rejected_messages() == rejected + 1);
+    CHECK(pair.b->storage.state == before && pair.disk_b.saves == writes);
+    CHECK(pair.b->Room(id).journal.empty());
+  };
+  auto shadow = valid;
+  shadow.graph.layers.emplace(prefab.id(), before.at(prefab.id()));
+  reject(std::move(shadow));
+  auto wrong = valid;
+  ae::RamDomainStorage detached;
+  detached.state = wrong.graph.layers;
+  ae::Domain domain{detached};
+  ae::DomainGraph read{&domain, ae::GraphSerializationScope::NetworkShared};
+  auto copy = read.LoadRoot(event.id());
+  CHECK(copy);
+  copy->SetOriginId(ae::ObjId::GenerateUnique());
+  CHECK(CaptureSharedGraph(*copy, wrong.graph));
+  reject(std::move(wrong));
+  pair.Service(kRetry);
+  pair.Drain();
+  pair.Equal(id, 1);
+  CHECK(pair.b->Room(id).journal.front().event->origin_id() == prefab.id());
+  CHECK(!pair.disk_b.storage.state.contains(prefab.id()));
+}
+
 void TestUnsupportedVersionDoesNotMutateOrAcknowledge() {
   Pair pair;
   auto const id = pair.AddRoom();
@@ -1224,6 +1278,7 @@ void TestFailedAdmissionDoesNotSendUnpersistedSnapshot() {
 
 int main() {
   apptraverse::EnsureSharedNodeRegistration();
+  apptraverse::test::TestEventOriginsUseOnlyReceiverSupply();
   apptraverse::test::TestFragmentedDatagramLossAckLossAndBothSidesRestart();
   apptraverse::test::TestSimultaneousBackpressureDoesNotStarveDurableAcks();
   apptraverse::test::TestLocalDeliveryMetadataHasBoundedHistory();
