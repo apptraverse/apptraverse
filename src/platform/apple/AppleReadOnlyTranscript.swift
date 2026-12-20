@@ -268,7 +268,9 @@ fileprivate final class TranscriptCoordinator {
                 if change.oldValue != change.newValue { self?.nativeScrolled() }
             },
             view.observe(\.contentSize, options: [.old, .new]) { [weak self] _, change in
-                if change.oldValue != change.newValue { self?.queueRestore() }
+                // UIKit can refine text metrics during a native scroll. Changes
+                // to rows, viewport, insets and font invalidate input separately.
+                if change.oldValue != change.newValue { self?.queueRestore(layoutChanged: false) }
             },
             view.observe(\.bounds) { [weak self] _, _ in self?.boundsChanged() },
             view.observe(\.isDecelerating, options: [.new]) { [weak self] _, change in
@@ -343,7 +345,11 @@ fileprivate final class TranscriptCoordinator {
     private var acceptsInput: Bool {
         if inputLayoutEpoch == layoutEpoch { return true }
         #if os(iOS)
-        if textView?.isDecelerating == true && decelerationLayoutEpoch == layoutEpoch { return true }
+        if let view = textView {
+            let pan = view.panGestureRecognizer.state
+            if (pan == .began || pan == .changed) && lastInputLayoutEpoch == layoutEpoch { return true }
+            if view.isDecelerating && decelerationLayoutEpoch == layoutEpoch { return true }
+        }
         #endif
         return false
     }
