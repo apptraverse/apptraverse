@@ -32,6 +32,8 @@ int RunMinimalApplicationModel(ae::RamDomainStorage& user_storage,
                                ui::UiDeviceEnvironment const* startup_environment) {
   if (!LoadUserStorageFile(user_storage, state_dir) ||
       !LoadUserStorageFile(local_storage, state_dir / "local")) return 1;
+  if (!ValidateMinimalAppPersistedPartitions(user_storage, local_storage)) return 1;
+
   ApplicationModelSessionHooks<MinimalApplication> hooks;
   hooks.prepare = [startup_environment](MinimalApplication& application) {
     PrepareMinimalApplicationForRun(application);

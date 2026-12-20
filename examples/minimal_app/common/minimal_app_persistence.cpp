@@ -40,7 +40,7 @@ void FinalizeMinimalApplicationNodesForEmbeddedUserOverlay(
 int SaveMinimalApplicationEmbeddedUserState(MinimalApplication& application) {
   FinalizeMinimalApplicationNodesForEmbeddedUserOverlay(application);
   ui::SavePresentedWindow(application.main_window);
-  if (application.auxiliary_presented_open) {
+  if (application.AuxiliaryIsOpen()) {
     application.auxiliary.window.Load();
     ui::SavePresentedWindow(application.auxiliary.window);
   }

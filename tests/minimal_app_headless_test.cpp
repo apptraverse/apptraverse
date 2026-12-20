@@ -307,7 +307,8 @@ OwnedEmbeddedMinimalGraph BuildEmbeddedMinimalGraphFromDistillStorage(
   out.graph.object_scopes = out.scopes.data();
   out.graph.object_scope_count = out.scopes.size();
   out.graph.root_object_id = example::minimal::MinimalApplicationRootId().id();
-  out.graph.supply_constant_ids = {nullptr, 0};
+  auto const& constants = example::minimal::MinimalEventPrefabIds();
+  out.graph.supply_constant_ids = {constants.data(), constants.size()};
   out.graph.layers = out.layer_records.data();
   out.graph.layer_count = out.layer_records.size();
   return out;
@@ -806,8 +807,8 @@ void TestMinimalAppAuxiliaryPersistColdLoad() {
     ae::Domain domain{storage};
     auto application = BuildHeadlessMinimalApplicationGraph(domain);
     PrepareMinimalApplicationForRun(*application);
-    application->OpenAuxiliaryWindowImpl();
-    CHECK(application->auxiliary_presented_open);
+    application->OpenAuxiliaryWindow();
+    CHECK(application->AuxiliaryIsOpen());
     CHECK(PersistMinimalApplication(*application, storage) == 0);
   }
 
@@ -816,7 +817,7 @@ void TestMinimalAppAuxiliaryPersistColdLoad() {
     ae::Domain domain{storage};
     auto application =
         LoadApplication<MinimalApplication>(domain, MinimalApplicationRootId());
-    CHECK(application->auxiliary_presented_open);
+    CHECK(application->AuxiliaryIsOpen());
     PrepareMinimalApplicationForRun(*application);
     application->auxiliary.window.Load();
     CHECK(application->auxiliary.window.is_valid());
@@ -842,18 +843,16 @@ void TestMinimalAppAuxiliaryCloseOpenHeadless() {
   MinimalApplication& ui_app =
       static_cast<MinimalApplication&>(ui_session.root());
   MinimalApplication& model_app = *model_root;
-  CHECK(!model_app.auxiliary_presented_open);
-  CHECK(!ui_app.auxiliary_presented_open);
+  CHECK(!model_app.AuxiliaryIsOpen());
+  CHECK(!ui_app.AuxiliaryIsOpen());
   CHECK(!ui_app.auxiliary.window.is_loaded());
   CHECK(!ui_app.domain->Find(example::minimal::MinimalAuxiliaryWindowId()));
 
-  auto open = example::minimal::MinimalOpenAuxiliaryWindowEvent::ptr::Create(
-      ae::CreateWith{model_domain});
-  model_app.Commit(std::move(open));
+  model_app.OpenAuxiliaryWindow();
   PumpModelWorkAndApplyStructural(deferred, model_domain, model_app,
                                   ui_session);
-  CHECK(model_app.auxiliary_presented_open);
-  CHECK(ui_app.auxiliary_presented_open);
+  CHECK(model_app.AuxiliaryIsOpen());
+  CHECK(ui_app.AuxiliaryIsOpen());
   CHECK(AuxiliaryWindowTitleMirror(ui_app).Resolve(0) == "Detail Panel");
 
   // Selection goes presenter -> ModelObjectProxy -> Event -> structural
@@ -899,14 +898,14 @@ void TestMinimalAppAuxiliaryCloseOpenHeadless() {
   UiAuxiliaryCloserPresenter(ui_app).NotifyClickedFromUi();
   PumpModelWorkAndApplyStructural(deferred, model_domain, model_app,
                                   ui_session);
-  CHECK(!model_app.auxiliary_presented_open);
-  CHECK(!ui_app.auxiliary_presented_open);
+  CHECK(!model_app.AuxiliaryIsOpen());
+  CHECK(!ui_app.AuxiliaryIsOpen());
 
   UiAuxiliaryOpenerPresenter(ui_app).NotifyClickedFromUi();
   PumpModelWorkAndApplyStructural(deferred, model_domain, model_app,
                                   ui_session);
-  CHECK(model_app.auxiliary_presented_open);
-  CHECK(ui_app.auxiliary_presented_open);
+  CHECK(model_app.AuxiliaryIsOpen());
+  CHECK(ui_app.AuxiliaryIsOpen());
   CHECK(UiAuxiliaryRowList(ui_app).selection_index == -1);
   CHECK(AuxiliaryWindowTitleMirror(ui_app).Resolve(0) == "Applied");
   ui_app.auxiliary.apply_button.Load();
@@ -955,7 +954,7 @@ void TestMinimalAppLazyDetailPublishesThroughModelRuntime() {
 
   UiAuxiliaryOpenerPresenter(ui_app).NotifyClickedFromUi();
   apply_incremental();
-  CHECK(ui_app.auxiliary_presented_open);
+  CHECK(ui_app.AuxiliaryIsOpen());
   UiAuxiliaryRowListPresenter(ui_app).SubmitListRowSelectionChangedFromUi(1);
   apply_incremental();
   CHECK(UiAuxiliaryRowList(ui_app).selection_index == 1);
@@ -967,10 +966,10 @@ void TestMinimalAppLazyDetailPublishesThroughModelRuntime() {
   UiAuxiliaryCloserPresenter(ui_app).NotifyClickedFromUi();
   UiAuxiliaryCloserPresenter(ui_app).NotifyClickedFromUi();
   apply_incremental();
-  CHECK(!ui_app.auxiliary_presented_open);
+  CHECK(!ui_app.AuxiliaryIsOpen());
   UiAuxiliaryOpenerPresenter(ui_app).NotifyClickedFromUi();
   apply_incremental();
-  CHECK(ui_app.auxiliary_presented_open);
+  CHECK(ui_app.AuxiliaryIsOpen());
   UiAuxiliaryRowListPresenter(ui_app).SubmitListRowSelectionChangedFromUi(0);
   apply_incremental();
   CHECK(UiAuxiliaryRowList(ui_app).selection_index == 0);
@@ -1033,7 +1032,7 @@ void TestMinimalAppAuxiliaryCloseEmbeddedUserShutdownColdLoad() {
   UiAuxiliaryCloserPresenter(ui_app).NotifyClickedFromUi();
   PumpModelWorkAndApplyStructural(deferred, model_domain, model_app,
                                   ui_session);
-  CHECK(!model_app.auxiliary_presented_open);
+  CHECK(!model_app.AuxiliaryIsOpen());
   CHECK(WindowTitleMirror(ui_app).Resolve(0) == "Applied");
 
   CHECK(PersistMinimalApplicationEmbeddedUserOverlay(model_app, user_storage) ==
@@ -1049,15 +1048,13 @@ void TestMinimalAppAuxiliaryCloseEmbeddedUserShutdownColdLoad() {
 
   CheckOpenCloseOwnerWiring(*cold_app, cold_domain);
   PrepareMinimalApplicationForRun(*cold_app);
-  CHECK(!cold_app->auxiliary_presented_open);
+  CHECK(!cold_app->AuxiliaryIsOpen());
   cold_app->row_list.Load();
   cold_app->apply_button.Load();
   cold_app->row_list->window_title.Load();
   CHECK(cold_app->row_list->window_title->Resolve(0) == "Applied");
 
-  auto reopen = example::minimal::MinimalOpenAuxiliaryWindowEvent::ptr::Create(
-      ae::CreateWith{cold_domain});
-  cold_app->Commit(std::move(reopen));
+  cold_app->OpenAuxiliaryWindow();
   cold_app->auxiliary.window.Load();
   cold_app->auxiliary.window->presenter.Load();
   auto& aux_presenter = static_cast<ui::UiDesktopWindowPresenter&>(
@@ -1094,16 +1091,16 @@ void TestMinimalAppAuxiliaryCloseSessionUserFlushCold() {
     auto app = LoadApplication<MinimalApplication>(
         domain, MinimalApplicationRootId());
     PrepareMinimalApplicationForRun(*app);
-    app->OpenAuxiliaryWindowImpl();
+    app->OpenAuxiliaryWindow();
     app->auxiliary.window.Load();
     ui::UiDesktopWindow& aux = *app->auxiliary.window;
     aux.SubmitFrameFromNative(77, 88, 400, 300, true);
     aux_window_id = aux.obj_id;
     aux_presenter_id = aux.presenter.id();
-    app->CloseAuxiliaryWindowImpl();
+    app->NotifyAuxiliaryCloseFromUi(MinimalAuxiliaryWindowId().id());
     CHECK(app->auxiliary.window.is_valid());
     CHECK(!app->auxiliary.window.is_loaded());
-    CHECK(!app->auxiliary_presented_open);
+    CHECK(!app->AuxiliaryIsOpen());
     CHECK(CountRegularFiles(user_dir) > 0);
   }
 
@@ -1117,7 +1114,7 @@ void TestMinimalAppAuxiliaryCloseSessionUserFlushCold() {
     auto cold_app = LoadApplication<MinimalApplication>(
         cold_domain, MinimalApplicationRootId());
     CHECK(cold_app->auxiliary.window.id() == aux_window_id);
-    CHECK(!cold_app->auxiliary_presented_open);
+    CHECK(!cold_app->AuxiliaryIsOpen());
     CHECK(!cold_app->auxiliary.window.is_loaded());
     cold_app->auxiliary.window.Load();
     ui::UiDesktopWindow& loaded = *cold_app->auxiliary.window;
@@ -1153,16 +1150,16 @@ void TestMinimalAppAuxiliaryCloseRamUserShutdownCold() {
     auto app = LoadApplication<MinimalApplication>(
         domain, MinimalApplicationRootId());
     PrepareMinimalApplicationForRun(*app);
-    app->OpenAuxiliaryWindowImpl();
+    app->OpenAuxiliaryWindow();
     app->auxiliary.window.Load();
     ui::UiDesktopWindow& aux = *app->auxiliary.window;
     aux.SubmitFrameFromNative(77, 88, 400, 300, true);
     aux_window_id = aux.obj_id;
     aux_presenter_id = aux.presenter.id();
-    app->CloseAuxiliaryWindowImpl();
+    app->NotifyAuxiliaryCloseFromUi(MinimalAuxiliaryWindowId().id());
     CHECK(app->auxiliary.window.is_valid());
     CHECK(!app->auxiliary.window.is_loaded());
-    CHECK(!app->auxiliary_presented_open);
+    CHECK(!app->AuxiliaryIsOpen());
     CHECK(CountRegularFiles(user_dir) == 0);
     CHECK(SaveMinimalApplicationEmbeddedUserState(*app) == 0);
     CHECK(CountRegularFiles(user_dir) == 0);
@@ -1181,7 +1178,7 @@ void TestMinimalAppAuxiliaryCloseRamUserShutdownCold() {
     auto cold_app = LoadApplication<MinimalApplication>(
         cold_domain, MinimalApplicationRootId());
     CHECK(cold_app->auxiliary.window.id() == aux_window_id);
-    CHECK(!cold_app->auxiliary_presented_open);
+    CHECK(!cold_app->AuxiliaryIsOpen());
     CHECK(!cold_app->auxiliary.window.is_loaded());
     cold_app->auxiliary.window.Load();
     ui::UiDesktopWindow& loaded = *cold_app->auxiliary.window;
@@ -1703,7 +1700,7 @@ void TestMinimalAppPrepareActiveLanguageOpenDetail() {
   application->auxiliary.row_list->rows[1]->primary_text = MakeBilingualMinimalLabel(
       domain, "DetailB-EN", "DetailB-RU", nullptr);
   CommitActiveLanguage(domain, 1);
-  application->OpenAuxiliaryWindowImpl();
+  application->OpenAuxiliaryWindow();
   PrepareMinimalApplicationForRun(*application);
 
   CheckActiveLanguageSlots(*application->auxiliary.apply_button->label, 1,
@@ -1849,11 +1846,12 @@ void TestSnapshotTreeLocalSession() {
     std::string_view title;
     ui::UiThemeMode theme;
     std::int32_t width;
+    bool detail_open;
     std::optional<std::size_t> activated_row;
   };
-  State const original{"Minimal App", ui::UiThemeMode::kAuto, 600, std::nullopt};
-  State const dark{"Activated Row A", ui::UiThemeMode::kDark, 700, 0};
-  State const light{"Activated Row B", ui::UiThemeMode::kLight, 800, 1};
+  State const original{"Minimal App", ui::UiThemeMode::kAuto, 600, false, std::nullopt};
+  State const dark{"Activated Row A", ui::UiThemeMode::kDark, 700, true, 0};
+  State const light{"Activated Row B", ui::UiThemeMode::kLight, 800, false, 1};
   auto owned = DistillHeadlessMinimalAppEmbeddedGraph();
   auto const temp = std::filesystem::canonical(std::filesystem::temp_directory_path());
   auto const profile = temp /
@@ -1865,6 +1863,7 @@ void TestSnapshotTreeLocalSession() {
 
   auto run_session = [&](ae::RamDomainStorage& user, ae::RamDomainStorage& local,
                          State const& state, bool edit) {
+    CHECK(example::minimal::ValidateMinimalAppPersistedPartitions(user, local));
     ApplicationModelRuntime runtime;
     ApplicationModelSessionHooks<MinimalApplication> hooks;
     ae::ObjId device_id;
@@ -1880,12 +1879,22 @@ void TestSnapshotTreeLocalSession() {
         if (state.activated_row) {
           ModelRowList(app).HandleListRowActivated(*state.activated_row);
         }
+        if (state.detail_open) {
+          app.OpenAuxiliaryWindow();
+        } else {
+          app.NotifyAuxiliaryCloseFromUi(MinimalAuxiliaryWindowId().id());
+        }
+        app.SubmitViewport(state.width, 400, 160, false);
         device.SetAppearance({state.theme, true});
         device.ObserveWindow({window.obj_id, "snapshot-monitor", 144, 144,
                               {20, 40, state.width, 400}},
                              ui::UiEnvironmentReason::kUserWindowChange);
       }
       CHECK(WindowTitleMirror(app).Resolve(0) == state.title);
+      CHECK(app.AuxiliaryIsOpen() == state.detail_open);
+      CHECK(app.auxiliary.window.is_loaded() == state.detail_open);
+      CHECK(app.PresentationState().viewport.width == state.width);
+      CHECK(app.ActivePageId() == (state.detail_open ? app.auxiliary.window.id() : window.obj_id));
       CHECK(device.appearance.theme == state.theme);
       auto const* placement = device.PlacementFor(window.obj_id);
       CHECK(placement && placement->frame_dip.width == state.width);
@@ -1903,11 +1912,17 @@ void TestSnapshotTreeLocalSession() {
     CHECK(status == 0 && published);
     CHECK(local.state.contains(device_id));
     CHECK(!user.state.contains(device_id));
+    auto const presentation_id = example::minimal::MinimalPresentationStateId();
+    CHECK(local.state.contains(presentation_id));
+    CHECK(!user.state.contains(presentation_id));
+    for (auto const& entry : user.object_scopes) {
+      CHECK(entry.second.root_id != presentation_id);
+    }
   };
 
-  auto save = [&](std::optional<std::uint64_t> parent, State const& state) {
+  auto save = [&](std::optional<std::uint64_t> parent, State const& state, bool fresh = false) {
     ae::RamDomainStorage user, local;
-    if (parent) CHECK(LoadStateSnapshot(user, local, profile, parent));
+    if (parent && !fresh) CHECK(LoadStateSnapshot(user, local, profile, parent));
     run_session(user, local, state, true);
     std::uint64_t id{};
     CHECK(SaveStateSnapshot(user, local, profile, parent, id));
@@ -1915,7 +1930,7 @@ void TestSnapshotTreeLocalSession() {
   };
   auto const root = save(std::nullopt, original);
   auto const left = save(root, dark);
-  auto const right = save(root, light);
+  auto const right = save(root, light, true);
   CHECK(root != left && root != right && left != right);
 
   auto cold_open = [&](std::uint64_t id, State const& state) {
@@ -1933,8 +1948,14 @@ void TestSnapshotTreeLocalSession() {
   ae::RamDomainStorage imported_user, donor_local, receiver_user, receiver_local;
   CHECK(LoadStateSnapshot(imported_user, donor_local, profile, left));
   CHECK(LoadStateSnapshot(receiver_user, receiver_local, profile, right));
-  State const imported{dark.title, light.theme, light.width, std::nullopt};
+  State const imported{dark.title, light.theme, light.width, light.detail_open, std::nullopt};
   run_session(imported_user, receiver_local, imported, false);
+  State const reverse{light.title, dark.theme, dark.width, dark.detail_open, std::nullopt};
+  run_session(receiver_user, donor_local, reverse, false);
+
+  // A pre-split LOCAL file can contain device state without an S0 Detail owner.
+  receiver_local.state.erase(example::minimal::MinimalPresentationStateId());
+  CHECK(!example::minimal::ValidateMinimalAppPersistedPartitions(receiver_user, receiver_local));
 
   CHECK(std::filesystem::canonical(profile).parent_path() == temp);
   std::filesystem::remove_all(profile);

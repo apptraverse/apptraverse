@@ -1,7 +1,6 @@
 #include "minimal_app_desktop_close.h"
 
 #include "minimal_application.h"
-#include "minimal_app_window_events.h"
 
 #include "apptraverse/model_object_proxy.h"
 #include "apptraverse/ui/ui_desktop_window.h"
@@ -18,13 +17,8 @@ void HandleMinimalAppDesktopWindowClose(
   }
 
   if (application.auxiliary.window.id() == closed_desktop_window.obj_id) {
-    proxy.EnqueueModelWork([](ae::Domain& domain) {
-      ae::Ptr<ae::Obj> const root = domain.Find(MinimalApplicationRootId());
-      auto& model_app = static_cast<MinimalApplication&>(*root.operator->());
-      auto event = MinimalCloseAuxiliaryWindowEvent::ptr::Create(
-          ae::CreateWith{domain});
-      model_app.Commit(std::move(event));
-    });
+    proxy.Invoke(application.obj_id, &MinimalApplication::NotifyAuxiliaryCloseFromUi,
+                 closed_desktop_window.obj_id.id());
   }
 }
 

@@ -13,6 +13,7 @@
 
 #include "minimal_app_android_graph.h"
 #include "minimal_app_android_registration.h"
+#include "minimal_app_window_events.h"
 #include "minimal_application.h"
 
 namespace {
@@ -42,7 +43,8 @@ int main(int argc, char** argv) {
 
   if (!apptraverse::WriteEmbeddedDistilledSupplyHeader(
           argv[1], kGraphNamespace, kHeaderGuard,
-          apptraverse::example::minimal::MinimalApplicationRootId(), {},
+          apptraverse::example::minimal::MinimalApplicationRootId(),
+          apptraverse::example::minimal::MinimalSupplyConstantIds(),
           export_storage, object_filter)) {
     std::cerr << "failed to write embedded minimal app supply header\n";
     return 1;

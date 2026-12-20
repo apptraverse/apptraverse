@@ -64,7 +64,7 @@ void ApplyPagePresentation(ae::Obj& root) {
     presenter.RefreshLocalPresentation();
   };
   show(*application.main_window);
-  if (application.auxiliary_presented_open) show(*application.auxiliary.window);
+  if (application.AuxiliaryIsOpen()) show(*application.auxiliary.window);
 }
 
 void SetSaveStatus(char const* text) {
@@ -201,6 +201,8 @@ void StartWebMinimalApplication() {
     if (g_user_storage.state.empty()) EM_ASM({ console.log('MINIMAL_APP_LOADED_FROM_EMBEDDED_BACKING'); });
     else EM_ASM({ console.log('MINIMAL_APP_LOADED_FROM_PROFILE'); });
 #endif
+
+    if (!ValidateMinimalAppPersistedPartitions(g_user_storage, g_local_storage)) return 1;
 
     ApplicationModelSessionHooks<MinimalApplication> hooks;
     hooks.prepare = [environment](MinimalApplication& application) {

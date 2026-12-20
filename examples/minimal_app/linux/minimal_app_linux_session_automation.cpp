@@ -98,7 +98,7 @@ ui::linux::LinuxDesktopWindowPresenter& LinuxMainWindowPresenter(
 
 ui::linux::LinuxDesktopWindowPresenter* LinuxAuxiliaryWindowPresenter(
     MinimalApplication& app) {
-  if (!app.auxiliary_presented_open) {
+  if (!app.AuxiliaryIsOpen()) {
     return nullptr;
   }
   app.auxiliary.window.Load();
@@ -337,7 +337,7 @@ void LinuxMinimalSessionAutomationHooks::OnAfterIncremental(ae::Obj& ui_root) {
 
   if (State().mode == LinuxMinimalSessionAutomation::L3DetailClose) {
     if (State().step == AutomationStep::L3DetailAwaitOpen) {
-      if (!application.auxiliary_presented_open) {
+      if (!application.AuxiliaryIsOpen()) {
         return;
       }
       ui::linux::LinuxDesktopWindowPresenter* aux =
@@ -350,7 +350,7 @@ void LinuxMinimalSessionAutomationHooks::OnAfterIncremental(ae::Obj& ui_root) {
       return;
     }
     if (State().step == AutomationStep::L3DetailAwaitNativeClose) {
-      if (application.auxiliary_presented_open) {
+      if (application.AuxiliaryIsOpen()) {
         return;
       }
       LogMarker("MINIMAL_APP_L3_DETAIL_NATIVE_CLOSE_OK");

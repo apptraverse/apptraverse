@@ -17,6 +17,7 @@
 
 #include "embedded_distilled_minimal_app_supply.h"
 #include "minimal_app_controls.h"
+#include "minimal_app_window_events.h"
 #include "minimal_application.h"
 #include "minimal_app_registration.h"
 
@@ -60,8 +61,11 @@ void TestEmbeddedDescriptor() {
   EmbeddedDistilledGraph const& graph =
       embedded_distilled::minimal::kEmbeddedGraph;
   CHECK(graph.root_object_id == MinimalApplicationRootId().id());
-  CHECK(graph.supply_constant_ids.count == 0);
-  CHECK(graph.supply_constant_ids.ids == nullptr);
+  CHECK(graph.supply_constant_ids.count == MinimalEventPrefabIds().size());
+  auto const constants = EmbeddedSupplyConstantIdSet(graph);
+  CHECK(constants == MinimalSupplyConstantIdSet());
+  CHECK(HasEmbeddedLayer(graph, minimal_event_prefab_ids::kTable,
+                         MinimalEventPrefabs::kClassId));
 
   for (std::size_t i = 0; i < graph.layer_count; ++i) {
     for (std::size_t j = i + 1; j < graph.layer_count; ++j) {
@@ -91,6 +95,15 @@ void TestColdLoadFromEmbeddedBacking() {
       user, backing,
       EmbeddedSupplyConstantIdSet(embedded_distilled::minimal::kEmbeddedGraph)};
   ae::Domain domain{overlay};
+
+  auto prefabs = DeclareMinimalEventPrefabs(domain).Load();
+  CHECK(prefabs);
+  CHECK(prefabs->open_detail.id() == minimal_event_prefab_ids::kOpenDetail);
+  CHECK(!prefabs->open_detail.cached());
+  auto event = CloneMinimalEvent(domain, &MinimalEventPrefabs::open_detail);
+  CHECK(event);
+  CHECK(event.id() != prefabs->open_detail.id());
+  CHECK(event->origin_id() == prefabs->open_detail.id());
 
   MinimalApplication::ptr loaded =
       LoadApplication<MinimalApplication>(domain, MinimalApplicationRootId());
