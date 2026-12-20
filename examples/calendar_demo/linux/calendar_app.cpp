@@ -92,6 +92,7 @@ class CalendarShell {
     g_signal_connect(menu_button_, "clicked", G_CALLBACK(HeaderMenu), this);
     gtk_header_bar_pack_end(GTK_HEADER_BAR(header), menu_button_);
     gtk_widget_show_all(header);
+    gtk_widget_set_no_show_all(menu_button_, TRUE);
     main_presenter_->ApplyNativeAppearance(header);
     // GTK requires titlebar composition before the native window is realized.
     // Presenter mounting already showed it, so remap once during attachment.
@@ -128,10 +129,13 @@ class CalendarShell {
     widget_visible_ = app.visibility.widget;
     requested_main_visible_ = app.visibility.main;
     refresh_enabled_ = app.controls.refresh->enabled();
-    gtk_widget_set_tooltip_text(menu_button_, settings_.language == 1 ? "Меню календаря" : "Calendar menu");
+    auto const* menu_name = settings_.language == 1 ? "Меню календаря" : "Calendar menu";
+    gtk_widget_set_tooltip_text(menu_button_, menu_name);
+    atk_object_set_name(gtk_widget_get_accessible(menu_button_), menu_name);
     gtk_status_icon_set_tooltip_text(tray_, settings_.language == 1 ? "Календарь Google" : "Google Calendar");
     gtk_window_set_keep_above(GTK_WINDOW(widget_), settings_.pinned);
-    ApplyWindow(main_, requested_main_visible_ || !TrayAvailable(), settings_.main_maximized,
+    UpdateTrayAccess();
+    ApplyWindow(main_, requested_main_visible_, settings_.main_maximized,
                 shown_main_, main_maximized_);
     ApplyWindow(widget_, app.visibility.widget, settings_.widget_maximized, shown_widget_, widget_maximized_);
     if (activate_pending_ && requested_main_visible_) {
@@ -158,6 +162,14 @@ class CalendarShell {
 
  private:
   bool TrayAvailable() const { return tray_ && gtk_status_icon_is_embedded(tray_); }
+  void UpdateTrayAccess() {
+    bool const available = TrayAvailable();
+    gtk_widget_set_visible(menu_button_, !available);
+    // Status icons embed asynchronously. Allow the panel to claim the icon
+    // before asking the model to restore the only remaining route to the menu.
+    if (available || requested_main_visible_) restore_main_at_ = 0;
+    else if (!restore_main_at_) restore_main_at_ = g_get_monotonic_time() + G_TIME_SPAN_SECOND;
+  }
   void Action(CalendarWindowAction action) { proxy_.Invoke(kCalendarRootId, &CalendarApplication::RequestWindowAction, action); }
   void Command(CalendarCommand command) { proxy_.Invoke(kCalendarRootId, &CalendarApplication::Submit, command); }
   void ShowMain() {
@@ -178,13 +190,16 @@ class CalendarShell {
                              GDK_GRAVITY_NORTH_EAST, nullptr);
   }
   static void Embedded(GObject*, GParamSpec*, gpointer data) {
-    auto& self = *static_cast<CalendarShell*>(data);
-    self.ApplyWindow(self.main_, self.requested_main_visible_ || !self.TrayAvailable(),
-                     self.settings_.main_maximized, self.shown_main_, self.main_maximized_);
+    static_cast<CalendarShell*>(data)->UpdateTrayAccess();
   }
   static gboolean Stop(gpointer data) { static_cast<CalendarShell*>(data)->runtime_.RequestStop(); return G_SOURCE_CONTINUE; }
   static gboolean Tick(gpointer data) {
     auto& self = *static_cast<CalendarShell*>(data);
+    if (self.restore_main_at_ > 0 && g_get_monotonic_time() >= self.restore_main_at_) {
+      self.restore_main_at_ = -1;
+      if (!self.TrayAvailable() && !self.requested_main_visible_)
+        self.Action(CalendarWindowAction::ShowCalendar);
+    }
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
     self.ApplyFixtureAction();
 #endif
@@ -252,7 +267,8 @@ class CalendarShell {
     std::string const action{contents};
     g_free(contents);
     g_remove(path);
-    if (action == "scroll") {
+    if (action == "hide-main") Action(CalendarWindowAction::HideCalendar);
+    else if (action == "scroll") {
       auto* scroll = FindControl(main_, "apptraverse-control-105");
       auto* child = gtk_bin_get_child(GTK_BIN(scroll));
       if (GTK_IS_VIEWPORT(child)) child = gtk_bin_get_child(GTK_BIN(child));
@@ -295,6 +311,9 @@ class CalendarShell {
     g_key_file_set_string(state, "Calendar", "clock", clock && GTK_IS_LABEL(clock) ? gtk_label_get_text(GTK_LABEL(clock)) : "");
     g_key_file_set_boolean(state, "Calendar", "pinned", settings_.pinned);
     g_key_file_set_boolean(state, "Calendar", "main-visible", gtk_widget_get_visible(main_));
+    g_key_file_set_boolean(state, "Calendar", "main-requested", requested_main_visible_);
+    g_key_file_set_boolean(state, "Calendar", "tray-available", TrayAvailable());
+    g_key_file_set_boolean(state, "Calendar", "header-menu", gtk_widget_get_visible(menu_button_));
     g_key_file_set_boolean(state, "Calendar", "widget-visible", gtk_widget_get_visible(widget_));
     auto* horizontal = gtk_scrolled_window_get_hscrollbar(GTK_SCROLLED_WINDOW(widget_viewport_));
     auto* vertical = gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(widget_viewport_));
@@ -409,6 +428,7 @@ class CalendarShell {
   std::optional<bool> main_maximized_, widget_maximized_;
   int fit_width_{}, fit_height_{};
   std::int64_t last_tick_{};
+  gint64 restore_main_at_{};
 };
 
 int RunCalendar(DesktopProfileDirectories const& profile) {
