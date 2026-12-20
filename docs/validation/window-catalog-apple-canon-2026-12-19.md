@@ -130,7 +130,7 @@ python3 scripts/test_ios_window_catalog.py --build build/ios-simulator-debug \
 cmake --build build/ios-device-debug --parallel 2 --target \
   apptraverse_ios_window_catalog_acceptance_debug apptraverse_ios_window_catalog_acceptance_load_only \
   ios_window_catalog_demo ios_window_catalog_demo_load_only
-python3 -B build/ios-device-debug/run_catalog_physical_canon.py --device-name Trubadur --execute
+python3 -B build/ios-device-debug/run_catalog_physical_canon.py --device-name "$DEVICE_NAME" --execute
 ```
 
 ## Desktop and mobile coverage at `8dd21b96`
@@ -274,7 +274,7 @@ This preflight made no installation or profile changes.
 
 ```sh
 xcrun devicectl list devices --timeout 15
-python3 -B build/ios-device-debug/run_catalog_physical_canon.py --device-name Trubadur
+python3 -B build/ios-device-debug/run_catalog_physical_canon.py --device-name "$DEVICE_NAME"
 ninja -C build/ios-device-debug -n apptraverse_ios_window_catalog_acceptance_load_only
 ```
 

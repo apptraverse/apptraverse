@@ -93,8 +93,8 @@ ctest --test-dir build/canon-windows -C Debug --output-on-failure -R '^apptraver
 ```
 
 ```sh
-unshare -Urn python3 tools/run_chat_acceptance.py --desktop-only --build-dir /home/nickc/chat-canon-linux-1219/build
-unshare -Urn bash examples/shared_node_chat/linux/test_profile_paths.sh /home/nickc/chat-canon-linux-1219/build/examples/shared_node_chat/linux/shared_node_chat
+unshare -Urn python3 tools/run_chat_acceptance.py --desktop-only --build-dir "$HOME/chat-canon-linux-1219"/build
+unshare -Urn bash examples/shared_node_chat/linux/test_profile_paths.sh "$HOME/chat-canon-linux-1219"/build/examples/shared_node_chat/linux/shared_node_chat
 ```
 
 ## Window inventory before changes
@@ -231,8 +231,8 @@ of the normal window frame. The application refused a second instance at an
 occupied XDG or legacy working-directory profile.
 
 ```sh
-unshare -Urn ctest --test-dir /home/nickc/chat-canon-linux-1219/build --output-on-failure -R '^apptraverse_shared_chat_ram_test$'
-unshare -Urn python3 tools/run_chat_acceptance.py --desktop-only --build-dir /home/nickc/chat-canon-linux-1219/nonexistent-fixture-dir
+unshare -Urn ctest --test-dir "$HOME/chat-canon-linux-1219"/build --output-on-failure -R '^apptraverse_shared_chat_ram_test$'
+unshare -Urn python3 tools/run_chat_acceptance.py --desktop-only --build-dir "$HOME/chat-canon-linux-1219"/nonexistent-fixture-dir
 ```
 
 The second command reports all three checks as `NOT_RUN` and exits 77.
@@ -252,7 +252,7 @@ native keyboard events. Wayland exercised native entry activation and focus
 without injecting compositor-global key events.
 
 ```sh
-unshare -Urn python3 tools/run_chat_acceptance.py --desktop-only --build-dir /home/nickc/chat-canon-linux-1219/build
+unshare -Urn python3 tools/run_chat_acceptance.py --desktop-only --build-dir "$HOME/chat-canon-linux-1219"/build
 ```
 
 The integrated Linux build with the updated ChatSession passed SharedSync,
