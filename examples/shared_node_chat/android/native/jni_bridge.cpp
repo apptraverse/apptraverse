@@ -141,9 +141,9 @@ Java_com_apptraverse_sharedchat_MainActivity_startNative(
   adapters = local_fixture->UiAdapters();
 #endif
   session = std::make_unique<gui::Session>(
-      std::move(profile), JstringToUtf8(env, name), is_host,
+      profile / "ui-s0", JstringToUtf8(env, name), is_host,
       JstringToUtf8(env, invite), Changed, load_only, ChatSession::FlushProfile{},
-      std::filesystem::path{}, std::move(adapters));
+      profile / "transport", std::move(adapters));
   session->PrepareDeviceEnvironment(CaptureAndroidDeviceEnvironment(env, activity));
   session->ConfigurePush(JstringToUtf8(env, push_uid));
   session->Start();

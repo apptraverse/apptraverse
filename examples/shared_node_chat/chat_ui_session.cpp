@@ -17,7 +17,6 @@
 #include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/single_file_user_storage.h"
 #ifndef APPTRAVERSE_CHAT_UI_PRODUCER
-#  include "generated/chat_ui_events.h"
 #  ifdef _WIN32
 #    include "generated/windows/chat_ui_supply.h"
 #  elif defined(__APPLE__)
@@ -51,11 +50,48 @@ std::set<ae::ObjId> Constants(ae::RamDomainStorage const& backing) {
 bool SaveLocalRoots(ChatUi& root, std::set<ae::ObjId> const& roots) {
   ae::DomainGraph graph{root.domain,
                         ae::GraphSerializationScope::LocalPersistent};
+  graph.force_materialize = true;
   for (auto id : roots) {
     auto object = root.domain->Find(id);
     if (!object || !graph.SaveRoot(object, id).IsOk()) return false;
   }
   return true;
+}
+
+bool HasOwnedRoots(ae::RamDomainStorage const& storage,
+                   std::set<ae::ObjId> const& roots) {
+  auto const ids = CollectStoredObjectIds(storage);
+  for (auto id : roots) {
+    if (!ids.contains(id)) return false;
+  }
+  for (auto id : ids) {
+    auto const scope = storage.ReadObjectScope(id);
+    if (!scope || scope->is_constant || !roots.contains(scope->root_id)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool OpenProfileLayer(ae::RamDomainStorage& storage,
+                      std::filesystem::path const& directory,
+                      std::set<ae::ObjId> const& roots, bool& exists) {
+  std::error_code error;
+  exists = std::filesystem::exists(directory / "user.bin", error);
+  return !error && (!exists || (LoadUserStorageFile(storage, directory) &&
+                               HasOwnedRoots(storage, roots)));
+}
+
+bool CapturePortableState(ChatUi& root, ae::RamDomainStorage& storage) {
+  SavePersistedObjectGraphToRam(*root.profile_state.preferences, storage);
+  // Historical capture can materialize a referenced prefab. Keep its native
+  // reference in USER while its immutable layers remain in BACKING.
+  std::erase_if(storage.object_scopes, [&](auto const& entry) {
+    if (!entry.second.is_constant) return false;
+    storage.state.erase(entry.first);
+    return true;
+  });
+  return HasOwnedRoots(storage, {PreferencesId()});
 }
 }  // namespace
 struct Session::Impl {
@@ -106,10 +142,22 @@ struct Session::Impl {
   std::filesystem::path active_profile;
   std::set<ae::ObjId> local_roots;
   std::optional<ui::UiDeviceEnvironment> startup_environment;
+  std::optional<std::optional<ui::UiLanguage>> startup_language_preference;
+  bool has_user_profile{};
 
-  bool PersistLocal(ChatUi& root) {
-    return SaveLocalRoots(root, local_roots) &&
-           SaveUserStorageFile(*active_local, active_profile / "local");
+  bool UsesUserProfile(ChatUi const& root) const {
+    return has_user_profile || root.profile_state.preferences->language.has_value();
+  }
+
+  bool PersistProfile(ChatUi& root) {
+    if (!SaveLocalRoots(root, local_roots) ||
+        !SaveUserStorageFile(*active_local, active_profile / "local"))
+      return false;
+    if (!UsesUserProfile(root)) return true;
+    ae::RamDomainStorage portable;
+    has_user_profile = CapturePortableState(root, portable) &&
+                       SaveUserStorageFile(portable, active_profile);
+    return has_user_profile;
   }
   void Run() {
     ae::RamDomainStorage user, local, backing;
@@ -124,15 +172,20 @@ struct Session::Impl {
 #else
     InstallEmbeddedDistilledBacking(
         backing, embedded_distilled::shared_chat_ui::kEmbeddedGraph);
-    InstallEmbeddedDistilledBacking(
-        backing, embedded_distilled::shared_chat_ui_events::kEmbeddedGraph);
     active_profile = profile;
     bool restore = true;
 #endif
-    if (restore && !LoadUserStorageFile(local, active_profile / "local"))
-      Fail("cannot load chat UI LOCAL\n");
-    active_local = &local;
     local_roots = CollectClientLocalRoots(backing);
+    if (restore) {
+      bool has_local_profile{};
+      if (!OpenProfileLayer(local, active_profile / "local", local_roots,
+                            has_local_profile))
+        Fail("cannot load chat S0 LOCAL profile with the current supply\n");
+      if (!OpenProfileLayer(user, active_profile, {PreferencesId()}, has_user_profile))
+        Fail("cannot load chat S0 USER profile with the current supply\n");
+    }
+    active_local = &local;
+    transport.Start();
     ApplicationModelSessionHooks<ChatUi> hooks;
     hooks.prepare = [this](ChatUi& model) {
       auto root = ChatUi::ptr::MakeFromThis(&model);
@@ -143,8 +196,11 @@ struct Session::Impl {
       if (startup_environment)
         root->device_state->ObserveEnvironment(*startup_environment,
                                                ui::UiEnvironmentReason::kStartup);
-      if (factories.startup_language)
-        root->PrepareLanguage(*factories.startup_language);
+      auto& preferences = *root->profile_state.preferences;
+      if (startup_language_preference)
+        preferences.SetLanguage(*startup_language_preference);
+      root->PrepareLanguage(preferences.language.value_or(
+          factories.startup_language.value_or(ui::UiLanguage::kEnglish)));
       root->SetImmediateEventCompaction(true);
 
       root->create = [this] { transport.CreateRoom(); };
@@ -163,14 +219,14 @@ struct Session::Impl {
       root->Configure(host, name, initial_host);
       root->AcceptTransport(transport.View());
     };
-    hooks.persist = [this](ChatUi& root) { return PersistLocal(root) ? 0 : 1; };
+    hooks.persist = [this](ChatUi& root) { return PersistProfile(root) ? 0 : 1; };
     int result = RunClientLocalApplicationModelSession(
         user, local, backing, Constants(backing), RootId(), runtime,
         [this](auto) {
           if (!stopping.load()) changed();
         },
         hooks);
-    if (result != 0) Fail("cannot save chat UI LOCAL\n");
+    if (result != 0) Fail("cannot save chat S0 profile\n");
     active_local = nullptr;
   }
 };
@@ -189,10 +245,16 @@ void Session::ConfigurePush(std::string uid) {
   impl_->transport.ConfigurePush(std::move(uid));
 }
 void Session::RegisterPushToken(std::string token, bool apple) {
-  impl_->transport.RegisterPushToken(std::move(token), apple);
+  impl_->runtime.Post(
+      [impl = impl_.get(), token = std::move(token), apple](ae::Domain&) mutable {
+        impl->transport.RegisterPushToken(std::move(token), apple);
+      });
 }
 void Session::RegisterWebPush(std::string endpoint) {
-  impl_->transport.RegisterWebPush(std::move(endpoint));
+  impl_->runtime.Post(
+      [impl = impl_.get(), endpoint = std::move(endpoint)](ae::Domain&) mutable {
+        impl->transport.RegisterWebPush(std::move(endpoint));
+      });
 }
 void Session::Start() {
   if (impl_->started || impl_->stopping.load()) return;
@@ -202,7 +264,6 @@ void Session::Start() {
 #endif
   impl_->started = true;
   impl_->worker = std::thread{[this] { impl_->Run(); }};
-  impl_->transport.Start();
 }
 void Session::Stop() {
   if (impl_->stopping.exchange(true) || !impl_->started) return;
@@ -225,7 +286,7 @@ void Session::Checkpoint(std::function<void(bool)> completion) {
   }
   if (!impl_->runtime.TryPost([this, done](ae::Domain& domain) {
         auto* root = domain.Find(RootId()).as<ChatUi>();
-        (*done)(impl_->PersistLocal(*root));
+        (*done)(impl_->PersistProfile(*root));
       }))
     (*done)(false);
 }
@@ -249,10 +310,22 @@ bool Session::ApplyPublication(void* host) {
 void Session::RemountPresentation() {
   if (impl_->ui && !impl_->stopping.load()) impl_->ui->RemountPresentation();
 }
-bool Session::CaptureUser(std::vector<std::uint8_t>& bytes) {
-  // Compatibility for old lifecycle adapters: a portable chat USER is empty.
-  ae::RamDomainStorage empty;
-  return SerializeUserStorage(empty, bytes);
+bool Session::CaptureUser(std::vector<std::uint8_t>& bytes,
+                          std::filesystem::path* output_file) {
+  if (!impl_->ui || impl_->stopping.load()) return false;
+  bool saved = false;
+  impl_->runtime.SyncPost([&](ae::Domain& domain) {
+    auto* root = domain.Find(RootId()).as<ChatUi>();
+    ae::RamDomainStorage portable;
+    saved = CapturePortableState(*root, portable) &&
+            SerializeUserStorage(portable, bytes);
+    if (saved && output_file) {
+      *output_file = impl_->UsesUserProfile(*root)
+                         ? impl_->active_profile / "user.bin"
+                         : std::filesystem::path{};
+    }
+  });
+  return saved;
 }
 bool Session::CaptureLocal(std::vector<std::uint8_t>& bytes,
                            std::filesystem::path* output_file) {
@@ -275,5 +348,9 @@ ModelObjectProxy& Session::Proxy() { return impl_->proxy; }
 void Session::PrepareDeviceEnvironment(ui::UiDeviceEnvironment environment) {
   if (impl_->started) Fail("chat device baseline must precede Start\n");
   impl_->startup_environment = std::move(environment);
+}
+void Session::SetStartupLanguagePreference(std::optional<ui::UiLanguage> language) {
+  if (impl_->started) Fail("chat language preference must precede Start\n");
+  impl_->startup_language_preference.emplace(language);
 }
 }  // namespace apptraverse::chat::gui

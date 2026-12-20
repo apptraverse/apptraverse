@@ -64,12 +64,6 @@ bool CopyClipboard(HWND hwnd, std::string const& utf8) {
 }
 std::filesystem::path DefaultProfile(bool host, std::error_code& error) {
   auto directory = host ? L"shared-chat-host-state" : L"shared-chat-client-state";
-  std::filesystem::path legacy{directory};
-  std::error_code probe;
-  if (std::filesystem::is_directory(legacy / "transport" / "sdk", probe) ||
-      std::filesystem::is_regular_file(legacy / "local" / "user.bin", probe))
-    return std::filesystem::absolute(legacy, error);
-
   PWSTR path{};
   auto result = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &path);
   if (FAILED(result)) {
@@ -78,7 +72,7 @@ std::filesystem::path DefaultProfile(bool host, std::error_code& error) {
   }
   std::filesystem::path base{path};
   CoTaskMemFree(path);
-  return base / L"AppTraverse" / L"SharedNodeChat" / directory;
+  return base / L"AppTraverse" / L"SharedNodeChat" / L"s0" / directory;
 }
 
 std::wstring ProfileMutex(std::filesystem::path const& profile) {
@@ -100,6 +94,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   gui::EnsureUiRegistration();
   namespace ui = apptraverse::ui;
   auto language = SystemLanguage();
+  std::optional<std::optional<ui::UiLanguage>> language_preference;
   std::optional<ui::UiAppearancePreferences> appearance;
   int argc = 0;
   auto* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -129,14 +124,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         else
           valid = false;
       } else {
-        if (value == L"system")
+        if (value == L"system") {
           language = SystemLanguage();
-        else if (value == L"en")
+          language_preference.emplace(std::nullopt);
+        } else if (value == L"en") {
           language = ui::UiLanguage::kEnglish;
-        else if (value == L"ru")
+          language_preference.emplace(language);
+        } else if (value == L"ru") {
           language = ui::UiLanguage::kRussian;
-        else
+          language_preference.emplace(language);
+        } else {
           valid = false;
+        }
       }
       continue;
     }
@@ -255,6 +254,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             apptraverse::ApplicationPublicationKind::Incremental);
       },
       true);
+  if (language_preference)
+    session->SetStartupLanguagePreference(*language_preference);
   // The common message host owns native keyboard/navigation and publication
   // wakeups. ChatSession owns the network/model worker and emits no UI timer.
   messages.StartModelThread([&] {

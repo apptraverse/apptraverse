@@ -21,6 +21,8 @@ APPTRAVERSE_REGISTER(ChatTranscriptState);
 APPTRAVERSE_REGISTER(ChatTranscriptScrollEvent);
 APPTRAVERSE_REGISTER(ChatWindowModeState);
 APPTRAVERSE_REGISTER(ChatWindowModeEvent);
+APPTRAVERSE_REGISTER(ChatPreferences);
+APPTRAVERSE_REGISTER(ChatLanguageEvent);
 APPTRAVERSE_REGISTER(ChatControlPresenter);
 APPTRAVERSE_REGISTER(ChatWindowPresenter);
 void EnsureUiRegistration() {
@@ -36,6 +38,8 @@ void EnsureUiRegistration() {
     (void)&g_apptraverse_registrar_ChatTranscriptScrollEvent;
     (void)&g_apptraverse_registrar_ChatWindowModeState;
     (void)&g_apptraverse_registrar_ChatWindowModeEvent;
+    (void)&g_apptraverse_registrar_ChatPreferences;
+    (void)&g_apptraverse_registrar_ChatLanguageEvent;
     (void)&g_apptraverse_registrar_ChatControlPresenter;
     (void)&g_apptraverse_registrar_ChatWindowPresenter;
   });
@@ -164,38 +168,27 @@ ControlState const& ChatUi::Get(Control c) const {
 }
 void ChatUi::BindCompanionSupply() {
   event_prefab_ = ChatUiEvent::ptr::Declare(ae::CreateWith{*domain}.with_id(EventPrefabId()));
-  if (!transcript.is_valid()) {
-    transcript = ChatTranscriptState::ptr::Declare(
-        ae::CreateWith{*domain}.with_id(TranscriptStateId()));
-  }
-  if (!transcript.Load()) {
-    WriteFatalStderr("cannot load chat transcript LOCAL state\n");
+  if (!profile_state.preferences.Load() || !profile_state.transcript.Load() ||
+      !profile_state.window_mode.Load()) {
+    WriteFatalStderr("cannot load the authored S0 chat profile roots\n");
     std::abort();
   }
-  transcript->BindScrollPrefab();
-  transcript->SetImmediateEventCompaction(true);
-  if (!native.window_mode.is_valid()) {
-    native.window_mode = ChatWindowModeState::ptr::Declare(
-        ae::CreateWith{*domain}.with_id(WindowModeStateId()));
-  }
-  if (!native.window_mode.Load()) {
-    WriteFatalStderr("cannot load chat window mode LOCAL state\n");
-    std::abort();
-  }
-  native.window_mode->BindPrefab();
-  native.window_mode->SetImmediateEventCompaction(true);
+  profile_state.transcript->BindScrollPrefab();
+  profile_state.transcript->SetImmediateEventCompaction(true);
+  profile_state.window_mode->BindPrefab();
+  profile_state.window_mode->SetImmediateEventCompaction(true);
 }
 
 bool ChatUi::WindowMaximized() const {
-  return native.window_mode.is_loaded() && native.window_mode->maximized;
+  return profile_state.window_mode->maximized;
 }
 
 void ChatUi::ObserveWindowMaximized(bool maximized) {
-  native.window_mode->Observe(maximized);
+  profile_state.window_mode->Observe(maximized);
 }
 
 TranscriptAnchor ChatUi::TranscriptScroll() const {
-  return transcript.is_loaded() ? transcript->anchor : TranscriptAnchor{};
+  return profile_state.transcript->anchor;
 }
 
 namespace {
@@ -228,7 +221,7 @@ void ChatUi::ObserveTranscriptScroll(TranscriptAnchor value) {
   } else {
     value.text_byte_offset = 0;
   }
-  transcript->Observe(std::move(value));
+  profile_state.transcript->Observe(std::move(value));
 }
 
 void ChatTranscriptState::BindScrollPrefab() {
@@ -286,6 +279,32 @@ void ChatWindowModeState::Observe(bool value) {
 
 void ChatWindowModeState::Apply(ChatWindowModeEvent const& event) {
   maximized = event.maximized;
+  NoteMaterializedChange();
+}
+
+void ChatPreferences::SetLanguage(std::optional<ui::UiLanguage> choice) {
+  if (language == choice) return;
+  auto source = language_event;
+  auto prefab = source.Load();
+  if (!prefab) {
+    WriteFatalStderr("cannot load the chat language event prefab\n");
+    std::abort();
+  }
+  auto const source_id = source.id();
+  auto result = CloneCanonicalRoot(*domain, *prefab, *domain,
+      {.stable_origin = source_id, .stable_prefab_ids = {source_id}});
+  if (!result) {
+    WriteFatalStderr("cannot clone the chat language event prefab\n");
+    std::abort();
+  }
+  ChatLanguageEvent::ptr event{result.root};
+  event->SetObjectScope(object_scope());
+  event->language = choice;
+  Commit(event);
+}
+
+void ChatPreferences::Apply(ChatLanguageEvent const& event) {
+  language = event.language;
   NoteMaterializedChange();
 }
 
@@ -394,15 +413,6 @@ void ChatUi::CompleteSend(std::uint64_t revision, bool committed) {
     compact_after_send_ = false;
     SetImmediateEventCompaction(true);
   }
-}
-void ChatUi::RecoverInterruptedSend() {
-  if (!editing.sending) return;
-  // Legacy recovery for an in-memory graph; Session always starts fresh.
-  // Never automatically resend an uncertain submission.
-  CompleteSend(editing.revision, false);
-  auto event = MakeEvent(Action::Feedback);
-  event->first_value = static_cast<int>(Label::Unknown);
-  Commit(event);
 }
 ChatTransportUpdate::ChatTransportUpdate(ChatView view) : status{view.status_code} {
   state.uid = std::move(view.local_uid);
@@ -571,6 +581,23 @@ void ChatUi::RefreshControls() {
 
 #ifdef APPTRAVERSE_CHAT_UI_PRODUCER
 void AuthorChatUiCompanionSupply(ae::Domain& domain) {
+  auto language_event = ChatLanguageEvent::ptr::Create(
+      ae::CreateWith{domain}.with_id(LanguagePrefabId()));
+  language_event->language = std::nullopt;
+  language_event->SetObjectScope({{}, {}, true});
+  language_event.SetFlags(language_event.flags() | ae::ObjFlags::kUnloadedByDefault);
+  SaveDistilledRoot(*language_event);
+  auto preferences = ChatPreferences::ptr::Create(
+      ae::CreateWith{domain}.with_id(PreferencesId()));
+  preferences->language = std::nullopt;
+  preferences->language_event = language_event;
+  {
+    ae::Domain::ObjectIdSequence bases{domain, ae::ObjId{9472}, ae::ObjId{9474}};
+    FinalizeDistilledGraph(*preferences);
+    StabilizeDistilledPersistentSnapshot(*preferences);
+    SaveDistilledRoot(*preferences);
+  }
+
   auto event = ChatUiEvent::ptr::Create(ae::CreateWith{domain}.with_id(EventPrefabId()));
   event->SetObjectScope({{}, {}, true});
   event->action = Action::Draft;
@@ -591,7 +618,7 @@ void AuthorChatUiCompanionSupply(ae::Domain& domain) {
       ae::CreateWith{domain}.with_id(TranscriptStateId()));
   local->anchor = {};
   {
-    ae::Domain::ObjectIdSequence bases{domain, ae::ObjId{9493}, ae::ObjId{9498}};
+    ae::Domain::ObjectIdSequence bases{domain, ae::ObjId{9476}, ae::ObjId{9479}};
     FinalizeDistilledGraph(*local);
     StabilizeDistilledPersistentSnapshot(*local);
     SaveDistilledRoot(*local);
@@ -615,6 +642,12 @@ ChatUi::ptr BuildUi(ae::Domain& domain) {
   AuthorChatUiCompanionSupply(domain);
   ae::Domain::ObjectIdSequence ids{domain, ae::ObjId{9501}, ae::ObjId{9999}};
   auto app = ChatUi::ptr::Create(ae::CreateWith{domain}.with_id(RootId()));
+  app->profile_state.preferences = ChatPreferences::ptr::Declare(
+      ae::CreateWith{domain}.with_id(PreferencesId()));
+  app->profile_state.transcript = ChatTranscriptState::ptr::Declare(
+      ae::CreateWith{domain}.with_id(TranscriptStateId()));
+  app->profile_state.window_mode = ChatWindowModeState::ptr::Declare(
+      ae::CreateWith{domain}.with_id(WindowModeStateId()));
   app->BindCompanionSupply();
   app->connection = {};
   app->editing = {};

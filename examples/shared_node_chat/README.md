@@ -5,8 +5,9 @@ iPhone. A host creates a room and participants join using the host Aether ID.
 All targets use the same chat model and Æther stream format.
 On Windows the chat follows the system UI language at startup and restores
 the profile's appearance preference. A new profile follows the system theme.
-Russian Windows selects Russian by default. Use `--lang system|en|ru` for the
-launch language and `--theme system|light|dark|soft-dark` to set the appearance
+Russian Windows selects Russian by default. Use `--lang en|ru` to choose
+the portable language or `--lang system` to follow the system. Use
+`--theme system|light|dark|soft-dark` to set the device's appearance
 preference. Windows High Contrast takes precedence.
 The window uses the same native controls, font/DPI measurements, accessibility
 notifications and constraint solver as WindowCatalog. Each profile restores
@@ -34,13 +35,14 @@ target `shared_node_chat`.
 The current chat graph, messages, drafts, names and pending receipts live only
 in RAM. Send/receive, checkpoint and shutdown never write chat business USER.
 Closing a process discards that graph; a returning participant explicitly joins
-the live host again and may receive its retained snapshot. The SDK identity
-remains private under the independent `transport/sdk` profile. The native
-object file `local/user.bin` stores device preferences, window placement and
-the transcript anchor on backends that support it. The anchor identifies the
-message and offset to restore when peer history arrives. Old experimental
-chat business files are neither read nor deleted. Earlier platform restore
-reports retain their historical scope and are superseded by this policy.
+the live host again and may receive its retained snapshot. Native USER
+(`user.bin`) stores the explicit or imported language preference. Copy only
+that file between closed profiles using the current S0 supply. The native
+LOCAL file `local/user.bin` stores device preferences, window placement and the
+transcript anchor on supported backends. The anchor identifies the message and
+offset to restore when peer history arrives. The SDK identity belongs to the
+transport's separate profile. Keep earlier experimental files for the build
+that authored them.
 
 The Windows GUI reopens its profile's UI LOCAL in both Debug and Release.
 Other Debug hosts use fresh UI LOCAL under `debug-run-*` unless their load-only
@@ -48,8 +50,10 @@ mode is selected.
 Shipping consumers use the matching embedded supply; the Debug exporter prepares
 that supply without adding application migrations.
 
-Regenerate the portable UI Events and LOCAL backing with the Debug
-`apptraverse_chat_apple_ui_exporter --companion-supply examples/shared_node_chat/generated/chat_ui_events.h`.
+The embedded UI supply includes its S0 profile roots and Event prefabs. Use
+`shared_node_chat --distill-only OUTPUT.h` on GTK to regenerate the Linux,
+Web and Android supply. On Windows use the same product command or pass
+`--windows OUTPUT.h` to the standalone `apptraverse_chat_apple_ui_exporter`.
 Regenerate the session's application-local Event prefabs with
 `apptraverse_chat_supply_exporter --local-events examples/shared_node_chat/generated/chat_local_events.h`.
 
@@ -76,9 +80,9 @@ HOST-AETHER-ID` automatically resolves and joins the host's room. `--client`
 without an ID (also the default when no role is supplied) allows manual entry.
 The roles are mutually exclusive. `--profile PATH` and `--name NAME` remain
 optional. Windows places its default role profiles (`shared-chat-host-state`
-and `shared-chat-client-state`) under `%LOCALAPPDATA%\AppTraverse\SharedNodeChat`.
-Launching from a directory with an existing role profile continues to use that
-profile. SDK identities are restored. Chat business state starts empty after process restart.
+and `shared-chat-client-state`) under `%LOCALAPPDATA%\AppTraverse\SharedNodeChat\s0`.
+The selected S0 profile restores its SDK identity. Chat business state starts
+empty after process restart.
 Messages committed during a live-process transport outage synchronize on reconnection.
 
 Room resolution uses retried request/reply frames on the existing Aether link;
@@ -166,8 +170,8 @@ Closing the last window drains/stops the session. Deactivation leaves it alive.
 Standard Copy/Paste shortcuts are available through the Edit menu.
 Native settings are captured before the initial publication and observed live.
 Moves and resizes update device-local outer placement through model Events;
-LOCAL restore and monitor fallback apply the published placement without
-rewriting the portable semantic frame. Only LOCAL and the SDK identity persist.
+LOCAL restore and monitor fallback apply the published placement. A portable
+language preference, when present, applies to the shared chat UI.
 
 Use Xcode's Swift compiler and a C++20 compiler (MacPorts Clang 20 is supported).
 For example, from the repository root, with Xcode selected:
@@ -193,7 +197,7 @@ open build/chat-macos/examples/shared_node_chat/macos/shared_node_chat.app
 ```
 
 The default private profile is under
-`~/Library/Application Support/AppTraverse/SharedNodeChat/client`.
+`~/Library/Application Support/AppTraverse/SharedNodeChat/s0/client`.
 Launch with `--host` to create a room automatically; the default `--client`
 shows **Host Aether ID** and **Join**, matching the Windows protocol.
 `--client HOST-UID` joins automatically. The host default profile ends in
@@ -289,10 +293,9 @@ the chat and observes changes to the window and client viewport. The Wayland
 compositor owns absolute window positioning.
 
 The Linux launcher uses the system language and supports `--profile PATH`.
-The default is `$XDG_DATA_HOME/AppTraverse/SharedNodeChat/host` or `client`,
-with `~/.local/share` as the default XDG data directory. An existing
-`./shared-chat-state` remains the default when launching from its working
-directory. The launcher locks the selected profile while the process owns it.
+The default is `$XDG_DATA_HOME/AppTraverse/SharedNodeChat/s0/host` or `client`,
+with `~/.local/share` as the default XDG data directory. The launcher locks
+the selected profile while the process owns it.
 
 ## Android
 
@@ -304,6 +307,8 @@ the same APK. Select the device serial explicitly with
 The launcher opens a host room. Use the activity
 extras `host=false` and `invite=HOST-AETHER-ID` to launch as a client, and use a
 distinct `profile` for each local participant.
+The private Android profile stores the authored model under `ui-s0` and the
+SDK identity under `transport/sdk`.
 
 The `send_latency` instrumentation mode measures three native Send clicks
 through the first pre-draw containing each committed message. Build and install
@@ -339,6 +344,8 @@ cmake --build build/chat-web --target shared_node_chat_web
 
 Serve `build/chat-web/examples/shared_node_chat/web/` as one directory with
 HTTPS and the COOP/COEP headers noted in the service instructions.
+The browser keeps the authored S0 profiles in the `/shared-chat-ui-s0` IDBFS
+mount and the independent transport profile in `/shared-network`.
 
 The GTK Linux chat uses the Freedesktop desktop notification service (the usual
 interface on GNOME, KDE and other Linux desktops). It shows **New message** for

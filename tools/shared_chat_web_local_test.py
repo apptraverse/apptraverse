@@ -5,7 +5,7 @@ import argparse
 import re
 import time
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -14,6 +14,8 @@ GUI_UID = "00000000-0000-4000-8000-000000000001"
 PEER_UID = "00000000-0000-4000-8000-000000000002"
 PEER = "Local fixture peer"
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+S0_UI_MOUNT = "/shared-chat-ui-s0"
+LEGACY_UI_MOUNT = "/shared-ui"
 
 
 def control(page, control_id):
@@ -23,6 +25,44 @@ def control(page, control_id):
 def wait_for_chat(page):
     expect(control(page, 107)).to_be_visible(timeout=90_000)
     assert page.evaluate("typeof Module._SharedFixturePreparePeer === 'function'")
+
+
+def legacy_local_file(page, profile, seed=False):
+    return page.evaluate(
+        """([mount, profile, seed]) => new Promise((resolve, reject) => {
+          const request = indexedDB.open(mount, 21);
+          request.onerror = () => reject(request.error);
+          request.onupgradeneeded = () => {
+            const entries = request.result.createObjectStore('FILE_DATA');
+            entries.createIndex('timestamp', 'timestamp');
+          };
+          request.onsuccess = () => {
+            const db = request.result;
+            const transaction = db.transaction('FILE_DATA', seed ? 'readwrite' : 'readonly');
+            const entries = transaction.objectStore('FILE_DATA');
+            const profilePath = mount + '/' + profile;
+            const localPath = profilePath + '/local';
+            const file = localPath + '/user.bin';
+            transaction.onerror = () => { db.close(); reject(transaction.error); };
+            if (seed) {
+              const timestamp = new Date();
+              const directory = {mode: 0o40755, timestamp};
+              entries.put(directory, profilePath);
+              entries.put(directory, localPath);
+              entries.put({mode: 0o100644, timestamp,
+                           contents: new Uint8Array([222, 173, 190, 239])}, file);
+              transaction.oncomplete = () => { db.close(); resolve(); };
+            } else {
+              const read = entries.get(file);
+              transaction.oncomplete = () => {
+                db.close();
+                resolve(read.result && Array.from(read.result.contents));
+              };
+            }
+          };
+        })""",
+        [LEGACY_UI_MOUNT, profile, seed],
+    )
 
 
 def assert_layout(page, host):
@@ -170,6 +210,7 @@ def check_transcript_scroll(page):
 
 def check_host(page, profile, evidence):
     wait_for_chat(page)
+    assert not page.evaluate("mount => Module.FS.analyzePath(mount).exists", LEGACY_UI_MOUNT)
     assert_layout(page, host=True)
     expect(control(page, 101)).to_have_value(GUI_UID, timeout=30_000)
     expect(control(page, 108)).to_be_enabled(timeout=30_000)
@@ -249,12 +290,14 @@ def check_host(page, profile, evidence):
     expect(composer).to_have_value("")
     expect(transcript).to_have_value("")
     assert page.evaluate(
-        """profile =>
-          Module.FS.analyzePath('/shared-ui/' + profile + '/local/user.bin').exists &&
-          !Module.FS.analyzePath('/shared-ui/' + profile + '/user.bin').exists &&
+        """([mount, profile]) =>
+          Module.FS.analyzePath(mount + '/' + profile + '/local/user.bin').exists &&
+          !Module.FS.analyzePath(mount + '/' + profile + '/user.bin').exists &&
           !Module.FS.analyzePath('/shared-network/' + profile + '/user.bin').exists""",
-        profile,
+        [S0_UI_MOUNT, profile],
     )
+    assert not page.evaluate("mount => Module.FS.analyzePath(mount).exists", LEGACY_UI_MOUNT)
+    assert legacy_local_file(page, profile) == [222, 173, 190, 239]
     join_peer(page, host=True)
     composer.fill("after reload")
     composer.press("Enter")
@@ -295,6 +338,46 @@ def check_russian(page):
     expect(control(page, 109)).to_contain_text("Не удалось скопировать Aether ID")
 
 
+def capture_portable_user(page, profile):
+    assert page.evaluate("""() => {
+      Module._SharedFixturePreferRussian();
+      return Module._SharedSave();
+    }""") == 1
+    return page.evaluate(
+        """([mount, profile]) =>
+          Array.from(Module.FS.readFile(mount + '/' + profile + '/user.bin'))""",
+        [S0_UI_MOUNT, profile],
+    )
+
+
+def check_portable_user_transfer(page, profile, user_bytes):
+    window = page.locator("#chat [data-apptraverse-desktop-window]")
+    page.emulate_media(color_scheme="light")
+    expect(window).to_have_attribute("data-apptraverse-theme", "light")
+    assert page.evaluate("Module._SharedSave()") == 1
+    assert page.evaluate(
+        """async ([mount, profile, userBytes]) => {
+          const fs = Module.FS;
+          const base = mount + '/' + profile;
+          const userFile = base + '/user.bin';
+          const localFile = base + '/local/user.bin';
+          const before = fs.readFile(localFile);
+          if (fs.analyzePath(userFile).exists) return false;
+          fs.writeFile(userFile, new Uint8Array(userBytes));
+          await new Promise((resolve, reject) =>
+            fs.syncfs(false, error => error ? reject(error) : resolve()));
+          const after = fs.readFile(localFile);
+          return before.length === after.length && before.every((byte, i) => byte === after[i]);
+        }""",
+        [S0_UI_MOUNT, profile, user_bytes],
+    )
+    page.reload()
+    wait_for_chat(page)
+    expect(page.locator("html")).to_have_attribute("lang", "ru")
+    expect(control(page, 108)).to_have_text("Отправить")
+    expect(window).to_have_attribute("data-apptraverse-theme", "light")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", required=True)
@@ -322,7 +405,7 @@ def main():
 
     def watch_console(message):
         if message.type == "error" and (
-            "LOCAL checkpoint" in message.text or "IDBFS lifecycle" in message.text
+            "profile checkpoint" in message.text or "IDBFS lifecycle" in message.text
         ):
             errors.append(message.text)
 
@@ -349,13 +432,25 @@ def main():
             permissions=["clipboard-read", "clipboard-write"],
         ) as context:
             configure_context(context)
+            seed_url = urljoin(args.url, "/_shared_chat_legacy_seed")
+            context.route(seed_url, lambda route: route.fulfill(
+                content_type="text/html", body="<!doctype html>"
+            ))
+            seed_page = context.new_page()
+            seed_page.goto(seed_url)
+            legacy_local_file(seed_page, f"host{stamp}", seed=True)
+            seed_page.close()
             page, profile = open_fixture(context, "host")
             check_host(page, profile, args.evidence_dir)
+            user_bytes = capture_portable_user(page, profile)
+            assert user_bytes
             page.close()
             for case in ("typing", "paste"):
-                page, _ = open_fixture(context, "client", case)
+                page, profile = open_fixture(context, "client", case)
                 check_client(page, args.evidence_dir if case == "typing" else None,
                              paste=case == "paste")
+                if case == "typing":
+                    check_portable_user_transfer(page, profile, user_bytes)
                 page.close()
         with browser.new_context(locale="ru-RU") as context:
             configure_context(context)
@@ -368,7 +463,7 @@ def main():
     print("PASS Chrome/WASM local join and exchange, native controls, keyboard, "
           "full ID typing, native paste, caret, draft remount, localization, "
           "theme changes, transcript remount, "
-          "viewport scrolling and LOCAL reload")
+          "viewport scrolling, S0 LOCAL reload, portable USER transfer and legacy isolation")
 
 
 if __name__ == "__main__":

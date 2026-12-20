@@ -6,6 +6,18 @@ import UIKit
 #endif
 
 enum ChatRole { case host, client }
+private enum ChatAppearance: Int {
+    case system, light, dark
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
 struct ChatControlView {
     let text: String, rows: [String]
     let enabled: Bool, visible: Bool, readOnly: Bool
@@ -14,6 +26,18 @@ struct ChatControlView {
         enabled = v["enabled"] as! Bool; visible = v["visible"] as! Bool; readOnly = v["readOnly"] as! Bool
     }
 }
+fileprivate struct ChatTranscriptRow: Identifiable, Equatable {
+    let id: String
+    let text: String
+}
+
+fileprivate struct ChatTranscriptPublication: Equatable {
+    var rows: [ChatTranscriptRow] = []
+    var revision: UInt64 = 0
+    var anchorID = ""
+    var resolvedID = ""
+}
+
 final class ChatPresenter: ObservableObject {
     private(set) var role: ChatRole
     @Published var controls: [ChatControlView] = []
@@ -29,10 +53,12 @@ final class ChatPresenter: ObservableObject {
     @Published var uid = ""
     @Published var status = ""
     @Published var participants: [String] = []
-    @Published var messages: [String] = []
+    @Published fileprivate var transcript = ChatTranscriptPublication()
+    var messages: [String] { transcript.rows.map(\.text) }
     @Published var ready = false
     @Published var inRoom = false
     @Published var labels: [String] = []
+    @Published private(set) var preferredColorScheme: ColorScheme?
     var x: CGFloat = 0, y: CGFloat = 0, restoreWidth: CGFloat = 0, restoreHeight: CGFloat = 0
     var hasExplicitPlacement = false
     var chromeChanged: (() -> Void)?
@@ -72,6 +98,9 @@ final class ChatPresenter: ObservableObject {
     }
     #endif
     func send() { bridge.send() }
+    fileprivate func observeTranscriptScroll(_ messageID: String) {
+        if !stopped { bridge.observeTranscriptScroll(messageID: messageID) }
+    }
     func copyID() {
         guard !controls.isEmpty, controls[2].enabled, !stopped else { return }
         bridge.copyID()
@@ -100,7 +129,23 @@ final class ChatPresenter: ObservableObject {
         if acknowledgedEdit >= pendingInvite && invite != controls[3].text { invite = controls[3].text }
         labels = value["labels"] as! [String]; title = value["title"] as! String
         uid = value["uid"] as! String; status = value["status"] as! String
-        participants = value["participants"] as! [String]; messages = value["messages"] as! [String]
+        participants = value["participants"] as! [String]
+        let messageIDs = value["messageIDs"] as! [String]
+        let messages = value["messages"] as! [String]
+        precondition(messageIDs.count == messages.count, "SharedNode transcript IDs and rows differ")
+        let rows = zip(messageIDs, messages).map { ChatTranscriptRow(id: $0.0, text: $0.1) }
+        var nextTranscript = transcript
+        if rows != nextTranscript.rows {
+            nextTranscript.rows = rows
+            nextTranscript.revision &+= 1
+        }
+        nextTranscript.anchorID = value["transcriptAnchorID"] as! String
+        nextTranscript.resolvedID = value["resolvedTranscriptID"] as! String
+        if nextTranscript != transcript { transcript = nextTranscript }
+        guard let appearance = ChatAppearance(rawValue: (value["appearance"] as! NSNumber).intValue) else {
+            preconditionFailure("Invalid SharedNode Chat appearance mode")
+        }
+        if preferredColorScheme != appearance.colorScheme { preferredColorScheme = appearance.colorScheme }
         ready = value["ready"] as! Bool; inRoom = value["in_room"] as! Bool
         role = (value["host"] as! Bool) ? .host : .client
         x = CGFloat((value["x"] as! NSNumber).doubleValue); y = CGFloat((value["y"] as! NSNumber).doubleValue)
@@ -117,6 +162,189 @@ final class ChatPresenter: ObservableObject {
 private enum ChatSlot: Int {
     case idLabel, ownID, copy, invite, join, peopleLabel, people
     case messagesLabel, messages, input, send, status
+}
+
+private struct ChatTranscriptLayout: Equatable {
+    struct Surface: Equatable {
+        let revision: UInt64
+        let anchorID: String
+        let resolvedID: String
+        let viewport: CGSize
+        let content: CGRect
+    }
+
+    var surface: Surface? = nil
+    var rows: [String: CGRect] = [:]
+}
+
+private struct ChatTranscriptLayoutKey: PreferenceKey {
+    static let defaultValue = ChatTranscriptLayout()
+
+    static func reduce(value: inout ChatTranscriptLayout, nextValue: () -> ChatTranscriptLayout) {
+        let next = nextValue()
+        if let surface = next.surface { value.surface = surface }
+        value.rows.merge(next.rows) { _, newer in newer }
+    }
+}
+
+private final class ChatTranscriptViewport {
+    struct Destination: Equatable {
+        let id: String
+        let follow: Bool
+        let revision: UInt64
+        let viewport: CGSize
+    }
+
+    enum Action {
+        case scroll(Destination)
+        case observe(String)
+    }
+
+    private var anchorID: String?
+    private var previousLayout: ChatTranscriptLayout?
+    private var pendingScroll: Destination?
+    private var issuedScroll = false
+
+    func unmount() {
+        previousLayout = nil
+        pendingScroll = nil
+        issuedScroll = false
+    }
+
+    func didRequestScroll(_ destination: Destination) -> Bool {
+        guard pendingScroll == destination, !issuedScroll else { return false }
+        issuedScroll = true
+        return true
+    }
+
+    func update(_ layout: ChatTranscriptLayout, publication: ChatTranscriptPublication) -> Action? {
+        guard let surface = layout.surface, surface.revision == publication.revision,
+              surface.anchorID == publication.anchorID, surface.resolvedID == publication.resolvedID,
+              surface.viewport.height > 0 else { return nil }
+        let previous = previousLayout
+        previousLayout = layout
+        // The current view owns physical scrolling. Publications after observations
+        // acknowledge the gesture and must not move the viewport back.
+        let anchor = anchorID ?? publication.anchorID
+        let lastID = publication.rows.last?.id
+        let follow = anchor.isEmpty
+        let targetID = follow ? lastID : (anchor == publication.anchorID
+            ? (publication.resolvedID.isEmpty ? nil : publication.resolvedID)
+            : publication.rows.first(where: { $0.id == anchor })?.id)
+        guard let targetID, let lastID else {
+            pendingScroll = nil
+            return nil
+        }
+
+        let height = surface.viewport.height
+        let atEnd = layout.rows[lastID].map { $0.maxY > 0 && $0.maxY <= height + 1 } ?? false
+        let target = layout.rows[targetID]
+        let targetVisible = target.map { $0.maxY > 0 && $0.minY < height } ?? false
+        let atTargetTop = target.map { abs($0.minY) <= 1 } ?? false
+        let aligned = follow ? atEnd : atTargetTop || (atEnd && targetVisible)
+        let layoutChanged = previous?.surface?.revision != surface.revision ||
+            previous?.surface?.viewport != surface.viewport || (anchorID == nil &&
+                (previous?.surface?.anchorID != surface.anchorID ||
+                 previous?.surface?.resolvedID != surface.resolvedID))
+        if layoutChanged {
+            pendingScroll = nil
+            issuedScroll = false
+            // Appending below a row being read leaves its current position intact.
+            let stayedVisible = !follow && target.map { frame in
+                frame.maxY > 0 && frame.minY < height &&
+                    previous?.rows[targetID].map { abs($0.minY - frame.minY) <= 1 } == true
+            } == true
+            guard !aligned, !stayedVisible else { return nil }
+            let destination = Destination(id: targetID, follow: follow, revision: surface.revision,
+                                          viewport: surface.viewport)
+            pendingScroll = destination
+            return .scroll(destination)
+        }
+
+        let moved = previous?.surface.map { abs($0.content.minY - surface.content.minY) > 0.05 } ?? false
+        if pendingScroll != nil {
+            guard issuedScroll else { return nil }
+            pendingScroll = nil
+            issuedScroll = false
+            // A successful restore does not publish a new observation. A no-op
+            // request leaves the next actual movement available to the user.
+            if aligned { return nil }
+        }
+        guard moved else { return nil }
+        let firstVisible = layout.rows.lazy.filter { $0.value.maxY > 1 && $0.value.minY < height }
+            .min { $0.value.minY < $1.value.minY }?.key
+        guard let next = atEnd ? "" : firstVisible, next != anchor else { return nil }
+        anchorID = next
+        return .observe(next)
+    }
+}
+
+private struct ChatTranscriptView: View {
+    let publication: ChatTranscriptPublication
+    let title: String
+    let enabled: Bool
+    let observe: (String) -> Void
+    @Namespace private var scrollSpace
+    @State private var position = ChatTranscriptViewport()
+
+    private func messageRow(_ row: ChatTranscriptRow) -> some View {
+        Text(row.text).textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                GeometryReader { bounds in
+                    let frame = bounds.frame(in: .named(scrollSpace))
+                    Color.clear.preference(key: ChatTranscriptLayoutKey.self,
+                                           value: ChatTranscriptLayout(rows: [row.id: frame]))
+                }
+            }
+            .id(row.id)
+    }
+
+    private func updatePosition(_ geometry: ChatTranscriptLayout, reader: ScrollViewProxy) {
+        switch position.update(geometry, publication: publication) {
+        case .some(.scroll(let target)):
+            DispatchQueue.main.async {
+                guard position.didRequestScroll(target) else { return }
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    reader.scrollTo(target.id, anchor: target.follow ? .bottom : .top)
+                }
+            }
+        case .some(.observe(let id)): observe(id)
+        case nil: break
+        }
+    }
+
+    var body: some View {
+        GeometryReader { viewport in
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(publication.rows) { messageRow($0) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        GeometryReader { bounds in
+                            let surface = ChatTranscriptLayout.Surface(revision: publication.revision,
+                                anchorID: publication.anchorID, resolvedID: publication.resolvedID,
+                                viewport: viewport.size, content: bounds.frame(in: .named(scrollSpace)))
+                            Color.clear.preference(key: ChatTranscriptLayoutKey.self,
+                                                   value: ChatTranscriptLayout(surface: surface))
+                        }
+                    }
+                }
+                .coordinateSpace(name: scrollSpace)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier("chat.messages")
+                .disabled(!enabled)
+                .onDisappear { position.unmount() }
+                .onPreferenceChange(ChatTranscriptLayoutKey.self) { geometry in
+                    updatePosition(geometry, reader: reader)
+                }
+            }
+        }
+    }
 }
 
 // The model owns each control's content and state. SwiftUI measures the
@@ -188,6 +416,18 @@ struct ChatPanel: View {
         }
     }
 
+    private var transcriptHistory: some View {
+        let title = state(.messagesLabel).text
+        return VStack(alignment: .leading) {
+            if state(.messagesLabel).visible {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            }
+            ChatTranscriptView(publication: presenter.transcript, title: title,
+                               enabled: state(.messages).enabled,
+                               observe: presenter.observeTranscriptScroll)
+        }
+    }
+
     private var composer: some View {
         HStack {
             if state(.input).visible {
@@ -206,6 +446,10 @@ struct ChatPanel: View {
     }
 
     var body: some View {
+        content.preferredColorScheme(presenter.preferredColorScheme)
+    }
+
+    @ViewBuilder private var content: some View {
         if presenter.controls.isEmpty {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -218,7 +462,7 @@ struct ChatPanel: View {
                             .frame(minWidth: 100, idealWidth: 160, maxWidth: 220)
                     }
                     if state(.messages).visible {
-                        history(.messages, label: .messagesLabel, id: "chat.messages")
+                        transcriptHistory
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
@@ -228,7 +472,7 @@ struct ChatPanel: View {
                         .frame(height: 84)
                 }
                 if state(.messages).visible {
-                    history(.messages, label: .messagesLabel, id: "chat.messages")
+                    transcriptHistory
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 #endif
