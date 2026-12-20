@@ -318,12 +318,15 @@ public final class AppTraverseAndroidUi {
 
   public static void updateListContainerLayout(LinearLayout list, int x, int y,
       int width, int height) {
-    FrameLayout.LayoutParams frame = (FrameLayout.LayoutParams) list.getLayoutParams();
+    View mount = listMountView(list);
+    FrameLayout.LayoutParams frame = (FrameLayout.LayoutParams) mount.getLayoutParams();
+    if (frame.leftMargin == x && frame.topMargin == y && frame.width == width && frame.height == height)
+      return;
     frame.leftMargin = x;
     frame.topMargin = y;
     frame.width = width;
     frame.height = height;
-    list.setLayoutParams(frame);
+    mount.setLayoutParams(frame);
   }
 
   /** Content size of a view in physical pixels (measures against parent if needed). */
@@ -358,17 +361,186 @@ public final class AppTraverseAndroidUi {
     if (parent instanceof ClientMount) ((ClientMount) parent).refresh();
   }
 
+  /** Native viewport only for controls whose presenter opts into LOCAL scroll. */
+  private static final class ListViewport extends ScrollView {
+    final LinearLayout list;
+    long presenter;
+    boolean syncing = true, restored, userScrolling, touching, dispatchingInput;
+    int layoutDepth, initialRow = -1, initialOffset, lastRow = -1, lastOffset;
+    int settleY, quietFrames;
+    final Runnable settle = new Runnable() {
+      @Override public void run() {
+        if (presenter == 0 || !userScrolling) return;
+        reportScroll();
+        quietFrames = getScrollY() == settleY ? quietFrames + 1 : 0;
+        settleY = getScrollY();
+        if (!touching && quietFrames >= 4) userScrolling = false;
+        else postOnAnimation(this);
+      }
+    };
+    final android.view.ViewTreeObserver.OnPreDrawListener beforeDraw = this::onBeforeDraw;
+    boolean onBeforeDraw() {
+      if (presenter == 0 || !isShown() || getHeight() <= 0 ||
+          isLayoutRequested() || list.isLayoutRequested()) return true;
+      if (!restored && list.getChildCount() > 0) {
+        layoutDepth++;
+        if (initialRow >= 0 && initialRow < list.getChildCount()) {
+          View row = list.getChildAt(initialRow);
+          float density = getResources().getDisplayMetrics().density;
+          int offset = Math.min(Math.max(0, Math.round(initialOffset * density)),
+              Math.max(0, row.getHeight() - 1));
+          scrollTo(0, row.getTop() + offset);
+        }
+        // Missing USER referent is a native fallback, never a LOCAL rewrite.
+        restored = true;
+        layoutDepth--;
+      }
+      if (syncing) {
+        syncing = false;
+        rememberScroll();
+      }
+      return true;
+    }
+    ListViewport(Context context, LinearLayout rows, long nativePresenter) {
+      super(context);
+      list = rows;
+      presenter = nativePresenter;
+      setFillViewport(true);
+      setSaveEnabled(false); // The authored LOCAL root owns restoration.
+      addView(list, new ScrollView.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+      getViewTreeObserver().addOnPreDrawListener(beforeDraw);
+    }
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+      layoutDepth++;
+      super.onLayout(changed, l, t, r, b);
+      layoutDepth--;
+    }
+    @Override protected void onScrollChanged(int l, int t, int oldl, int oldt) {
+      super.onScrollChanged(l, t, oldl, oldt);
+      reportScroll();
+    }
+    void beginInput() {
+      removeCallbacks(settle);
+      userScrolling = true;
+      quietFrames = 0;
+      settleY = getScrollY();
+    }
+    void finishInput() {
+      removeCallbacks(settle);
+      postOnAnimation(settle);
+    }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+      if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+        touching = true;
+        beginInput();
+      }
+      boolean result = super.dispatchTouchEvent(event);
+      if (event.getActionMasked() == android.view.MotionEvent.ACTION_UP ||
+          event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) {
+        touching = false;
+        finishInput();
+      }
+      return result;
+    }
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+      beginInput();
+      dispatchingInput = true;
+      boolean result = super.dispatchKeyEvent(event);
+      dispatchingInput = false;
+      finishInput();
+      return result;
+    }
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+      if (event.getActionMasked() != android.view.MotionEvent.ACTION_SCROLL)
+        return super.dispatchGenericMotionEvent(event);
+      beginInput();
+      dispatchingInput = true;
+      boolean result = super.dispatchGenericMotionEvent(event);
+      dispatchingInput = false;
+      finishInput();
+      return result;
+    }
+    @Override public boolean performAccessibilityAction(int action, android.os.Bundle args) {
+      beginInput();
+      dispatchingInput = true;
+      boolean result = super.performAccessibilityAction(action, args);
+      dispatchingInput = false;
+      finishInput();
+      return result;
+    }
+    @Override public void requestChildFocus(View child, View focused) {
+      boolean programmatic = !touching && !dispatchingInput;
+      if (programmatic) layoutDepth++;
+      super.requestChildFocus(child, focused);
+      if (programmatic) {
+        layoutDepth--;
+        rememberScroll();
+      }
+    }
+    int[] currentAnchor() {
+      int y = getScrollY();
+      for (int i = 0; i < list.getChildCount(); ++i) {
+        View row = list.getChildAt(i);
+        if (row.getBottom() > y) return new int[] {i,
+            Math.max(0, Math.round((y - row.getTop()) / getResources().getDisplayMetrics().density))};
+      }
+      return new int[] {-1, 0};
+    }
+    void rememberScroll() {
+      int[] anchor = currentAnchor();
+      lastRow = anchor[0]; lastOffset = anchor[1];
+    }
+    void reportScroll() {
+      if (presenter == 0 || !restored || syncing || layoutDepth != 0 ||
+          !userScrolling || !isShown()) return;
+      int[] anchor = currentAnchor();
+      if (anchor[0] < 0 || (anchor[0] == lastRow && anchor[1] == lastOffset)) return;
+      lastRow = anchor[0]; lastOffset = anchor[1];
+      nativeOnListScroll(presenter, lastRow, lastOffset);
+    }
+    void release() {
+      presenter = 0;
+      userScrolling = touching = false;
+      removeCallbacks(settle);
+      if (getViewTreeObserver().isAlive())
+        getViewTreeObserver().removeOnPreDrawListener(beforeDraw);
+    }
+  }
+
+  private static View listMountView(LinearLayout list) {
+    return list.getParent() instanceof ListViewport ? (View) list.getParent() : list;
+  }
+  private static ClientMount listClientMount(LinearLayout list) {
+    return (ClientMount) listMountView(list).getParent();
+  }
+  public static void beginListContainerUpdate(LinearLayout list) {
+    if (list.getParent() instanceof ListViewport)
+      ((ListViewport) list.getParent()).syncing = true;
+  }
+  public static void finishListContainerUpdate(LinearLayout list, int row, int offsetDip) {
+    if (list.getParent() instanceof ListViewport) {
+      ListViewport viewport = (ListViewport) list.getParent();
+      if (!viewport.restored) {
+        viewport.initialRow = row;
+        viewport.initialOffset = offsetDip;
+      }
+      viewport.invalidate();
+    }
+  }
+
   public static LinearLayout createListContainer(ViewGroup parent, int controlId, int x,
-      int y, int width, int height) {
+      int y, int width, int height, boolean restoreScroll, long nativePresenter) {
     Context context = parent.getContext();
     LinearLayout list = new LinearLayout(context);
     list.setOrientation(LinearLayout.VERTICAL);
-    list.setTag(controlId);
+    View mount = restoreScroll ? new ListViewport(context, list, nativePresenter) : list;
+    mount.setTag(controlId);
     FrameLayout.LayoutParams params =
         new FrameLayout.LayoutParams(width, height);
     params.leftMargin = x;
     params.topMargin = y;
-    parent.addView(list, params);
+    parent.addView(mount, params);
     refreshParent(list);
     return list;
   }
@@ -384,7 +556,7 @@ public final class AppTraverseAndroidUi {
     } else {
       row = new TextView(ctx);
       row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-      ((ClientMount) list.getParent()).textSizesSp.put(row, 16f);
+      listClientMount(list).textSizesSp.put(row, 16f);
       row.setClickable(true);
       row.setFocusable(true);
       list.addView(row, new LinearLayout.LayoutParams(
@@ -424,8 +596,10 @@ public final class AppTraverseAndroidUi {
   }
 
   public static void releaseListContainer(LinearLayout list) {
+    View mount = listMountView(list);
+    if (mount instanceof ListViewport) ((ListViewport) mount).release();
     clearListRows(list, 0);
-    detachFromParent(list);
+    detachFromParent(mount);
   }
 
   private static int themeColor(Context context, int attr) {
@@ -435,7 +609,13 @@ public final class AppTraverseAndroidUi {
 
   private static void refreshParent(View view) {
     ViewParent parent = view.getParent();
-    if (parent instanceof ClientMount) ((ClientMount) parent).refresh();
+    while (parent instanceof View) {
+      if (parent instanceof ClientMount) {
+        ((ClientMount) parent).refresh();
+        return;
+      }
+      parent = parent.getParent();
+    }
   }
 
   /** Measure native text widgets with platform SP/font scaling (including nonlinear scaling). */
@@ -586,6 +766,7 @@ public final class AppTraverseAndroidUi {
   private static native void nativeOnPushButtonClick(long nativePresenter);
 
   private static native void nativeOnListSelection(long nativePresenter, int rowIndex);
+  private static native void nativeOnListScroll(long nativePresenter, int rowIndex, int offsetDip);
 
   private static native void nativeOnWindowClientSize(long nativePresenter,
       int width, int height, int densityDpi);

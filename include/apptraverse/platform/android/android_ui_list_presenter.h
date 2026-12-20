@@ -38,6 +38,7 @@ class AndroidListContainerPresenter : public UiListContainerPresenter {
   void OnUnload() override;
 
   void HandleRowClickFromJava(int row_index);
+  void HandleScrollFromJava(int row_index, std::int32_t offset_dip);
 
  private:
   friend struct AndroidPresentationHost;
