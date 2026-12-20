@@ -14,6 +14,7 @@ function(run_phase phase)
       "APPTRAVERSE_MAC_CALENDAR_TEST_ROOT=${run_root}"
       "APPTRAVERSE_MAC_CALENDAR_TEST_PHASE=${phase}"
       "APPTRAVERSE_CALENDAR_FIXTURE_OFFLINE_FILE=${offline_marker}"
+      ${reorder_environment}
       "${CALENDAR_MAC_FIXTURE}"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors TIMEOUT 240)
   file(WRITE "${run_root}/${phase}.log" "${output}${errors}")
@@ -24,6 +25,10 @@ function(run_phase phase)
 endfunction()
 
 if(CALENDAR_MAC_TEST_PHASE STREQUAL "reorder")
+  string(TIMESTAMP reorder_timestamp "%s" UTC)
+  set(reorder_environment "APPTRAVERSE_CALENDAR_FIXTURE_REORDER_TIMESTAMP=${reorder_timestamp}")
+  run_phase(reorder-seed)
+  file(WRITE "${offline_marker}" "")
   run_phase(reorder)
 else()
   run_phase(seed)
