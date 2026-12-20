@@ -46,10 +46,12 @@ void MinimalApplication::LoadAuxiliaryPresentation() {
 
 void MinimalPresentationState::Apply(MinimalOpenAuxiliaryWindowEvent const&) {
   detail_open = true;
+  NoteMaterializedChange();
 }
 
 void MinimalPresentationState::Apply(MinimalCloseAuxiliaryWindowEvent const&) {
   detail_open = false;
+  NoteMaterializedChange();
 }
 
 void MinimalApplication::OpenAuxiliaryWindow() {
