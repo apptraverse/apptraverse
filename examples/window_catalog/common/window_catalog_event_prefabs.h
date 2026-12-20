@@ -28,17 +28,18 @@ class CatalogEventPrefabs : public ae::Obj {
   SetWindowCatalogMainClientViewportEvent::ptr main_viewport;
   SetCatalogChildViewportEvent::ptr child_viewport;
   SetCatalogWindowFullscreenEvent::ptr fullscreen;
+  SetWindowCatalogListScrollEvent::ptr list_scroll;
 
   AE_OBJECT_REFLECT(AE_MMBR(add), AE_MMBR(remove), AE_MMBR(selection),
                    AE_MMBR(open), AE_MMBR(order), AE_MMBR(main_viewport),
-                   AE_MMBR(child_viewport), AE_MMBR(fullscreen))
+                   AE_MMBR(child_viewport), AE_MMBR(fullscreen), AE_MMBR(list_scroll))
   template<class D> void Load(ae::Version<0>, D& d) {
     d(base_, add, remove, selection, open, order, main_viewport,
-      child_viewport, fullscreen);
+      child_viewport, fullscreen, list_scroll);
   }
   template<class D> void Save(ae::Version<0>, D& d) const {
     d(base_, add, remove, selection, open, order, main_viewport,
-      child_viewport, fullscreen);
+      child_viewport, fullscreen, list_scroll);
   }
 };
 

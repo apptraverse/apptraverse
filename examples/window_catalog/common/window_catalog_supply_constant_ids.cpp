@@ -40,7 +40,7 @@ std::vector<ae::ObjId> CollectWindowCatalogSupplyConstantIds(
                  ObjId::RemoveEventPrefab, ObjId::SelectionEventPrefab,
                  ObjId::OpenEventPrefab, ObjId::OrderEventPrefab,
                  ObjId::MainViewportEventPrefab, ObjId::ChildViewportEventPrefab,
-                 ObjId::FullscreenEventPrefab}) {
+                 ObjId::FullscreenEventPrefab, ObjId::ListScrollEventPrefab}) {
     ids.push_back(ae::ObjId{ToObjId(id)});
   }
   catalog.persisted.main_window.Load();

@@ -45,6 +45,7 @@
 #include "window_catalog_ids.h"
 #include "window_catalog_list_row_text.h"
 #include "window_catalog_model.h"
+#include "window_catalog_prepare.h"
 #include "window_catalog_presenters.h"
 
 #include "apptraverse/platform/windows/win_ui_frame.h"
@@ -1745,6 +1746,8 @@ struct DemoProfileSnapshot {
   int language{};
   std::size_t rows{};
   std::size_t fullscreen_windows{};
+  ui::UiListScrollAnchor list_scroll_anchor;
+  std::vector<ae::ObjId> row_ids;
 };
 DemoProfileSnapshot ReadDemoProfile(std::filesystem::path const& profile, bool include_local) {
   ae::RamDomainStorage portable, local, backing;
@@ -1766,8 +1769,86 @@ DemoProfileSnapshot ReadDemoProfile(std::filesystem::path const& profile, bool i
     CHECK(local.Load({state.obj_id, CatalogUiState::kClassId, 0}).result == ae::DomainLoadResult::kLoaded);
   }
   CHECK(state.journal.empty() && catalog->persisted.locale->journal.empty());
+  std::vector<ae::ObjId> row_ids;
+  for (auto const& row : catalog->persisted.list->rows) row_ids.push_back(row.id());
   return {state.appearance, catalog->persisted.locale->language_index(),
-      catalog->persisted.list->rows.size(), state.fullscreen_windows.size()};
+      catalog->persisted.list->rows.size(), state.fullscreen_windows.size(),
+      catalog->PresentationState().list_scroll_anchor, std::move(row_ids)};
+}
+
+void RunListScrollColdAcceptance() {
+  auto const profile = FreshStateDir("window_catalog_list_scroll_cold");
+  auto const exe = RuntimeDemoExe();
+  // Produce the matching-S0 profile through the ordinary model path, keeping
+  // all children closed so the native exercise owns only the catalog window.
+  {
+    ae::RamDomainStorage user, local, backing;
+    InstallEmbeddedDistilledBacking(backing, WindowCatalogEmbeddedGraph());
+    ClientLocalDomainStorage routed{user, local, backing, CollectClientLocalRoots(backing)};
+    OverlayDomainStorage overlay{routed, backing,
+        EmbeddedSupplyConstantIdSet(WindowCatalogEmbeddedGraph())};
+    ae::Domain domain{overlay};
+    auto catalog = LoadApplication<WindowCatalog>(domain, CatalogRootObjId());
+    PrepareWindowCatalogForRun(*catalog);
+    for (int i = 0; i < 60; ++i) {
+      catalog->AddWindow();
+      auto& holder = static_cast<WindowHolder&>(*catalog->persisted.list->rows.back());
+      catalog->CloseHolderWindow(holder);
+    }
+    SaveWindowCatalogPersistentSnapshot(*catalog);
+    CHECK(SaveUserStorageFile(user, profile));
+    CHECK(SaveUserStorageFile(local, profile / "local"));
+  }
+  auto const seeded = ReadDemoProfile(profile, true);
+  CHECK(seeded.rows == 60 && !seeded.list_scroll_anchor.row_id.is_valid());
+  LRESULT expected_top = 0;
+  std::string user_before_scroll;
+  for (int run = 0; run < 3; ++run) {
+    ActiveDemoProcess process{StartDemo(exe, profile)};
+    HWND const main = WaitCatalogMainWindow(process.pi.dwProcessId, std::chrono::seconds{30});
+    CHECK(main); WaitChromeReady(main);
+    HWND const list = GetDlgItem(main, kListControlId);
+    CHECK(list);
+    CHECK(WaitUntil(std::chrono::seconds{10}, [&] {
+      return SendMessageW(list, LB_GETCOUNT, 0, 0) == 60 &&
+          SendMessageW(list, LB_GETTOPINDEX, 0, 0) == expected_top;
+    }));
+    if (run == 0) {
+      // Let first-run window/DPI observations settle before the scroll-only
+      // lifecycle. This first close establishes the portable byte baseline.
+      CloseProcessGracefully(main, process.pi); process.Release();
+      user_before_scroll = ReadAllBytes(profile / "user.bin");
+      continue;
+    }
+    if (run == 1) {
+      ActivateTestWindow(main);
+      SendMessageW(list, WM_VSCROLL, MAKEWPARAM(SB_THUMBPOSITION, 15), 0);
+      CHECK(WaitUntil(std::chrono::seconds{10}, [&] {
+        return SendMessageW(list, LB_GETTOPINDEX, 0, 0) == 15;
+      }));
+      SendMessageW(list, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+      CHECK(SendMessageW(list, LB_GETTOPINDEX, 0, 0) > 15);
+      expected_top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+      // Selection input that scrolls is persisted, too. Navigate to the end
+      // and back to leave a nonzero stable upper row for the cold process.
+      SendMessageW(list, WM_KEYDOWN, VK_HOME, 0);
+      SendMessageW(list, WM_KEYDOWN, VK_END, 0);
+      CHECK(SendMessageW(list, LB_GETTOPINDEX, 0, 0) > expected_top);
+      SendMessageW(list, WM_KEYDOWN, VK_PRIOR, 0);
+      expected_top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+      CHECK(expected_top > 0);
+      Sleep(250);
+      CHECK(SendMessageW(list, LB_GETTOPINDEX, 0, 0) == expected_top);
+    }
+    CloseProcessGracefully(main, process.pi); process.Release();
+    auto const saved = ReadDemoProfile(profile, true);
+    CHECK(saved.list_scroll_anchor == (ui::UiListScrollAnchor{
+        seeded.row_ids[static_cast<std::size_t>(expected_top)], 0}));
+    CHECK(ReadAllBytes(profile / "user.bin") == user_before_scroll);
+    CHECK(!ReadDemoProfile(profile, false).list_scroll_anchor.row_id.is_valid());
+  }
+  std::cout << "list_scroll_cold profile=" << profile.string()
+      << " top=" << expected_top << " USER_unchanged=1 LOCAL_restored=1\n";
 }
 void RunMenuLocalPersistenceAcceptance() {
   using CatalogPresenter = example::surfaces::CatalogDesktopWindowPresenter;
@@ -2088,6 +2169,7 @@ void RunAcceptanceAndRequiredMainWindowNegatives() {
   RunDeleteAndColdReloadAcceptance();
   RunLanguageAndFocusAcceptance();
   RunMenuLocalPersistenceAcceptance();
+  RunListScrollColdAcceptance();
   RunFullscreenRestartPersistenceAcceptance();
   auto const load_only = DemoExe("win32_window_catalog_demo_load_only.exe");
   RunRequiredMainWindowNegativeTests(good_state, load_only);
@@ -2117,6 +2199,11 @@ int main(int argc, char** argv) {
   if (argc == 2 && std::strcmp(argv[1], "--fullscreen-cold-only") == 0) {
     apptraverse::test::RunFullscreenRestartPersistenceAcceptance();
     std::cout << "window_catalog fullscreen cold/main/child/USER-only OK\n";
+    return 0;
+  }
+  if (argc == 2 && std::strcmp(argv[1], "--list-scroll-cold-only") == 0) {
+    apptraverse::test::RunListScrollColdAcceptance();
+    std::cout << "window_catalog Win32 native list scroll/LOCAL cold/USER-only OK\n";
     return 0;
   }
   if (argc == 5 && std::strcmp(argv[1], "--user-only-load-probe") == 0) {
