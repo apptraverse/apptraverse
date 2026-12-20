@@ -3,6 +3,16 @@ if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND
    CMAKE_BUILD_TYPE STREQUAL "Debug" AND
    TARGET window_catalog_macos_composition AND
    TARGET window_catalog_macos_composition_load_only)
+  # Exercise the same S0 USER/LOCAL contract with the macOS-authored BACKING.
+  get_target_property(_catalog_macos_supply_header
+    apptraverse_window_catalog_macos_embedded_supply APPTRAVERSE_SUPPLY_HEADER)
+  get_filename_component(_catalog_macos_supply_dir "${_catalog_macos_supply_header}" DIRECTORY)
+  set(_catalog_macos_boundary apptraverse_macos_window_catalog_user_persistence_boundary_test)
+  apptraverse_add_test(${_catalog_macos_boundary}
+    window_catalog_user_persistence_boundary_test.cpp window_catalog_window_catalog_macos)
+  target_include_directories(${_catalog_macos_boundary} PRIVATE "${_catalog_macos_supply_dir}")
+  add_dependencies(${_catalog_macos_boundary} apptraverse_window_catalog_macos_embedded_supply)
+
   foreach(_kind IN ITEMS debug load_only)
     set(_test apptraverse_macos_window_catalog_acceptance_${_kind})
     add_library(${_test}_swift STATIC

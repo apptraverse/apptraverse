@@ -158,6 +158,8 @@ else()
 endif()
 add_custom_target(apptraverse_window_catalog_macos_embedded_supply
   DEPENDS "${_catalog_macos_embed_header}")
+set_property(TARGET apptraverse_window_catalog_macos_embedded_supply
+  PROPERTY APPTRAVERSE_SUPPLY_HEADER "${_catalog_macos_embed_header}")
 foreach(_composition window_catalog_macos_composition window_catalog_macos_composition_load_only)
   if(NOT (CMAKE_BUILD_TYPE STREQUAL "Debug" AND _composition STREQUAL "window_catalog_macos_composition"))
     target_sources(${_composition} PRIVATE "${_catalog_macos_embed_header}")
