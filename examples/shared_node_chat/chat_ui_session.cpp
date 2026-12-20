@@ -16,7 +16,7 @@
 #include "apptraverse/object_serialization.h"
 #include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/single_file_user_storage.h"
-#ifndef APPTRAVERSE_CHAT_UI_PRODUCER
+#if !defined(APPTRAVERSE_CHAT_UI_PRODUCER) || defined(APPTRAVERSE_CHAT_UI_DESKTOP_LOAD_ONLY)
 #  ifdef _WIN32
 #    include "generated/windows/chat_ui_supply.h"
 #  elif defined(__APPLE__)
@@ -137,7 +137,7 @@ struct Session::Impl {
   ChatSession transport;
   std::thread worker;
   std::unique_ptr<ApplicationUiSession> ui;
-  // Worker-only LOCAL storage. No chat USER file is loaded or saved.
+  // Worker-only LOCAL storage and the isolated UI profile path.
   ae::RamDomainStorage* active_local{};
   std::filesystem::path active_profile;
   std::set<ae::ObjId> local_roots;
@@ -161,19 +161,27 @@ struct Session::Impl {
   }
   void Run() {
     ae::RamDomainStorage user, local, backing;
+    active_profile = profile;
 #ifdef APPTRAVERSE_CHAT_UI_PRODUCER
+    bool const restore = load_only;
+    if (!restore) {
+      active_profile /= "debug-run-" +
+                        std::to_string(ae::ObjId::GenerateUnique().id());
+    }
+#  ifdef APPTRAVERSE_CHAT_UI_DESKTOP_LOAD_ONLY
+    if (restore) {
+      InstallEmbeddedDistilledBacking(
+          backing, embedded_distilled::shared_chat_ui::kEmbeddedGraph);
+    } else {
+      BuildUiBacking(backing);
+    }
+#  else
     BuildUiBacking(backing);
-    active_profile =
-        load_only
-            ? profile
-            : profile / ("debug-run-" +
-                         std::to_string(ae::ObjId::GenerateUnique().id()));
-    bool restore = load_only;
+#  endif
 #else
+    bool const restore = true;
     InstallEmbeddedDistilledBacking(
         backing, embedded_distilled::shared_chat_ui::kEmbeddedGraph);
-    active_profile = profile;
-    bool restore = true;
 #endif
     local_roots = CollectClientLocalRoots(backing);
     if (restore) {

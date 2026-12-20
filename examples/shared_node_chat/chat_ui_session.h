@@ -54,7 +54,4 @@ class Session {
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
-#ifdef APPTRAVERSE_CHAT_UI_PRODUCER
-int ExportUiSupply(std::filesystem::path const& path);
-#endif
 }  // namespace apptraverse::chat::gui

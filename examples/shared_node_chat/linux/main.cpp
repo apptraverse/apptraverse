@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
@@ -10,17 +11,14 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
-#include <vector>
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/linux/linux_presentation_host.h"
-#include "apptraverse/platform/linux/linux_ui_list_presenter.h"
-#include "apptraverse/platform/linux/linux_ui_push_button_presenter.h"
 #include "apptraverse/platform/linux/linux_ui_registration.h"
-#include "apptraverse/platform/linux/linux_ui_text_control_presenter.h"
-#include "apptraverse/platform/linux/linux_ui_window_presenter.h"
 #include "chat_linux_accessibility.h"
 #include "chat_linux_transcript_scroll.h"
+#include "chat_linux_ui_factories.h"
 #include "chat_linux_window_mode.h"
 #include "chat_ui_session.h"
 
@@ -38,13 +36,24 @@ std::filesystem::path DefaultProfile(bool host) {
          "AppTraverse" / "SharedNodeChat" / "s0" / (host ? "host" : "client");
 }
 
-void NotifyNewMessage() {
+void NotifyNewMessage(gui::ChatUi const& model) {
+  auto const title = model.Text(gui::Label::Title);
+  auto const russian = model.presenter->locale->language_index() ==
+                       static_cast<int>(apptraverse::ui::UiLanguage::kRussian);
+  auto* payload = g_variant_ref_sink(g_variant_new(
+      "(susss@as@a{sv}i)", title.c_str(), 0u, "", title.c_str(),
+      russian ? "Новое сообщение" : "New message",
+      g_variant_new_strv(nullptr, 0),
+      g_variant_new_array(G_VARIANT_TYPE("{sv}"), nullptr, 0), -1));
+
   // The Freedesktop notification service is shared by GNOME, KDE and other
   // desktops. Resolve the session bus asynchronously so UI publication stays
   // responsive even when no notification daemon is running.
   g_bus_get(
       G_BUS_TYPE_SESSION, nullptr,
-      [](GObject*, GAsyncResult* result, gpointer) {
+      [](GObject*, GAsyncResult* result, gpointer data) {
+        std::unique_ptr<GVariant, decltype(&g_variant_unref)> parameters{
+            static_cast<GVariant*>(data), &g_variant_unref};
         GError* error = nullptr;
         auto* bus = g_bus_get_finish(result, &error);
         if (!bus) {
@@ -54,17 +63,12 @@ void NotifyNewMessage() {
         g_dbus_connection_call(
             bus, "org.freedesktop.Notifications",
             "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-            "Notify",
-            g_variant_new(
-                "(susss@as@a{sv}i)", "SharedNode Chat", 0, "",
-                "SharedNode Chat", "New message",
-                g_variant_new_strv(nullptr, 0),
-                g_variant_new_array(G_VARIANT_TYPE("{sv}"), nullptr, 0), -1),
+            "Notify", parameters.get(),
             G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000, nullptr,
             nullptr, nullptr);
         g_object_unref(bus);
       },
-      nullptr);
+      payload);
 }
 struct Application final {
   apptraverse::ui::linux::LinuxPresentationHost host{};
@@ -73,7 +77,7 @@ struct Application final {
   gui::LinuxWindowMode window_mode;
   std::atomic<bool> closing{false}, queued{false};
   std::uint64_t copied{};
-  std::vector<std::string> messages;
+  std::unordered_set<std::string> seen_message_ids;
   bool initialized{};
   void Publish() {
     if (closing || queued.exchange(true)) return;
@@ -94,33 +98,44 @@ struct Application final {
             app.session->Proxy().Invoke(gui::RootId(),
                                         &gui::ChatUi::ClipboardResult, true);
           }
-          if (app.initialized && messages_changed(app, model))
-            NotifyNewMessage();
-          app.messages = model->connection.messages;
-          app.initialized = true;
+          app.NotifyForNewMessages(*model);
           return G_SOURCE_REMOVE;
         },
         this, nullptr);
   }
-  static bool messages_changed(Application const& app,
-                               gui::ChatUi const* model) {
-    auto* window = gtk_window_list_toplevels();
+  void NotifyForNewMessages(gui::ChatUi const& model) {
+    std::unordered_set<std::string_view> newly_published;
+    for (auto const& id : model.message_ids) {
+      if (id.empty()) continue;
+      auto const inserted = seen_message_ids.insert(id).second;
+      if (initialized && inserted) newly_published.insert(id);
+    }
+    initialized = true;
+    if (newly_published.empty() || model.connection.uid.empty()) return;
+
+    auto* windows = gtk_window_list_toplevels();
     bool active = false;
-    for (auto* i = window; i; i = i->next)
+    for (auto* i = windows; i; i = i->next)
       active = active || gtk_window_is_active(GTK_WINDOW(i->data));
-    g_list_free(window);
-    if (active) return false;
-    for (std::size_t i = app.messages.size();
-         i < model->connection.messages.size(); ++i)
-      if (model->connection.messages[i].find(model->editing.name + ": ") != 0)
-        return true;
-    return false;
+    g_list_free(windows);
+    if (active) return;
+
+    // The transport view can be ahead of the mirror. Use it for the author
+    // metadata of messages already published to GTK.
+    auto const view = session->TransportView();
+    if (view.local_uid != model.connection.uid) return;
+    if (std::any_of(view.message_records.begin(), view.message_records.end(),
+                    [&](auto const& message) {
+                      return newly_published.contains(message.id) &&
+                             !message.author_uid.empty() &&
+                             message.author_uid != view.local_uid;
+                    }))
+      NotifyNewMessage(model);
   }
 };
 }  // namespace
 int main(int argc, char** argv) {
   std::filesystem::path profile;
-  std::filesystem::path distill_output;
   std::string name = "Host", invite;
   bool host = true, load_only = false;
   for (int i = 1; i < argc; ++i) {
@@ -133,10 +148,6 @@ int main(int argc, char** argv) {
       host = true;
     else if (arg == "--load-only")
       load_only = true;
-#ifdef APPTRAVERSE_CHAT_UI_PRODUCER
-    else if (arg == "--distill-only" && i + 1 < argc)
-      distill_output = argv[++i];
-#endif
     else if (arg == "--client") {
       host = false;
       if (i + 1 < argc && std::string(argv[i + 1]).find("--") != 0)
@@ -146,36 +157,21 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
-  if (distill_output.empty() && !gtk_init_check(nullptr, nullptr)) {
+  if (!gtk_init_check(nullptr, nullptr)) {
     g_printerr("SharedNode Chat could not open the GTK display.\n");
     return 1;
   }
   using namespace apptraverse::ui::linux;
   EnsureLinuxUiPresenterRegistration();
   gui::EnsureUiRegistration();
-  auto environment = distill_output.empty() ? ReadLinuxDeviceEnvironment()
-                                            : apptraverse::ui::UiDeviceEnvironment{};
-  gui::ConfigureUiFactories(
-      {[](ae::Domain& d) {
-         return LinuxDesktopWindowPresenter::ptr::Create(ae::CreateWith{d});
-       },
-       [](ae::Domain& d) {
-         return LinuxPushButtonPresenter::ptr::Create(ae::CreateWith{d});
-       },
-       [](ae::Domain& d) {
-         return LinuxTextControlPresenter::ptr::Create(ae::CreateWith{d});
-       },
-       [](ae::Domain& d) {
-         return LinuxListContainerPresenter::ptr::Create(ae::CreateWith{d});
-       },
-       [environment](apptraverse::ui::UiDeviceState& state) {
-         state.ObserveEnvironment(
-             environment, apptraverse::ui::UiEnvironmentReason::kStartup);
-         },
-         SystemLanguage()});
-#ifdef APPTRAVERSE_CHAT_UI_PRODUCER
-  if (!distill_output.empty()) return gui::ExportUiSupply(distill_output);
-#endif
+  auto factories = gui::ChatLinuxUiFactories();
+  factories.prepare_device = [environment = ReadLinuxDeviceEnvironment()](
+                                 apptraverse::ui::UiDeviceState& state) {
+    state.ObserveEnvironment(
+        environment, apptraverse::ui::UiEnvironmentReason::kStartup);
+  };
+  factories.startup_language = SystemLanguage();
+  gui::ConfigureUiFactories(std::move(factories));
   std::error_code profile_error;
   if (profile.empty()) profile = DefaultProfile(host);
   std::filesystem::create_directories(profile, profile_error);

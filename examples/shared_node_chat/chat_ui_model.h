@@ -113,7 +113,7 @@ class ChatTranscriptState : public NodeFor<ChatTranscriptState, ClientLocalState
   void Load(ae::Version<0>, D& d) { d(base_, anchor); }
   template <class D>
   void Save(ae::Version<0>, D& d) const { d(base_, anchor); }
-  void BindScrollPrefab();
+  void BindScrollPrefab(ae::ObjPtr<ChatTranscriptScrollEvent> prefab);
   void Observe(TranscriptAnchor value);
   void Apply(ChatTranscriptScrollEvent const& event);
 
@@ -298,11 +298,22 @@ class ChatLanguageEvent : public EventFor<ChatPreferences, ChatLanguageEvent> {
   std::optional<ui::UiLanguage> language;
   AE_OBJECT_REFLECT(AE_MMBR(language))
 };
+// Authored BACKING references belong to the transient UI graph. LOCAL roots
+// receive the capabilities at session prepare without extending their schema.
+struct ChatEventPrefabs {
+  ae::ObjPtr<ChatUiEvent> ui;
+  ae::ObjPtr<apptraverse::ui::SetUiLocalizationSlotUtf8Event> title;
+  ae::ObjPtr<apptraverse::ui::ReplaceUiListRowsEvent> participants;
+  ae::ObjPtr<ChatTranscriptScrollEvent> transcript;
+  ae::ObjPtr<ChatWindowModeEvent> window_mode;
+  AE_REFLECT_MEMBERS(ui, title, participants, transcript, window_mode)
+};
 struct ChatProfileRoots {
   ChatPreferences::ptr preferences;
   ChatTranscriptState::ptr transcript;
   ChatWindowModeState::ptr window_mode;
-  AE_REFLECT_MEMBERS(preferences, transcript, window_mode)
+  ChatEventPrefabs events;
+  AE_REFLECT_MEMBERS(preferences, transcript, window_mode, events)
 };
 class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatUi", ChatUi,
@@ -377,7 +388,6 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
  private:
   bool initial_action_submitted_{false};
   bool compact_after_send_{false};
-  ae::ObjPtr<ChatUiEvent> event_prefab_;
   ae::ObjPtr<ChatUiEvent> MakeEvent(Action action);
 };
 enum class Action : unsigned {
@@ -433,8 +443,10 @@ inline ae::ObjId LanguagePrefabId() { return ae::ObjId{9471}; }
 inline ae::ObjId EventPrefabId() { return ae::ObjId{9490}; }
 inline ae::ObjId TranscriptStateId() { return ae::ObjId{9475}; }
 inline ae::ObjId TranscriptScrollPrefabId() { return ae::ObjId{9492}; }
+inline ae::ObjId TitleEventPrefabId() { return ae::ObjId{9493}; }
+inline ae::ObjId ParticipantsEventPrefabId() { return ae::ObjId{9494}; }
 void EnsureUiRegistration();
 void BuildUiBacking(ae::RamDomainStorage& backing);
 ChatUi::ptr BuildUi(ae::Domain& domain);
-void AuthorChatUiCompanionSupply(ae::Domain& domain);
+ChatEventPrefabs AuthorChatUiCompanionSupply(ae::Domain& domain);
 }  // namespace apptraverse::chat::gui
