@@ -1,17 +1,23 @@
 package com.apptraverse.sharedchat;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.app.UiAutomation;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.EditText;
@@ -24,6 +30,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -100,6 +107,13 @@ public final class GenericChatInstrumentation extends Instrumentation {
         verifyLocalPreferences(profile, "local_prepare".equals(mode));
         result.putString("stream", "PASS Android native LOCAL " + mode + "\n");
         result.putInt("nativePid", android.os.Process.myPid());
+        finish(Activity.RESULT_OK, result);
+        return;
+      }
+      if ("local_localized_layout".equals(mode)) {
+        verifyLocalizedLayout();
+        result.putString("stream",
+            "PASS Android Russian appearance menu, single-line Send and fully visible room status\n");
         finish(Activity.RESULT_OK, result);
         return;
       }
@@ -305,6 +319,134 @@ public final class GenericChatInstrumentation extends Instrumentation {
       return dark != null && dark.isChecked();
     });
   }
+
+  private void selectNativeDarkTheme() throws Exception {
+    openNativeAppearanceMenu("Dark theme");
+  }
+
+  private void verifyLocalizedLayout() throws Exception {
+    await(this::nativeDarkChecked, "native LOCAL Dark after Russian USER import");
+    await(() -> onUi(() -> {
+      Button send = currentActivity().getWindow().getDecorView().findViewWithTag(108);
+      if (send == null || send.isLayoutRequested() || !send.isShown()
+          || !"Отправить".contentEquals(send.getText()))
+        return false;
+      android.text.Layout layout = send.getLayout();
+      return layout != null && layout.getLineCount() == 1 && layout.getEllipsisCount(0) == 0
+          && layout.getLineEnd(0) == layout.getText().length()
+          && layout.getLineWidth(0) <= send.getWidth()
+              - send.getCompoundPaddingLeft() - send.getCompoundPaddingRight();
+    }), "Russian native Send label fits on one line");
+    verifyLocalizedStatus();
+    openNativeAppearanceMenu(null, "Системная тема", "Светлая тема", "Тёмная тема",
+        "Смягчить тёмную тему");
+  }
+
+  private void verifyLocalizedStatus() throws Exception {
+    String expected = "В сети | Комната создана. Передайте участникам свой Aether ID";
+    await(() -> onUi(() -> {
+      TextView label = currentActivity().getWindow().getDecorView().findViewWithTag(109);
+      return label != null && !label.isLayoutRequested() && expected.contentEquals(label.getText());
+    }), "connected host status laid out in Russian");
+    onUi(() -> {
+      TextView label = currentActivity().getWindow().getDecorView().findViewWithTag(109);
+      android.text.Layout layout = label.getLayout();
+      check(layout != null && layout.getLineCount() > 0, "native room status text layout");
+      int lastLine = layout.getLineCount() - 1;
+      check(layout.getLineEnd(lastLine) == expected.length(), "all room status text laid out");
+      for (int i = 0; i <= lastLine; ++i)
+        check(layout.getEllipsisCount(i) == 0, "no abbreviated room status text");
+      int requiredHeight = label.getCompoundPaddingTop() + layout.getHeight()
+          + label.getCompoundPaddingBottom();
+      check(label.getHeight() >= requiredHeight, "room status height "
+          + label.getHeight() + " < native text height " + requiredHeight);
+      Rect bounds = new Rect(0, 0, label.getWidth(), label.getHeight());
+      Rect visible = new Rect();
+      check(label.getLocalVisibleRect(visible) && visible.contains(bounds),
+          "room status visible on opening " + visible + " of " + bounds);
+      int[] position = new int[2];
+      label.getLocationOnScreen(position);
+      visible.offset(position[0], position[1]);
+      status("ROOM_STATUS_VISIBLE lines=" + layout.getLineCount() + " screen=" + visible);
+      return null;
+    });
+  }
+
+  private void openNativeAppearanceMenu(String activate, String... expectedLabels)
+      throws Exception {
+    UiAutomation automation = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+    AccessibilityServiceInfo service = automation.getServiceInfo();
+    int originalFlags = service.flags;
+    service.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+    automation.setServiceInfo(service);
+    try {
+      onUi(() -> {
+        currentActivity().openOptionsMenu();
+        return null;
+      });
+      for (String label : expectedLabels)
+        await(() -> findNativeMenuItem(automation, label, false), "visible native menu " + label);
+      if (activate != null)
+        await(() -> findNativeMenuItem(automation, activate, true), "real native Dark menu action");
+    } finally {
+      service.flags = originalFlags;
+      automation.setServiceInfo(service);
+    }
+  }
+
+  private boolean findNativeMenuItem(UiAutomation automation, String label, boolean activate) {
+    List<AccessibilityWindowInfo> windows = automation.getWindows();
+    try {
+      for (AccessibilityWindowInfo window : windows) {
+        if (findNativeMenuItem(window.getRoot(), label, activate))
+          return true;
+      }
+      return windows.isEmpty()
+          && findNativeMenuItem(automation.getRootInActiveWindow(), label, activate);
+    } finally {
+      for (AccessibilityWindowInfo window : windows)
+        window.recycle();
+    }
+  }
+
+  private boolean findNativeMenuItem(AccessibilityNodeInfo root, String label, boolean activate) {
+    if (root == null)
+      return false;
+    List<AccessibilityNodeInfo> items = root.findAccessibilityNodeInfosByText(label);
+    try {
+      String packageName = getTargetContext().getPackageName();
+      for (AccessibilityNodeInfo item : items) {
+        if (item.isVisibleToUser() && item.isEnabled()
+            && TextUtils.equals(item.getPackageName(), packageName)
+            && TextUtils.equals(item.getText(), label)
+            && (!activate || clickItemOrRow(item, packageName)))
+          return true;
+      }
+      return false;
+    } finally {
+      for (AccessibilityNodeInfo item : items)
+        item.recycle();
+      root.recycle();
+    }
+  }
+
+  private static boolean clickItemOrRow(AccessibilityNodeInfo item, String packageName) {
+    AccessibilityNodeInfo row = item;
+    while (row != null) {
+      boolean inMenu = row.isVisibleToUser() && row.isEnabled()
+          && TextUtils.equals(row.getPackageName(), packageName);
+      boolean clicked = inMenu && row.isClickable()
+          && row.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+      AccessibilityNodeInfo parent = inMenu && !clicked ? row.getParent() : null;
+      if (row != item)
+        row.recycle();
+      if (clicked)
+        return true;
+      row = parent;
+    }
+    return false;
+  }
+
   private File profileRoot(String profile) {
     check(profile.matches("[A-Za-z0-9_-]+"), "private fixture profile name");
     return new File(getTargetContext().getFilesDir(), profile);
@@ -349,12 +491,7 @@ public final class GenericChatInstrumentation extends Instrumentation {
                 -> text(106).contains("local-business-message") && text(107).isEmpty(),
           "business before cold stop");
       setText("local-unsaved-draft");
-      onUi(() -> {
-        currentActivity().openOptionsMenu();
-        return null;
-      });
-      boolean invoked = invokeMenuActionSync(currentActivity(), 102, 0);
-      check(invoked, "real native Dark menu action");
+      selectNativeDarkTheme();
       await(this::nativeDarkChecked, "published native Dark state");
       status("LOCAL_PREPARED_UID " + uid);
       Activity owner = currentActivity();
