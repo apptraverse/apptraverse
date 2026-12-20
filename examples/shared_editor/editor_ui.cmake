@@ -30,7 +30,8 @@ if(BUILD_TESTING AND (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "De
   target_link_libraries(apptraverse_shared_editor_ui_model_test PRIVATE apptraverse_shared_editor apptraverse_shared_editor_ui_user)
   add_test(NAME apptraverse_shared_editor_ui_model_test
     COMMAND apptraverse_shared_editor_ui_model_test CONFIGURATIONS Debug)
-  if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
+     CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     add_test(NAME apptraverse_shared_editor_ui_load_only_test
       COMMAND apptraverse_shared_editor_ui_model_test --load-only CONFIGURATIONS Debug)
   endif()
