@@ -216,8 +216,11 @@ stable identity of the first visible row with the clipped offset in logical
 points. An absent row after a USER transfer uses a temporary presentation
 fallback and retains the LOCAL reference. The adapters suppress observation
 during programmatic placement and drop commands from detached controls.
-macOS uses the SwiftUI List with its existing selection and keyboard commands.
-The iOS opt-in list uses a SwiftUI lazy scroll layout for within-row placement.
+The opt-in lists use a SwiftUI lazy scroll layout for within-row placement.
+On macOS, native testing showed that the initial SwiftUI List adapter did not
+publish the wheel-induced position. The opt-in SwiftUI scroll layout retains
+the catalog's selection, keyboard navigation and activation. Other macOS
+lists keep the standard SwiftUI List.
 
 | Verification | Result |
 | --- | --- |
@@ -231,7 +234,7 @@ The iOS opt-in list uses a SwiftUI lazy scroll layout for within-row placement.
 | WindowCatalog model headless | PASS, 1/1 in 524.89 s. |
 | macOS SwiftUI adapter lifecycle headless | PASS in 6.02 s, including scroll projection and a stale command after detach. |
 | macOS embedded S0 persistence boundary headless | PASS in 151.79 s, including nonzero offsets on cold restore, LOCAL retention across USER transfer, missing-reference recovery, and deletion. |
-| Mounted macOS SwiftUI list and iOS gestures | BLOCKED pending an interactive test slot. Typechecks and headless tests do not exercise native within-row placement. |
+| Mounted macOS SwiftUI list and iOS gestures | Follow-up scenarios are recorded in the mounted scroll regression below. |
 
 ```sh
 cmake --build build/macos-debug --parallel 1 --target \
@@ -280,3 +283,53 @@ ninja -C build/ios-device-debug -n apptraverse_ios_window_catalog_acceptance_loa
 
 The local evidence is under `build/macos-debug/windowcatalog-apple-scroll-20261219`
 in `iphone-physical-*.log`.
+
+### Mounted scroll regression
+
+**PASS on macOS.** A native scroll wheel moved the list to position 112
+points. LOCAL recorded row 839601287 with a 16-point offset. The cold
+process restored the same viewport, row and offset. It first placed the
+row at position 96, then moved the native clip to position 112. Both phases
+completed model teardown and saved separate USER and LOCAL files.
+The log, fixture profile, and screenshots are under
+`build/macos-debug/windowcatalog-macos-native-scroll/20261220-011828-c1b61577`.
+
+The macOS fixture uses an isolated USER and LOCAL profile, seeds 18 rows
+through the catalog actions, reduces the height of the test window, and sends
+a pixel scroll-wheel event to the mounted SwiftUI list's native scroll view.
+It measures the clip position in the native window and records the first
+partially visible row and its nonzero offset as published by the model.
+The cold process checks the same anchor and a native position within two points.
+
+```sh
+nice -n 17 cmake --build build/macos-debug --parallel 1 --target \
+  apptraverse_macos_window_catalog_acceptance_load_only
+cmake -DSCROLL_ONLY=ON \
+  -DLOAD_EXE="$PWD/build/macos-debug/tests/apptraverse_macos_window_catalog_acceptance_load_only" \
+  -DARTIFACT_ROOT="$PWD/build/macos-debug/windowcatalog-macos-native-scroll" \
+  -P tests/macos_window_catalog_acceptance.cmake
+```
+
+The iOS XCTest launches the dedicated `org.apptraverse.WindowCatalog.ios.acceptance.debug`
+fixture, creates a catalog that overflows the viewport and drags the list with
+a touch gesture. It measures the clipped offset through the accessibility
+geometry, backgrounds and terminates the process, and relaunches with the
+same isolated run ID. It compares the first visible row and offset with the
+same two-point tolerance and keeps screenshots in the result bundle.
+
+```sh
+nice -n 15 cmake --build build/ios-device-debug --parallel 1 --target \
+  apptraverse_ios_window_catalog_acceptance_load_only
+TEST_RUNNER_APPTRAVERSE_TEST_CATALOG_SCROLL=1 xcodebuild \
+  -xctestrun "$XCTEST_RUN" -destination "id=$IPHONE_UDID" \
+  -parallel-testing-enabled NO -test-timeouts-enabled YES \
+  -maximum-test-execution-time-allowance 420 \
+  -only-testing:AppTraverseIosUi/AppTraverseIosUi/testWindowCatalogMountedScrollRestoresAfterColdLaunch \
+  -resultBundlePath "$RESULT_BUNDLE" test-without-building
+```
+
+For the iOS command, use a signed ARM64 XCTest runner and sign the embedded
+fixture with the dedicated acceptance bundle identifier and its development
+profile. The fixture's `--mounted-scroll` switch disables the built-in
+scenario only in the test bundle. XCTest selects a fresh `--run-id` and
+retains it across the two launches.
