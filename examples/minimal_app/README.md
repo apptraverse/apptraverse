@@ -30,8 +30,8 @@ apptraverse_export_minimal_distilled_graph_windows.exe <output-header>
 
 For a separate single-config MinSizeRel build, set
 `APPTRAVERSE_MINIMAL_APP_DEBUG_SUPPLY_HEADER` to the generated header. A
-multi-config build generates its supply with the separate exporter for
-each configuration that loads it.
+multi-config build uses per-configuration headers from the separate exporter.
+The load-only fixture and shipping session read those headers.
 
 ## Run the Windows application or restore fixture
 
