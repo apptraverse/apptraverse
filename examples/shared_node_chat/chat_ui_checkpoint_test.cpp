@@ -1,9 +1,11 @@
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <future>
 #include <iostream>
+#include <string_view>
 #include <thread>
 #include "apptraverse/distilled_domain_export.h"
 #include "apptraverse/noninteractive_crt.h"
@@ -20,8 +22,8 @@ using namespace std::chrono_literals;
     }                                            \
   } while (false)
 template <class P>
-void Until(Session& session, P ready) {
-  auto limit = std::chrono::steady_clock::now() + 30s;
+void Until(Session& session, std::chrono::seconds wait_budget, P ready) {
+  auto limit = std::chrono::steady_clock::now() + wait_budget;
   while (!ready()) {
     CHECK(std::chrono::steady_clock::now() < limit);
     session.ApplyPublication(static_cast<void*>(nullptr));
@@ -29,7 +31,15 @@ void Until(Session& session, P ready) {
   }
 }
 int main(int argc, char** argv) {
-  CHECK(argc == 2);
+  CHECK(argc == 2 || argc == 3);
+  int wait_seconds = 30;
+  if (argc == 3) {
+    std::string_view value{argv[2]};
+    auto const [end, error] =
+        std::from_chars(value.begin(), value.end(), wait_seconds);
+    CHECK(error == std::errc{} && end == value.end() && wait_seconds > 0);
+  }
+  auto const wait_budget = std::chrono::seconds{wait_seconds};
   EnableNoninteractiveCrt();
   EnsureUiRegistration();
   ConfigureUiFactories(HeadlessUiFactories());
@@ -46,7 +56,7 @@ int main(int argc, char** argv) {
     });
     CHECK(rejected);
     session.Start();
-    Until(session, [&] { return session.Mirror() != nullptr; });
+    Until(session, wait_budget, [&] { return session.Mirror() != nullptr; });
     device_id = session.Mirror()->device_state.id();
     session.Proxy().Invoke(RootId(), &ChatUi::EditDraft, secret);
     session.Proxy().Invoke(
@@ -55,7 +65,7 @@ int main(int argc, char** argv) {
     std::promise<bool> done;
     auto future = done.get_future();
     session.Checkpoint([&](bool saved) { done.set_value(saved); });
-    Until(session,
+    Until(session, wait_budget,
           [&] { return future.wait_for(0ms) == std::future_status::ready; });
     CHECK(future.get());
     std::vector<std::uint8_t> user_bytes, local_bytes;
@@ -86,7 +96,7 @@ int main(int argc, char** argv) {
   {
     Session session{profile, "Fresh Name", false, "", [] {}, true};
     session.Start();
-    Until(session, [&] { return session.Mirror() != nullptr; });
+    Until(session, wait_budget, [&] { return session.Mirror() != nullptr; });
     auto const* root = session.Mirror();
     CHECK(root->editing.name == "Fresh Name" && root->editing.draft.empty());
     CHECK(!root->editing.sending && root->pending_sends.empty() &&
