@@ -1,0 +1,100 @@
+# AppTraverse integration review for the S0 prototypes
+
+The common baseline is `16c18d55c71e931e13c3284232bc6da3bac9fee5`.
+Each result below refers to a particular test and source revision. A compiler
+check does not establish native input, rendering or persistence behavior.
+Physical device runs used isolated application identifiers or test profiles.
+
+## Rules and checks
+
+| Contract | What the integration exercises |
+| --- | --- |
+| [Application](../architecture/ApplicationCanon.md) | Graph construction, required type registration, failure at the load boundary, event-only mutations, deterministic replay, separate exporters and load-only consumers, and independent writable roots. |
+| [Prefab and Clone](../architecture/PrefabAndClone.md) | Typed lazy references, new occurrence identities, retained origins, independent constant BACKING and rejection of an origin supplied by the wrong peer. |
+| [UI architecture](../architecture/UIArchitectureCanon.md) | Native input through the model proxy, publication to the UI mirror, lifecycle decisions in the model and stable controls across ordinary updates. |
+| [UI components](../architecture/UIComponentCanon.md) | Shared presenters, platform resource ownership, native measurement, event routing, registration and teardown. |
+| [UI behavior](../architecture/UIBehaviorContracts.md) | Localization, device appearance, accessibility names, monitor placement, list anchors, offline restoration and native restart where implemented. |
+| [Distribution](../architecture/DistributionCanon.md) | Release progression, preset selection, replacement, rollback and interrupted delivery in the isolated lifecycle targets. Replicated applications also exercise their synchronization contract. |
+
+The regular prototypes use the current S0 schema with a matching authored
+supply. A transfer copies the portable USER state into a separate installation
+and retains its LOCAL state. No migration from a previous prototype is part
+of these runs. Runtime queues, handles and platform credentials stay out of
+portable snapshots.
+
+## Desktop and headless evidence
+
+- **Calendar.** The three graphs put connection status, Connect, Refresh,
+  Disconnect, language, theme, widget horizon, list period and meetings in
+  the main window. The separate widget contains the clock and nearest meeting.
+  Tray commands stay outside the widget. GTK exposes a header menu when the
+  panel is absent. Loss of the XEmbed owner requests a model transition, even
+  when a window manager reparents the old icon.
+- **Calendar persistence.** The model test transfers USER between profiles
+  with distinct LOCAL settings. A visible row is anchored by meeting identity
+  and start time. The native recovery fixture starts online, restores cached
+  meetings without connectivity, then refreshes when the service returns.
+  These test meetings are synthetic. The Windows MSAA and GTK ATK checks
+  read the four picker names in English, Russian and English again. The GTK
+  check also verifies the visible header after each switch.
+- **WindowCatalog and Surface UI.** A list anchor records the row and the
+  offset on the device. The optional Surface test checks both supplied graph
+  variants. A cloned topology Event keeps its own origin and joins the
+  application's writable scope. The test replays the journal, reopens the
+  profile and verifies unchanged BACKING. See the [Apple checks](window-catalog-apple-canon-2026-12-19.md).
+- **MinimalApp.** The exporter, embedded test, headless transfer and native
+  Windows acceptance exercise the separate Main and Detail compositions.
+  The [distillation report](minimal-app-distillation-2026-12-19.md) and
+  [Apple results](minimal-app-apple-s0-2026-12-19.md) specify the entry points
+  and native coverage.
+- **Shared Chat.** The sender clones typed Events and the receiving runtime
+  validates them against its own supply. Wrong origins, replaced payloads,
+  missing origin data in checkpoints and supplied copies of constant
+  prefabs have rejection tests. The opt-in room replica stores portable
+  room objects and the device delivery ledger under distinct owners in one
+  atomic checkpoint. A transfer uses only room-owned records. The Windows
+  list presenter owns its
+  accessibility registration through teardown. The [native and Web report](shared-chat-english-canon-2026-12-19.md)
+  and [Apple report](shared-node-chat-apple-s0-2026-12-19.md) distinguish
+  local peers, physical devices and unsupported automation.
+- **Shared Editor.** The editor uses authored origins for document, title,
+  UI fault, session, push, mailbox and updater Events. The headless scenarios
+  exercise restore and prevent redelivery of acknowledged messages.
+  The Apple toolchain lacks the SwiftUI TextSelection API required by the
+  native editor. Its headless checks and the native SDK limitation are
+  recorded in the Apple report.
+- **UpdateLab.** The [device preset report](update-lab-device-presets-2026-12-19.md)
+  covers the two supported desktop targets. Windows and Linux each passed
+  44 lifecycle processes, 16 installed bitmap processes and two unit binaries.
+  Device presets passed 12 Windows and 13 Linux processes. These checks use
+  their own executable versions and profiles.
+- **Optional desktop examples.** Dynamic Objects clones its Add and Remove
+  Events from typed references authored by the supply exporter. The headless
+  test covers new identities, constant origins, a repeated removal, replay
+  and a USER transfer to another LOCAL. The Windows main-window and dynamic
+  consumers opened their embedded graphs and passed the native smoke tests.
+
+## Integrated runs
+
+| Revision | Configuration and coverage | Result |
+| --- | --- | --- |
+| `c8e7f9bb` | Windows x64 Debug, selected headless and Win32 CTest targets | 25/25 |
+| `08c92335` | Windows x64 MinSizeRel, Calendar headless and Win32, embedded ChatSession and SharedSync | 10/10 |
+| `c8e7f9bb` | Linux x64 Debug under WSL, selected headless and GTK tests on Xvfb with Openbox | 73/73 |
+| `08c92335` | Windows Debug Shared Chat UI model, two-profile checkpoint and two native local peers | All three passed |
+| `08c92335` | GTK WindowCatalog with a native scroll, cold restart, missing row and restored USER | All five launches passed |
+
+The GTK catalog retained the row at index 8 and its 7-pixel offset. Replacing
+USER with a smaller catalog left the device's anchor dormant. Restoring the
+original USER brought the row back to the same offset. The test compared
+USER bytes before and after scrolling and checked that importing USER left
+the recipient's LOCAL file intact.
+
+The selected suites use separate Debug and MinSizeRel build directories.
+The desktop checks enable `BUILD_TESTING`, `APPTRAVERSE_BUILD_EXAMPLES` and
+`APPTRAVERSE_BUILD_CALENDAR_DEMO`. The optional desktop examples also need
+`APPTRAVERSE_BUILD_LEGACY_EXAMPLES`. Windows Chat fixture targets use
+`APPTRAVERSE_BUILD_WIN32_CHAT_FIXTURES`. The Linux run enables
+`APPTRAVERSE_BUILD_SHARED_EDITOR`. The GTK tray regression requires Xvfb,
+Openbox and X11. It starts a private panel and ends that panel process
+while the calendar is hidden.
