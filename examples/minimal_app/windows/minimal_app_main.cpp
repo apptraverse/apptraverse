@@ -3,55 +3,38 @@
 #endif
 #include <windows.h>
 
-#include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <string_view>
 
-#include "apptraverse/platform/windows/win_ui_environment.h"
 #include "apptraverse/application_model_runtime.h"
+#include "apptraverse/desktop_profile.h"
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/windows/win_application_host.h"
+#include "apptraverse/platform/windows/win_ui_environment.h"
 
 #include "minimal_app_desktop_close.h"
 #include "minimal_app_lifecycle.h"
 #include "minimal_app_registration.h"
-#include "minimal_application.h"
-#include "apptraverse/ui/ui_window_presenter.h"
-#if defined(APPTRAVERSE_MINIMAL_APP_DEBUG_BOOTSTRAP)
-#include "minimal_app_distillation.h"
-#endif
-
-namespace {
-
-std::filesystem::path DefaultStateDir() {
-  wchar_t module_path[MAX_PATH]{};
-  DWORD const len = GetModuleFileNameW(nullptr, module_path, MAX_PATH);
-  if (len == 0 || len >= MAX_PATH) {
-    apptraverse::WriteFatalStderr("fatal: cannot resolve application directory\n");
-    std::abort();
-  }
-  return std::filesystem::path{module_path}.parent_path() /
-         "minimal_app_s1_controls_state";
-}
-
-}  // namespace
 
 int main(int argc, char** argv) {
   FreeConsole();
   apptraverse::example::minimal::RegisterMinimalApplicationTypes();
 
-  std::filesystem::path state_dir = DefaultStateDir();
+  std::optional<apptraverse::DesktopProfileDirectories> profile;
   for (int i = 1; i < argc; ++i) {
-    std::string_view arg{argv[i]};
-#if defined(APPTRAVERSE_MINIMAL_APP_DEBUG_BOOTSTRAP)
-    if (arg == "--distill-only" && i + 1 < argc) {
-      apptraverse::example::minimal::DistillMinimalApplication(argv[++i]);
-      return 0;
+    if (std::string_view{argv[i]} != "--state-dir" || i + 1 == argc ||
+        argv[i + 1][0] == '\0') {
+      apptraverse::WriteFatalStderr("usage: MinimalApp [--state-dir <profile-directory>]\n");
+      return 2;
     }
-#endif
-    if (arg == "--state-dir" && i + 1 < argc) {
-      state_dir = argv[++i];
-    }
+    std::filesystem::path const state_dir = argv[++i];
+    profile = apptraverse::DesktopProfileDirectories{state_dir, state_dir / "local"};
+  }
+  if (!profile) profile = apptraverse::ResolveDesktopProfile("MinimalApp");
+  if (!profile) {
+    apptraverse::WriteFatalStderr("fatal: cannot resolve MinimalApp USER and LOCAL directories\n");
+    return 1;
   }
 
   apptraverse::ui::windows::EnsureWinProcessDpiAwareness();
@@ -63,7 +46,7 @@ int main(int argc, char** argv) {
   apptraverse::windows::WinApplicationHostCallbacks callbacks;
   callbacks.run_model = [&](apptraverse::ApplicationPublishedCallback on_published) {
     model_exit_status = apptraverse::example::minimal::RunMinimalApplicationModel(
-        state_dir, runtime, on_published, startup_environment);
+        *profile, runtime, on_published, startup_environment);
   };
   callbacks.request_stop = [&] { runtime.RequestStop(); };
   callbacks.on_desktop_window_close =

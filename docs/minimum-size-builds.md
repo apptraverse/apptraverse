@@ -33,9 +33,9 @@ recipe is tied to the measured v143 toolset. The prior measured executable was
 607,744 bytes; a new toolchain/source/supply requires a new measurement.
 
 Run from the repository root in that x86 developer PowerShell. Prepare both
-matching supplies with the existing Debug `*_load_only` targets: they build
-the ordinary Debug producers and invoke their `--distill-only` modes. The root
-consumer configure needs both headers even when only WindowCatalog is built.
+matching supplies in a Debug build. The WindowCatalog load-only target prepares
+its header. The MinimalApp supply target invokes its standalone exporter. The
+root consumer configure needs both headers even when only WindowCatalog is built.
 Reuse an existing matching x86 Debug build and its headers when available;
 reuse the existing CPM dependency cache with `-DCPM_SOURCE_CACHE=...` when needed.
 The optional `APPTRAVERSE_BUILD_EVOLUTION_TESTS=OFF` keeps this build focused.
@@ -47,7 +47,7 @@ cmake -S . -B build/win32-ninja-msvc-debug -G Ninja `
   -DAPPTRAVERSE_BUILD_AETHER_LINK=OFF -DAPPTRAVERSE_BUILD_SHARED_NODE_CHAT=OFF `
   -DAPPTRAVERSE_BUILD_EVOLUTION_TESTS=OFF
 cmake --build build/win32-ninja-msvc-debug --target `
-  win32_window_catalog_demo_load_only win32_minimal_app_load_only
+  win32_window_catalog_demo_load_only apptraverse_minimal_app_embedded_supply
 $catalogSupply = (Resolve-Path "build/win32-ninja-msvc-debug/examples/window_catalog/generated_distilled/embedded_distilled_window_catalog_supply.h").Path
 $minimalSupply = (Resolve-Path "build/win32-ninja-msvc-debug/examples/minimal_app/windows/generated_distilled/embedded_distilled_minimal_app_supply.h").Path
 cmake -S . -B build/win32-ninja-msvc-minimum -G Ninja `
