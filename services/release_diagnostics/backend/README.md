@@ -1,11 +1,9 @@
 # Native release/account service source
 
-This source-only snapshot contains the complete native service, CLI, protocol,
-portable note graph dependency and browser console sources. No private identity,
-account database, credential, compiled binary or generated WASM is included.
-It is staged from the authorized standalone SimpleNote tree by
-`../stage_backend.py` and depends on the AppTraverse checkout containing this
-directory.
+This source snapshot contains the native account and diagnostics service, CLI,
+protocol, portable note graph dependency and browser console. It depends on the
+public AppTraverse checkout containing this directory. The [distribution RPC guide](../DISTRIBUTION_RPC.md)
+describes how the CLI connects to a distribution-enabled authority.
 
 Use an existing compatible configured build when updating the test service, or
 explicitly configure a new source build when the operator needs one:

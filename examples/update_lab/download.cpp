@@ -106,7 +106,7 @@ void TransferWorker::Transfer(TransferRequest request) {
   std::unique_ptr<AetherPeer> peer;
   std::unique_ptr<Frame> incoming;
   std::uint64_t expected_request = 0;
-  auto const local_store = AppStore(local_source_, app_);
+  auto local_store = AppStore(local_source_, app_);
   std::optional<Catalog> local_catalog;
   auto open_catalog = [&] {
     if (local_catalog) return true;
@@ -115,17 +115,6 @@ void TransferWorker::Transfer(TransferRequest request) {
     if (!ReadFile(local_store / "catalog.bin", bytes) || !ReadCatalog(bytes, catalog)) return false;
     local_catalog = std::move(catalog);
     return true;
-  };
-  auto read_local_block = [&](Catalog const& catalog, std::string const& id, std::uint64_t offset,
-                             std::uint64_t size, Bytes& payload) {
-    auto component = FindComponent(catalog, id);
-    if (!component || component->size != size || offset >= size) return false;
-    std::ifstream input{local_store / component->path, std::ios::binary};
-    auto count = std::min(kChunkSize, size - offset);
-    payload.resize(static_cast<std::size_t>(count));
-    input.seekg(static_cast<std::streamoff>(offset));
-    input.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(count));
-    return bool(input);
   };
   auto fetch = [&](Frame request_frame, Frame& response) -> bool {
     if (!app_.empty()) request_frame.id = "apps/" + app_ + "/" + request_frame.id;
@@ -289,18 +278,27 @@ void TransferWorker::Transfer(TransferRequest request) {
       auto until = start + std::chrono::microseconds{size * 1000000 / rate};
       while (!canceled() && Clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds{10});
     };
+    std::ifstream local_file;
+    if (!local_source_.empty() && file.received < file.size) {
+      auto component = open_catalog() ? FindComponent(*local_catalog, id) : nullptr;
+      if (!component || component->size != file.size) { error("Local component unavailable: " + id); return; }
+      local_file.open(local_store / component->path, std::ios::binary);
+      if (!local_file) { error("Cannot open local component: " + id); return; }
+    }
     while (file.received < file.size && !canceled()) {
       auto started = Clock::now();
       auto block = file.received / kChunkSize;
       auto block_start = block * kChunkSize;
+      auto block_size = std::min(kChunkSize, file.size - block_start);
       Bytes payload;
-      if (!local_source_.empty()) {
-        if (!(open_catalog() && read_local_block(*local_catalog, id, block_start, file.size, payload))) {
-          error("Cannot read local component: " + id); return;
-        }
+      if (local_file.is_open()) {
+        payload.resize(static_cast<std::size_t>(block_size));
+        local_file.seekg(static_cast<std::streamoff>(block_start));
+        local_file.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(block_size));
+        if (!local_file) { error("Cannot read local component: " + id); return; }
       } else {
         if (!fetch({protocol, RequestChunk, id, block, {}}, response)) { error("Component download failed: " + id + (peer ? peer->Diagnostics() : "")); return; }
-        if (response.kind != Chunk || response.payload.size() != std::min(kChunkSize, file.size - block_start)) {
+        if (response.kind != Chunk || response.payload.size() != block_size) {
           error("Invalid component block: " + id); return;
         }
         payload = std::move(response.payload);

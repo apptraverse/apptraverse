@@ -35,12 +35,11 @@ python tools/test_update_lab.py --windows-bin <bin> --store <classic-store> --ru
 python tools/test_bitmap_lifecycle.py --bin <bin> --run <result-dir>
 python tools/test_update_lab_presets.py --bin <bin> --run <result-dir>
 python tools/test_update_lifecycle.py --bin <bin> --seeds <preset-store> --store <preset-store> --app lifecycle-presets-test --run <result-dir> --preset-quality-only
-python tools/test_update_lab_publish_https.py --publisher <update_lab_pack.exe> --powershell pwsh --device-presets
 ```
 
 Linux uses the same process scripts with native binaries, `--linux-bin <bin>`
-for the classic matrix, and Xvfb for the GTK interaction. For the TLS test use
-`python3 tools/test_update_lab_publish_https.py --publisher <update_lab_pack> --device-presets`.
+for the classic matrix, and Xvfb for the GTK interaction. The HTTPS publication
+test is part of the Distribution Service test suite.
 
 ## Verification
 

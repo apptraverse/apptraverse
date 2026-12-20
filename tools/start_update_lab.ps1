@@ -1,11 +1,12 @@
+[CmdletBinding(DefaultParameterSetName = 'Files')]
 param(
     [string]$BuildDirectory = "build/win-update-lab",
     [string]$Profile = "artifacts/update-lab/lzma1-device-windows",
     [string]$Installation = "artifacts/update-lab/lzma1-installation-windows",
     [ValidateRange(0, 3)][int]$InitialRelease = 0,
     [string]$StoreDirectory = "artifacts/update-lab/lzma1-releases",
-    [switch]$FileSource,
-    [string]$Provider
+    [Parameter(ParameterSetName = 'Files')][switch]$FileSource,
+    [Parameter(Mandatory, ParameterSetName = 'Aether')][ValidatePattern('\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z')][string]$Provider
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path $PSScriptRoot -Parent

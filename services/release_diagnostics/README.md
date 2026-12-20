@@ -69,7 +69,7 @@ generation, so a concurrent export cannot silently mix two detail snapshots.
 
 ## Changed sources and wire protocol
 
-The complete sources are in `backend/`. `simplenote.patch` carries equivalent changes for an existing external checkout at the matching base.
+The buildable diagnostics and account backend, protocol, clients and console are in `backend/`. `simplenote.patch` carries a partial source overlay for an external checkout at the matching base. The [distribution publication RPC](DISTRIBUTION_RPC.md) documents the public publisher interface.
 
 - `native/protocol.h`: new commands 24 (`DiagnosticsSummary`), 25
   (`DiagnosticsDetails`) and 26 (`DeclareTelemetryBuild`); RecordInstall 14 has
@@ -118,12 +118,9 @@ rejection). The same six exporter tests passed on the test VM. The updated nativ
 
 ## Test VM deployment
 
-1. Build the bundled sources using the command above. For an external checkout at the original base, apply the compatibility patch once before building.
+1. Build and test the bundled sources. For an existing compatible build of this source snapshot, use the configured build directory.
 
    ```bash
-   cd "$NOTE_SOURCE"
-   git apply --check "$APPTRAVERSE_SOURCE/services/release_diagnostics/simplenote.patch"
-   git apply "$APPTRAVERSE_SOURCE/services/release_diagnostics/simplenote.patch"
    cmake --build "$NOTE_BUILD" --config Debug --target simplenote_service simplenote_cli simplenote_test
    env -u SIMPLENOTE_TEST_ADMIN "$NOTE_BUILD/native/simplenote_test"
    ```
@@ -309,7 +306,7 @@ owner/developer/viewer roles, sender/token/app isolation, independent desktop/we
 CAS conflicts, rotation, disable and the production verifier process boundary.
 The audience-selection boundary test deliberately uses an isolated trusted test
 subprocess; cryptography/official issuer verification has separate Python tests.
-The three native test programs passed on Linux. The isolated Google verifier passed five cryptographic tests on the test VM. On that VM the provider-grant test also passed and the upgraded service restored its public endpoint. Interactive Google sign-in requires the application's registered client ID and user consent. Refresh the complete source snapshot with `stage_backend.py`.
+The three native test programs passed on Linux. The isolated Google verifier passed five cryptographic tests on the test VM. On that VM the provider-grant test also passed and the upgraded service restored its public endpoint. Interactive Google sign-in requires the application's registered client ID and user consent.
 
 ## Signed capabilities for PUSH
 
