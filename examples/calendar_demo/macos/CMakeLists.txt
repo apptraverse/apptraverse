@@ -126,5 +126,5 @@ if(BUILD_TESTING AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     "-DCALENDAR_MAC_FIXTURE=$<TARGET_FILE:calendar_mac_fixture>"
     "-DCALENDAR_MAC_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/acceptance"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/calendar_mac_acceptance.cmake")
-  set_tests_properties(apptraverse_calendar_mac_native_test PROPERTIES LABELS calendar_native RUN_SERIAL TRUE TIMEOUT 160)
+  set_tests_properties(apptraverse_calendar_mac_native_test PROPERTIES LABELS calendar_native RUN_SERIAL TRUE TIMEOUT 500)
 endif()

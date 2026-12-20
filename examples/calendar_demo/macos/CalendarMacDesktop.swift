@@ -41,6 +41,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         host.nativeWindowDidBind = { [weak self] token, window in
             self?.observeWindow(window, token: token)
         }
+        host.setQuitTitle(quitTitle)
         host.willStopSession = { [weak self] in self?.stop() }
         notifications?.delegate = self
     }
@@ -75,6 +76,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         let previous = state
         objectWillChange.send()
         content.state = value
+        if previous?.language != value.language { host.setQuitTitle(quitTitle) }
         if previous == nil {
             installContent(value)
             appearanceObserver = NSApplication.shared.observe(\.effectiveAppearance, options: [.new]) {
@@ -221,7 +223,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
     }
 
     public var statusMenuTitle: String { localized("Google Calendar", "Календарь Google") }
-    public var quitTitle: String { localized("Quit Calendar", "Выйти из календаря") }
+    private var quitTitle: String { localized("Quit Calendar", "Выйти из календаря") }
 
     public var statusMenu: some View {
         Group {
