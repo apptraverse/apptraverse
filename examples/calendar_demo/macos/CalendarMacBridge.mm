@@ -1,7 +1,8 @@
 #import "CalendarMacBridge.h"
 
-#include <filesystem>
+#include <atomic>
 #include <cstdlib>
+#include <filesystem>
 
 #include "apptraverse/desktop_profile.h"
 #include "apptraverse/embedded_application_model_session.h"
@@ -43,6 +44,7 @@ using namespace apptraverse::example::calendar;
 @property(nonatomic, readwrite) BOOL refreshEnabled;
 @property(nonatomic, readwrite) NSInteger language, theme, horizon, period, status, meetingCount, topRow;
 @property(nonatomic, readwrite) int64_t lastSync;
+@property(nonatomic, readwrite) NSString* topMeeting;
 @property(nonatomic, readwrite) NSString *statusText, *clockText, *nextMeetingText, *reminderTitle, *reminderURL;
 @property(nonatomic, readwrite) NSArray<ATMacCalendarChoice*>* choices;
 @property(nonatomic, readwrite) NSArray<ATMacCalendarRow*>* rows;
@@ -90,6 +92,7 @@ ATMacCalendarState* ProjectCalendar(CalendarApplication& calendar) {
   result.horizon = calendar.local.view->horizon_index;
   result.period = calendar.local.view->period_index;
   result.topRow = calendar.local.view->top_row;
+  result.topMeeting = NativeText(calendar.local.view->top_meeting);
   result.status = static_cast<int>(calendar.status);
   result.meetingCount = calendar.controls.meetings->rows.size();
   result.lastSync = calendar.user_state->last_sync_unix_seconds;
@@ -166,6 +169,17 @@ struct CalendarMacSession {
   DesktopProfileDirectories profile;
   ApplicationModelRuntime runtime;
   ModelObjectProxy proxy{[this](auto work) { runtime.Post(std::move(work)); }};
+  std::atomic_bool clock_pending{false};
+
+  void Tick() {
+    // Advancing uses the current wall time, so pending ticks can share one model command.
+    if (clock_pending.exchange(true)) return;
+    bool const accepted = runtime.TryPost([this](ae::Domain& domain) {
+      domain.Find(kCalendarRootId).as<CalendarApplication>()->AdvanceClock();
+      clock_pending.store(false);
+    });
+    if (!accepted) clock_pending.store(false);
+  }
 
   int Run(ApplicationPublishedCallback publish, ui::UiDeviceEnvironment const& startup) {
     ae::RamDomainStorage user, local;
@@ -302,7 +316,7 @@ void ATRegisterMacCalendarApplication(void) { RegisterMacCalendar(); }
         environment, ui::UiEnvironmentReason::kSystemNotification);
   });
 }
-- (void)tick { _session->proxy.Invoke(kCalendarRootId, &CalendarApplication::AdvanceClock); }
+- (void)tick { _session->Tick(); }
 - (void)acknowledge:(uint64_t)sequence {
   _session->proxy.Invoke(kCalendarRootId, &CalendarApplication::AcknowledgeReminder, sequence);
 }

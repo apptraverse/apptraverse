@@ -28,6 +28,7 @@
 #include "calendar_service.h"
 #include "common/google_json.h"
 #ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+#include <charconv>
 #include <ctime>
 #include <filesystem>
 #include "tests/calendar_fixture_events.h"
@@ -641,6 +642,29 @@ std::vector<CalendarEvent> FixtureEvents(bool recovered) {
   }
   return events;
 }
+
+std::vector<CalendarEvent> FixtureSameLabelEvents(bool reordered) {
+  auto const timestamp = Environment("APPTRAVERSE_CALENDAR_FIXTURE_REORDER_TIMESTAMP");
+  auto const* end = timestamp.data() + timestamp.size();
+  std::int64_t run_start{};
+  auto const parsed = std::from_chars(timestamp.data(), end, run_start);
+  if (parsed.ec != std::errc{} || parsed.ptr != end || run_start <= 0) {
+    std::fputs("Calendar reorder fixture requires a shared UNIX timestamp\n", stderr);
+    std::abort();
+  }
+
+  std::vector<CalendarEvent> events;
+  events.reserve(kFixtureEventCount);
+  for (std::size_t index = 0; index < kFixtureEventCount; ++index) {
+    // The anchor and the preceding meeting are identical except for their IDs.
+    auto const minute = static_cast<std::int64_t>(index == 4 ? 3 : index);
+    auto const start = run_start + 1800 + 60 * minute;
+    events.push_back({"same-label-" + std::to_string(index), "Parallel meeting",
+                      {}, start, start + 1800, false});
+  }
+  if (reordered) std::swap(events[3].id, events[4].id);
+  return events;
+}
 #endif
 
 }  // namespace
@@ -704,6 +728,11 @@ class CalendarService::Impl {
 #endif
     }
     auto next_refresh = Clock::now();
+#ifdef APPTRAVERSE_CALENDAR_TEST_FIXTURE
+    // In cold recovery only the native Refresh button may fetch during the test.
+    if (Environment("APPTRAVERSE_MAC_CALENDAR_TEST_PHASE") == "reorder")
+      next_refresh += kRefreshInterval;
+#endif
     for (;;) {
       auto command = CalendarCommand::Refresh;
       Cancellation operation;
@@ -809,7 +838,11 @@ class CalendarService::Impl {
       return;
     }
     if (snapshot_.status != CalendarStatus::Ready) {
-      snapshot_.events = FixtureEvents(snapshot_.status == CalendarStatus::Offline);
+      auto const phase = Environment("APPTRAVERSE_MAC_CALENDAR_TEST_PHASE");
+      if (phase == "reorder-seed" || phase == "reorder")
+        snapshot_.events = FixtureSameLabelEvents(phase == "reorder");
+      else
+        snapshot_.events = FixtureEvents(snapshot_.status == CalendarStatus::Offline);
     }
     Publish(CalendarStatus::Ready);
 #else

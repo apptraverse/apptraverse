@@ -7,7 +7,27 @@ import AppTraverseMacUI
 @_exported import AppTraverseCalendarMacBridge
 
 private final class CalendarContent: ObservableObject {
-    @Published var state: ATMacCalendarState?
+    struct ListGeneration: Equatable {
+        let firstRow: UInt64
+        let anchorRevision: UInt64
+    }
+
+    @Published private(set) var state: ATMacCalendarState?
+    private var anchorRevision: UInt64 = 0
+
+    var listGeneration: ListGeneration? {
+        guard let first = state?.rows.first else { return nil }
+        return ListGeneration(firstRow: first.identity, anchorRevision: anchorRevision)
+    }
+
+    func apply(_ value: ATMacCalendarState) {
+        // A provider refresh can move the same meeting while leaving the row controls in place.
+        if let previous = state, !value.topMeeting.isEmpty, previous.topMeeting == value.topMeeting,
+           previous.topRow != value.topRow, previous.rows.first?.identity == value.rows.first?.identity {
+            anchorRevision += 1
+        }
+        state = value
+    }
 }
 
 public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
@@ -79,7 +99,7 @@ public final class CalendarMacDesktop: NSObject, ObservableObject, UNUserNotific
         guard !stopping else { return }
         let previous = state
         objectWillChange.send()
-        content.state = value
+        content.apply(value)
         if previous?.language != value.language { updateApplicationQuitTitle() }
         if previous == nil {
             installContent(value)
@@ -310,12 +330,12 @@ private struct CalendarMeetingList: View {
     @ObservedObject var content: CalendarContent
     let reportTopRow: (UInt64) -> Void
     @Environment(\.colorSchemeContrast) private var contrast
-    @State private var restoredRows: UInt64?
+    @State private var restoredRows: CalendarContent.ListGeneration?
     @State private var lastTop: UInt64?
 
     var body: some View {
         if let state = content.state {
-            let generation = state.rows.first?.identity
+            let generation = content.listGeneration
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -352,22 +372,22 @@ private struct CalendarMeetingList: View {
         }
     }
 
-    private func record(_ row: UInt64?, generation: UInt64?) {
+    private func record(_ row: UInt64?, generation: CalendarContent.ListGeneration?) {
         guard let row, let generation, restoredRows == generation else { return }
         DispatchQueue.main.async {
-            guard restoredRows == generation, content.state?.rows.first?.identity == generation,
+            guard restoredRows == generation, content.listGeneration == generation,
                   lastTop != row else { return }
             lastTop = row
             reportTopRow(row)
         }
     }
 
-    private func restore(_ reader: ScrollViewProxy, generation: UInt64?) {
+    private func restore(_ reader: ScrollViewProxy, generation: CalendarContent.ListGeneration?) {
         restoredRows = nil
         lastTop = nil
         guard let generation else { return }
         DispatchQueue.main.async {
-            guard let state = content.state, state.rows.first?.identity == generation else { return }
+            guard let state = content.state, content.listGeneration == generation else { return }
             let index = min(max(0, state.topRow), state.rows.count - 1)
             let identity = state.rows[index].identity
             lastTop = identity
