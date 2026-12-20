@@ -102,12 +102,14 @@ private final class CatalogScenario {
         }
     }
 
-    private func captureLayout(_ window: NSWindow, _ name: String) {
+    @discardableResult
+    private func captureLayout(_ window: NSWindow, _ name: String, width: CGFloat? = nil) -> Bool {
         let file = evidence.appendingPathComponent(name + ".png")
-        if let image = CGWindowListCreateImage(.null, .optionIncludingWindow,
-            CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .bestResolution]) {
-            try! NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: file)
-        }
+        guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow,
+            CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .bestResolution]) else { return false }
+        if let width, abs(CGFloat(image.width) / window.backingScaleFactor - width) > 1 { return false }
+        try! NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: file)
+        return true
     }
 
     private func menuItem(_ title: String, in menu: NSMenu?) -> NSMenuItem? {
@@ -502,6 +504,25 @@ private final class CatalogScenario {
         precondition(catalogWindow !== childWindow)
         captureLayout(catalogWindow, phase + "-main")
         captureLayout(childWindow, phase + "-child")
+        let catalog = main!
+        let ids = (catalog.buttons.map(\.controlID) + catalog.lists.map(\.controlID)).map { NSNumber(value: $0) }
+        let initialFrame = catalogWindow.frame
+        let initialWidth = catalog.clientSize!.width
+        catalogWindow.setContentSize(CGSize(width: 310, height: 570))
+        await wait("narrow native resize places only the catalog actions below its list") {
+            guard let viewport = catalog.clientSize, viewport.width == 310,
+                  catalogWindow.frame.width == 310 else { return false }
+            let layout = catalog.layout.solveViewport(viewport, controlIDs: ids) { _, _ in .zero }
+            return layout.frame(forControl: 5002).minY > layout.frame(forControl: 5001).maxY &&
+                self.childControlsMatch(self.child(1))
+        }
+        await wait("WindowServer has rendered the narrow catalog frame") {
+            self.captureLayout(catalogWindow, phase + "-narrow", width: 310)
+        }
+        catalogWindow.setFrame(initialFrame, display: true)
+        await wait("restoring the native frame restores the catalog viewport") {
+            catalog.clientSize?.width == initialWidth
+        }
         host.requestStop()
     }
 
