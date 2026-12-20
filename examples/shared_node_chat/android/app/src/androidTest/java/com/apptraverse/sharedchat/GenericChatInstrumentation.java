@@ -17,6 +17,13 @@ import android.view.inputmethod.InputConnection;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Button;
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +32,8 @@ import java.util.concurrent.TimeUnit;
 public final class GenericChatInstrumentation extends Instrumentation {
   private static final String LOCAL_PEER_UID = "00000000-0000-4000-8000-000000000002";
   private static final String PEER_REPLY = "peer-reply \u041f\u0440\u0438\u0432\u0435\u0442 \ud83c\udf0d";
+  private static final byte[] EXPERIMENTAL_LOCAL_SENTINEL =
+      "earlier experimental LOCAL fixture".getBytes(StandardCharsets.UTF_8);
   private Bundle arguments;
   private Activity activity;
   private final LifecycleProbe lifecycle = new LifecycleProbe();
@@ -60,6 +69,8 @@ public final class GenericChatInstrumentation extends Instrumentation {
       boolean fixtureHost = "fixture_host".equals(mode);
       if (fixtureJoin || fixtureHost)
         check(BuildConfig.LOCAL_CHAT_FIXTURE, "fixture mode requires the local APK");
+      if (BuildConfig.LOCAL_CHAT_FIXTURE && "local_prepare".equals(mode))
+        prepareExperimentalLocal(profile);
       activity = launch(profile, mode.startsWith("local_"), !fixtureJoin);
       if (fixtureJoin) joinLocalPeer();
       await(() -> value(108) != null && value(108).isEnabled(), "connected room");
@@ -294,9 +305,40 @@ public final class GenericChatInstrumentation extends Instrumentation {
       return dark != null && dark.isChecked();
     });
   }
+  private File profileRoot(String profile) {
+    check(profile.matches("[A-Za-z0-9_-]+"), "private fixture profile name");
+    return new File(getTargetContext().getFilesDir(), profile);
+  }
+
+  private File experimentalLocalFile(String profile) {
+    return new File(profileRoot(profile), "local/user.bin");
+  }
+
+  private void prepareExperimentalLocal(String profile) throws IOException {
+    File file = experimentalLocalFile(profile);
+    File directory = file.getParentFile();
+    check(directory.isDirectory() || directory.mkdirs(), "experimental LOCAL fixture directory");
+    if (file.createNewFile()) {
+      try (FileOutputStream output = new FileOutputStream(file)) {
+        output.write(EXPERIMENTAL_LOCAL_SENTINEL);
+      }
+    }
+    verifyExperimentalLocal(profile);
+  }
+
+  private void verifyExperimentalLocal(String profile) throws IOException {
+    byte[] actual = new byte[EXPERIMENTAL_LOCAL_SENTINEL.length];
+    try (DataInputStream input = new DataInputStream(
+        new FileInputStream(experimentalLocalFile(profile)))) {
+      input.readFully(actual);
+      check(Arrays.equals(actual, EXPERIMENTAL_LOCAL_SENTINEL) && input.read() == -1,
+          "earlier experimental LOCAL bytes are preserved");
+    }
+  }
+
   private void verifyLocalPreferences(String profile, boolean prepare) throws Exception {
     String uid = text(101);
-    check(uid.matches("[0-9a-f-]{36}"), "nonempty SDK identity");
+    check(uid.matches("[0-9a-f-]{36}"), "nonempty endpoint UID");
     if (prepare) {
       setText("local-business-message");
       onUi(() -> {
@@ -322,17 +364,21 @@ public final class GenericChatInstrumentation extends Instrumentation {
       });
       await(() -> onUi(owner::isDestroyed), "onStop/final LOCAL completed");
     } else {
-      check(uid.equals(arguments.getString("expectedUid")), "SDK identity cold restore");
+      check(uid.equals(arguments.getString("expectedUid")), BuildConfig.LOCAL_CHAT_FIXTURE
+          ? "fixture endpoint UID across cold start" : "SDK identity cold restore");
       check(!Integer.toString(android.os.Process.myPid()).equals(arguments.getString("oldPid")),
           "new cold process");
       check(text(106).isEmpty() && text(107).isEmpty(), "business/draft absent after cold process");
       await(this::nativeDarkChecked, "native LOCAL Dark cold restore");
     }
-    java.io.File root = new java.io.File(getTargetContext().getFilesDir(), profile);
-    check(new java.io.File(root, "local/user.bin").isFile(), "ordinary native LOCAL file");
-    check(!new java.io.File(root, "user.bin").exists()
-            && !new java.io.File(root, "transport/user.bin").exists(),
-        "no business files");
+    File root = profileRoot(profile);
+    check(new File(root, "ui-s0/local/user.bin").isFile(), "current S0 Android LOCAL file");
+    check(!new File(root, "user.bin").exists()
+            && !new File(root, "ui-s0/user.bin").exists()
+            && !new File(root, "transport/user.bin").exists(),
+        "default Android language has no USER file and business stays in RAM");
+    if (BuildConfig.LOCAL_CHAT_FIXTURE)
+      verifyExperimentalLocal(profile);
   }
   private void verifyLongNativeInput() throws Exception {
     String ime = "imeabcdefghijklmnopqrstuvwxyz0123456789A";

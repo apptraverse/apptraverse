@@ -33,11 +33,9 @@ apptraverse::ui::UiLanguage SystemLanguage() {
              : apptraverse::ui::UiLanguage::kEnglish;
 }
 
-std::filesystem::path DefaultProfile(bool host, std::error_code& error) {
-  std::filesystem::path const legacy{"shared-chat-state"};
-  if (std::filesystem::exists(legacy, error) || error) return legacy;
+std::filesystem::path DefaultProfile(bool host) {
   return std::filesystem::path{g_get_user_data_dir()} /
-         "AppTraverse" / "SharedNodeChat" / (host ? "host" : "client");
+         "AppTraverse" / "SharedNodeChat" / "s0" / (host ? "host" : "client");
 }
 
 void NotifyNewMessage() {
@@ -179,8 +177,8 @@ int main(int argc, char** argv) {
   if (!distill_output.empty()) return gui::ExportUiSupply(distill_output);
 #endif
   std::error_code profile_error;
-  if (profile.empty()) profile = DefaultProfile(host, profile_error);
-  if (!profile_error) std::filesystem::create_directories(profile, profile_error);
+  if (profile.empty()) profile = DefaultProfile(host);
+  std::filesystem::create_directories(profile, profile_error);
   if (profile_error) {
     g_printerr("SharedNode Chat profile '%s': %s\n", profile.c_str(),
                profile_error.message().c_str());

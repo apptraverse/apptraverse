@@ -10,7 +10,6 @@
 #include "apptraverse/object_serialization.h"
 #include "apptraverse/overlay_domain_storage.h"
 #include "apptraverse/single_file_user_storage.h"
-#include "generated/chat_ui_events.h"
 #ifdef _WIN32
 #  include "apptraverse/platform/windows/win_ui_presenters.h"
 #  include "chat_windows_presenter.h"
@@ -231,7 +230,8 @@ int main() {
     CHECK(mirror.native.presenters.size() == 12);
     CHECK(mirror.native.text.front()->owner.id() == mirror.obj_id);
     CHECK(mirror.device_state.id() == app->device_state.id());
-    CHECK(mirror.transcript.id() == TranscriptStateId());
+    CHECK(mirror.profile_state.transcript.id() == TranscriptStateId());
+    CHECK(mirror.profile_state.preferences.id() == PreferencesId());
   }
   // Native serialization is still used for publication/replay in RAM. It does
   // not imply that a chat business graph may be written to a profile file.
@@ -255,11 +255,8 @@ int main() {
     // graph.
     ae::RamDomainStorage embedded_user, embedded_backing;
     auto const& supply = embedded_distilled::shared_chat_ui::kEmbeddedGraph;
-    auto const& event_supply = embedded_distilled::shared_chat_ui_events::kEmbeddedGraph;
     InstallEmbeddedDistilledBacking(embedded_backing, supply);
-    InstallEmbeddedDistilledBacking(embedded_backing, event_supply);
     auto constant_ids = EmbeddedSupplyConstantIdSet(supply);
-    constant_ids.merge(EmbeddedSupplyConstantIdSet(event_supply));
     OverlayDomainStorage overlay{embedded_user, embedded_backing,
                                  std::move(constant_ids)};
     CHECK(overlay.IsConstantObject(EventPrefabId()));

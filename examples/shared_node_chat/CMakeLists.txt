@@ -21,6 +21,10 @@ if(NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
     target_link_libraries(apptraverse_chat_apple_ui_exporter PRIVATE apptraverse)
     target_compile_definitions(apptraverse_chat_apple_ui_exporter PRIVATE
       APPTRAVERSE_CHAT_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
+    if(WIN32)
+      target_sources(apptraverse_chat_apple_ui_exporter PRIVATE chat_windows_presenter.cpp)
+      target_link_libraries(apptraverse_chat_apple_ui_exporter PRIVATE apptraverse_ui_windows)
+    endif()
   endif()
 endif()
 if(BUILD_TESTING AND (WIN32 OR (APPLE AND NOT IOS)) AND

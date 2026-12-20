@@ -17,6 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)send;
 - (void)copyID;
 - (void)clipboardResult:(BOOL)success;
+- (void)observeTranscriptScrollWithMessageID:(NSString*)messageID
+    NS_SWIFT_NAME(observeTranscriptScroll(messageID:));
 #if TARGET_OS_OSX
 - (void)observeEnvironment;
 - (void)observeWindow:(id)window commit:(BOOL)commit;

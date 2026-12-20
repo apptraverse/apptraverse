@@ -4,14 +4,12 @@
 #include <filesystem>
 #include <iostream>
 #include <thread>
-#include "apptraverse/distilled_domain_export.h"
 #include "apptraverse/platform/linux/linux_presentation_host.h"
 #include "apptraverse/platform/linux/linux_ui_list_presenter.h"
 #include "apptraverse/platform/linux/linux_ui_push_button_presenter.h"
 #include "apptraverse/platform/linux/linux_ui_registration.h"
 #include "apptraverse/platform/linux/linux_ui_text_control_presenter.h"
 #include "apptraverse/platform/linux/linux_ui_window_presenter.h"
-#include "apptraverse/single_file_user_storage.h"
 #include "chat_controls.h"
 #include "chat_memory_transport.h"
 #include "chat_ui_session.h"
@@ -157,22 +155,6 @@ bool NativeMaximized(Fixture& fixture) {
   return gtk_window_is_maximized(GTK_WINDOW(fixture.Window()));
 }
 
-void WritePreWindowModeProfile(std::filesystem::path const& profiles) {
-  ae::RamDomainStorage local;
-  CHECK(LoadUserStorageFile(local, profiles / "host/local"));
-  auto const ids = CollectStoredObjectIds(local);
-  CHECK(ids.contains(gui::WindowModeStateId()));
-  for (auto id : ids) {
-    auto const scope = local.ReadObjectScope(id);
-    if (scope && scope->root_id == gui::WindowModeStateId()) {
-      // An older profile had no records for this root, including tombstones.
-      local.state.erase(id);
-      local.object_scopes.erase(id);
-    }
-  }
-  CHECK(!CollectStoredObjectIds(local).contains(gui::WindowModeStateId()));
-  CHECK(SaveUserStorageFile(local, profiles / "legacy/local"));
-}
 void VerifyWindow(Fixture& f, bool is_host) {
   auto const* root = f.session.Mirror();
   auto* window = f.Window();
@@ -474,7 +456,6 @@ int main(int argc, char** argv) {
     CHECK(std::filesystem::exists(profiles / "host/local/user.bin"));
     CHECK(!std::filesystem::exists(profiles / "host/user.bin"));
     CHECK(!std::filesystem::exists(profiles / "host/transport/user.bin"));
-    WritePreWindowModeProfile(profiles);
   }
   {
     Fixture f{profiles / "host", hub};
@@ -511,9 +492,9 @@ int main(int argc, char** argv) {
     }
     f.session.Stop();
   }
-  for (auto profile : {"host", "legacy"}) {
-    Fixture f{profiles / profile, hub};
-    f.stage = "restore ordinary mode from current or legacy LOCAL";
+  {
+    Fixture f{profiles / "host", hub};
+    f.stage = "restore ordinary mode from matching S0 LOCAL";
     f.session.Start();
     f.Until([&] {
       return f.session.Mirror() && gtk_widget_get_mapped(f.Window());
@@ -528,6 +509,6 @@ int main(int argc, char** argv) {
             << ", host and client composition, accessibility, appearance and DPI, "
                "copy command, join, bidirectional local delivery, focus, resize, "
                "stable idle layout, RAM restart, transcript anchor on reconnect, "
-               "and LOCAL cold restore, maximization and legacy profile upgrade"
+               "and S0 LOCAL cold restore and maximization"
             << (x11 ? " including window bounds\n" : "\n");
 }

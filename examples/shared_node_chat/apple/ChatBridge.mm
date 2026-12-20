@@ -113,6 +113,11 @@ static NSDictionary* ControlSnapshot(ControlState const& state) {
 - (void)send {if(!stopped)session->Proxy().Invoke(RootId(),&ChatUi::Send);}
 - (void)copyID {if(!stopped)session->Proxy().Invoke(RootId(),&ChatUi::Copy);}
 - (void)clipboardResult:(BOOL)ok {if(!stopped)session->Proxy().Invoke(RootId(),&ChatUi::ClipboardResult,static_cast<bool>(ok));}
+- (void)observeTranscriptScrollWithMessageID:(NSString*)messageID {
+  if (stopped) return;
+  session->Proxy().Invoke(RootId(), &ChatUi::ObserveTranscriptScroll,
+                          TranscriptAnchor{Utf8(messageID), 0});
+}
 #if TARGET_OS_OSX
 - (void)observeEnvironment {
   auto const* model = session->Mirror();
@@ -200,10 +205,21 @@ static NSDictionary* ControlSnapshot(ControlState const& state) {
   NSMutableArray* controls = [NSMutableArray arrayWithCapacity:model->controls.size()];
   for (auto const& state : model->controls)
     [controls addObject:ControlSnapshot(state)];
+  NSMutableArray<NSString*>* messageIDs =
+      [NSMutableArray arrayWithCapacity:model->message_ids.size()];
+  for (auto const& id : model->message_ids) [messageIDs addObject:Text(id)];
+  auto const transcriptAnchor = model->TranscriptScroll();
+  auto const transcriptPosition = model->ResolveTranscriptScroll();
+  NSString* resolvedMessageID = transcriptPosition
+      ? messageIDs[transcriptPosition->row] : @"";
+  auto const& device = *model->device_state;
+  auto const appearance = device.environment.high_contrast
+      ? apptraverse::ui::UiThemeMode::kAuto : device.appearance.theme;
   return @{@"loaded":@YES, @"controls":controls, @"labels":labels, @"title":Text(model->Title()),
     @"width":@(model->client_width()), @"height":@(model->client_height()), @"x":@(model->x()), @"y":@(model->y()),
     @"restoreWidth":@(model->restore_client_width()), @"restoreHeight":@(model->restore_client_height()),
     @"hasExplicitPlacement":@(model->HasExplicitPosition()),
+    @"appearance":@(static_cast<unsigned>(appearance)),
     @"uid":Text(data.uid), @"invite":Text(model->editing.invite),
     @"editRevision":@(model->editing.revision), @"copyRequest":@(model->copy_request),
     @"status":Text(model->Get(Control::Status).text),
@@ -211,6 +227,8 @@ static NSDictionary* ControlSnapshot(ControlState const& state) {
     @"tcp":@(diagnostics.tcp_path_verified), @"pending":@(diagnostics.pending_packets),
     @"pending_progress":@(diagnostics.pending_progress_packets),
     @"participants":controls[static_cast<unsigned>(Control::People)][@"rows"],
-    @"messages":controls[static_cast<unsigned>(Control::Messages)][@"rows"]};
+    @"messages":controls[static_cast<unsigned>(Control::Messages)][@"rows"],
+    @"messageIDs":messageIDs, @"transcriptAnchorID":Text(transcriptAnchor.message_id),
+    @"resolvedTranscriptID":resolvedMessageID};
 }
 @end

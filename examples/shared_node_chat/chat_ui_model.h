@@ -264,12 +264,49 @@ struct ChatNativePresentation {
   std::vector<ChatTextControl::ptr> text;
   std::vector<ChatActionButton::ptr> actions;
   std::vector<Presenter::ptr> presenters;
+  AE_REFLECT_MEMBERS(text, actions, presenters)
+};
+class ChatLanguageEvent;
+class ChatPreferences : public NodeFor<ChatPreferences> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatPreferences",
+                           ChatPreferences, Node, 0)
+ protected:
+  ChatPreferences() = default;
+
+ public:
+  explicit ChatPreferences(ae::ObjProp prop) : NodeFor{prop} {
+    SetObjectScope({obj_id, {}, false});
+  }
+  std::optional<ui::UiLanguage> language;
+  ae::ObjPtr<ChatLanguageEvent> language_event;
+  AE_OBJECT_REFLECT(AE_MMBR(language), AE_MMBR(language_event))
+  template <class D>
+  void Load(ae::Version<0>, D& d) { d(base_, language, language_event); }
+  template <class D>
+  void Save(ae::Version<0>, D& d) const { d(base_, language, language_event); }
+  void SetLanguage(std::optional<ui::UiLanguage> choice);
+  void Apply(ChatLanguageEvent const& event);
+};
+class ChatLanguageEvent : public EventFor<ChatPreferences, ChatLanguageEvent> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatLanguageEvent",
+                           ChatLanguageEvent, Event, 0)
+ protected:
+  ChatLanguageEvent() = default;
+
+ public:
+  explicit ChatLanguageEvent(ae::ObjProp prop) : EventFor{prop} {}
+  std::optional<ui::UiLanguage> language;
+  AE_OBJECT_REFLECT(AE_MMBR(language))
+};
+struct ChatProfileRoots {
+  ChatPreferences::ptr preferences;
+  ChatTranscriptState::ptr transcript;
   ChatWindowModeState::ptr window_mode;
-  AE_REFLECT_MEMBERS(text, actions, presenters, window_mode)
+  AE_REFLECT_MEMBERS(preferences, transcript, window_mode)
 };
 class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatUi", ChatUi,
-                           ui::UiDesktopWindow, 2)
+                           ui::UiDesktopWindow, 0)
  protected:
   ChatUi() = default;
   void OnClientSizeChanged() override;
@@ -288,33 +325,22 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
   ui::UiListContainer::ptr participants;
   std::uint64_t copy_request{};
   std::vector<std::string> message_ids;
-  ChatTranscriptState::ptr transcript;
+  ChatProfileRoots profile_state;
   AE_OBJECT_REFLECT(AE_MMBR(labels), AE_MMBR(presenters), AE_MMBR(controls),
                     AE_MMBR(connection), AE_MMBR(editing),
                     AE_MMBR(native), AE_MMBR(participants),
-                    AE_MMBR(copy_request), AE_MMBR(message_ids), AE_MMBR(transcript))
+                    AE_MMBR(copy_request), AE_MMBR(message_ids), AE_MMBR(profile_state))
   template <class D>
   void Load(ae::Version<0>, D& d) {
-    d(base_, labels, presenters, controls, connection, editing, native.text,
-      native.actions, native.presenters, participants, copy_request);
-    message_ids.clear();
-    transcript = {};
-    native.window_mode = {};
+    d(base_, labels, presenters, controls, connection, editing, native,
+      participants, copy_request, message_ids, profile_state);
     RequireLocalizedLabels();
   }
   template <class D>
   void Save(ae::Version<0>, D& d) const {
-    d(base_, labels, presenters, controls, connection, editing, native.text,
-      native.actions, native.presenters, participants, copy_request);
+    d(base_, labels, presenters, controls, connection, editing, native,
+      participants, copy_request, message_ids, profile_state);
   }
-  template <class D>
-  void Load(ae::Version<1>, D& d) { d(base_, message_ids, transcript); }
-  template <class D>
-  void Save(ae::Version<1>, D& d) const { d(base_, message_ids, transcript); }
-  template <class D>
-  void Load(ae::Version<2>, D& d) { d(base_, native.window_mode); }
-  template <class D>
-  void Save(ae::Version<2>, D& d) const { d(base_, native.window_mode); }
   std::string Text(Label label) const;
   void RequireLocalizedLabels() const;
   std::string Title() const;
@@ -333,7 +359,6 @@ class ChatUi : public NodeFor<ChatUi, ui::UiDesktopWindow> {
     AcceptTransport(ChatTransportUpdate{std::move(view)});
   }
   void CompleteSend(std::uint64_t revision, bool committed);
-  void RecoverInterruptedSend();
   void BindCompanionSupply();
   bool WindowMaximized() const;
   void ObserveWindowMaximized(bool maximized);
@@ -367,7 +392,7 @@ enum class Action : unsigned {
 };
 class ChatUiEvent : public EventFor<ChatUi, ChatUiEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::gui::ChatUiEvent", ChatUiEvent,
-                           Event, 1)
+                           Event, 0)
  protected:
   ChatUiEvent() = default;
 
@@ -385,17 +410,14 @@ class ChatUiEvent : public EventFor<ChatUi, ChatUiEvent> {
                     AE_MMBR(connection), AE_MMBR(message_ids))
   template <class D>
   void Load(ae::Version<0>, D& d) {
-    d(base_, action, text, second, flag, revision, first_value, connection);
-    message_ids.clear();
+    d(base_, action, text, second, flag, revision, first_value, connection,
+      message_ids);
   }
   template <class D>
   void Save(ae::Version<0>, D& d) const {
-    d(base_, action, text, second, flag, revision, first_value, connection);
+    d(base_, action, text, second, flag, revision, first_value, connection,
+      message_ids);
   }
-  template <class D>
-  void Load(ae::Version<1>, D& d) { d(base_, message_ids); }
-  template <class D>
-  void Save(ae::Version<1>, D& d) const { d(base_, message_ids); }
 };
 struct Presentation {
   virtual ~Presentation() = default;
@@ -406,8 +428,10 @@ struct Presentation {
   virtual void RemoveWindow() = 0;
 };
 inline ae::ObjId RootId() { return ae::ObjId{9500}; }
+inline ae::ObjId PreferencesId() { return ae::ObjId{9470}; }
+inline ae::ObjId LanguagePrefabId() { return ae::ObjId{9471}; }
 inline ae::ObjId EventPrefabId() { return ae::ObjId{9490}; }
-inline ae::ObjId TranscriptStateId() { return ae::ObjId{9491}; }
+inline ae::ObjId TranscriptStateId() { return ae::ObjId{9475}; }
 inline ae::ObjId TranscriptScrollPrefabId() { return ae::ObjId{9492}; }
 void EnsureUiRegistration();
 void BuildUiBacking(ae::RamDomainStorage& backing);

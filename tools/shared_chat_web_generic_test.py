@@ -57,8 +57,8 @@ def main():
         assert control(client,107).input_value()=='' and control(client,106).input_value()==''
         assert control(client,103).input_value()==''
         # The native business USER path is absent; LOCAL is an ordinary native file.
-        assert client.evaluate('FS.analyzePath("/shared-ui/client'+stamp+'/local/user.bin").exists')
-        assert not client.evaluate('FS.analyzePath("/shared-ui/client'+stamp+'/user.bin").exists')
+        assert client.evaluate('FS.analyzePath("/shared-chat-ui-s0/client'+stamp+'/local/user.bin").exists')
+        assert not client.evaluate('FS.analyzePath("/shared-chat-ui-s0/client'+stamp+'/user.bin").exists')
         assert not client.evaluate('FS.analyzePath("/shared-network/client'+stamp+'/user.bin").exists')
         client.wait_for_function('!document.querySelector(\'[data-apptraverse-control-id="104"]\').disabled',timeout=90000)
         assert control(client,101).input_value()==client_uid

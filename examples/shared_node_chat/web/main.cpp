@@ -4,10 +4,12 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <mutex>
+#include <optional>
 #ifdef APPTRAVERSE_CHAT_WEB_LOCAL_FIXTURE
 #include <algorithm>
 #include "chat_memory_transport.h"
 #endif
+#include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/platform/web/web_idbfs.h"
 #include "apptraverse/platform/web/web_presentation_host.h"
 #include "apptraverse/platform/web/web_ui_list_presenter.h"
@@ -17,6 +19,7 @@
 #include "chat_ui_session.h"
 namespace gui = apptraverse::chat::gui;
 namespace {
+constexpr char kUiStorageMount[] = "/shared-chat-ui-s0";
 #ifdef APPTRAVERSE_CHAT_WEB_LOCAL_FIXTURE
 namespace chat = apptraverse::chat;
 constexpr char kFixtureGuiUid[] = "00000000-0000-4000-8000-000000000001";
@@ -34,7 +37,6 @@ struct LocalPeerFixture {
 std::unique_ptr<LocalPeerFixture> fixture;
 #endif
 std::unique_ptr<gui::Session> session;
-std::string profile;
 auto* queue = em_proxying_queue_create();
 struct Barrier {
   std::mutex mutex;
@@ -74,12 +76,13 @@ apptraverse::ui::UiLanguage BrowserLanguage() {
              : apptraverse::ui::UiLanguage::kEnglish;
 }
 EM_JS(void, SetShellLanguage, (int russian), {
-  document.documentElement.lang = russian ? 'ru' : 'en';
-  if (russian) {
-    document.title = 'Чат SharedNode';
-    document.getElementById('loading').textContent = 'Загрузка…';
-    document.getElementById('enable-push').textContent = 'Включить уведомления';
-  }
+  const language = russian ? 'ru' : 'en';
+  if (document.documentElement.lang === language) return;
+  document.documentElement.lang = language;
+  document.title = russian ? 'Чат SharedNode' : 'SharedNode Chat';
+  document.getElementById('loading').textContent = russian ? 'Загрузка…' : 'Loading…';
+  document.getElementById('enable-push').textContent =
+      russian ? 'Включить уведомления' : 'Enable notifications';
 });
 EM_JS(void, CopyUid, (char const* uid), {
   if (!navigator.clipboard) {
@@ -249,7 +252,11 @@ void Render() {
     if (auto* model = session->Mirror()) {
       bool const new_control = BindTranscriptScroll();
       if (new_control) BindChatAccessibility();
-      if (published || new_control) SyncTranscriptScroll(*model, new_control);
+      if (published || new_control) {
+        SetShellLanguage(model->presenter->locale->language_index() ==
+                         static_cast<int>(apptraverse::ui::UiLanguage::kRussian));
+        SyncTranscriptScroll(*model, new_control);
+      }
       if (model->copy_request != copied) {
         copied = model->copy_request;
         CopyUid(model->connection.uid.c_str());
@@ -269,10 +276,7 @@ EM_JS(void, ShowChatLoadError, (), {
                                              : 'Could not load saved state';
 });
 EM_JS(void, InstallLifecycle, (), {
-  const save = () => {
-    if (!Module._SharedSave())
-      Module.printErr('Could not queue the SharedNode Chat LOCAL checkpoint');
-  };
+  const save = () => Module._SharedSave();
   addEventListener('pagehide', save);
   document.addEventListener(
       'visibilitychange', () => {
@@ -314,13 +318,38 @@ EMSCRIPTEN_KEEPALIVE void SharedRegisterWebPush(const char* endpoint) {
 EMSCRIPTEN_KEEPALIVE int SharedSave() {
   if (!session || !session->Mirror()) return 1;
   CaptureTranscriptScroll();
-  std::vector<std::uint8_t> bytes;
-  std::filesystem::path file;
-  return session->CaptureLocal(bytes, &file) &&
-         apptraverse::web::CommitIdbfsFileForPageLifecycle(
-             "/shared-ui", file.generic_string(), bytes);
+  apptraverse::web::WebPersistentFileSnapshot local, user;
+  std::filesystem::path local_file, user_file;
+  if (!session->CaptureLocal(local.bytes, &local_file)) {
+    apptraverse::WriteFatalStderr(
+        "Could not capture the SharedNode Chat LOCAL profile checkpoint\n");
+    return 0;
+  }
+  if (!session->CaptureUser(user.bytes, &user_file)) {
+    apptraverse::WriteFatalStderr(
+        "Could not capture the SharedNode Chat USER profile checkpoint\n");
+    return 0;
+  }
+  local.path = local_file.generic_string();
+  std::vector<apptraverse::web::WebPersistentFileSnapshot> files;
+  files.push_back(std::move(local));
+  if (!user_file.empty()) {
+    user.path = user_file.generic_string();
+    files.push_back(std::move(user));
+  }
+  if (!apptraverse::web::CommitIdbfsFilesForPageLifecycle(kUiStorageMount, files)) {
+    apptraverse::WriteFatalStderr("Could not queue the SharedNode Chat profile checkpoint\n");
+    return 0;
+  }
+  return 1;
 }
 #ifdef APPTRAVERSE_CHAT_WEB_LOCAL_FIXTURE
+EMSCRIPTEN_KEEPALIVE void SharedFixturePreferRussian() {
+  using apptraverse::ui::UiLanguage;
+  session->Proxy().Invoke(session->Mirror()->profile_state.preferences.id(),
+                          &gui::ChatPreferences::SetLanguage,
+                          std::optional<UiLanguage>{UiLanguage::kRussian});
+}
 EMSCRIPTEN_KEEPALIVE int SharedFixtureTranscriptOffset() {
   auto const position = session->Mirror()->ResolveTranscriptScroll();
   return position ? static_cast<int>(position->text_byte_offset) : -1;
@@ -359,14 +388,14 @@ EMSCRIPTEN_KEEPALIVE void SharedStart(const char* who, const char* invited,
        key = std::string{profile_name}, push = std::string{push_service};
   auto const language = BrowserLanguage();
   SetShellLanguage(language == apptraverse::ui::UiLanguage::kRussian);
-  profile = "/shared-ui/" + key;
   apptraverse::web::MountIdbfsAndSyncLoad(
-      "/shared-ui",
+      kUiStorageMount,
       [name, invite, key, is_host, load_only, push, language] {
         apptraverse::web::MountIdbfsAndSyncLoad(
             "/shared-network",
             [name, invite, key, is_host, load_only, push, language] {
               using namespace apptraverse::ui::web;
+              auto const profile = std::filesystem::path{kUiStorageMount} / key;
               EnsureWebUiPresenterRegistration();
               gui::EnsureUiRegistration();
               auto environment = ReadWebDeviceEnvironment();

@@ -32,17 +32,5 @@ int ExportUiSupply(std::filesystem::path const& path) {
              : 1;
 }
 
-int ExportUiCompanionSupply(std::filesystem::path const& path) {
-  ae::RamDomainStorage backing;
-  ae::Domain domain{backing};
-  AuthorChatUiCompanionSupply(domain);
-  auto const id = EventPrefabId();
-  return WriteEmbeddedDistilledSupplyHeader(
-             path, "shared_chat_ui_events", "APPTRAVERSE_SHARED_CHAT_UI_EVENTS_H_",
-             id, {id, TranscriptScrollPrefabId(), WindowModePrefabId()}, backing,
-             CollectStoredObjectIds(backing))
-             ? 0
-             : 1;
-}
 }  // namespace apptraverse::chat::gui
 #endif

@@ -9,6 +9,94 @@ The audited application is `examples/shared_node_chat`. The audit uses
 [UIBehaviorContracts](../architecture/UIBehaviorContracts.md), and
 [DistributionCanon](../architecture/DistributionCanon.md).
 
+## S0 profile follow-up
+
+This follow-up uses the application, prefab, UI behavior and distribution
+canons from AppTraverse main `16c18d55c71e931e13c3284232bc6da3bac9fee5`.
+The original audit below records its earlier test scope.
+
+The current application and its command Events have a single S0 layer. Each
+platform's current authored supply contains its required profile roots and
+typed prefabs. The former experimental UI layers and companion fallback
+were removed. On an explicit profile lookup, an existing archive must
+contain its current owned roots. Startup validates it before starting the
+transport. Fresh profiles can use the authored defaults.
+
+| Ownership | State | Persistence |
+| --- | --- | --- |
+| USER | Explicit UI language, or system choice after clearing a saved language | Native `user.bin` from the scoped preferences root and its history |
+| LOCAL | Environment and appearance, supported window placement and mode, and transcript referent with byte offset | Native `local/user.bin` with the scoped device, window mode, and transcript roots and their histories |
+| Runtime | Chat messages, the draft, room and session state, live publishers and native handles | RAM for the GUI and its ordinary chat session |
+
+Compaction can materialize the language Event prefab while retaining its
+reference. USER export keeps the reference and excludes the constant
+prefab's BACKING layers, then checks the scope of the writable native records.
+
+The headless checkpoint test used two fresh directories. The source selected
+Russian, Dark, maximized and its own transcript referent. The destination
+selected English, Light, normal and a different referent. Both restored with
+the current supply. Copying only the native USER archive changed the
+destination UI language to Russian and preserved its LOCAL bytes during
+transfer, its Light appearance, normal window mode and its own transcript
+referent on reopen. The room and draft started empty. The GUI model and RAM
+replica tests passed separately, including current-supply serialization and
+replay.
+
+The network wire types, SharedNode snapshot validation and standalone
+distribution/versioning experiments follow their separate contracts.
+
+GTK X11 and Wayland native fixtures passed with the current S0 supply. The
+fixtures exercised exchange, placement, maximization, and transcript
+restoration after reconnect. The GTK launcher selected new standard XDG
+profiles and preserved both historic XDG and working-directory fixtures.
+Explicit selection of a copied pre-S0 archive failed before transport startup
+and preserved the archive byte for byte. The portable GTK/Web/Android supply
+was generated twice and an independent GTK consumer loaded it successfully.
+
+Chrome 159.0.8154.112 loaded the current Debug WASM fixture. The previous
+`/shared-ui` database retained a synthetic profile with the same name and
+unchanged bytes. An explicit Russian preference was exported after a live
+model Event and imported into a separate light client profile. The client
+restored Russian shell and native control labels and kept its existing LOCAL.
+Native 36-character input, clipboard paste, draft and caret restoration,
+and in-memory peer exchange passed.
+
+Both Android Debug fixture APKs were built incrementally for `armeabi-v7a`
+and their v2 signatures verified. The app APK is 4,905,714 bytes with SHA-256
+`69c366093cb3efd4b6cadbe573cc85096c376811532067743a986a5ea71a9c16`.
+The instrumentation APK is 48,099 bytes with SHA-256
+`c5f11c929170993d726b051c51a750d4023b5ead0be2031881dfea1ae4774151`.
+Use an isolated profile with `fixture_host` and `fixture_join`; the cold
+launch fixture runs `local_prepare`, force-stops the fixture package, then
+runs `local_verify` with the original profile, `expectedUid` and `oldPid`.
+The activity is `com.apptraverse.sharedchat.fixture/com.apptraverse.sharedchat.MainActivity`
+and the runner is
+`com.apptraverse.sharedchat.fixture.test/com.apptraverse.sharedchat.GenericChatInstrumentation`.
+Native execution of these APKs requires an ARM32 Android device.
+
+The SwiftUI adapter uses the common LOCAL message ID to restore the
+transcript at row granularity. It retains the stored byte offset during
+programmatic restoration. Device appearance follows the published LOCAL
+preference and uses the system color scheme with increased contrast.
+A C++ probe loaded the exact Apple embedded supply
+`bbfb3b765bd00a39e03fe27e69dd3b0359ef54a360ad65de40db592ceac554c6`
+on Linux. It compacted a live USER language Event, then reopened two new
+profiles and transferred USER. The receiver restored Russian while its
+light appearance, transcript referent and window mode remained local.
+The macOS and iOS UI builds, scroll behavior, accessibility and native
+relaunch tests require a Mac with Xcode.
+
+```powershell
+cmake --build build/canon-windows --config Debug --parallel 1 --target apptraverse_shared_chat_ui_checkpoint_test apptraverse_shared_chat_ui_model_test apptraverse_shared_chat_ram_test
+build/canon-windows/examples/shared_node_chat/Debug/apptraverse_shared_chat_ui_checkpoint_test.exe .artifacts/new-s0-profile-test
+ctest --test-dir build/canon-windows -C Debug --output-on-failure -R '^apptraverse_shared_chat_(ram|ui_model)_test$'
+```
+
+```sh
+unshare -Urn python3 tools/run_chat_acceptance.py --desktop-only --build-dir /home/nickc/chat-canon-linux-1219/build
+unshare -Urn bash examples/shared_node_chat/linux/test_profile_paths.sh /home/nickc/chat-canon-linux-1219/build/examples/shared_node_chat/linux/shared_node_chat
+```
+
 ## Window inventory before changes
 
 Both roles use one chat window. The top row has an endpoint caption. The host
