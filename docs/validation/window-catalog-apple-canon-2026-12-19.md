@@ -95,6 +95,18 @@ stalled. After a targeted shutdown, CoreSimulator listed the iOS 17.2 image as
 ready and verified but refused to boot the device with runtime match error 401.
 Both acceptance bundles were absent from the Simulator after the attempt.
 
+The physical acceptance succeeded on the USB-connected iPhone 11 Pro running
+iOS 18.5. The ARM64 fixture build started from Apple commit
+`a6ee052cf817429d33fa3a9a1337a50846a4fcbc` on common graph `8dd21b96`.
+The later shared S0 split at `1e2f4864` has a different supply and profile contract.
+Debug and embedded seed each passed 28 checkpoints. The embedded
+cold run passed six checkpoints, including restoration of the active page,
+localized control ownership and the Settings sheet. The runner saved each
+result before uninstalling the dedicated test bundle. CoreDevice timed out
+on recursive screenshot-directory copies, so the physical evidence contains
+result files and copy logs. The Simulator's separate OS background-switch
+scenario remains blocked by the runtime.
+
 ```sh
 cmake --build build/ios-simulator-debug --parallel 3 --target \
   apptraverse_ios_window_catalog_acceptance_debug apptraverse_ios_window_catalog_acceptance_load_only
@@ -105,6 +117,7 @@ python3 scripts/test_ios_window_catalog.py --build build/ios-simulator-debug \
 cmake --build build/ios-device-debug --parallel 2 --target \
   apptraverse_ios_window_catalog_acceptance_debug apptraverse_ios_window_catalog_acceptance_load_only \
   ios_window_catalog_demo ios_window_catalog_demo_load_only
+python3 -B build/ios-device-debug/run_catalog_physical_canon.py --device-name Trubadur --execute
 ```
 
 ## Desktop and mobile coverage
@@ -116,4 +129,4 @@ cmake --build build/ios-device-debug --parallel 2 --target \
 | macOS | Debug and embedded builds, shared headless and Mac lifecycle tests, native main and child composition and resize, embedded cold restart. |
 | Web | Separate backend review. |
 | Android | Separate backend review. |
-| iOS | Simulator and ARM64 Debug and embedded builds. CoreSimulator stopped the Simulator run before launch. |
+| iOS | Simulator and ARM64 builds. Physical Debug, embedded seed and cold acceptance passed. Simulator launch blocked by CoreSimulator. |
