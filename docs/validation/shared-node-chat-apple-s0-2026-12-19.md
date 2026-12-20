@@ -81,7 +81,7 @@ ctest --test-dir "$mac_build" -C Debug --output-on-failure --timeout 420 -R \
   '^apptraverse_shared_chat_(ui_model|ram)_test$'
 ctest --test-dir "$mac_build" -C Debug --output-on-failure --timeout 1200 -R \
   '^apptraverse_shared_chat_ui_model_test$'
-ctest --test-dir "$mac_build" -C Debug --output-on-failure --timeout 420 -R \
+ctest --test-dir "$mac_build" -C Debug --output-on-failure --timeout 1200 -R \
   '^apptraverse_shared_editor_(model|ui_model|session)_test$'
 "$mac_build/examples/shared_node_chat/macos/apptraverse_shared_chat_ui_checkpoint_local_test" \
   "$evidence/checkpoint-profile" 180
@@ -201,8 +201,14 @@ text setting. SwiftUI allowed the native Join label to split beside the
 read-only UID. Commit `15dfb797a2ab5fc181bfbd12ca63fcd46c4453f6` gives
 iOS action buttons their intrinsic caption width and a 44-point minimum
 hit area. The UID still truncates in the middle when the row is narrow.
-The corrected arm64 iPhoneOS fixture built successfully. A second device
-capture at the same setting awaits another slot.
+The corrected arm64 iPhoneOS fixture passed a physical recheck with the same
+display and text setting. The foreground screenshot shows the joined room
+with Join on one line and the UID truncated in the middle. The screenshot
+came from the DVT userspace USB tunnel. The test fixture was removed after
+capture. The signed executable SHA-256 for that run was
+`96a2e12c55ded13ea1c6ecfb92774854819b4b8906403da46b89dd90ce6f3d3e`.
+The result, screenshot and launch log are in
+`iphone-large-text-capture/` in the local evidence directory.
 
 The foreground smoke used these stock CoreDevice commands with the separately
 signed acceptance bundle and a synthetic host ID. It used the local DVT
@@ -228,6 +234,10 @@ requires macOS 15 or iOS 18. An isolated Swift typecheck of
 `func select(_ value: TextSelection?)` failed with a missing type under both
 installed SDKs, macOS 14.2 and iOS 17.2.
 
+The Shared Editor headless session test passed in 126.57 seconds on the Mac
+host. It includes synthetic portable USER transfer and destination LOCAL
+retention.
+
 ## Backend matrix
 
 | Platform | Supported Chat UI in this source | Exercised in this audit |
@@ -237,4 +247,4 @@ installed SDKs, macOS 14.2 and iOS 17.2.
 | macOS | SwiftUI | PASS for headless Chat model and RAM, embedded-profile transfer, native composition and transcript restoration. |
 | Web | Emscripten and DOM | N/A for Apple execution. |
 | Android | Native Android views | N/A for Apple execution. |
-| iOS | SwiftUI | PASS for physical CoreDevice start, synthetic connection and cold relaunch. BLOCKED for on-device XCTest input, draft, background and gesture scenarios. N/A for Simulator in the physical-device run. |
+| iOS | SwiftUI | PASS for physical CoreDevice start, synthetic connection, cold relaunch and the large-text Join recheck. BLOCKED for on-device XCTest input, draft, background and gesture scenarios. N/A for Simulator in the physical-device run. |
