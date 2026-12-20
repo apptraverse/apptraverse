@@ -6,7 +6,10 @@
 #include "chat_windows_presenter.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include "apptraverse/model_object_proxy.h"
+#include "apptraverse/noninteractive_crt.h"
+#include "apptraverse/object_clone.h"
 #include "apptraverse/platform/windows/win32_fatal.h"
 #include "apptraverse/platform/windows/win_ui_environment.h"
 #include "apptraverse/platform/windows/win_ui_utf8.h"
@@ -115,6 +118,13 @@ void ConfigureChatWindowsPresentation(ui::UiLanguage language,
     window->show_state = ChatWindowState::ptr::Create(
         ae::CreateWith{d}.with_id(ae::ObjId{9499}));
     window->show_state->maximized = false;
+    auto maximized_event = SetChatWindowMaximized::ptr::Create(
+        ae::CreateWith{d}.with_id(ae::ObjId{9491}));
+    maximized_event->value = false;
+    maximized_event->SetObjectScope({{}, {}, true});
+    maximized_event.SetFlags(maximized_event.flags() |
+                              ae::ObjFlags::kUnloadedByDefault);
+    window->maximized_event_prefab = std::move(maximized_event);
     return window;
   };
   factories.create_button = [](ae::Domain& d) {
@@ -134,9 +144,22 @@ void ConfigureChatWindowsPresentation(ui::UiLanguage language,
   gui::ConfigureUiFactories(std::move(factories));
 }
 
-void ChatWindowState::SetMaximized(bool next) {
+void ChatWindowState::SetMaximized(ae::ObjId prefab_id, bool next) {
   if (maximized == next) return;
-  auto event = SetChatWindowMaximized::ptr::Create(ae::CreateWith{*domain});
+  auto source = SetChatWindowMaximized::ptr::Declare(
+      ae::CreateWith{*domain}.with_id(prefab_id));
+  auto prefab = source.Load();
+  if (!prefab) {
+    WriteFatalStderr("cannot load the authored chat maximization event prefab\n");
+    std::abort();
+  }
+  auto result = CloneCanonicalRoot(*domain, *prefab, *domain,
+      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
+  if (!result) {
+    WriteFatalStderr("cannot clone the chat maximization event prefab\n");
+    std::abort();
+  }
+  SetChatWindowMaximized::ptr event{result.root};
   event->value = next;
   CommitLocal(event);
 }
@@ -148,7 +171,7 @@ void ChatWindowState::Apply(SetChatWindowMaximized const& event) {
 
 void ChatDesktopWindowPresenter::ObserveMaximized(bool maximized) {
   model_proxy->Invoke(show_state.id(), &ChatWindowState::SetMaximized,
-                      maximized);
+                      maximized_event_prefab.id(), maximized);
 }
 
 void ChatParticipantsPresenter::OnLoad() {

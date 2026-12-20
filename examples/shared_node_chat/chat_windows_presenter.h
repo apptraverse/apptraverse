@@ -47,7 +47,7 @@ class ChatWindowState : public NodeFor<ChatWindowState, ClientLocalState> {
   void Save(ae::Version<0>, D& d) const {
     d(base_, maximized);
   }
-  void SetMaximized(bool value);
+  void SetMaximized(ae::ObjId prefab_id, bool value);
   void Apply(SetChatWindowMaximized const& event);
 };
 
@@ -74,14 +74,15 @@ class ChatDesktopWindowPresenter : public ui::windows::WinDesktopWindowPresenter
   explicit ChatDesktopWindowPresenter(ae::ObjProp prop)
       : WinDesktopWindowPresenter{prop} {}
   ChatWindowState::ptr show_state;
-  AE_OBJECT_REFLECT(AE_MMBR(show_state))
+  SetChatWindowMaximized::ptr maximized_event_prefab;
+  AE_OBJECT_REFLECT(AE_MMBR(show_state), AE_MMBR(maximized_event_prefab))
   template <typename D>
   void Load(ae::Version<0>, D& d) {
-    d(base_, show_state);
+    d(base_, show_state, maximized_event_prefab);
   }
   template <typename D>
   void Save(ae::Version<0>, D& d) const {
-    d(base_, show_state);
+    d(base_, show_state, maximized_event_prefab);
   }
 
   std::optional<bool> SavedMaximization() const override {

@@ -2,11 +2,14 @@ function(add_shared_chat_ui target)
   add_library(${target} STATIC ${ARGN} chat_ui_model.cpp chat_ui_session.cpp chat_ui_supply.cpp)
   target_link_libraries(${target} PUBLIC apptraverse_shared_chat_session)
   target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-  target_compile_definitions(${target} PUBLIC "$<$<CONFIG:Debug>:APPTRAVERSE_CHAT_UI_PRODUCER>")
+  target_compile_definitions(${target} PRIVATE "$<$<CONFIG:Debug>:APPTRAVERSE_CHAT_UI_PRODUCER>")
 endfunction()
 
 add_shared_chat_ui(apptraverse_shared_chat_ui)
 target_link_libraries(apptraverse_shared_chat_ui PRIVATE apptraverse_shared_aether)
+if(WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN))
+  target_compile_definitions(apptraverse_shared_chat_ui PRIVATE APPTRAVERSE_CHAT_UI_DESKTOP_LOAD_ONLY)
+endif()
 
 if((WIN32 AND BUILD_TESTING) OR EMSCRIPTEN)
   add_shared_chat_ui(apptraverse_shared_chat_ui_fixture EXCLUDE_FROM_ALL)
@@ -18,12 +21,26 @@ if(NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS)
   if(CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_executable(apptraverse_chat_apple_ui_exporter EXCLUDE_FROM_ALL
       export_chat_ui_supply.cpp chat_ui_model.cpp chat_ui_supply.cpp)
+    target_include_directories(apptraverse_chat_apple_ui_exporter PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(apptraverse_chat_apple_ui_exporter PRIVATE apptraverse)
     target_compile_definitions(apptraverse_chat_apple_ui_exporter PRIVATE
       APPTRAVERSE_CHAT_UI_PRODUCER APPTRAVERSE_ENABLE_DISTILLATION)
     if(WIN32)
       target_sources(apptraverse_chat_apple_ui_exporter PRIVATE chat_windows_presenter.cpp)
       target_link_libraries(apptraverse_chat_apple_ui_exporter PRIVATE apptraverse_ui_windows)
+      set(_chat_export_mode --windows)
+      set(_chat_supply_directory "${CMAKE_CURRENT_SOURCE_DIR}/generated/windows")
+    elseif(TARGET apptraverse_ui_linux)
+      target_compile_definitions(apptraverse_chat_apple_ui_exporter PRIVATE APPTRAVERSE_CHAT_UI_GTK_EXPORT)
+      target_link_libraries(apptraverse_chat_apple_ui_exporter PRIVATE apptraverse_ui_linux)
+      set(_chat_export_mode --gtk)
+      set(_chat_supply_directory "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+    endif()
+    if(DEFINED _chat_export_mode)
+      add_custom_target(apptraverse_generate_chat_ui_supply
+        COMMAND $<TARGET_FILE:apptraverse_chat_apple_ui_exporter>
+          ${_chat_export_mode} "${_chat_supply_directory}/chat_ui_supply.h"
+        DEPENDS apptraverse_chat_apple_ui_exporter VERBATIM)
     endif()
   endif()
 endif()
@@ -79,10 +96,6 @@ endif()
 add_executable(shared_node_chat WIN32 main_windows.cpp chat_windows_presenter.cpp)
 target_link_libraries(shared_node_chat PRIVATE
   apptraverse_shared_chat_ui apptraverse_ui_windows user32 gdi32 shell32)
-add_custom_target(apptraverse_generate_chat_ui_supply
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_SOURCE_DIR}/generated/windows"
-  COMMAND $<TARGET_FILE:shared_node_chat> --distill-only "${CMAKE_CURRENT_SOURCE_DIR}/generated/windows/chat_ui_supply.h"
-  DEPENDS shared_node_chat VERBATIM)
 
 # Cloud validation is explicit; normal CTest must not create SDK identities.
 if(BUILD_TESTING)
