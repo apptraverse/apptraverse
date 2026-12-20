@@ -31,6 +31,7 @@
 #include "apptraverse/ui/ui_push_button_presenter.h"
 #include "apptraverse/ui/ui_layout_state.h"
 #include "apptraverse/ui/ui_device_state.h"
+#include "apptraverse/ui/ui_presenters.h"
 
 namespace apptraverse {
 
@@ -48,6 +49,7 @@ class CatalogPresentationState;
 void BindWindowCatalogEventPrefabs(WindowCatalog& catalog);
 void RequireWindowCatalogS0Shape(std::uint32_t shape);
 void RequireWindowCatalogS0Links(WindowCatalog const& catalog);
+void RequireCatalogPresentationS0Shape(std::uint32_t shape);
 
 class WindowHolder;
 
@@ -390,6 +392,7 @@ class WindowCatalog : public NodeFor<WindowCatalog> {
 
   // Windows/headless UI commands carry identity, not an index into an older mirror.
   void SubmitSelectionByIdFromUi(ae::ObjId holder_id);
+  void SubmitListScrollFromUi(ui::UiListScrollAnchor anchor);
   void OpenHolderByIdFromUi(ae::ObjId holder_id);
 
   void DeleteSelected();
@@ -623,6 +626,19 @@ class SetWindowCatalogSelectionEvent
 
 };
 
+class SetWindowCatalogListScrollEvent
+    : public EventFor<CatalogPresentationState, SetWindowCatalogListScrollEvent> {
+  APPTRAVERSE_NAMED_OBJECT(
+      "apptraverse::example::surfaces::SetWindowCatalogListScrollEvent",
+      SetWindowCatalogListScrollEvent, Event, 0)
+ protected:
+  SetWindowCatalogListScrollEvent() = default;
+ public:
+  explicit SetWindowCatalogListScrollEvent(ae::ObjProp prop) : EventFor{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(anchor))
+  ui::UiListScrollAnchor anchor;
+};
+
 struct CatalogChildViewport {
   ae::ObjId window_id;
   WindowCatalogMainClientViewport viewport;
@@ -642,16 +658,24 @@ class CatalogPresentationState : public NodeFor<CatalogPresentationState, Client
   std::vector<CatalogWindow::ptr> window_order;
   WindowCatalogMainClientViewport main_client_viewport;
   std::vector<CatalogChildViewport> child_viewports;
+  ui::UiListScrollAnchor list_scroll_anchor;
   AE_OBJECT_REFLECT(AE_MMBR(selected), AE_MMBR(window_order),
-                    AE_MMBR(main_client_viewport), AE_MMBR(child_viewports))
+                    AE_MMBR(main_client_viewport), AE_MMBR(child_viewports),
+                    AE_MMBR(list_scroll_anchor))
   template<class D> void Load(ae::Version<0>, D& d) {
-    d(base_, selected, window_order, main_client_viewport, child_viewports);
+    std::uint32_t shape{};
+    d(base_, shape);
+    RequireCatalogPresentationS0Shape(shape);
+    d(selected, window_order, main_client_viewport, child_viewports, list_scroll_anchor);
   }
   template<class D> void Save(ae::Version<0>, D& d) const {
-    d(base_, selected, window_order, main_client_viewport, child_viewports);
+    std::uint32_t const shape = 0x57434c30u;
+    d(base_, shape, selected, window_order, main_client_viewport, child_viewports,
+      list_scroll_anchor);
   }
   void CollectHistoricalCaptureLiveReferenceIds(std::set<ae::ObjId>& ids) const override {
     if (selected.id().is_valid()) ids.insert(selected.id());
+    if (list_scroll_anchor.row_id.is_valid()) ids.insert(list_scroll_anchor.row_id);
     for (auto const& window : window_order) ids.insert(window.id());
   }
   bool ShouldForceMaterializeLayer(std::uint32_t class_id, std::uint8_t version) const {
@@ -663,6 +687,7 @@ class CatalogPresentationState : public NodeFor<CatalogPresentationState, Client
   void Apply(SetWindowCatalogOrderEvent const&);
   void Apply(SetWindowCatalogMainClientViewportEvent const&);
   void Apply(SetCatalogChildViewportEvent const&);
+  void Apply(SetWindowCatalogListScrollEvent const&);
 };
 
 // Called before presenter discovery on both the model and the UI mirror.

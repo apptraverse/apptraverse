@@ -11,6 +11,7 @@ APPTRAVERSE_REGISTER(SetWindowCatalogOrderEvent);
 APPTRAVERSE_REGISTER(SetWindowCatalogMainClientViewportEvent);
 APPTRAVERSE_REGISTER(SetCatalogChildViewportEvent);
 APPTRAVERSE_REGISTER(SetCatalogWindowFullscreenEvent);
+APPTRAVERSE_REGISTER(SetWindowCatalogListScrollEvent);
 
 void TouchCatalogFullscreenEventRegistration() {
   (void)&g_apptraverse_registrar_SetCatalogWindowFullscreenEvent;
@@ -24,6 +25,7 @@ void TouchWindowCatalogEventsRegistration() {
   (void)&g_apptraverse_registrar_SetWindowCatalogOrderEvent;
   (void)&g_apptraverse_registrar_SetWindowCatalogMainClientViewportEvent;
   (void)&g_apptraverse_registrar_SetCatalogChildViewportEvent;
+  (void)&g_apptraverse_registrar_SetWindowCatalogListScrollEvent;
   TouchCatalogFullscreenEventRegistration();
 }
 

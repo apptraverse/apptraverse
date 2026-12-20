@@ -482,6 +482,7 @@ std::string ReadNativeFile(std::filesystem::path const& file) {
 void RunTwoDeviceFileTransferAndSameBuildRestart(bool compact) {
   auto const dir_a = TestUserDir(compact ? "transfer_compact_a" : "transfer_journal_a");
   auto const dir_b = TestUserDir(compact ? "transfer_compact_b" : "transfer_journal_b");
+  auto const dir_missing = TestUserDir(compact ? "scroll_missing_compact" : "scroll_missing_journal");
   ae::ObjId first_id, second_id, first_holder_id, second_holder_id;
   std::vector<ae::ObjId> local_journal_ids;
   auto configure_history = [compact](Node& node) {
@@ -501,7 +502,10 @@ void RunTwoDeviceFileTransferAndSameBuildRestart(bool compact) {
     EmbeddedCatalogSession a{dir_a, false};
     auto catalog = LoadApplication<WindowCatalog>(*a.domain, CatalogId());
     PrepareWindowCatalogForRun(*catalog);
-    catalog->AddWindow(); catalog->AddWindow();
+    CHECK(catalog->PresentationState().list_scroll_anchor == (ui::UiListScrollAnchor{{}, 0}));
+    catalog->AddWindow();
+    FlushShutdownCatalog(*catalog, a.disk, a.local, dir_missing);
+    catalog->AddWindow();
     auto* first = AsHolder(catalog->persisted.list->rows[0]);
     auto* second = AsHolder(catalog->persisted.list->rows[1]);
     first_id = first->window.id(); second_id = second->window.id();
@@ -532,6 +536,19 @@ void RunTwoDeviceFileTransferAndSameBuildRestart(bool compact) {
     catalog->UserCloseWindow(device_a ? second_id : first_id);
     auto* chosen = AsHolder(catalog->persisted.list->rows[device_a ? 0 : 1]);
     catalog->SelectHolder(WindowHolder::ptr::MakeFromThis(chosen));
+    ui::UiListScrollAnchor const anchor{chosen->obj_id, device_a ? 7 : 13};
+    catalog->SubmitListScrollFromUi(anchor);
+    CHECK(presentation.list_scroll_anchor == anchor);
+    auto const scroll_generation = presentation.Generation();
+    catalog->SubmitListScrollFromUi(anchor);
+    catalog->SubmitListScrollFromUi({chosen->obj_id, -1});
+    catalog->SubmitListScrollFromUi({ae::ObjId{9999}, 1});
+    catalog->SubmitListScrollFromUi({{}, 0});
+    CHECK(presentation.Generation() == scroll_generation);
+    // Replay is deterministic in both the journal and compacted configurations.
+    presentation.list_scroll_anchor = {{}, 0};
+    CHECK(presentation.TryReplayFromBase());
+    CHECK(presentation.list_scroll_anchor == anchor);
     catalog->SubmitHolderChildWindowClientSizeFromUi(chosen->window.id().id(),
         device_a ? 631 : 421, device_a ? 419 : 717, 160);
     device.ObserveWindow({chosen->window.id(), device_a ? "monitor-a" : "monitor-b", 96, 96,
@@ -594,10 +611,50 @@ void RunTwoDeviceFileTransferAndSameBuildRestart(bool compact) {
     CHECK(catalog->PresentationState().child_viewports.size() == 1);
     CHECK(catalog->PresentationState().child_viewports.front().window_id == second_id);
     CHECK(catalog->PresentationState().child_viewports.front().viewport.width == 421);
+    CHECK(catalog->PresentationState().list_scroll_anchor ==
+          (ui::UiListScrollAnchor{second_holder_id, 13}));
     if (!compact) {
       CHECK(!catalog->PresentationState().journal.empty());
       CHECK(!device.journal.empty());
     }
+    FlushShutdownCatalog(*catalog, b.disk, b.local, dir_b);
+  }
+  // An imported USER may omit the device's anchor referent. Retain that LOCAL
+  // preference through two cold sessions, then resolve it when USER returns.
+  auto const before_missing = ReadNativeFile(dir_b / "local" / "user.bin");
+  std::filesystem::copy_file(dir_missing / "user.bin", dir_b / "user.bin",
+                            std::filesystem::copy_options::overwrite_existing);
+  CHECK(ReadNativeFile(dir_b / "local" / "user.bin") == before_missing);
+  for (int launch = 0; launch != 2; ++launch) {
+    EmbeddedCatalogSession b{dir_b, false};
+    auto catalog = LoadApplication<WindowCatalog>(*b.domain, CatalogId());
+    PrepareWindowCatalogForRun(*catalog);
+    CHECK(catalog->persisted.list->rows.size() == 1);
+    auto& presentation = catalog->PresentationState();
+    CHECK(presentation.list_scroll_anchor == (ui::UiListScrollAnchor{second_holder_id, 13}));
+    auto const generation = presentation.Generation();
+    catalog->SubmitListScrollFromUi({second_holder_id, 99});
+    CHECK(presentation.Generation() == generation);
+    FlushShutdownCatalog(*catalog, b.disk, b.local, dir_b);
+  }
+  std::filesystem::copy_file(dir_a / "user.bin", dir_b / "user.bin",
+                            std::filesystem::copy_options::overwrite_existing);
+  {
+    EmbeddedCatalogSession b{dir_b, false};
+    auto catalog = LoadApplication<WindowCatalog>(*b.domain, CatalogId());
+    PrepareWindowCatalogForRun(*catalog);
+    auto& presentation = catalog->PresentationState();
+    configure_history(presentation);
+    CHECK(presentation.list_scroll_anchor == (ui::UiListScrollAnchor{second_holder_id, 13}));
+    catalog->SubmitSelectionByIdFromUi(second_holder_id);
+    ui::UiListScrollAnchor const after_delete{catalog->persisted.list->rows[2].id(), 0};
+    catalog->DeleteSelected();
+    CHECK(presentation.list_scroll_anchor == after_delete);
+    auto const generation = presentation.Generation();
+    catalog->SubmitListScrollFromUi({second_holder_id, 13});
+    CHECK(presentation.Generation() == generation);
+    CHECK(presentation.TryReplayFromBase());
+    CHECK(presentation.list_scroll_anchor == after_delete);
     FlushShutdownCatalog(*catalog, b.disk, b.local, dir_b);
   }
   std::cout << "WINDOW_CATALOG_TWO_DEVICE_NATIVE_TRANSFER ok compact=" << compact << '\n';
