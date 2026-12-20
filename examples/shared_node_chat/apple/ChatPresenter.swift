@@ -204,9 +204,14 @@ struct ChatPanel: View {
         return Button { presenter.click(control.id) } label: {
             Text(control.text)
                 #if os(iOS)
-                .frame(minHeight: 44)
+                .lineLimit(1)
+                .frame(minWidth: 44, minHeight: 44)
                 #endif
         }
+        #if os(iOS)
+        // Keep the native label width when the layout solver measures at zero width.
+        .fixedSize(horizontal: true, vertical: false)
+        #endif
         .disabled(!control.enabled)
         .accessibilityIdentifier(identifier)
     }
