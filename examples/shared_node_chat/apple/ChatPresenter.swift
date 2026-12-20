@@ -91,6 +91,8 @@ final class ChatPresenter: ObservableObject {
     func observeEnvironment() { bridge.observeEnvironment() }
     func observeWindow(_ window: NSWindow, commit: Bool) { bridge.observeWindow(window, commit: commit) }
     func applyWindowPlacement(_ window: NSWindow) -> Bool { bridge.applyWindowPlacement(window) }
+    func applyWindowMode(_ window: NSWindow) -> Bool { bridge.applyWindowMode(window) }
+    func observeWindowMode(_ window: NSWindow) { bridge.observeWindowMode(window) }
     func resetWindowPlacement() { bridge.resetWindowPlacement() }
     #else
     func observeMobileSettings(_ settings: ATIosDeviceSettings) { bridge.observeMobileSettings(settings) }
