@@ -49,7 +49,14 @@ records contain the initial native UI snapshot and actual Event; decoder records
 contain the native UI checkpoint and exact malformed structural ingress. These
 are distinct scenarios. Native views remain unmounted in standalone replay.
 
-Four noncompacted native ingress envelopes retain a bounded recent history
+In a regular S0 profile the document and its edits belong to USER. Endpoint
+state, delivery journals and device UI state belong to LOCAL. The private
+replica checkpoint commits the two scoped partitions together, and the USER
+export contains the portable document graph. Open a new profile for this S0
+shape and keep previous experiment files intact.
+
+In the managed acceptance run, four noncompacted native ingress envelopes retain
+a bounded recent history
 (`ingress-0.atd` through `ingress-3.atd`, at most 2 MiB each). The latest failing
 input is separate and limited to 16 MiB. The sequence resumes from existing
 records on cold launch. Passwords, account tokens, invitation bearers, OAuth
