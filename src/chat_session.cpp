@@ -350,7 +350,8 @@ class Application : public NodeFor<Application> {
   bool BindEventPrefabs();
   bool BindRoomOrigins(SharedSyncRuntime& sync, ae::RamDomainStorage const& backing) const;
   template <class T>
-  typename T::ptr NewRoomEvent(ae::ObjPtr<T> ApplicationEventPrefabs::*member);
+  typename T::ptr NewRoomEvent(ae::ObjPtr<T> ApplicationEventPrefabs::*member,
+                               std::optional<ae::ObjId> restored_id = std::nullopt);
   void Attach(SharedNode::ptr value);
   void Expect(ae::ObjId id, std::string uid);
   void Identify(std::string endpoint_value, std::string name_value);
@@ -447,15 +448,17 @@ class ApplicationEventPrefabs : public ae::Obj {
 };
 
 template <class T>
-typename T::ptr CloneApplicationEvent(ae::Domain& domain, ae::ObjPtr<T> source) {
+typename T::ptr CloneApplicationEvent(ae::Domain& domain, ae::ObjPtr<T> source,
+                                      std::optional<ae::ObjId> restored_id = std::nullopt) {
   auto prefab = source.Load();
   if (!prefab) {
     WriteFatalStderr("cannot load the authored ChatSession event prefab\n");
     std::abort();
   }
   auto result = CloneCanonicalRoot(domain, *prefab, domain,
-      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}});
+      {.stable_origin = source.id(), .stable_prefab_ids = {source.id()}, .new_root_id = restored_id});
   if (!result) {
+    if (restored_id) return {};
     WriteFatalStderr("cannot clone the ChatSession event prefab\n");
     std::abort();
   }
@@ -484,8 +487,8 @@ bool Application::BindRoomOrigins(SharedSyncRuntime& sync,
 
 template <class T>
 typename T::ptr Application::NewRoomEvent(
-    ae::ObjPtr<T> ApplicationEventPrefabs::*member) {
-  return CloneApplicationEvent(*domain, (*event_prefabs_).*member);
+    ae::ObjPtr<T> ApplicationEventPrefabs::*member, std::optional<ae::ObjId> restored_id) {
+  return CloneApplicationEvent(*domain, (*event_prefabs_).*member, restored_id);
 }
 
 void Application::Attach(SharedNode::ptr value) {
@@ -1018,7 +1021,8 @@ struct ChatSession::Impl {
         SharedSyncMessage rejected;
         if (!DeserializeSharedSyncMessage(packet.bytes, rejected)) return false;
         auto const layer = rejected.graph.layers.find(rejected.graph.root_id);
-        if (replica_state && RoomRelays(static_cast<Room const&>(room), native->EndpointId()) &&
+        if (!shared_text && replica_state &&
+            RoomRelays(static_cast<Room const&>(room), native->EndpointId()) &&
             stamp && packet.stamp == *stamp &&
             stamp->timestamp_us <= delivery.checkpoint_us &&
             layer != rejected.graph.layers.end() && layer->second &&
@@ -1254,13 +1258,8 @@ struct ChatSession::Impl {
           if (existing->GetClassId() != TextEvent::kClassId) return false;
           return CaptureSharedGraph(*existing, event.graph);
         }
-        auto prefab = node.domain->Find(kTextEventPrefabId);
-        if (!prefab || prefab->GetClassId() != TextEvent::kClassId) return false;
-        auto clone = CloneCanonicalRoot(*node.domain, *prefab, *node.domain,
-            {.stable_origin = kTextEventPrefabId, .stable_prefab_ids = {kTextEventPrefabId},
-             .new_root_id = event.event_id});
-        if (!clone) return false;
-        TextEvent::ptr restored{clone.root};
+        auto restored = app->NewRoomEvent(&ApplicationEventPrefabs::message, event.event_id);
+        if (!restored.is_valid()) return false;
         restored->author = *author;
         restored->text = item->text;
         return CaptureSharedGraph(*restored, event.graph);
