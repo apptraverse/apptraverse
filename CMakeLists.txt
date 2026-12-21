@@ -241,9 +241,13 @@ if(APPTRAVERSE_BUILD_MANAGED_SHARED_NODE)
   if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "The managed SharedNode demo requires Linux")
   endif()
-  add_executable(shared_node_chat_managed examples/shared_node_chat/main_managed.cpp)
-  target_link_libraries(shared_node_chat_managed PRIVATE
-    apptraverse_shared_chat_session apptraverse_managed_ipc)
+  foreach(chat_target IN ITEMS shared_node_chat_managed shared_node_chat_managed_v2)
+    add_executable(${chat_target} examples/shared_node_chat/main_managed.cpp)
+    target_link_libraries(${chat_target} PRIVATE
+      apptraverse_shared_chat_session apptraverse_managed_ipc)
+  endforeach()
+  target_compile_definitions(shared_node_chat_managed_v2 PRIVATE
+    APPTRAVERSE_MANAGED_CHAT_REACTIONS)
 endif()
 set(APPTRAVERSE_CHAT_SUPPLY_HEADER "" CACHE FILEPATH "Chat supply prepared by the Debug exporter")
 if(APPTRAVERSE_CHAT_SUPPLY_HEADER)
