@@ -175,7 +175,8 @@ class ChatSession {
   bool ConfigureCheckpointsFromEnvironment();
   bool CheckpointWritesEnabled() const;
   // Before Start: select the managed chat topology, where the authenticated
-  // room host relays text events between clients that may never overlap.
+  // room host relays text events between clients that may never overlap. This
+  // setting is independent of whether checkpoints are local or host-managed.
   void EnableManagedRoomRelay();
   // OS connectivity observation, queued onto the SDK/model worker.
   void NetworkChanged(NetworkObservation observation);
