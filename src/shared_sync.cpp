@@ -158,6 +158,16 @@ EventRecord const* FindRecord(SharedNode const& node, ae::ObjId id) {
   return found == node.journal.end() ? nullptr : &*found;
 }
 
+bool HasFrozenRelay(SharedNode const& node, SharedSyncMessage const& message,
+                    std::vector<std::uint8_t> const& bytes) {
+  return std::any_of(node.local_state->peers.begin(), node.local_state->peers.end(),
+                     [&](auto const& peer) {
+    auto const* pending = peer->FindPending(message.packet_id);
+    return pending != nullptr && pending->stamp == message.stamp &&
+           pending->bytes == bytes;
+  });
+}
+
 std::vector<ae::ObjId> JournalIds(SharedNode const& node) {
   std::vector<ae::ObjId> ids;
   for (auto const& record : node.journal) {
@@ -549,6 +559,10 @@ bool SharedSyncRuntime::ValidateBoundGraph(SharedGraphSnapshot const& snapshot) 
   return ValidateSharedGraphSnapshot(snapshot, 0, event_origins_);
 }
 
+void SharedSyncRuntime::SetRelayAuthority(RelayAuthority authority) {
+  relay_authority_ = std::move(authority);
+}
+
 void SharedSyncRuntime::InitializeLocalState(SharedNode& node) {
   assert(!node.local_state.is_valid() && node.domain != nullptr);
   auto local = SharedNodeLocalState::ptr::Create(ae::CreateWith{*node.domain});
@@ -731,6 +745,70 @@ bool SharedSyncRuntime::QueueLocalEvents(SharedNode& node) {
     }
   }
   return true;
+}
+
+std::string_view SharedSyncRuntime::RelayHost(
+    SharedNode const& node, SharedSyncMessage const& message) const {
+  if (!relay_authority_ || message.kind != SharedSyncKind::Event ||
+      message.minor < 2 || HasAdmission(message.admission)) {
+    return {};
+  }
+  return relay_authority_(node, message);
+}
+
+bool SharedSyncRuntime::QueueRelayedEvent(
+    SharedNode& node, std::string const& source, SharedSyncMessage const& message,
+    std::vector<std::uint8_t> const& bytes) {
+  bool queued = false;
+  for (auto const& peer : node.local_state->peers) {
+    auto const& destination = peer->link->endpoint_uid;
+    if (destination == source || destination == message.stamp.author_uid ||
+        peer->HasDelivered(message.event_id) ||
+        peer->IsCoveredByAdmission(message.event_id) ||
+        peer->FindPending(message.packet_id) != nullptr) {
+      continue;
+    }
+    SharedPendingPacket packet;
+    packet.packet_id = message.packet_id;
+    packet.event_id = message.event_id;
+    packet.bytes = bytes;
+    packet.stamp = message.stamp;
+    peer->QueuePacket(std::move(packet));
+    queued = true;
+  }
+  return queued;
+}
+
+bool SharedSyncRuntime::RecoverRetainedRelays(
+    ae::ObjId node_id, ImmutableRelayEvent const& immutable) {
+  auto node = FindNode(node_id);
+  if (failed_ || !node.is_valid() || !relay_authority_ || !immutable) return false;
+  bool queued = false;
+  for (auto const& record : node->journal) {
+    auto const id = record.event.id();
+    auto const* stamp = node->local_state->FindStreamEvent(id);
+    if (!stamp || stamp->author_uid == local_endpoint_ ||
+        !FindPeer(*node, stamp->author_uid).is_valid() ||
+        !immutable(*record.event, stamp->author_uid)) {
+      continue;
+    }
+    SharedSyncMessage message;
+    message.node_id = node_id;
+    message.packet_id = id;
+    message.event_id = id;
+    message.timestamp_us = record.order.timestamp_us;
+    message.stamp = *stamp;
+    std::vector<std::uint8_t> bytes;
+    if (stamp->timestamp_us != message.timestamp_us ||
+        !CaptureSharedGraph(*record.event, message.graph) ||
+        RelayHost(*node, message) != local_endpoint_ ||
+        !SerializeSharedSyncMessage(message, bytes)) {
+      failed_ = true;
+      return false;
+    }
+    if (QueueRelayedEvent(*node, stamp->author_uid, message, bytes)) queued = true;
+  }
+  return !queued || PersistState();
 }
 
 bool SharedSyncRuntime::InstallAdmission(SharedNode& node,
@@ -1086,7 +1164,7 @@ void SharedSyncRuntime::OnBytes(std::string const& source,
   if (DeserializeSharedSyncMessage(bytes, message) && source != local_endpoint_) {
     switch (message.kind) {
       case SharedSyncKind::InitialState: accepted = OnInitial(source, message); break;
-      case SharedSyncKind::Event: accepted = OnEvent(source, message); break;
+      case SharedSyncKind::Event: accepted = OnEvent(source, message, bytes); break;
       case SharedSyncKind::Ack: accepted = OnAck(source, message); break;
       case SharedSyncKind::CoverageReceipt: accepted = OnCoverage(source, message); break;
       case SharedSyncKind::Progress: accepted = OnProgress(source, message); break;
@@ -1174,7 +1252,8 @@ bool SharedSyncRuntime::OnInitial(std::string const& source,
 }
 
 bool SharedSyncRuntime::OnEvent(std::string const& source,
-                                 SharedSyncMessage const& message) {
+                                 SharedSyncMessage const& message,
+                                 std::vector<std::uint8_t> const& bytes) {
   auto node = FindNode(message.node_id);
   // Before initial state (or a missing dependency) no success ACK is sent.
   // The sender's durable pending packet is retried after the prerequisite.
@@ -1183,22 +1262,36 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
     return false;
   }
   bool const sequenced = message.minor >= 2;
-  if (sequenced && (message.stamp.author_uid != source ||
-                    !node->local_state->CanRememberStamp(message.stamp))) {
+  if (sequenced && !node->local_state->CanRememberStamp(message.stamp)) {
     return false;
   }
+  auto const& author = sequenced ? message.stamp.author_uid : source;
+  std::string_view const relay_host = RelayHost(*node, message);
+  bool const relayed = author != source;
+  if (relayed && (relay_host.empty() || !FindPeer(*node, author).is_valid())) {
+    return false;
+  }
+  // A participant can relay an exact Event we already authenticated. Only
+  // the designated host may introduce a previously missing Event on behalf
+  // of a different author.
+  bool const from_untrusted_relay = relayed && source != relay_host;
+  bool const forward = !relay_host.empty() && !from_untrusted_relay;
+  auto acknowledge = [&] {
+    if (!PersistState()) return false;
+    SendAck(source, message);
+    return true;
+  };
   if (message.timestamp_us <= node->local_state->checkpoint_us) {
     auto const* retired = node->local_state->FindStreamEvent(message.event_id);
-    if (!sequenced || retired == nullptr || *retired != message.stamp) {
+    if (!sequenced || retired == nullptr || *retired != message.stamp ||
+        from_untrusted_relay) {
       return false;
     }
     // The immutable small stamp remains after payload retirement. Re-ACK an
     // exact retired identity without replaying it or importing old dependencies.
-    if (!PersistState()) { return false; }
-    SendAck(source, message);
-    return true;
+    return acknowledge();
   }
-  if (auto const* promise = node->local_state->FindProgress(source)) {
+  if (auto const* promise = node->local_state->FindProgress(author)) {
     if (message.timestamp_us <= promise->through_timestamp_us &&
         node->local_state->FindStreamEvent(message.event_id) == nullptr) {
       return false;  // An accepted marker promised no unknown earlier Event.
@@ -1228,6 +1321,9 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
     }
   }
   auto const* known = FindRecord(*node, message.event_id);
+  if (from_untrusted_relay && known == nullptr) {
+    return false;
+  }
   if (known != nullptr) {
     if (known->order.timestamp_us != message.timestamp_us) {
       return false;
@@ -1239,6 +1335,13 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
             message.graph.layers.find(message.event_id)->second) {
       return false;  // Identity is not permission to ACK different Event data.
     }
+    if (from_untrusted_relay) {
+      auto const* stamp = node->local_state->FindStreamEvent(message.event_id);
+      return stamp != nullptr && *stamp == message.stamp &&
+             (HasFrozenRelay(*node, message, bytes) ||
+              known_graph.layers == message.graph.layers) &&
+             acknowledge();
+    }
     if (HasAdmission(plan)) {
       ReconcilePeers(*node);
       if (!InstallAdmission(*node, plan) || !QueueLocalEvents(*node)) {
@@ -1248,13 +1351,15 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
     if (sequenced) {
       node->local_state->RememberStreamEvent(message.stamp);
     }
+    // Do not re-forward a duplicate with altered dependency layers. The
+    // original receipt can still be acknowledged by the ordinary path.
+    if (forward && (HasFrozenRelay(*node, message, bytes) ||
+                    known_graph.layers == message.graph.layers)) {
+      QueueRelayedEvent(*node, source, message, bytes);
+    }
     // A known journal entry may have been created by local model work since
     // the last save. Every success ACK still answers durable state.
-    if (!PersistState()) {
-      return false;
-    }
-    SendAck(source, message);
-    return true;
+    return acknowledge();
   }
   if (!CanInsert(*node, message.graph, message.timestamp_us,
                    HasAdmission(plan) ? plan.joining_endpoint : std::string{})) {
@@ -1277,11 +1382,30 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
       return false;
     }
   }
-  if (!PersistState()) {
+  // The relay obligation belongs to the same durable commit as receipt of the
+  // original Event. Losing the worker after acknowledging cannot lose it.
+  if (forward) {
+    QueueRelayedEvent(*node, source, message, bytes);
+  }
+  return acknowledge();
+}
+
+bool SharedSyncRuntime::OnRelayAck(
+    SharedNode& node, SharedPeerState& peer, std::string const& source,
+    SharedSyncMessage const& message) {
+  auto const* pending = peer.FindPending(message.packet_id);
+  SharedSyncMessage packet;
+  if (!relay_authority_ || pending == nullptr || pending->event_id != message.event_id ||
+      pending->stamp != message.stamp ||
+      !DeserializeSharedSyncMessage(pending->bytes, packet) ||
+      packet.node_id != message.node_id || packet.packet_id != message.packet_id ||
+      packet.stamp != message.stamp || RelayHost(node, packet).empty()) {
     return false;
   }
-  SendAck(source, message);
-  return true;
+  // A relay ACK confirms this persisted packet, not our own author prefix.
+  peer.CompletePacket(message.packet_id);
+  next_send_.erase(RetryKey{message.node_id, source, message.packet_id});
+  return PersistState();
 }
 
 bool SharedSyncRuntime::OnAck(std::string const& source,
@@ -1297,13 +1421,15 @@ bool SharedSyncRuntime::OnAck(std::string const& source,
   if (message.minor >= 2 &&
       message.acknowledged_kind == SharedSyncKind::Event) {
     auto const& stamp = message.stamp;
+    if (stamp.author_uid != local_endpoint_) {
+      return OnRelayAck(*node, *peer, source, message);
+    }
     auto const& prefix = message.received_prefix;
     auto const* origin = node->local_state->FindLocalFrame(message.event_id);
     auto const* known = node->local_state->FindStreamEvent(message.event_id);
     bool const retired = known != nullptr && *known == stamp &&
                          stamp.timestamp_us <= node->local_state->checkpoint_us;
-    if (stamp.author_uid != local_endpoint_ ||
-        (!retired && (origin == nullptr || origin->stamp != stamp ||
+    if ((!retired && (origin == nullptr || origin->stamp != stamp ||
                        origin->packet_id != message.packet_id)) ||
         prefix.author_uid != local_endpoint_) {
       return false;

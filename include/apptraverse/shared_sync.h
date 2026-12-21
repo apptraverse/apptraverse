@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <vector>
@@ -64,6 +65,10 @@ class SharedSyncRuntime {
  public:
   using Persist = std::function<bool()>;
   using AttachInitial = std::function<void(SharedNode::ptr)>;
+  using RelayAuthority =
+      std::function<std::string_view(SharedNode const&, SharedSyncMessage const&)>;
+  using ImmutableRelayEvent =
+      std::function<bool(Event const&, std::string_view author)>;
 
   SharedSyncRuntime(ae::Domain& domain, ae::IDomainStorage& storage,
                     IByteLink& link, std::string local_endpoint,
@@ -80,6 +85,13 @@ class SharedSyncRuntime {
     return prefab.domain() == &domain_ && BindEventOrigin(T::kClassId, prefab.id(), backing);
   }
   bool ValidateBoundGraph(SharedGraphSnapshot const& snapshot) const;
+
+  // Applications may designate a trusted host for selected ordinary Events.
+  // With no policy, only an Event's authenticated author can send it.
+  void SetRelayAuthority(RelayAuthority authority);
+  // Recover delivery obligations for retained events from before relaying.
+  // The caller must affirm that the event and its dependencies are immutable.
+  bool RecoverRetainedRelays(ae::ObjId node_id, ImmutableRelayEvent const& immutable);
 
   // Explicit bootstrap for fresh or imported shared roots. The local subtree
   // is prepared once, rather than reconstructed by shared replay or reconnect.
@@ -131,14 +143,22 @@ class SharedSyncRuntime {
   bool BindEventOrigin(std::uint32_t type, ae::ObjId id,
                        ae::RamDomainStorage const& backing);
   bool QueueLocalEvents(SharedNode& node);
+  std::string_view RelayHost(SharedNode const& node,
+                            SharedSyncMessage const& message) const;
+  bool QueueRelayedEvent(SharedNode& node, std::string const& source,
+                        SharedSyncMessage const& message,
+                        std::vector<std::uint8_t> const& bytes);
   bool QueueCoverageReceipts(SharedNode& node, SharedAdmissionPlan const& plan);
   void ReconcilePeers(SharedNode& node);
   bool InstallAdmission(SharedNode& node, SharedAdmissionPlan const& plan);
   void OnBytes(std::string const& source,
                std::vector<std::uint8_t> const& bytes);
   bool OnInitial(std::string const& source, SharedSyncMessage const& message);
-  bool OnEvent(std::string const& source, SharedSyncMessage const& message);
+  bool OnEvent(std::string const& source, SharedSyncMessage const& message,
+               std::vector<std::uint8_t> const& bytes);
   bool OnAck(std::string const& source, SharedSyncMessage const& message);
+  bool OnRelayAck(SharedNode& node, SharedPeerState& peer,
+                  std::string const& source, SharedSyncMessage const& message);
   bool OnCoverage(std::string const& source, SharedSyncMessage const& message);
   bool OnProgress(std::string const& source, SharedSyncMessage const& message);
   void SendAck(std::string const& destination,
@@ -150,6 +170,7 @@ class SharedSyncRuntime {
   IByteLink& link_;
   std::string local_endpoint_;
   Persist persist_;
+  RelayAuthority relay_authority_;
   std::uint64_t retry_interval_us_;
   std::uint64_t now_us_{0};
   std::map<ae::ObjId, SharedNode::ptr> nodes_;

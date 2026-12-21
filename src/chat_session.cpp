@@ -694,6 +694,7 @@ class ChatLink final : public IByteLink {
 
 struct ChatSession::Impl {
   bool shared_text{};
+  bool managed_room_relay{};
   bool text_view_attached{};
   std::map<std::string, std::optional<std::int64_t>> text_received;
   std::function<void(bool)> leaving;
@@ -1142,6 +1143,19 @@ struct ChatSession::Impl {
         *domain, *model_storage, *link,
         // Rebuild retries from the delivery obligations in the native graph.
         native->EndpointId(), [this] { return CommitReplica(); });
+    if (managed_room_relay && !shared_text) {
+      sync->SetRelayAuthority([this](SharedNode const& node,
+                                     SharedSyncMessage const& message) -> std::string_view {
+        auto const* room = CurrentRoom();
+        auto const root = message.graph.layers.find(message.graph.root_id);
+        if (!room || room->obj_id != node.obj_id ||
+            root == message.graph.layers.end() || !root->second ||
+            !root->second->contains(TextEvent::kClassId)) {
+          return {};
+        }
+        return room->host_uid;
+      });
+    }
     if (!app->BindRoomOrigins(*sync, backing)) {
       WriteFatalStderr("invalid SharedNode room event origins\n");
       return false;
@@ -1150,6 +1164,19 @@ struct ChatSession::Impl {
       if (!ValidateRoomCheckpoint(*app->room)) return false;
       sync->RegisterNode(app->room);
       Observe(*app->room);
+      auto const* room = CurrentRoom();
+      if (managed_room_relay && !shared_text && room &&
+          room->host_uid == native->EndpointId() &&
+          !sync->RecoverRetainedRelays(room->obj_id, [](Event const& event, std::string_view author) {
+            // Normal chat never modifies a text event or its participant/link
+            // after admission. Membership events need their original frame.
+            if (event.GetClassId() != TextEvent::kClassId) return false;
+            auto const& text = static_cast<TextEvent const&>(event);
+            return text.author.is_valid() && text.author->link.is_valid() &&
+                   text.author->link->endpoint_uid == author;
+          })) {
+        return false;
+      }
     }
     if (!CommitReplica()) {
       return false;
@@ -1790,6 +1817,7 @@ void ChatSession::Checkpoint(std::function<void(bool)> completion) {
       }, std::move(reject));
 }
 void ChatSession::EnableSharedText() { impl_->shared_text = true; }
+void ChatSession::EnableManagedRoomRelay() { impl_->managed_room_relay = true; }
 void ChatSession::AppendText(std::string line, std::function<void(bool)> committed) {
   auto reject = [committed] { committed(false); };
   impl_->Enqueue([impl = impl_.get(), line = std::move(line),

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -440,10 +441,10 @@ struct Pair {
     b = std::make_unique<Replica>(network, "B", disk_b, Observer());
   }
 
-  ae::ObjId AddRoom() {
+  ae::ObjId AddRoom(std::initializer_list<char const*> endpoints = {"H", "B"}) {
     auto room = SyncRoom::ptr::Create(ae::CreateWith{*h->domain});
     room->text = "room:";
-    for (auto const& uid : {"H", "B"}) {
+    for (auto const& uid : endpoints) {
       auto link = SharedLinkDescriptor::ptr::Create(ae::CreateWith{*h->domain});
       link->endpoint_uid = uid;
       InitializeRuntimeNode(*link);
@@ -601,6 +602,124 @@ struct Pair {
     ++checked_acks;
   }
 };
+
+void TestTrustedRelaySurvivesRestartAndPreservesOrigin() {
+  Pair pair;
+  Durable disk_a;
+  auto const authority = [](SharedNode const&, SharedSyncMessage const& message)
+      -> std::string_view {
+    auto const root = message.graph.layers.find(message.event_id);
+    return root != message.graph.layers.end() && root->second &&
+                   root->second->contains(AppendSyncTextEvent::kClassId)
+               ? "H" : "";
+  };
+  auto start_alice = [&] {
+    auto alice = std::make_unique<Replica>(
+        pair.network, "A", disk_a, [&](auto const& source, auto const& target,
+                                      auto const& message, auto const& bytes) {
+          pair.sent.push_back({source, target, message, bytes});
+        });
+    alice->runtime->SetRelayAuthority(authority);
+    return alice;
+  };
+  auto alice = start_alice();
+  pair.h->runtime->SetRelayAuthority(authority);
+  pair.b->runtime->SetRelayAuthority(authority);
+  auto const id = pair.AddRoom({"H", "B", "A"});
+  alice->Expect(id, "H");
+  CHECK(pair.h->runtime->QueueInitialState(id, "A"));
+  pair.Bootstrap(id);
+  CHECK(alice->Room(id).text == "room:");
+
+  auto const event_id = pair.b->Append(id, "|Bob", 10);
+  auto const* frame = pair.b->Room(id).local_state->FindLocalFrame(event_id);
+  CHECK(frame != nullptr && frame->stamp.author_uid == "B");
+  auto const frozen = frame->bytes;
+
+  CHECK(alice->transport->Send("H", frozen));
+  auto const unknown_relay = pair.Packet(SharedSyncKind::Event, "A", event_id);
+  auto const rejected = pair.h->runtime->rejected_messages();
+  CHECK(pair.network.Deliver(unknown_relay.id));
+  CHECK(pair.h->runtime->rejected_messages() == rejected + 1);
+  CHECK(pair.h->Room(id).text == "room:");
+  CHECK(pair.network.PendingPackets().empty());
+
+  alice.reset();
+  pair.network.SetAvailability("A", LinkAvailability::Offline);
+  pair.b->runtime->Service(0);
+  auto const original = pair.Packet(SharedSyncKind::Event, "B", event_id);
+  CHECK(original.destination == "H" && original.bytes == frozen);
+  CHECK(pair.network.Deliver(original.id));
+  pair.Drain();
+  CHECK(pair.h->Room(id).text == "room:|Bob");
+  auto const* pending = pair.h->Peer(id, "A").FindPending(event_id);
+  CHECK(pending != nullptr && pending->bytes == frozen);
+
+  pair.RestartH();
+  pair.h->runtime->SetRelayAuthority(authority);
+  pending = pair.h->Peer(id, "A").FindPending(event_id);
+  CHECK(pending != nullptr && pending->bytes == frozen);
+  alice = start_alice();
+  CHECK(alice->Room(id).text == "room:");
+  pair.network.SetAvailability("A", LinkAvailability::Online);
+  CHECK(alice->transport->Send("H", frozen));
+  auto const known_relay = pair.Packet(SharedSyncKind::Event, "A", event_id);
+  CHECK(pair.network.Deliver(known_relay.id));
+  auto const verified_ack = pair.Packet(SharedSyncKind::Ack, "H", event_id);
+  CHECK(verified_ack.destination == "A");
+  CHECK(pair.network.Drop(verified_ack.id));
+  CHECK(pair.h->Room(id).text == "room:|Bob");
+
+  pair.h->runtime->Service(pair.network.NowUs());
+  auto const replay = pair.Packet(SharedSyncKind::Event, "H", event_id);
+  CHECK(replay.destination == "A" && replay.bytes == frozen);
+  auto const duplicate = pair.network.Duplicate(replay.id);
+  CHECK(duplicate != 0 && pair.network.Deliver(replay.id) &&
+        pair.network.Deliver(duplicate));
+  CHECK(alice->Room(id).text == "room:|Bob");
+  auto const* seen = alice->Room(id).local_state->FindStreamEvent(event_id);
+  CHECK(seen != nullptr && seen->author_uid == "B");
+  auto const ack = pair.Packet(SharedSyncKind::Ack, "A", event_id);
+  auto forged = pair.Decode(ack);
+  ++forged.stamp.index;
+  std::vector<std::uint8_t> wrong_ack;
+  CHECK(SerializeSharedSyncMessage(forged, wrong_ack));
+  CHECK(alice->endpoint->Send("H", wrong_ack));
+  CHECK(pair.network.Deliver(pair.network.PendingPackets().back().id));
+  CHECK(pair.h->Peer(id, "A").FindPending(event_id) != nullptr);
+  CHECK(pair.network.Deliver(ack.id));
+  CHECK(pair.h->Peer(id, "A").FindPending(event_id) == nullptr);
+  pair.Drain();
+
+  // If the host is silent, another participant keeps the same durable relay
+  // obligation. The host waits for an authenticated author copy before ACKing.
+  pair.network.SetAvailability("H", LinkAvailability::Offline);
+  auto const alice_event = alice->Append(id, "|Alice", 20);
+  alice->runtime->Service(pair.network.NowUs());
+  auto const to_bob = pair.Packet(SharedSyncKind::Event, "A", alice_event);
+  CHECK(to_bob.destination == "B" && pair.network.Deliver(to_bob.id));
+  pair.Drain();
+  auto const* towards_host = pair.b->Peer(id, "H").FindPending(alice_event);
+  CHECK(towards_host != nullptr && towards_host->bytes == to_bob.bytes);
+
+  pair.network.SetAvailability("H", LinkAvailability::Online);
+  pair.b->runtime->Service(pair.network.NowUs());
+  auto const premature = pair.Packet(SharedSyncKind::Event, "B", alice_event);
+  CHECK(premature.destination == "H" && pair.network.Deliver(premature.id));
+  pair.Drain();
+  CHECK(pair.h->Room(id).text == "room:|Bob");
+  CHECK(pair.b->Peer(id, "H").FindPending(alice_event) != nullptr);
+
+  alice->runtime->Service(pair.network.NowUs());
+  auto const authored = pair.Packet(SharedSyncKind::Event, "A", alice_event);
+  CHECK(authored.destination == "H" && pair.network.Deliver(authored.id));
+  pair.Drain();
+  pair.network.AdvanceTo(kRetry);
+  pair.b->runtime->Service(kRetry);
+  pair.Drain();
+  CHECK(pair.h->Room(id).text == "room:|Bob|Alice");
+  CHECK(pair.b->Peer(id, "H").FindPending(alice_event) == nullptr);
+}
 
 void TestInitialStateWinsSingleMessageBackpressure() {
   Pair pair;
@@ -1309,6 +1428,7 @@ void TestFailedAdmissionDoesNotSendUnpersistedSnapshot() {
 
 int main() {
   apptraverse::EnsureSharedNodeRegistration();
+  apptraverse::test::TestTrustedRelaySurvivesRestartAndPreservesOrigin();
   apptraverse::test::TestEventOriginsUseOnlyReceiverSupply();
   apptraverse::test::TestFragmentedDatagramLossAckLossAndBothSidesRestart();
   apptraverse::test::TestSimultaneousBackpressureDoesNotStarveDurableAcks();
