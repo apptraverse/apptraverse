@@ -16,6 +16,10 @@ the normal window rectangle, preferred monitor and maximized state.
 The managed Linux targets demonstrate a headless room in gVisor, alternating
 terminal clients, and an upgrade that adds reactions while retaining history.
 [Build and publish the managed chat](../../docs/architecture/ManagedSharedNodeIpc.md#publish-the-managed-chat-example).
+To start an independent project with a pinned AppTraverse dependency, run
+`python3 tools/create_managed_chat_project.py /path/to/new-chat` from the
+AppTraverse checkout. The [starter guide](../managed_chat_starter/README.md)
+covers building, testing and preparing a managed release.
 
 ## Offline Windows verification
 
