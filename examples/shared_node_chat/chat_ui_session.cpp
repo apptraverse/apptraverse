@@ -193,6 +193,10 @@ struct Session::Impl {
         Fail("cannot load chat S0 USER profile with the current supply\n");
     }
     active_local = &local;
+#ifndef __EMSCRIPTEN__
+    if (!transport.ConfigureCheckpointsFromEnvironment())
+      Fail("Invalid shared node checkpoint interval\n");
+#endif
     transport.Start();
     ApplicationModelSessionHooks<ChatUi> hooks;
     hooks.prepare = [this](ChatUi& model) {

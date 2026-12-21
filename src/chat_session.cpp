@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <map>
 #include <set>
@@ -60,6 +61,7 @@ constexpr ae::ObjId kJoinEventPrefabId{0x7a000014};
 constexpr ae::ObjId kTextEventPrefabId{0x7a000015};
 constexpr ae::ObjId kAppendTextEventPrefabId{0x7a000016};
 constexpr ae::ObjId kRemoveParticipantEventPrefabId{0x7a000017};
+constexpr auto kChatCheckpointInterval = std::chrono::milliseconds{250};
 constexpr std::array kApplicationPrefabIds{
     kApplicationEventPrefabsId, kAttachEventPrefabId, kExpectEventPrefabId,
     kIdentityEventPrefabId, kJoinEventPrefabId, kTextEventPrefabId,
@@ -759,6 +761,7 @@ struct ChatSession::Impl {
 
   std::filesystem::path profile;
   std::filesystem::path replica_store;
+  std::optional<SharedSyncCheckpointPolicy> checkpoint_policy;
   std::string name;
   Changed on_changed;
   PrepareProfile prepare_profile;
@@ -807,6 +810,8 @@ struct ChatSession::Impl {
   IConnectionTransport* native{nullptr};
   std::unique_ptr<ChatLink> link;
   std::unique_ptr<SharedSyncRuntime> sync;
+  ae::ObjId resume_node;
+  std::set<std::string> resumed_peers;
   std::uint64_t next_join_request{0};
   std::uint64_t next_progress{0};
   std::map<std::string, std::uint64_t> local_message_start_us;
@@ -844,6 +849,27 @@ struct ChatSession::Impl {
 
   std::filesystem::path ReplicaCheckpoint() const {
     return replica_store / "local" / (shared_text ? "checkpoint" : "chat-checkpoint");
+  }
+
+  void ResumePeers(Room const& room) {
+    if (!checkpoint_policy) return;
+    if (resume_node != room.obj_id) {
+      resume_node = room.obj_id;
+      resumed_peers.clear();
+    }
+    std::erase_if(resumed_peers, [&](auto const& endpoint) {
+      return link->Availability(endpoint) == LinkAvailability::Offline ||
+          std::ranges::none_of(room.links, [&](auto const& peer) {
+            return peer->endpoint_uid == endpoint;
+          });
+    });
+    for (auto const& peer : room.links) {
+      auto const& endpoint = peer->endpoint_uid;
+      if (endpoint == native->EndpointId() || link->Availability(endpoint) == LinkAvailability::Offline)
+        continue;
+      if (!resumed_peers.contains(endpoint) && sync->RequestResume(room.obj_id, endpoint))
+        resumed_peers.insert(endpoint);
+    }
   }
 
   bool HasUnsupportedReplica() const {
@@ -982,7 +1008,8 @@ struct ChatSession::Impl {
     ae::RamDomainStorage checkpoint = user;
     checkpoint.state.insert(local.state.begin(), local.state.end());
     checkpoint.object_scopes.insert(local.object_scopes.begin(), local.object_scopes.end());
-    if (!replica_store.empty() && !SaveUserStorageFile(checkpoint, ReplicaCheckpoint()))
+    if (!replica_store.empty() && (!checkpoint_policy || checkpoint_policy->interval) &&
+        !SaveUserStorageFile(checkpoint, ReplicaCheckpoint()))
       return false;
     if (!shared_text) {
       for (auto const& [id, scope] : user.object_scopes) {
@@ -1000,6 +1027,13 @@ struct ChatSession::Impl {
     if (UsesPartitionedReplica()) return CommitPartitionedReplica(std::move(snapshot));
     storage = std::move(snapshot);
     return true;
+  }
+
+  bool CommitChatCheckpoint() {
+    if (!checkpoint_policy) return CommitReplica();
+    if (!checkpoint_policy->interval) return true;
+    auto const* room = CurrentRoom();
+    return room ? sync->CommitCheckpoint(room->obj_id) : CommitReplica();
   }
 
   void SetStatus(ChatStatus message) {
@@ -1143,6 +1177,7 @@ struct ChatSession::Impl {
         *domain, *model_storage, *link,
         // Rebuild retries from the delivery obligations in the native graph.
         native->EndpointId(), [this] { return CommitReplica(); });
+    if (checkpoint_policy && !sync->EnableRecoverableDelivery(*checkpoint_policy)) return false;
     if (managed_room_relay && !shared_text) {
       sync->SetRelayAuthority([this](SharedNode const& node,
                                      SharedSyncMessage const& message) -> std::string_view {
@@ -1555,6 +1590,9 @@ struct ChatSession::Impl {
     leave_replies.clear();
     text_view_attached = false;
     text_received.clear();
+    resume_node = {};
+    resumed_peers.clear();
+    if (checkpoint_policy && replica_store.empty()) replica_store = profile / "replica";
     // Reject unsupported replica formats before opening the SDK profile.
     if (HasUnsupportedReplica() || (prepare_profile && !prepare_profile())) {
       SetError(ChatStatus::OpenProfileFailed);
@@ -1647,6 +1685,7 @@ struct ChatSession::Impl {
               WatchPeer(peer->endpoint_uid);
             }
           }
+          ResumePeers(*room);
         }
 
         ServicePush(now);
@@ -1662,7 +1701,7 @@ struct ChatSession::Impl {
           next_join_request = now + 1000000ULL;
         }
         sync->Service(now);
-        if (auto* room = CurrentRoom(); room && now >= next_progress) {
+        if (auto* room = CurrentRoom(); room && !checkpoint_policy && now >= next_progress) {
           if (!sync->PublishProgress(room->obj_id)) {
             SetError(ChatStatus::DeliveryCommitFailed);
           } else {
@@ -1684,6 +1723,9 @@ struct ChatSession::Impl {
     // Complete commands already accepted by the proxy before shutdown.
     if (!failed && sync) {
       DrainCommands();
+      if (!managed_room_relay && checkpoint_policy && checkpoint_policy->interval &&
+          !CommitChatCheckpoint())
+        SetError(ChatStatus::CheckpointFailed);
     }
     if (leaving) std::exchange(leaving, {})(false);
     finished = true;
@@ -1749,6 +1791,30 @@ ChatSession::~ChatSession() { Stop(); }
 void ChatSession::SetReplicaStore(std::filesystem::path directory) {
   impl_->replica_store = std::move(directory);
 }
+bool ChatSession::SetCheckpointInterval(std::optional<std::chrono::microseconds> interval) {
+  if (interval && interval->count() < 0) return false;
+  impl_->checkpoint_policy = SharedSyncCheckpointPolicy{interval, true};
+  return true;
+}
+bool ChatSession::ConfigureCheckpointsFromEnvironment() {
+  auto const* setting = std::getenv("APPTRAVERSE_SHARED_NODE_CHECKPOINT_INTERVAL_MS");
+  if (!setting) return SetCheckpointInterval(kChatCheckpointInterval);
+  std::string_view const text{setting};
+  if (text == "disabled") return SetCheckpointInterval(std::nullopt);
+  if (text.empty() || (text.size() > 1 && text.front() == '0') ||
+      text.front() < '0' || text.front() > '9') return false;
+  using Rep = std::chrono::microseconds::rep;
+  Rep millis{};
+  auto const last = text.data() + text.size();
+  auto const [end, error] = std::from_chars(text.data(), last, millis);
+  if (error != std::errc{} || end != last || millis > std::numeric_limits<Rep>::max() / 1000)
+    return false;
+  return SetCheckpointInterval(std::chrono::milliseconds{millis});
+}
+bool ChatSession::CheckpointWritesEnabled() const {
+  return impl_->checkpoint_policy ? impl_->checkpoint_policy->interval.has_value()
+                                 : !impl_->replica_store.empty();
+}
 void ChatSession::ConfigurePush(std::string uid) {
   std::transform(uid.begin(),uid.end(),uid.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
   impl_->push_service=std::move(uid);
@@ -1803,15 +1869,15 @@ void ChatSession::Stop() {
 void ChatSession::NetworkChanged(NetworkObservation value) {
   std::lock_guard lock{impl_->network_mutex};impl_->pending_network=value;
 }
-void ChatSession::Checkpoint(std::function<void(bool)> completion) {
+void ChatSession::Checkpoint(std::function<void(bool)> completion, CheckpointMode mode) {
   auto reject = [completion] { completion(false); };
   impl_->Enqueue(
-      [impl = impl_.get(), completion = std::move(completion)](ae::Domain&) {
+      [impl = impl_.get(), completion = std::move(completion), mode](ae::Domain&) {
         if (impl->failed || !impl->sync || impl->sync->failed()) {
           completion(false);
           return;
         }
-        bool const ok = impl->CommitReplica();
+        bool const ok = mode == CheckpointMode::InspectSaved || impl->CommitChatCheckpoint();
         if (!ok) impl->SetError(ChatStatus::CheckpointFailed);
         completion(ok);
       }, std::move(reject));

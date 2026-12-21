@@ -1,6 +1,7 @@
 #ifndef APPTRAVERSE_CHAT_SESSION_H_
 #define APPTRAVERSE_CHAT_SESSION_H_
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -75,7 +76,7 @@ inline constexpr char const* ChatStatusText(ChatStatus status) {
       "Could not commit delivery progress",
       "SharedNode could not commit its state",
       "Stopped",
-      "Could not commit chat RAM checkpoint",
+      "Could not commit chat checkpoint",
   };
   static_assert(sizeof(messages) / sizeof(*messages) ==
                 static_cast<std::size_t>(ChatStatus::Count));
@@ -160,16 +161,25 @@ class ChatSession {
   void Stop();
   // Before Start: select a dedicated replica profile. One private native
   // checkpoint commits portable room state and installation-local delivery.
-  // With no store selected, the sample keeps its original RAM-only policy.
+  // Checkpoint-enabled chat defaults to a replica directory in its profile.
   void SetReplicaStore(std::filesystem::path directory);
+  // Before Start. nullopt disables disk checkpoints, zero writes an accepted
+  // event immediately, a positive duration batches incoming events.
+  bool SetCheckpointInterval(std::optional<std::chrono::microseconds> interval);
+  // Native demo settings. Reads the optional millisecond override and uses
+  // the demo's batch interval when it is absent.
+  bool ConfigureCheckpointsFromEnvironment();
+  bool CheckpointWritesEnabled() const;
   // Before Start: select the managed chat topology, where the authenticated
   // room host relays text events between clients that may never overlap.
   void EnableManagedRoomRelay();
   // OS connectivity observation, queued onto the SDK/model worker.
   void NetworkChanged(NetworkObservation observation);
-  // Ordered model-worker checkpoint using the selected replica store.
-  // Keeps the model, transport and presenters alive during native deactivation.
-  void Checkpoint(std::function<void(bool)> completion);
+  enum class CheckpointMode { Save, InspectSaved };
+  // Ordered model-worker callback. InspectSaved lets a host collect the
+  // previously committed snapshot and outgoing packets in the same turn.
+  void Checkpoint(std::function<void(bool)> completion,
+                  CheckpointMode mode = CheckpointMode::Save);
   // Select before Start and use a dedicated replica profile.
   void EnableSharedText();
   void CreateRoom();

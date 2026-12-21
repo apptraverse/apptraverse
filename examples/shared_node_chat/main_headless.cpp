@@ -28,6 +28,10 @@ int main(int argc, char** argv) {
       }, {}, {}, [](auto const& path) {
         return apptraverse::MakeAetherConnectionAdapters(path, "shared-node-chat");
       }};
+  if (!session.ConfigureCheckpointsFromEnvironment()) {
+    std::cerr << "Invalid shared node checkpoint interval\n";
+    return 2;
+  }
   session.Start();
   std::thread input{[&] {
     for (std::string line; std::getline(std::cin, line);) {

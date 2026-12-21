@@ -1,10 +1,13 @@
 #ifndef APPTRAVERSE_SHARED_SYNC_H_
 #define APPTRAVERSE_SHARED_SYNC_H_
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -70,6 +73,13 @@ bool SerializeSharedSyncMessage(SharedSyncMessage const& message,
 bool DeserializeSharedSyncMessage(std::vector<std::uint8_t> const& bytes,
                                   SharedSyncMessage& message);
 
+struct SharedSyncCheckpointPolicy {
+  // Disabled has no automatic checkpoint. Zero saves each newly accepted
+  // indexed Event. A positive interval batches receipts from the first Event.
+  std::optional<std::chrono::microseconds> interval;
+  bool publish_progress{false};
+};
+
 // Model-thread runtime. Applications own their Domain/storage and persist the
 // whole local Application graph in Persist. Incoming initial roots are attached
 // by the explicit callback BEFORE Persist and BEFORE their ACK is emitted.
@@ -134,6 +144,9 @@ class SharedSyncRuntime {
   // Opt in on both peers before registering nodes. Persist must commit the
   // ordinary native snapshot to stable storage before reporting success.
   void EnableRecoverableDelivery();
+  // A configured disabled policy accepts ordinary Events without a durable
+  // receipt for new data. Initial state and membership keep their own saves.
+  bool EnableRecoverableDelivery(SharedSyncCheckpointPolicy policy);
   // Open a new receiver session using the registered snapshot or the latest
   // checkpoint. Call after restoring a node and when reopening a peer session.
   bool RequestResume(ae::ObjId node_id, std::string const& destination);
@@ -200,7 +213,13 @@ class SharedSyncRuntime {
   bool OnRecovery(std::string const& source, SharedSyncMessage const& message);
   bool ApplySaved(SharedNode const& node, SharedPeerState& peer,
                   std::vector<SharedStreamCursor> const& prefixes);
-  bool AcknowledgeEvent(std::string const& source, SharedSyncMessage const& message);
+  bool AcknowledgeEvent(std::string const& source, SharedSyncMessage const& message,
+                       bool changed);
+  bool CheckpointsDisabled() const;
+  bool CommitCheckpoints(std::span<ae::ObjId const> node_ids);
+  bool StageProgress(SharedNode& node, std::uint64_t through_timestamp_us);
+  bool StageCompaction(SharedNode& node);
+  bool ServiceCheckpoints(std::uint64_t now_us);
   void ServiceResume(std::uint64_t now_us);
   void SendRecovery(std::string const& destination, ae::ObjId node_id,
                     SharedSyncKind kind, SessionToken token,
@@ -227,6 +246,9 @@ class SharedSyncRuntime {
   std::map<RetryKey, std::vector<std::uint8_t>> deferred_acks_;
   std::map<PeerKey, RecoveryPeer> recovery_peers_;
   std::map<ae::ObjId, std::vector<SharedStreamCursor>> saved_prefixes_;
+  std::optional<SharedSyncCheckpointPolicy> checkpoint_policy_;
+  std::map<ae::ObjId, std::optional<std::uint64_t>> checkpoint_deadlines_;
+  bool service_started_{false};
   bool recoverable_delivery_{false};
   bool failed_{false};
   std::size_t rejected_messages_{0};
