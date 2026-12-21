@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <string_view>
 #include <thread>
 #include "apptraverse/platform/linux/linux_presentation_host.h"
 #include "apptraverse/platform/linux/linux_ui_list_presenter.h"
@@ -204,7 +205,10 @@ void VerifyWindow(Fixture& f, bool is_host) {
 }
 }  // namespace
 int main(int argc, char** argv) {
-  CHECK(argc == 2 && !std::filesystem::exists(argv[1]));
+  bool const checkpoint = argc == 3 && std::string_view{argv[2]} == "--checkpoint";
+  CHECK((argc == 2 || checkpoint) && !std::filesystem::exists(argv[1]));
+  auto const environment = "APPTRAVERSE_SHARED_NODE_CHECKPOINT_INTERVAL_MS";
+  CHECK((checkpoint ? unsetenv(environment) : setenv(environment, "disabled", 1)) == 0);
   CHECK(gtk_init_check(nullptr, nullptr));
   bool const x11 = GDK_IS_X11_DISPLAY(gdk_display_get_default());
   g_object_set(gtk_settings_get_default(), "gtk-theme-name", "Adwaita",
@@ -366,6 +370,31 @@ int main(int argc, char** argv) {
       auto const& messages = f.session.Mirror()->connection.messages;
       return messages.size() == 3 && messages.back() == "LinuxPeer: reply from GTK client";
     });
+
+    if (checkpoint) {
+      auto const expected = peer.session.Mirror()->connection.messages;
+      peer.session.Stop();
+      f.session.Stop();
+      Fixture reopened{profiles / "client", hub, false};
+      reopened.stage = "restore the visible GTK transcript from the local checkpoint";
+      reopened.session.Start();
+      reopened.Until([&] {
+        auto const* model = reopened.session.Mirror();
+        if (!model || !reopened.Window() || model->connection.messages != expected) return false;
+        auto* buffer = gtk_text_view_get_buffer(Transcript(reopened));
+        GtkTextIter first, last;
+        gtk_text_buffer_get_bounds(buffer, &first, &last);
+        auto* raw = gtk_text_buffer_get_text(buffer, &first, &last, false);
+        std::string_view const visible{raw};
+        bool const restored = visible.find("button-message") != visible.npos &&
+            visible.find("reply from GTK client") != visible.npos;
+        g_free(raw);
+        return restored;
+      });
+      reopened.session.Stop();
+      std::cout << "PASS GTK visible transcript restored from default checkpoint\n";
+      return 0;
+    }
 
     f.stage = "resize and idle after message publication";
     auto* window = f.Window();
