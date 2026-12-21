@@ -61,12 +61,4 @@ bool SaveStateSnapshot(ae::RamDomainStorage const& user,
                        ae::RamDomainStorage const& local,
                        std::filesystem::path const& profile,
                        std::optional<std::uint64_t> parent, std::uint64_t& id);
-
-// Like SaveStateSnapshot, with a bound on the encoded node size. Exceeding
-// the bound leaves the tree and caller's result unchanged.
-bool SaveStateSnapshotBounded(ae::RamDomainStorage const& user,
-                              ae::RamDomainStorage const& local,
-                              std::filesystem::path const& profile,
-                              std::optional<std::uint64_t> parent,
-                              std::uint64_t maximum_bytes, StateSnapshotInfo& snapshot);
 }

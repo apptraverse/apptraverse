@@ -19,6 +19,12 @@ with empty bytes. The worker serializes snapshots in memory in the same format
 as a native profile. The host owns persistence and supplies the last committed
 snapshot to each replacement.
 
+The host keeps one active checkpoint file per managed instance. A new image
+is written and synchronized separately before the host atomically publishes
+it as the active checkpoint. The previous image remains usable until that
+commit succeeds. Branching USER/LOCAL snapshot history remains a local
+application feature.
+
 The worker configures `APPTRAVERSE_SHARED_NODE_CHECKPOINT_INTERVAL_MS` before
 starting its model. The default is `60000` (one minute). A value of `0` writes
 after each new ordinary indexed Event. Positive values batch writes in milliseconds, up to
@@ -32,18 +38,8 @@ the Host Agent exposes the program and assets read-only and omits the writable
 `/work` mount. `sharedNode.resources.diskBytes` limits the encoded bytes of
 each native snapshot, up to the wire limit of 32 MiB. The controller applies
 this check to restored state and to every new snapshot before publishing it.
-The existing release/state compatibility checks and retained release snapshots
-remain in the trusted controller.
-
-The demo also selects `sharedNode.stateHistory: "user-local-tree"`. The host
-sets `APPTRAVERSE_MANAGED_STATE_TREE=1` on IPC placements for that release.
-The checkpoint payload carries two ordinary native archives, USER and LOCAL.
-It starts with the tag `ATS\x01` and two unsigned 32-bit little-endian sizes
-followed by the two archives. An empty payload still bootstraps a fresh replica.
-The trusted host uses `managed_state_tree` to load and save the existing AppTraverse
-tree. It writes paired deltas as ordinary files and records the committed node
-ID with its queues. A replacement receives the restored pair in `I`. Hosts
-using legacy releases continue to exchange their existing checkpoint format.
+The trusted controller checks that the selected release can read the state
+version of the active checkpoint before starting it.
 
 ## Wire protocol v1
 

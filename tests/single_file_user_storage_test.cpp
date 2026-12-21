@@ -4,7 +4,6 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include "apptraverse/managed_state_tree.h"
 #include "apptraverse/single_file_user_storage.h"
 #include "apptraverse/overlay_domain_storage.h"
 #include "../src/object_storage_config.h"
@@ -182,7 +181,6 @@ void CheckStateSnapshotTree(std::filesystem::path const& profile) {
   using apptraverse::ListStateSnapshots;
   using apptraverse::LoadStateSnapshot;
   using apptraverse::SaveStateSnapshot;
-  using apptraverse::SaveStateSnapshotBounded;
   using apptraverse::SaveUserStorageFile;
   using apptraverse::StateSnapshotInfo;
 
@@ -209,40 +207,18 @@ void CheckStateSnapshotTree(std::filesystem::path const& profile) {
   auto const legacy_user = ReadBytes(profile / "user.bin");
   auto const legacy_local = ReadBytes(profile / "local" / "user.bin");
 
-  auto const history = profile / "local" / "snapshots";
-  StateSnapshotInfo bounded{42, 1, 100};
-  CHECK(!SaveStateSnapshotBounded(user, local, profile, std::nullopt, 1, bounded));
-  CHECK(bounded.id == 42 && bounded.parent == 1 && bounded.bytes == 100);
-  CHECK(!std::filesystem::exists(history));
-
-  using apptraverse::managed::DeserializeStatePair;
-  using apptraverse::managed::SerializeStatePair;
-  std::vector<std::uint8_t> envelope, repeated;
-  CHECK(SerializeStatePair(user, local, envelope));
-  ae::RamDomainStorage decoded_user, decoded_local;
-  CHECK(DeserializeStatePair(decoded_user, decoded_local, envelope));
-  CHECK(SerializeStatePair(decoded_user, decoded_local, repeated));
-  CHECK(repeated == envelope);
-  auto damaged = envelope;
-  damaged.push_back(0);
-  CHECK(!DeserializeStatePair(decoded_user, decoded_local, damaged));
-  CHECK(!DeserializeStatePair(decoded_user, decoded_user, envelope));
-  CHECK(SerializeStatePair(decoded_user, decoded_local, repeated));
-  CHECK(repeated == envelope);
-
   std::uint64_t root{}, left{}, leaf{}, right{};
   CHECK(SaveStateSnapshot(user, local, profile, std::nullopt, root));
   CHECK(root == 0);
+  auto const history = profile / "local" / "snapshots";
   auto const root_bytes = ReadBytes(history / "snapshot0.bin");
 
   user.SaveData(shared_key, {3});
   local.Remove(removed.id);
   local.object_scopes.erase(shared_key.id);
-  CHECK(SaveStateSnapshotBounded(user, local, profile, root, root_bytes.size(), bounded));
-  left = bounded.id;
+  CHECK(SaveStateSnapshot(user, local, profile, root, left));
   CHECK(left == 1);
   auto const left_bytes = ReadBytes(history / "snapshot1.bin");
-  CHECK(bounded.parent == root && bounded.bytes == left_bytes.size());
   CHECK(left_bytes.size() < root_bytes.size() / 4);
   auto const left_user = user.state;
   auto const left_local = local.state;

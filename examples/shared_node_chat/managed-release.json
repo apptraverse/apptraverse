@@ -8,7 +8,6 @@
     "executable": "shared-node",
     "stateVersion": 1,
     "stateStorage": "ipc",
-    "stateHistory": "user-local-tree",
     "compatibleStateVersions": [1],
     "idleSeconds": 30,
     "alwaysOn": true,
