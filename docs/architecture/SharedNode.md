@@ -99,9 +99,9 @@ Offline suppresses sends; Unknown permits admission. Deadlines are runtime-only,
 pending packet may be retried immediately, with the same ID and bytes. Saved
 delivery confirmations prevent historical Events from being queued again.
 
-An Event receives a success ACK only after insertion and persistence. Duplicates
-are checked against journal identity, timestamp and native Event-layer data,
-persisted and re-ACKed without a second insertion. ACK source, target Node,
+A durable Event ACK follows insertion and persistence. Duplicates are checked
+against journal identity, timestamp and native Event-layer data, and can be
+re-ACKed without a second insertion. ACK source, target Node,
 packet kind and Event identity are validated against the recipient and retained
 outgoing identity. Legacy Event ACKs complete only unstamped pending packets;
 indexed ACKs follow the prefix contract below. ACKs themselves are not
@@ -180,24 +180,36 @@ compatibility, not mixed-build indexed synchronization.
 
 ### Recoverable receiver sessions
 
-An application with durable native snapshots can opt in on both endpoints with
-`EnableRecoverableDelivery()` before registering any Shared Nodes. Load the
-last committed snapshot, register its root, and call `RequestResume(node_id,
-peer_uid)` for each peer. Call it again when reopening a receiver session.
+An application can configure both endpoints with
+`EnableRecoverableDelivery(SharedSyncCheckpointPolicy)` before registering any
+Shared Nodes. Load the last committed snapshot, register its root, and call
+`RequestResume(node_id, peer_uid)` for each peer. Call it again when reopening a
+receiver session.
 `Service()` drives the handshake over `IByteLink`, including transports that
 report unknown availability. The sender replaces the previous session only
 after the receiver answers a fresh challenge from that peer. A delayed frame
 from an inactive session has no effect on its retry schedule.
 
+The checkpoint policy holds an optional `std::chrono::microseconds` interval.
+
+- `std::nullopt` disables new snapshot writes. The last committed snapshot
+  remains the recovery baseline. Newly accepted ordinary Events can receive
+  fast receipts, while durable coverage stays at the saved positions.
+- Zero saves after each newly accepted ordinary indexed Event.
+- A positive interval batches new Events. The first pending Event sets the
+  deadline and `Service()` commits when it reaches that deadline. Later Events
+  can join the batch without extending it.
+
 Indexed Event receipts can then defer retries with a `FastAck` for a bounded
 interval. An event remains in the sender's native pending ledger until durable
-confirmation, and the receiver can apply several events in memory before
-calling `CommitCheckpoint(node_id)`. The checkpoint captures the continuous
-per-author prefixes and uses the existing `Persist` callback to save the
-native graph and local receipt ledger together. The callback must return
-success only after the snapshot is durable. A `Saved` frame then advertises
-the captured prefixes. If that frame is lost, the receiver can answer the
-next retry with a durable ACK for an event covered by its saved prefix.
+confirmation. With writes enabled, the receiver can also force the pending
+batch with `CommitCheckpoint(node_id)`. A checkpoint captures the continuous
+per-author prefixes and uses the existing `Persist` callback to save the native
+graph and local receipt ledger together. The callback must return success only
+after the snapshot is durable, or a managed transport must hold the durable
+receipts behind its own storage barrier. A `Saved` frame then advertises the
+captured prefixes. If that frame is lost, the receiver can answer the next
+retry with a durable ACK for an Event covered by its saved prefix.
 
 After a restart, `Resume` begins at the positions reconstructed from the
 loaded native receipt ledger. The sender clears the peer's volatile retry
@@ -214,8 +226,10 @@ bootstrapping a replica from retained state.
 
 ## Progress promises and confirmed checkpoints
 
-The application explicitly calls `PublishProgress(node_id, through_us)`; zero
-selects an automatic time. A native `SharedProgressMarker` binds one author,
+An application can call `PublishProgress(node_id, through_us)` explicitly.
+Zero selects an automatic time. With `SharedSyncCheckpointPolicy.publish_progress`,
+the runtime stages the Progress marker and eligible compaction as part of the
+same checkpoint. A native `SharedProgressMarker` binds one author,
 its promise that no later Event will have timestamp at/below that time, the
 exact sorted room membership and the author's durable continuous receipt
 cursors for every participant. A silent participant can publish a promise
@@ -450,13 +464,13 @@ SharedSync runtime run on the model worker. GUI commands travel through
 publications. Materialized Node changes and actual connection status changes
 can update the window. Delivery diagnostics stay out of the GUI publication.
 
-Chat history, drafts and delivery obligations live in RAM. SharedSync commits
-the native object graph in RAM before acknowledging it. The SDK identity has
-its own private profile. Native window and device preferences use the separate
-`local/user.bin` layer and the platform's normal lifecycle save. Restarting a
-participant restores its SDK identity and LOCAL. It rejoins the live room to
-retrieve its history. Earlier chat builds that wrote business USER to disk
-are documented in [historical validation](../validation/shared-node-ack-retry-2026-11-12.md).
+Native chat loads its last saved room graph and delivery ledger from a private
+replica checkpoint. Its checkpoint policy controls when in-memory Events enter
+that file and become eligible for durable acknowledgement. On restart SharedSync
+resumes from the saved positions and receives remaining Events. The SDK identity
+has its own private profile. Window and device preferences use the separate
+`local/user.bin` layer and the platform's normal lifecycle save. See the
+[example's checkpoint settings](../../examples/shared_node_chat/README.md#checkpoint-policy).
 
 The Apple bridge dispatches publications to the SwiftUI presenter on the main
 queue. iOS deactivation queues an ordered LOCAL checkpoint on the model worker.

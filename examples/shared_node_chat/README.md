@@ -49,23 +49,38 @@ match the exact public revision in `cmake/shared_aether.cmake`.
 `APPTRAVERSE_AETHER_CLIENT_SOURCE` accepts a clean checkout at that revision.
 The default native configuration uses direct `P2pStream` over TCP, with no
 SafeStream or adaptive stream. Native archive fragments carry whole SharedSync
-messages; SharedSync owns in-process RAM ACK/retry and duplicate suppression.
+messages. SharedSync manages the receipt ledger, retry and duplicate suppression.
 This SDK uses Æther's delivery envelope on the default stream, including its
 cloud route. A participant built with the earlier raw-message SDK requires a
 compatible SDK build to join. Ordinary builds leave both options OFF. Build
 target `shared_node_chat`.
 
-The current chat graph, messages, drafts, names and pending receipts live only
-in RAM. Send/receive, checkpoint and shutdown never write chat business USER.
-Closing a process discards that graph; a returning participant explicitly joins
-the live host again and may receive its retained snapshot. Native USER
-(`user.bin`) stores the explicit or imported language preference. Copy only
-that file between closed profiles using the current S0 supply. The native
-LOCAL file `local/user.bin` stores device preferences, window placement and the
-transcript anchor on supported backends. The anchor identifies the message and
-offset to restore when peer history arrives. The SDK identity belongs to the
-transport's separate profile. Keep earlier experimental files for the build
-that authored them.
+## Checkpoint policy
+
+Native GUI, headless and managed workers read
+`APPTRAVERSE_SHARED_NODE_CHECKPOINT_INTERVAL_MS` before startup. The default is
+`250`. Set it to `0` to save each newly accepted ordinary indexed Event, or to
+a positive number of milliseconds to batch Events from the first pending Event.
+Accepted numeric values range from `0` to `INT64_MAX / 1000`. The explicit
+value `disabled` leaves the last saved checkpoint intact and sends no new
+durable confirmations for ordinary Events.
+
+The native replica checkpoint is
+`<transport-profile>/replica/local/chat-checkpoint/user.bin`. The GUI defaults
+to a `transport` directory inside the supplied profile. The headless terminal
+uses its `PROFILE` argument as the transport profile. A restart loads the saved
+room state and delivery ledger and asks peers for Events after its saved
+positions. The managed worker uses its own staging path and commits through
+the host. [Managed SharedNode IPC](../../docs/architecture/ManagedSharedNodeIpc.md).
+
+The GUI's separate USER (`user.bin`) stores the explicit or imported language
+preference. Copy only that file between closed profiles using the current S0
+supply. The native UI LOCAL file `local/user.bin` stores device preferences,
+window placement and the transcript anchor on supported backends. The anchor
+identifies the message and offset to restore when history arrives. The SDK
+identity belongs to the transport's profile. Browser virtual storage has its
+own IndexedDB lifecycle. Keep earlier experimental files for the build that
+authored them.
 
 The Apple transcript acceptance fixture explicitly enables a separate room
 replica for its synthetic host. Its private
@@ -117,9 +132,8 @@ without an ID (also the default when no role is supplied) allows manual entry.
 The roles are mutually exclusive. `--profile PATH` and `--name NAME` remain
 optional. Windows places its default role profiles (`shared-chat-host-state`
 and `shared-chat-client-state`) under `%LOCALAPPDATA%\AppTraverse\SharedNodeChat\s0`.
-The selected S0 profile restores its SDK identity. Chat business state starts
-empty after process restart.
-Messages committed during a live-process transport outage synchronize on reconnection.
+The selected S0 profile restores its SDK identity and the latest available
+native room checkpoint. Pending messages synchronize on reconnection.
 
 Room resolution uses retried request/reply frames on the existing Aether link;
 only replies from the selected host are accepted. The room object ID remains an
@@ -133,16 +147,16 @@ The model publishes changed values after materialized Node changes or status
 transitions, with runtime transport/journal diagnostics for acceptance tests.
 The Windows consumer receives `PostMessage` notifications and reads `ChatView`
 then; the Windows UI has no refresh timer. Native presence is sampled on the
-model thread. Accepted model changes and their delivery obligations are committed
-together to RAM before SharedSync acknowledges them. Runtime handles and fragment
-assemblies never enter object storage.
+model thread. SharedSync can acknowledge an applied Event in memory and confirms
+durable delivery when the checkpoint includes it. Runtime handles and fragment
+assemblies stay in memory.
 
 The chat displays local connectivity. `ChatView` also exposes native presence
 observations for remote participants.
 The link sends as soon as transport capacity permits. SharedNode keeps a
-message until its application ACK and retries it every second if the ACK is
-missing, including while the recipient is stopped. SDK write completion alone
-does not confirm delivery. Duplicate Events are applied only once.
+message pending until a durable receipt. Fast receipts pause live-session
+retries. A restarted peer resumes from the saved positions. SDK write completion
+records transport progress. Duplicate Events are applied only once.
 
 The library adapter keeps presence disabled by default. The chat explicitly
 enables observation with `gate_delivery_on_presence=false`, so Unknown/Offline
@@ -187,7 +201,7 @@ The timing controller also checks idle notifications and rejects legacy
 performance of the current P2pStream implementation.
 The [previous measurements](../../docs/validation/shared-node-chat-latency-2026-11-12.md)
 used the superseded polling/disk configuration and include an intermittent stall.
-Current [event-driven RAM checks and timing](../../docs/validation/shared-node-chat-event-driven-2026-11-12.md)
+[Historical event-driven RAM checks and timing](../../docs/validation/shared-node-chat-event-driven-2026-11-12.md)
 are recorded separately.
 The subsequent [backpressure latency fix and controlled measurements](../../docs/validation/shared-node-chat-latency-backpressure-2026-11-12.md)
 remove the extra ACK-timeout wait after a locally refused send.
@@ -273,8 +287,8 @@ The default role is client: enter the Windows/macOS host Aether ID and tap Join.
 
 On scene deactivation, iOS enqueues a model-worker checkpoint with a bounded
 background task. The session and presenters stay alive. A cold launch restores
-local UI preferences and the SDK identity. Rejoin the live host to recover the
-room's messages.
+local UI preferences, the SDK identity and any saved room replica. The room
+then resumes synchronization with available peers.
 SwiftUI supplies the initial and live display, accessibility and viewport
 observations to LOCAL model Events. An explicit application termination drains
 and stops the session; ordinary deactivation only checkpoints LOCAL.
@@ -305,7 +319,7 @@ Explicit native UI/cloud acceptance uses the installed product plus the
 standalone `tests/ios_chat_ui/SharedChatUi.xcodeproj` XCTest runner. It taps the
 real SwiftUI controls, checks Mac/iPhone messages, Unicode replies, participants,
 rotation, background/foreground without a process replacement, and cold identity
-restore followed by a live-room rejoin. Chat history itself stays in RAM.
+restore followed by a live-room rejoin.
 Build its `SharedChatUi` scheme with `xcodebuild build-for-testing`, then run:
 
 ```sh

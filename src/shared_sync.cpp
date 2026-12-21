@@ -694,7 +694,9 @@ void SharedSyncRuntime::RegisterNode(SharedNode::ptr node) {
   node->local_state->SetImmediateEventCompaction(true);
   ReconcilePeers(*node);
   if (recoverable_delivery_ && !saved_prefixes_.contains(node.id())) {
-    saved_prefixes_.emplace(node.id(), CaptureSavedPrefixes(*node));
+    auto prefixes = CheckpointsDisabled() ? std::vector<SharedStreamCursor>{}
+                                         : CaptureSavedPrefixes(*node);
+    saved_prefixes_.emplace(node.id(), std::move(prefixes));
   }
   nodes_[node.id()] = std::move(node);
 }
@@ -709,6 +711,7 @@ void SharedSyncRuntime::UnregisterNode(ae::ObjId node_id) {
     return std::get<0>(item.first) == node_id;
   });
   saved_prefixes_.erase(node_id);
+  checkpoint_deadlines_.erase(node_id);
   std::erase_if(recovery_peers_, [&](auto const& item) { return item.first.first == node_id; });
 }
 
@@ -793,6 +796,17 @@ void SharedSyncRuntime::EnableRecoverableDelivery() {
   recoverable_delivery_ = true;
 }
 
+bool SharedSyncRuntime::EnableRecoverableDelivery(SharedSyncCheckpointPolicy policy) {
+  if (!nodes_.empty() || (policy.interval && policy.interval->count() < 0)) return false;
+  recoverable_delivery_ = true;
+  checkpoint_policy_ = policy;
+  return true;
+}
+
+bool SharedSyncRuntime::CheckpointsDisabled() const {
+  return checkpoint_policy_ && !checkpoint_policy_->interval;
+}
+
 bool SharedSyncRuntime::RequestResume(ae::ObjId node_id,
                                       std::string const& destination) {
   auto node = FindNode(node_id);
@@ -808,21 +822,51 @@ bool SharedSyncRuntime::RequestResume(ae::ObjId node_id,
 }
 
 bool SharedSyncRuntime::CommitCheckpoint(ae::ObjId node_id) {
-  auto node = FindNode(node_id);
-  if (!recoverable_delivery_ || failed_ || !node.is_valid()) return false;
-  auto const prefixes = CaptureSavedPrefixes(*node);
+  return CommitCheckpoints({&node_id, 1});
+}
+
+bool SharedSyncRuntime::CommitCheckpoints(std::span<ae::ObjId const> node_ids) {
+  if (!recoverable_delivery_ || failed_ || CheckpointsDisabled()) return false;
+  std::map<ae::ObjId, std::vector<SharedStreamCursor>> captured;
+  for (auto const node_id : node_ids) {
+    auto node = FindNode(node_id);
+    if (!node.is_valid()) return false;
+    if (checkpoint_policy_ && checkpoint_policy_->publish_progress) {
+      if (!StageProgress(*node, 0)) {
+        failed_ = true;
+        return false;
+      }
+      StageCompaction(*node);
+    }
+    captured.emplace(node_id, CaptureSavedPrefixes(*node));
+  }
   if (!PersistState()) return false;
-  saved_prefixes_.insert_or_assign(node_id, prefixes);
-  std::vector<std::pair<std::string, ae::ObjId>> receivers;
+  for (auto const& [node_id, prefixes] : captured) {
+    saved_prefixes_.insert_or_assign(node_id, prefixes);
+    checkpoint_deadlines_.erase(node_id);
+  }
+  std::vector<std::pair<PeerKey, ae::ObjId>> receivers;
   for (auto const& [key, state] : recovery_peers_) {
-    if (key.first == node_id && state.receiving_ready) {
-      receivers.emplace_back(key.second, state.receiving.id);
+    if (state.receiving_ready && captured.contains(key.first)) {
+      receivers.emplace_back(key, state.receiving.id);
     }
   }
-  for (auto const& [destination, session] : receivers) {
-    SendRecovery(destination, node_id, SharedSyncKind::Saved, {session, {}}, prefixes);
+  for (auto const& [key, session] : receivers) {
+    SendRecovery(key.second, key.first, SharedSyncKind::Saved, {session, {}}, captured.at(key.first));
   }
   return true;
+}
+
+bool SharedSyncRuntime::ServiceCheckpoints(std::uint64_t now_us) {
+  if (checkpoint_deadlines_.empty()) return true;
+  assert(checkpoint_policy_ && checkpoint_policy_->interval);
+  auto const interval = static_cast<std::uint64_t>(checkpoint_policy_->interval->count());
+  std::vector<ae::ObjId> due;
+  for (auto& [node_id, deadline] : checkpoint_deadlines_) {
+    if (!deadline) deadline = RetryDeadline(now_us, interval);
+    if (now_us >= *deadline) due.push_back(node_id);
+  }
+  return due.empty() || CommitCheckpoints(due);
 }
 
 void SharedSyncRuntime::ServiceResume(std::uint64_t now_us) {
@@ -1072,7 +1116,11 @@ bool SharedSyncRuntime::CommitLocal(ae::ObjId node_id, Event::ptr event,
   node->local_state->RememberLocalFrame(std::move(origin));
   // The payload is the immutable pre-Apply closure. A newly learned mutable
   // dependency must not arrive with post-Event state and be changed twice.
-  return QueueLocalEvents(*node) && PersistState();
+  if (!QueueLocalEvents(*node)) return false;
+  if (checkpoint_policy_ && checkpoint_policy_->interval && checkpoint_policy_->publish_progress) {
+    return CommitCheckpoint(node_id);
+  }
+  return PersistState();
 }
 
 bool SharedSyncRuntime::AdmitPeer(ae::ObjId node_id, Event::ptr join_event,
@@ -1160,24 +1208,27 @@ bool SharedSyncRuntime::AdmitPeer(ae::ObjId node_id, Event::ptr join_event,
 bool SharedSyncRuntime::PublishProgress(ae::ObjId node_id,
                                         std::uint64_t through_timestamp_us) {
   auto node = FindNode(node_id);
-  if (failed_ || !node.is_valid()) { return false; }
+  return !failed_ && node.is_valid() && !CheckpointsDisabled() &&
+         StageProgress(*node, through_timestamp_us) && PersistState();
+}
+
+bool SharedSyncRuntime::StageProgress(SharedNode& node, std::uint64_t through_timestamp_us) {
   SharedProgressMarker marker;
   marker.marker_id = ae::ObjId::GenerateUnique();
   marker.author_uid = local_endpoint_;
-  marker.members = Members(*node);
+  marker.members = Members(node);
   for (auto const& member : marker.members) {
-    marker.received.push_back(node->local_state->ReceivedPrefix(member));
+    marker.received.push_back(node.local_state->ReceivedPrefix(member));
   }
-  auto floor = std::max(node->local_state->timestamp_floor,
-                        node->local_state->checkpoint_us);
-  for (auto const id : node->local_state->local_events) {
-    if (auto const* record = FindRecord(*node, id)) {
+  auto floor = std::max(node.local_state->timestamp_floor, node.local_state->checkpoint_us);
+  for (auto const id : node.local_state->local_events) {
+    if (auto const* record = FindRecord(node, id)) {
       floor = std::max(floor, record->order.timestamp_us);
     }
   }
-  auto const own = node->local_state->ReceivedPrefix(local_endpoint_);
+  auto const own = node.local_state->ReceivedPrefix(local_endpoint_);
   floor = std::max(floor, own.timestamp_us);
-  if (auto const* previous = node->local_state->FindProgress(local_endpoint_)) {
+  if (auto const* previous = node.local_state->FindProgress(local_endpoint_)) {
     floor = std::max(floor, previous->through_timestamp_us);
   }
   marker.through_timestamp_us = through_timestamp_us == 0
@@ -1185,7 +1236,7 @@ bool SharedSyncRuntime::PublishProgress(ae::ObjId node_id,
   if (marker.through_timestamp_us < floor || !marker.is_valid()) { return false; }
   SharedSyncMessage message;
   message.kind = SharedSyncKind::Progress;
-  message.node_id = node_id;
+  message.node_id = node.obj_id;
   message.packet_id = marker.marker_id;
   message.event_id = marker.marker_id;
   message.progress = marker;
@@ -1194,80 +1245,83 @@ bool SharedSyncRuntime::PublishProgress(ae::ObjId node_id,
   packet.event_id = marker.marker_id;
   packet.progress = true;
   if (!SerializeSharedSyncMessage(message, packet.bytes)) { return false; }
-  node->local_state->RememberProgress(std::move(marker));
-  for (auto const& peer : node->local_state->peers) {
+  node.local_state->RememberProgress(std::move(marker));
+  for (auto const& peer : node.local_state->peers) {
     // A refreshed report dominates this author's previous report. Keep one
     // outgoing obligation per recipient, without ACK-on-ACK chains.
     auto const previous = peer->pending_packets;
     for (auto const& old : previous) {
       if (old.progress) {
         peer->CompletePacket(old.packet_id);
-        next_send_.erase(RetryKey{node_id, peer->link->endpoint_uid, old.packet_id});
+        next_send_.erase(RetryKey{node.obj_id, peer->link->endpoint_uid, old.packet_id});
       }
     }
     peer->QueuePacket(packet);
   }
-  return PersistState();
+  return true;
 }
 
 bool SharedSyncRuntime::CompactConfirmed(ae::ObjId node_id) {
   auto node = FindNode(node_id);
-  if (failed_ || !node.is_valid()) { return false; }
-  auto const members = Members(*node);
+  return !failed_ && node.is_valid() && !CheckpointsDisabled() &&
+         StageCompaction(*node) && PersistState();
+}
+
+bool SharedSyncRuntime::StageCompaction(SharedNode& node) {
+  auto const members = Members(node);
   if (members.empty() || std::adjacent_find(members.begin(), members.end()) !=
                              members.end()) { return false; }
   auto through = std::numeric_limits<std::uint64_t>::max();
   for (auto const& member : members) {
-    auto const* marker = node->local_state->FindProgress(member);
+    auto const* marker = node.local_state->FindProgress(member);
     if (marker == nullptr || marker->members != members) { return false; }
     auto const* own = Receipt(*marker, member);
-    if (own == nullptr || node->local_state->ReceivedPrefix(member).index < own->index) {
+    if (own == nullptr || node.local_state->ReceivedPrefix(member).index < own->index) {
       return false;
     }
     through = std::min(through, marker->through_timestamp_us);
   }
-  if (through <= node->local_state->checkpoint_us) { return false; }
-  for (auto const& record : node->journal) {
+  if (through <= node.local_state->checkpoint_us) { return false; }
+  for (auto const& record : node.journal) {
     if (record.order.timestamp_us <= through &&
-        node->local_state->FindStreamEvent(record.event.id()) == nullptr) {
+        node.local_state->FindStreamEvent(record.event.id()) == nullptr) {
       return false;  // Legacy unstamped history has no all-author proof.
     }
   }
   for (auto const& author : members) {
     std::uint64_t required = 0;
-    for (auto const& stamp : node->local_state->stream_events) {
+    for (auto const& stamp : node.local_state->stream_events) {
       if (stamp.author_uid == author && stamp.timestamp_us <= through) {
         required = std::max(required, stamp.index);
       }
     }
-    if (node->local_state->ReceivedPrefix(author).index < required) { return false; }
+    if (node.local_state->ReceivedPrefix(author).index < required) { return false; }
     for (auto const& member : members) {
-      auto const* report = node->local_state->FindProgress(member);
+      auto const* report = node.local_state->FindProgress(member);
       auto const* receipt = Receipt(*report, author);
       if (receipt == nullptr || receipt->index < required) { return false; }
     }
   }
-  auto const before = node->local_state->checkpoint_us;
-  auto const actual = node->CompactConfirmedPrefix(through);
+  auto const before = node.local_state->checkpoint_us;
+  auto const actual = node.CompactConfirmedPrefix(through);
   if (actual <= before) { return false; }
   for (auto it = next_send_.begin(); it != next_send_.end();) {
-    if (std::get<0>(it->first) == node_id) {
-      auto peer = FindPeer(*node, std::get<1>(it->first));
+    if (std::get<0>(it->first) == node.obj_id) {
+      auto peer = FindPeer(node, std::get<1>(it->first));
       if (!peer.is_valid() || !peer->FindPending(std::get<2>(it->first))) {
         it = next_send_.erase(it); continue;
       }
     }
     ++it;
   }
-  return PersistState();
+  return true;
 }
 
 void SharedSyncRuntime::Service(std::uint64_t now_us) {
   assert(now_us >= now_us_);
   now_us_ = now_us;
-  if (failed_) {
-    return;
-  }
+  service_started_ = true;
+  if (failed_ || !ServiceCheckpoints(now_us)) return;
   ServiceResume(now_us);
   if (failed_) return;
   // A long fragmented write may occupy the transport when peer data arrives.
@@ -1428,7 +1482,7 @@ bool SharedSyncRuntime::OnInitial(std::string const& source,
   if (!PersistState()) {
     return false;
   }
-  if (recoverable_delivery_) {
+  if (recoverable_delivery_ && !CheckpointsDisabled()) {
     saved_prefixes_.insert_or_assign(node.id(), CaptureSavedPrefixes(*node));
   }
   SendAck(source, message);
@@ -1460,7 +1514,7 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
   // of a different author.
   bool const from_untrusted_relay = relayed && source != relay_host;
   bool const forward = !relay_host.empty() && !from_untrusted_relay;
-  auto acknowledge = [&] { return AcknowledgeEvent(source, message); };
+  auto acknowledge = [&](bool changed = false) { return AcknowledgeEvent(source, message, changed); };
   if (message.timestamp_us <= node->local_state->checkpoint_us) {
     auto const* retired = node->local_state->FindStreamEvent(message.event_id);
     if (!sequenced || retired == nullptr || *retired != message.stamp ||
@@ -1528,6 +1582,7 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
         return false;
       }
     }
+    bool const new_stamp = sequenced && !node->local_state->FindStreamEvent(message.event_id);
     if (sequenced) {
       node->local_state->RememberStreamEvent(message.stamp);
     }
@@ -1538,7 +1593,7 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
       QueueRelayedEvent(*node, source, message, bytes);
     }
     // The receipt still distinguishes a working entry from a saved one.
-    return acknowledge();
+    return acknowledge(new_stamp);
   }
   if (!CanInsert(*node, message.graph, message.timestamp_us,
                    HasAdmission(plan) ? plan.joining_endpoint : std::string{})) {
@@ -1565,14 +1620,25 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
   if (forward) {
     QueueRelayedEvent(*node, source, message, bytes);
   }
-  return acknowledge();
+  return acknowledge(true);
 }
 
 bool SharedSyncRuntime::AcknowledgeEvent(std::string const& source,
-                                         SharedSyncMessage const& message) {
+                                         SharedSyncMessage const& message, bool changed) {
   auto const state = recovery_peers_.find({message.node_id, source});
-  if (message.minor < 2 || HasAdmission(message.admission) ||
-      state == recovery_peers_.end() || !state->second.receiving_ready) {
+  bool const ready = state != recovery_peers_.end() && state->second.receiving_ready;
+  bool const admission = HasAdmission(message.admission);
+  if (CheckpointsDisabled()) {
+    // Admission still updates the working graph. Its cumulative Event ACK
+    // would also certify preceding ordinary events, so use only a fast ACK.
+    if (admission && !PersistState()) return false;
+    if (ready && message.minor >= 2) {
+      SendRecovery(source, message.node_id, SharedSyncKind::FastAck,
+                   {state->second.receiving.id, message.packet_id});
+    }
+    return true;
+  }
+  if (message.minor < 2 || admission || (!ready && !checkpoint_policy_)) {
     if (!PersistState()) return false;
     SendAck(source, message);
     return true;
@@ -1588,7 +1654,21 @@ bool SharedSyncRuntime::AcknowledgeEvent(std::string const& source,
     SharedStreamCursor const cursor{message.stamp.author_uid, message.stamp.index,
                                     message.stamp.timestamp_us};
     SendAck(source, message, &cursor);
-  } else {
+    return true;
+  }
+
+  if (changed && checkpoint_policy_ && checkpoint_policy_->interval) {
+    auto const interval = static_cast<std::uint64_t>(checkpoint_policy_->interval->count());
+    if (interval == 0) {
+      if (!CommitCheckpoint(message.node_id)) return false;
+      if (!ready) SendAck(source, message);
+      return true;
+    }
+    auto const deadline = service_started_
+        ? std::optional{RetryDeadline(now_us_, interval)} : std::nullopt;
+    checkpoint_deadlines_.try_emplace(message.node_id, deadline);
+  }
+  if (ready) {
     SendRecovery(source, message.node_id, SharedSyncKind::FastAck,
                  {state->second.receiving.id, message.packet_id});
   }
@@ -1597,6 +1677,7 @@ bool SharedSyncRuntime::AcknowledgeEvent(std::string const& source,
 
 bool SharedSyncRuntime::ApplySaved(SharedNode const& node, SharedPeerState& peer,
                                    std::vector<SharedStreamCursor> const& prefixes) {
+  if (checkpoint_deadlines_.contains(node.obj_id)) return true;
   std::map<std::string, SharedStreamCursor const*> known;
   for (auto const& cursor : prefixes) {
     auto const* boundary = node.local_state->FindStreamIndex(cursor.author_uid, cursor.index);
@@ -1650,7 +1731,8 @@ bool SharedSyncRuntime::OnRecovery(std::string const& source,
       return true;
 
     case SharedSyncKind::ResumeChallenge:
-      if (state.receiving.id == message.session_id && !state.receiving_ready) {
+      if (state.receiving.id == message.session_id &&
+          (!state.receiving_ready || state.receiving.challenge != message.packet_id)) {
         state.receiving = {message.session_id, message.packet_id};
         state.receiving_ready = false;
         state.next_resume = RetryDeadline(now_us_, retry_interval_us_);
@@ -1679,10 +1761,22 @@ bool SharedSyncRuntime::OnRecovery(std::string const& source,
       return true;
 
     case SharedSyncKind::FastAck: {
-      if (state.sending.id != message.session_id) return true;
       auto const* pending = peer->FindPending(message.packet_id);
       if (!pending || !pending->stamp.is_valid() || pending->event_id != message.packet_id ||
           pending->initial || pending->coverage_notice || pending->progress) {
+        return true;
+      }
+      if (state.sending.id != message.session_id) {
+        // A restored sender has its frozen packet but no remembered receiver
+        // session. Prove the receiver is still alive before honoring its ACK.
+        if (!state.sending.id.is_valid()) {
+          if (!state.proposed.id.is_valid()) {
+            state.proposed = {message.session_id, ae::ObjId::GenerateUnique()};
+          }
+          if (state.proposed.id == message.session_id) {
+            reply(SharedSyncKind::ResumeChallenge, state.proposed);
+          }
+        }
         return true;
       }
       // Keep the native packet queued. A finite pause also handles a lost
@@ -1730,6 +1824,9 @@ bool SharedSyncRuntime::OnAck(std::string const& source,
   if (!peer.is_valid()) {
     return false;
   }
+  // The sender retries this packet if its bookkeeping ACK is dropped. Keep
+  // that write from committing an unrelated timed receipt ahead of schedule.
+  if (checkpoint_deadlines_.contains(node.id())) return true;
   if (message.minor >= 2 &&
       message.acknowledged_kind == SharedSyncKind::Event) {
     auto const& stamp = message.stamp;
@@ -1827,6 +1924,7 @@ bool SharedSyncRuntime::OnProgress(std::string const& source,
       !FindPeer(*node, source).is_valid() || marker.members != Members(*node)) {
     return false;
   }
+  if (checkpoint_deadlines_.contains(node.id())) return true;
   for (auto const& receipt : marker.received) {
     if (node->local_state->ReceivedPrefix(receipt.author_uid).index < receipt.index) {
       return false;  // The report overtook data; retain sender's retry obligation.

@@ -325,7 +325,8 @@ struct Replica {
   std::unique_ptr<SharedSyncRuntime> runtime;
 
   Replica(MemoryLinkNetwork& network, std::string uid, Durable& disk,
-          CountingLink::Observer observer, bool recoverable_delivery = false)
+          CountingLink::Observer observer, bool recoverable_delivery = false,
+          std::optional<SharedSyncCheckpointPolicy> policy = std::nullopt)
       : durable{disk} {
     durable.Load(storage);
     domain = std::make_unique<ae::Domain>(storage);
@@ -347,7 +348,11 @@ struct Replica {
     runtime = std::make_unique<SharedSyncRuntime>(
         *domain, storage, *transport, uid, [this] { return Persist(); },
         kRetry);
-    if (recoverable_delivery) runtime->EnableRecoverableDelivery();
+    if (policy) {
+      CHECK(runtime->EnableRecoverableDelivery(*policy));
+    } else if (recoverable_delivery) {
+      runtime->EnableRecoverableDelivery();
+    }
     for (auto const& room : app->rooms) {
       runtime->RegisterNode(room);
     }
@@ -462,9 +467,11 @@ struct Pair {
   std::unique_ptr<Replica> h, b;
   std::size_t checked_acks{0};
   bool const recoverable_delivery;
+  std::optional<SharedSyncCheckpointPolicy> const receiver_policy;
 
-  explicit Pair(bool recoverable = false, std::filesystem::path receiver_profile = {})
-      : recoverable_delivery{recoverable} {
+  explicit Pair(bool recoverable = false, std::filesystem::path receiver_profile = {},
+                std::optional<SharedSyncCheckpointPolicy> policy = std::nullopt)
+      : recoverable_delivery{recoverable}, receiver_policy{policy} {
     disk_b.profile = std::move(receiver_profile);
     RestartH();
     RestartB();
@@ -488,7 +495,7 @@ struct Pair {
   void RestartB() {
     b.reset();
     b = std::make_unique<Replica>(network, "B", disk_b, Observer(),
-                                  recoverable_delivery);
+                                  recoverable_delivery, receiver_policy);
   }
 
   ae::ObjId AddRoom(std::initializer_list<char const*> endpoints = {"H", "B"}) {
@@ -559,6 +566,12 @@ struct Pair {
     h->runtime->Service(now);
     b->runtime->Service(now);
     CHECK(!h->runtime->failed() && !b->runtime->failed());
+  }
+
+  void ResumeReceiver(ae::ObjId id, std::uint64_t now) {
+    CHECK(b->runtime->RequestResume(id, "H"));
+    Service(now);
+    Drain();
   }
 
   void Equal(ae::ObjId id, std::size_t count) const {
@@ -1179,6 +1192,169 @@ void TestFastAckRecoversFromLastSavedCheckpoint() {
   pair.Equal(id, 3);
 }
 
+void TestCheckpointIntervalBatchesReceiptsAndProgress() {
+  Pair pair{true, {}, SharedSyncCheckpointPolicy{
+      .interval = std::chrono::microseconds{50}, .publish_progress = true}};
+  auto const id = pair.AddRoom();
+  pair.Bootstrap(id);
+  pair.ResumeReceiver(id, 0);
+  auto const saves = pair.disk_b.saves;
+
+  auto const first = pair.h->Append(id, "|first", 100);
+  pair.Service(10);
+  pair.Drain();
+  auto const second = pair.h->Append(id, "|second", 200);
+  pair.Service(30);
+  pair.Drain();
+  pair.Equal(id, 2);
+  CHECK(pair.h->Peer(id, "B").FindPending(first));
+  CHECK(pair.h->Peer(id, "B").FindPending(second));
+
+  CHECK(pair.h->runtime->PublishProgress(id));
+  pair.Service(40);
+  pair.Drain();
+  pair.Service(59);
+  CHECK(pair.disk_b.saves == saves);
+  pair.Service(60);
+  CHECK(pair.disk_b.saves == saves + 1);
+  auto const saved = pair.Decode(pair.Packet(SharedSyncKind::Saved, "B"));
+  CHECK((saved.saved_prefixes == std::vector<SharedStreamCursor>{{"H", 2, 200}}));
+  auto const report = pair.Decode(pair.Packet(SharedSyncKind::Progress, "B"));
+  CHECK((report.progress.received.back() == SharedStreamCursor{"H", 2, 200}));
+  pair.Drain();
+  CHECK(!pair.h->Peer(id, "B").FindPending(first));
+  CHECK(!pair.h->Peer(id, "B").FindPending(second));
+  // The existing ACK for a progress report may persist its outgoing ledger.
+  // A timer alone should never produce another periodic checkpoint.
+  auto const settled = pair.disk_b.saves;
+  pair.Service(120);
+  pair.Drain();
+  CHECK(pair.disk_b.saves == settled);
+  pair.RestartB();
+  pair.Equal(id, 2);
+}
+
+void TestZeroCheckpointIntervalSavesBeforeEachReceipt() {
+  Pair pair{true, {}, SharedSyncCheckpointPolicy{.interval = std::chrono::microseconds{0}}};
+  auto const id = pair.AddRoom();
+  pair.Bootstrap(id);
+  pair.ResumeReceiver(id, 0);
+  auto const saves = pair.disk_b.saves;
+
+  auto const first = pair.h->Append(id, "|first", 100);
+  pair.Service(0);
+  auto const packet = pair.Packet(SharedSyncKind::Event, "H", first);
+  auto const duplicate = pair.network.Duplicate(packet.id);
+  CHECK(duplicate != 0 && pair.network.Deliver(packet.id));
+  CHECK(pair.disk_b.saves == saves + 1);
+  auto const saved = pair.Decode(pair.Packet(SharedSyncKind::Saved, "B"));
+  CHECK((saved.saved_prefixes == std::vector<SharedStreamCursor>{{"H", 1, 100}}));
+  CHECK(pair.network.Deliver(duplicate));
+  CHECK(pair.disk_b.saves == saves + 1);
+  pair.Drain();
+
+  auto const second = pair.h->Append(id, "|second", 200);
+  pair.Service(0);
+  CHECK(pair.network.Deliver(pair.Packet(SharedSyncKind::Event, "H", second).id));
+  CHECK(pair.disk_b.saves == saves + 2);
+  pair.Drain();
+  CHECK(!pair.h->Peer(id, "B").FindPending(second));
+  pair.Equal(id, 2);
+}
+
+void TestDisabledCheckpointNeverConfirmsUnsavedEvents() {
+  Pair pair{true, {}, SharedSyncCheckpointPolicy{}};
+  auto const id = pair.AddRoom();
+  pair.Bootstrap(id);
+  auto const saves = pair.disk_b.saves;
+  auto const event = pair.h->Append(id, "|memory-only", 100);
+  pair.Service(0);
+  pair.Drain();
+  CHECK(pair.disk_b.saves == saves);
+  CHECK(pair.h->Peer(id, "B").FindPending(event));
+
+  pair.ResumeReceiver(id, 0);
+  pair.Service(kRetry);
+  auto const replay = pair.Packet(SharedSyncKind::Event, "H", event);
+  CHECK(pair.network.Deliver(replay.id));
+  pair.Packet(SharedSyncKind::FastAck, "B", event);
+  pair.Drain();
+  pair.Service(10 * kRetry);
+  pair.Drain();
+  CHECK(!pair.b->runtime->CommitCheckpoint(id));
+  CHECK(!pair.b->runtime->PublishProgress(id));
+  CHECK(pair.disk_b.saves == saves);
+  CHECK(pair.h->Peer(id, "B").FindPending(event));
+  CHECK(std::none_of(pair.sent.begin(), pair.sent.end(), [&](Sent const& frame) {
+    return frame.source == "B" && (frame.message.kind == SharedSyncKind::Saved ||
+           (frame.message.kind == SharedSyncKind::Ack && frame.message.event_id == event));
+  }));
+  pair.Equal(id, 1);
+
+  auto link = SharedLinkDescriptor::ptr::Create(ae::CreateWith{*pair.h->domain});
+  link->endpoint_uid = "C";
+  InitializeRuntimeNode(*link);
+  auto join = AddSharedLinkEvent::ptr::Create(ae::CreateWith{*pair.h->domain});
+  join->link = std::move(link);
+  auto const admission = join.id();
+  CHECK(pair.h->runtime->AdmitPeer(id, std::move(join), "C", 200));
+  pair.Service(10 * kRetry);
+  CHECK(pair.network.Deliver(pair.Packet(SharedSyncKind::Event, "H", admission).id));
+  CHECK(pair.b->Peer(id, "C").link.is_valid());
+  CHECK(pair.network.Deliver(pair.Packet(SharedSyncKind::FastAck, "B", admission).id));
+  CHECK(pair.h->Peer(id, "B").FindPending(event));
+  CHECK(pair.h->Peer(id, "B").FindPending(admission));
+}
+
+void TestCheckpointIntervalAllowsLegacySenderWithoutResume() {
+  Pair pair{false, {}, SharedSyncCheckpointPolicy{.interval = std::chrono::microseconds{50}}};
+  auto const id = pair.AddRoom();
+  pair.Bootstrap(id);
+  auto const saves = pair.disk_b.saves;
+  auto const event = pair.h->Append(id, "|mixed-version", 100);
+  pair.Service(0);
+  pair.Drain();
+  CHECK(pair.disk_b.saves == saves);
+  pair.Service(50);
+  CHECK(pair.disk_b.saves == saves + 1);
+  CHECK(pair.h->Peer(id, "B").FindPending(event));
+
+  pair.Service(kRetry);
+  CHECK(pair.network.Deliver(pair.Packet(SharedSyncKind::Event, "H", event).id));
+  auto const ack = pair.Packet(SharedSyncKind::Ack, "B", event);
+  CHECK(pair.network.Deliver(ack.id));
+  CHECK(!pair.h->Peer(id, "B").FindPending(event));
+  CHECK(pair.disk_b.saves == saves + 1);
+  pair.Equal(id, 1);
+}
+
+void TestFastAckReopensSessionAfterSenderRestart() {
+  Pair pair{true};
+  auto const id = pair.AddRoom();
+  pair.Bootstrap(id);
+  pair.ResumeReceiver(id, 0);
+  auto const event = pair.h->Append(id, "|after-sender-restart", 100);
+  pair.Service(0);
+  pair.Drain();
+  pair.RestartH();
+
+  pair.Service(0);
+  CHECK(pair.network.Deliver(pair.Packet(SharedSyncKind::Event, "H", event).id));
+  CHECK(pair.network.Deliver(pair.Packet(SharedSyncKind::FastAck, "B", event).id));
+  pair.Packet(SharedSyncKind::ResumeChallenge, "H");
+  pair.Drain();
+  pair.Service(0);
+  pair.Drain();
+  auto const sent = pair.sent.size();
+  pair.Service(kRetry);
+  CHECK(pair.sent.size() == sent);
+  CHECK(pair.h->Peer(id, "B").FindPending(event));
+  CHECK(pair.b->runtime->CommitCheckpoint(id));
+  pair.Drain();
+  CHECK(!pair.h->Peer(id, "B").FindPending(event));
+  pair.Equal(id, 1);
+}
+
 void TestPendingBeforeSendAndBothSidesRestart() {
   Pair pair;
   auto const id = pair.AddRoom();
@@ -1588,6 +1764,11 @@ int main() {
   apptraverse::test::TestLiveEventLossDuplicateAndReorderedBothDirections();
   apptraverse::test::TestLostAckAndReceiverRestart();
   apptraverse::test::TestFastAckRecoversFromLastSavedCheckpoint();
+  apptraverse::test::TestCheckpointIntervalBatchesReceiptsAndProgress();
+  apptraverse::test::TestZeroCheckpointIntervalSavesBeforeEachReceipt();
+  apptraverse::test::TestDisabledCheckpointNeverConfirmsUnsavedEvents();
+  apptraverse::test::TestCheckpointIntervalAllowsLegacySenderWithoutResume();
+  apptraverse::test::TestFastAckReopensSessionAfterSenderRestart();
   apptraverse::test::TestRefusedSendDoesNotStartAckTimeout();
   apptraverse::test::TestSynchronousPrefixAckStopsCurrentRetries();
   apptraverse::test::

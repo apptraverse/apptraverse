@@ -13,6 +13,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -149,34 +150,41 @@ struct Checkpoint {
 };
 
 std::optional<Checkpoint> CollectCheckpoint(fs::path const& file, managed::IpcChannel& channel,
-                                            bool include_output) {
+                                            bool include_output, bool allow_empty) {
   std::error_code error;
   auto const size = fs::file_size(file, error);
-  if (error || size == 0 || size > managed::kMaxState) return std::nullopt;
   Checkpoint checkpoint;
-  checkpoint.bytes.resize(size);
-  std::ifstream input{file, std::ios::binary};
-  input.read(reinterpret_cast<char*>(checkpoint.bytes.data()), static_cast<std::streamsize>(size));
-  if (!input) return std::nullopt;
+  if (!allow_empty || error != std::errc::no_such_file_or_directory) {
+    if (error || size == 0 || size > managed::kMaxState) return std::nullopt;
+    checkpoint.bytes.resize(size);
+    std::ifstream input{file, std::ios::binary};
+    input.read(reinterpret_cast<char*>(checkpoint.bytes.data()), static_cast<std::streamsize>(size));
+    if (!input) return std::nullopt;
+  }
   if (include_output) checkpoint.packets = channel.TakeOutput();
   return checkpoint;
 }
 
 bool Serve(ChatSession& session, std::shared_ptr<managed::IpcChannel> const& channel,
-           fs::path const& file, managed::Command command, std::FILE& output) {
+           fs::path const& file, managed::Command command, std::FILE& output,
+           bool allow_empty) {
   auto result = std::make_shared<std::promise<std::optional<Checkpoint>>>();
   auto done = result->get_future();
   bool const ready = command.operation == managed::Operation::Initialize;
+  auto const mode = ready || command.operation == managed::Operation::Stop
+      ? ChatSession::CheckpointMode::Save : ChatSession::CheckpointMode::InspectSaved;
   std::optional<managed::Packet> packet;
   if (command.operation == managed::Operation::Deliver) packet = std::move(command.data);
-  if (!channel->Submit(std::move(packet), [&session, channel, file, result, ready](bool delivered) {
+  if (!channel->Submit(std::move(packet), [&session, channel, file, result, ready, mode,
+                                          allow_empty](bool delivered) {
         if (!delivered) {
           result->set_value(std::nullopt);
           return;
         }
-        session.Checkpoint([channel, file, result, ready](bool saved) {
-          result->set_value(saved ? CollectCheckpoint(file, *channel, !ready) : std::nullopt);
-        });
+        session.Checkpoint([channel, file, result, ready, allow_empty](bool saved) {
+          result->set_value(saved ? CollectCheckpoint(file, *channel, !ready, allow_empty)
+                                  : std::nullopt);
+        }, mode);
       })) return false;
   if (done.wait_for(kCommandTimeout) != std::future_status::ready) return false;
   auto checkpoint = done.get();
@@ -192,6 +200,7 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
   auto const profile = work / "profile";
   auto const replica = work / "replica";
   auto const checkpoint = replica / "local" / "chat-checkpoint" / "user.bin";
+  bool const has_saved_checkpoint = !command.data.bytes.empty();
   if (!SeedCheckpoint(replica, checkpoint, command.data.bytes)) return false;
   auto const endpoint = std::move(command.data.uid);
   command.data = {};
@@ -220,8 +229,13 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
     std::lock_guard lock{mutex};
     changed.notify_one();
   }, {}, {}, [&endpoint, &channel](auto const&) { return managed::MakeIpcAdapters(endpoint, channel); }};
+  if (!session.ConfigureCheckpointsFromEnvironment()) {
+    std::cerr << "Invalid shared node checkpoint interval\n";
+    return false;
+  }
   session.SetReplicaStore(replica);
   session.EnableManagedRoomRelay();
+  bool const allow_empty = !session.CheckpointWritesEnabled() && !has_saved_checkpoint;
   session.Start();
   auto wait_for_graph = [&](bool require_room) {
     std::unique_lock lock{mutex};
@@ -238,11 +252,11 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
     session.JoinRoom(options.host_uid);
   }
 
-  if (!Serve(session, channel, checkpoint, std::move(command), output)) return false;
+  if (!Serve(session, channel, checkpoint, std::move(command), output, allow_empty)) return false;
   while (managed::ReadCommand(input, command) == managed::ReadResult::Command) {
     auto const operation = command.operation;
     if (operation == managed::Operation::Initialize ||
-        !Serve(session, channel, checkpoint, std::move(command), output)) return false;
+        !Serve(session, channel, checkpoint, std::move(command), output, allow_empty)) return false;
     if (operation == managed::Operation::Stop) return true;
   }
   return false;

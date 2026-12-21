@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,7 +16,11 @@
 #  ifndef NOMINMAX
 #    define NOMINMAX
 #  endif
+#  include <io.h>
 #  include <windows.h>
+#elif !defined(__EMSCRIPTEN__)
+#  include <fcntl.h>
+#  include <unistd.h>
 #endif
 #include "aether-miscpp/serialization/binary_archive.h"
 #include "object_storage_compression.h"
@@ -174,32 +180,101 @@ bool AtEndOf(std::istream& input) {
   return input.peek() == std::char_traits<char>::eof() && !input.bad();
 }
 
+std::FILE* OpenPendingSnapshot(std::filesystem::path const& file) {
+#ifdef _MSC_VER
+  std::FILE* stream = nullptr;
+  return _wfopen_s(&stream, file.c_str(), L"wb") == 0 ? stream : nullptr;
+#elif defined(_WIN32)
+  return _wfopen(file.c_str(), L"wb");
+#else
+  return std::fopen(file.c_str(), "wb");
+#endif
+}
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+bool SyncDirectory(std::filesystem::path const& directory) {
+  auto const fd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd == -1) return false;
+  int synced;
+  do {
+    synced = ::fsync(fd);
+  } while (synced == -1 && errno == EINTR);
+  auto const closed = ::close(fd);
+  return synced == 0 && closed == 0;
+}
+#endif
+
+bool PrepareSnapshotDirectory(std::filesystem::path const& directory) {
+  std::error_code ec;
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+  if (std::filesystem::is_directory(directory, ec)) return true;
+  if (ec && ec != std::errc::no_such_file_or_directory) return false;
+  auto const parent = directory.has_parent_path() ? directory.parent_path()
+                                                  : std::filesystem::path{"."};
+  if (parent == directory || !PrepareSnapshotDirectory(parent)) return false;
+  // Make new directory entries durable before committing a file inside them.
+  std::filesystem::create_directory(directory, ec);
+  return !ec && SyncDirectory(parent);
+#else
+  std::filesystem::create_directories(directory, ec);
+  return !ec;
+#endif
+}
+
+bool SyncSnapshotFile(std::FILE* stream) {
+#ifdef _WIN32
+  auto const handle = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stream)));
+  return handle != INVALID_HANDLE_VALUE && FlushFileBuffers(handle) != 0;
+#elif defined(__EMSCRIPTEN__)
+  // The browser host owns the virtual filesystem's persistence operation.
+  (void)stream;
+  return true;
+#else
+  auto const fd = ::fileno(stream);
+  int synced;
+  do {
+#  ifdef __APPLE__
+    synced = ::fcntl(fd, F_FULLFSYNC, 0);
+#  else
+    synced = ::fsync(fd);
+#  endif
+  } while (synced == -1 && errno == EINTR);
+  return synced == 0;
+#endif
+}
+
 template <class WriteState>
 bool WriteStateFile(std::filesystem::path const& file, WriteState write_state) {
+  auto const directory = file.has_parent_path() ? file.parent_path()
+                                                : std::filesystem::path{"."};
+  if (!PrepareSnapshotDirectory(directory)) return false;
   auto pending = file;
   pending += ".pending";
-  std::error_code ec;
-  std::filesystem::create_directories(file.parent_path(), ec);
-  if (ec) return false;
-  {
-    std::ofstream output{pending, std::ios::binary | std::ios::trunc};
-    if (!output) return false;
-    if (!write_state([&](Input bytes) {
-          return static_cast<bool>(output.write(
-              reinterpret_cast<char const*>(bytes.data()), bytes.size()));
-        })) return false;
-    output.flush();
-    if (!output) return false;
-    output.close();
-    if (!output) return false;
+  auto const close_on_failure = [](std::FILE* stream) { std::fclose(stream); };
+  std::unique_ptr<std::FILE, decltype(close_on_failure)> output{
+      OpenPendingSnapshot(pending), close_on_failure};
+  if (!output || !write_state([&](Input bytes) {
+        return std::fwrite(bytes.data(), 1, bytes.size(), output.get()) == bytes.size();
+      }) || std::fflush(output.get()) != 0 || !SyncSnapshotFile(output.get())) {
+    return false;
   }
   // Readers only see committed files.
 #ifdef _WIN32
+  if (std::fclose(output.release()) != 0) return false;
   return MoveFileExW(pending.c_str(), file.c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
+  std::error_code ec;
   std::filesystem::rename(pending, file, ec);
-  return !ec;
+  if (ec) return false;
+#  ifndef __EMSCRIPTEN__
+  if (!SyncDirectory(directory)) return false;
+#  endif
+#  ifdef __APPLE__
+  // Flush the device again after the directory entry was synchronized.
+  if (!SyncSnapshotFile(output.get())) return false;
+#  endif
+  return std::fclose(output.release()) == 0;
 #endif
 }
 
