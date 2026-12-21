@@ -31,6 +31,23 @@ Send `I` once, then keep at most one command outstanding. The host durably commi
 
 For a local demonstration, pass `--name Alice --join HOST_UID` or `--name Bob --join HOST_UID`. This runs a client over the same byte protocol, with the host connecting each client to the room UID. Add `--send 'Hello'` to submit a message once that invocation joins or restores its room. Client diagnostics report `CHAT_SENT` for a local commit and `CHAT_MESSAGE` with quoted author UID and text for published messages. Omit `--send` on a later invocation that only observes the restored chat. To demonstrate clients with disjoint online periods, save each client's checkpoint after `Q`, keep its packets buffered outside its worker, and provide the checkpoint again in `I` at its next launch.
 
+## Managed room delivery
+
+Managed chat retains the logical links between room members. The star deployment
+routes client packets through the headless room's trusted gateway. A node records
+an accepted text event and queues the original event for its other linked peers
+in the same checkpoint. A receipt closes delivery to its authenticated neighbor.
+The room can forward the original author and event identity to a client that
+restored an older local checkpoint. Other peers can relay a copy for receipt
+only after the recipient has verified that event from its authenticated origin.
+Default SharedSync deployments retain their existing direct-author checks.
+
+The room can also rebuild missing delivery obligations for retained text events
+in pre-relay checkpoints. The chat only opts in its immutable text events for
+that recovery. The public IPC smoke test can use a pre-relay executable through
+`--legacy-worker` to prepare the original room and client checkpoints. On restore,
+it discards the old transport buffer and requires the room to deliver the reply.
+
 ## Publish the managed chat example
 
 Build both versions in Linux x64 or WSL2 from the public checkout using the

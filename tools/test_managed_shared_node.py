@@ -79,7 +79,9 @@ class Worker:
             amount, = UINT.unpack_from(reply, offset + 36)
             offset += 40
             assert 0 < amount <= 1024 * 1024 and offset + amount <= len(reply)
-            self.inbox[target].append((self.uid, reply[offset:offset + amount]))
+            # Each client only has a route to the trusted managed room.
+            if self.uid == HOST or target == HOST:
+                self.inbox[target].append((self.uid, reply[offset:offset + amount]))
             offset += amount
 
     def tick(self):
@@ -106,15 +108,15 @@ def drive_until(host, client, *lines):
     raise AssertionError(client.log.read_text())
 
 
-def run(executable, directory, upgraded=None):
+def run(executable, directory, upgraded=None, legacy=None):
     inbox = defaultdict(deque)
 
     def launch(name, uid, state=b"", *args, binary=None):
         return Worker(binary or executable, directory / name, uid, inbox, state, args)
 
-    with launch("host-first", HOST) as host:
+    with launch("host-first", HOST, binary=legacy) as host:
         with launch("alice-first", ALICE, b"", "--join", HOST.decode(),
-                    "--name", "Alice", "--send", "Hello Bob") as alice:
+                    "--name", "Alice", "--send", "Hello Bob", binary=legacy) as alice:
             drive_until(host, alice, "CHAT_SENT")
             alice_state = alice.stop()
             host.tick()
@@ -123,15 +125,18 @@ def run(executable, directory, upgraded=None):
     reaction = ("--react-to", "Hello Bob", "--reaction", "like") if upgraded else ()
     reaction_sent = ("CHAT_REACTION_SENT",) if upgraded else ()
     legacy_reaction = ('"Liked a message [',) if upgraded else ()
-    with launch("host-restored", HOST, host_state, binary=upgraded) as host:
+    with launch("host-restored", HOST, host_state, binary=legacy or upgraded) as host:
         with launch("bob", BOB, b"", "--join", HOST.decode(), "--name", "Bob",
                     "--send", "Hello Alice", *reaction, binary=upgraded) as bob:
             drive_until(host, bob, '"Hello Bob"', "CHAT_SENT", *reaction_sent)
             bob.stop()
             host.tick()
+        host_state = host.stop()
+        inbox[ALICE].clear()  # Lose transport buffers while Alice is offline.
+    with launch("host-after-bob", HOST, host_state, binary=upgraded) as host:
         with launch("alice-restored", ALICE, alice_state, "--join", HOST.decode(),
                     "--name", "Alice") as alice:
-            drive_until(host, alice, '"Hello Alice"', *legacy_reaction)
+            drive_until(host, alice, f'CHAT_MESSAGE "{BOB.decode()}" "Hello Alice"', *legacy_reaction)
             alice_state = alice.stop()
         if upgraded:
             with launch("alice-upgraded", ALICE, alice_state, "--join", HOST.decode(),
@@ -162,10 +167,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("worker", type=Path)
     parser.add_argument("--worker-v2", type=Path, help="also test the compatible chat upgrade and reaction")
+    parser.add_argument("--legacy-worker", type=Path, help="prepare the old room and client checkpoints with a pre-relay binary")
     arguments = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="managed-chat-test-") as directory:
         upgraded = arguments.worker_v2.resolve(strict=True) if arguments.worker_v2 else None
-        run(arguments.worker.resolve(strict=True), Path(directory), upgraded)
+        legacy = arguments.legacy_worker.resolve(strict=True) if arguments.legacy_worker else None
+        run(arguments.worker.resolve(strict=True), Path(directory), upgraded, legacy)
     print("Managed chat restore, disjoint clients, UID binding, and write failure passed")
     if upgraded:
         print("Managed chat v2 upgrade, v1 readback, and v2 reaction passed")
+    if legacy:
+        print("Managed chat recovered retained messages from pre-relay room and client checkpoints")

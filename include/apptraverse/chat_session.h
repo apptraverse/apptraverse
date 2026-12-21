@@ -162,6 +162,9 @@ class ChatSession {
   // checkpoint commits portable room state and installation-local delivery.
   // With no store selected, the sample keeps its original RAM-only policy.
   void SetReplicaStore(std::filesystem::path directory);
+  // Before Start: select the managed chat topology, where the authenticated
+  // room host relays text events between clients that may never overlap.
+  void EnableManagedRoomRelay();
   // OS connectivity observation, queued onto the SDK/model worker.
   void NetworkChanged(NetworkObservation observation);
   // Ordered model-worker checkpoint using the selected replica store.

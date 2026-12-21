@@ -221,6 +221,7 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
     changed.notify_one();
   }, {}, {}, [&endpoint, &channel](auto const&) { return managed::MakeIpcAdapters(endpoint, channel); }};
   session.SetReplicaStore(replica);
+  session.EnableManagedRoomRelay();
   session.Start();
   auto wait_for_graph = [&](bool require_room) {
     std::unique_lock lock{mutex};
