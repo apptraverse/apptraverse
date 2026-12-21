@@ -51,7 +51,9 @@ the transport SDK. Build these targets explicitly.
   supply into a headless mirror and transfers USER between two isolated profiles.
 - `apptraverse_shared_chat_win32_local_test ANOTHER_NEW_DIRECTORY` uses real
   HWNDs and two in-memory peers. It verifies accessible names, delivery, scroll
-  restoration after reconnect, window maximization and appearance.
+  restoration after reconnect, window maximization and appearance with RAM-only
+  chat state. Add `--checkpoint` to verify visible transcript restoration from
+  the default checkpoint with its peer stopped.
 
 Use a distinct, absent directory for each invocation. The two session fixtures
 consume the embedded UI supply. The network acceptance runner also passes
@@ -456,7 +458,9 @@ GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a sh -c '
 ```
 
 The same fixture accepts a Wayland display and drives GTK entry activation
-through the native widget APIs.
+through the native widget APIs. It uses RAM-only chat state by default.
+Pass `--checkpoint` after the profile path to test cold restoration of the
+visible GTK transcript from a default native checkpoint with its peer stopped.
 
 The Web helper
 `tools/shared_chat_web_generic_test.py --url CHAT_URL --profile-dir NEW_BROWSER_PROFILE`
