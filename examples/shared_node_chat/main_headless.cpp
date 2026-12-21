@@ -4,6 +4,7 @@
 #include <iostream>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -13,10 +14,16 @@
 // Native consumer of the same ChatSession used by the GUI ports. It creates no
 // UI graph, presenter or window, and uses the ordinary embedded transport supply.
 int main(int argc, char** argv) {
-  if (argc != 3 || argv[1][0] == '\0' || argv[2][0] == '\0') {
-    std::cerr << "Usage: shared_node_chat_headless PROFILE NAME\n";
+  bool const managed_room_option = argc == 4 && std::string_view{argv[3]} == "--managed-room";
+  if ((argc != 3 && !managed_room_option) || argv[1][0] == '\0' || argv[2][0] == '\0') {
+    std::cerr << "Usage: " << argv[0] << " PROFILE NAME [--managed-room]\n";
     return 2;
   }
+#ifdef APPTRAVERSE_CHAT_DEFAULT_MANAGED_ROOM
+  bool const managed_room = true;
+#else
+  bool const managed_room = managed_room_option;
+#endif
   std::mutex mutex;
   std::condition_variable changed;
   std::deque<std::string> commands;
@@ -28,6 +35,7 @@ int main(int argc, char** argv) {
       }, {}, {}, [](auto const& path) {
         return apptraverse::MakeAetherConnectionAdapters(path, "shared-node-chat");
       }};
+  if (managed_room) session.EnableManagedRoomRelay();
   if (!session.ConfigureCheckpointsFromEnvironment()) {
     std::cerr << "Invalid shared node checkpoint interval\n";
     return 2;

@@ -1741,7 +1741,8 @@ struct ChatSession::Impl {
     // Complete commands already accepted by the proxy before shutdown.
     if (!failed && sync) {
       DrainCommands();
-      if (!managed_room_relay && checkpoint_policy && checkpoint_policy->interval &&
+      // A host-managed session exchanges its final checkpoint through IPC.
+      if (!replica_state && checkpoint_policy && checkpoint_policy->interval &&
           !CommitChatCheckpoint())
         SetError(ChatStatus::CheckpointFailed);
     }
