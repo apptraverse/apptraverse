@@ -333,12 +333,15 @@ bool ReadStateRecord(std::filesystem::path const& file, bool complete, ReadRecor
   return read(archive) && (!complete || (archive.buffer().FinishReading() && AtEndOf(input)));
 }
 
+template <class Sink, class... Records>
+bool EncodeStateRecord(Sink sink, Records const&... records) {
+  BinaryArchive archive{SnapshotBuffer{[](Output) { return false; }, sink}};
+  return (archive.Save(records).IsOk() && ...) && archive.buffer().FinishWriting();
+}
+
 template <class... Records>
 bool WriteStateRecord(std::filesystem::path const& file, Records const&... records) {
-  return WriteStateFile(file, [&](auto sink) {
-    BinaryArchive archive{SnapshotBuffer{[](Output) { return false; }, sink}};
-    return (archive.Save(records).IsOk() && ...) && archive.buffer().FinishWriting();
-  });
+  return WriteStateFile(file, [&](auto sink) { return EncodeStateRecord(sink, records...); });
 }
 
 bool ReadDeltaFile(std::filesystem::path const& file, Delta& delta) {
@@ -399,6 +402,42 @@ bool ReadTreeBranch(ae::RamDomainStorage& user, ae::RamDomainStorage& local,
   for (auto it = branch.rbegin(); it != branch.rend(); ++it) {
     if (!ApplyDelta(it->user, user) || !ApplyDelta(it->local, local)) return false;
   }
+  return true;
+}
+
+bool SaveTreeNode(ae::RamDomainStorage const& user, ae::RamDomainStorage const& local,
+                  std::filesystem::path const& profile, std::optional<std::uint64_t> parent,
+                  std::optional<std::uint64_t> maximum_bytes, StateSnapshotInfo& snapshot) {
+  auto const directory = TreeDirectory(profile);
+  std::optional<std::uint64_t> latest;
+  if (!FindLatestSnapshot(directory, u8"snapshot", latest) ||
+      latest.has_value() != parent.has_value() ||
+      latest == std::numeric_limits<std::uint64_t>::max()) return false;
+  auto const next = latest ? *latest + 1 : 0;
+  ae::RamDomainStorage previous_user, previous_local;
+  if (!ValidParent(next, parent) || !ReadTreeBranch(previous_user, previous_local, directory, parent))
+    return false;
+
+  auto const user_delta = BuildDelta(previous_user, user);
+  auto const local_delta = BuildDelta(previous_local, local);
+  auto const path = TreeNodePath(directory, next);
+  std::uint64_t bytes = 0;
+  if (maximum_bytes) {
+    // Detached from the filesystem until the exact compressed size is known.
+    std::vector<std::uint8_t> encoded;
+    if (!EncodeStateRecord([&](Input block) {
+          if (block.size() > *maximum_bytes - encoded.size()) return false;
+          encoded.insert(encoded.end(), block.begin(), block.end());
+          return true;
+        }, parent, user_delta, local_delta) ||
+        !WriteStateFile(path, [&](auto sink) { return sink(encoded); })) {
+      return false;
+    }
+    bytes = encoded.size();
+  } else if (!WriteStateRecord(path, parent, user_delta, local_delta)) {
+    return false;
+  }
+  snapshot = {next, parent, bytes};
   return true;
 }
 }  // namespace
@@ -548,18 +587,17 @@ bool SaveStateSnapshot(ae::RamDomainStorage const& user,
                        ae::RamDomainStorage const& local,
                        std::filesystem::path const& profile,
                        std::optional<std::uint64_t> parent, std::uint64_t& id) {
-  auto const directory = TreeDirectory(profile);
-  std::optional<std::uint64_t> latest;
-  if (!FindLatestSnapshot(directory, u8"snapshot", latest) ||
-      latest.has_value() != parent.has_value() ||
-      latest == std::numeric_limits<std::uint64_t>::max()) return false;
-  auto const next = latest ? *latest + 1 : 0;
-  ae::RamDomainStorage previous_user, previous_local;
-  if (!ValidParent(next, parent) || !ReadTreeBranch(previous_user, previous_local, directory, parent))
-    return false;
-  if (!WriteStateRecord(TreeNodePath(directory, next), parent,
-                        BuildDelta(previous_user, user), BuildDelta(previous_local, local))) return false;
-  id = next;
+  StateSnapshotInfo snapshot{};
+  if (!SaveTreeNode(user, local, profile, parent, std::nullopt, snapshot)) return false;
+  id = snapshot.id;
   return true;
+}
+
+bool SaveStateSnapshotBounded(ae::RamDomainStorage const& user,
+                              ae::RamDomainStorage const& local,
+                              std::filesystem::path const& profile,
+                              std::optional<std::uint64_t> parent,
+                              std::uint64_t maximum_bytes, StateSnapshotInfo& snapshot) {
+  return SaveTreeNode(user, local, profile, parent, maximum_bytes, snapshot);
 }
 }  // namespace apptraverse
