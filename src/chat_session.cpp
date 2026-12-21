@@ -743,7 +743,7 @@ struct ChatSession::Impl {
 
   Impl(std::filesystem::path value, std::string user_name, Changed changed,
        PrepareProfile prepare, FlushProfile flush, AdaptersFactory adapters)
-      : profile{std::filesystem::absolute(std::move(value))},
+      : profile{value.empty() ? std::filesystem::path{} : std::filesystem::absolute(value)},
         name{Trim(std::move(user_name))},
         on_changed{std::move(changed)},
         prepare_profile{std::move(prepare)},
@@ -761,6 +761,7 @@ struct ChatSession::Impl {
 
   std::filesystem::path profile;
   std::filesystem::path replica_store;
+  std::optional<std::vector<std::uint8_t>> replica_state;
   std::optional<SharedSyncCheckpointPolicy> checkpoint_policy;
   std::string name;
   Changed on_changed;
@@ -844,7 +845,7 @@ struct ChatSession::Impl {
   std::map<std::string,std::set<ae::ObjId>> seen_join_requests;
 
   bool UsesPartitionedReplica() const {
-    return shared_text || !replica_store.empty();
+    return shared_text || replica_state.has_value() || !replica_store.empty();
   }
 
   std::filesystem::path ReplicaCheckpoint() const {
@@ -883,14 +884,21 @@ struct ChatSession::Impl {
 
   bool OpenReplicaStorage() {
     ae::RamDomainStorage checkpoint;
-    if (!replica_store.empty() && !LoadUserStorageFile(checkpoint, ReplicaCheckpoint()))
+    if (replica_state) {
+      if (!replica_state->empty() && !DeserializeUserStorage(checkpoint, *replica_state)) return false;
+    } else if (!replica_store.empty() && !LoadUserStorageFile(checkpoint, ReplicaCheckpoint())) {
       return false;
+    }
     if (!shared_text) {
       if (checkpoint.object_scopes.size() != checkpoint.state.size()) return false;
       if (checkpoint.state.empty()) {
-        std::error_code error;
-        if (std::filesystem::exists(ReplicaCheckpoint() / "user.bin", error) || error)
-          return false;
+        if (replica_state) {
+          if (!replica_state->empty()) return false;
+        } else {
+          std::error_code error;
+          if (std::filesystem::exists(ReplicaCheckpoint() / "user.bin", error) || error)
+            return false;
+        }
       }
     }
     for (auto& [id, layers] : checkpoint.state) {
@@ -949,7 +957,7 @@ struct ChatSession::Impl {
       WriteFatalStderr("ChatSession checkpoint room does not match the S0 Event supply\n");
       return false;
     }
-    if (!shared_text && !replica_store.empty()) {
+    if (!shared_text && (replica_state || !replica_store.empty())) {
       if (storage.state.size() != snapshot.layers.size()) return false;
       for (auto const& [id, scope] : storage.object_scopes) {
         if (scope.root_id != room.obj_id || !snapshot.layers.contains(id)) return false;
@@ -1003,14 +1011,18 @@ struct ChatSession::Impl {
         (!local.state.contains(kApplicationId) ||
          (room && !local.state.contains(room->local_state.id())))) return false;
 
-    // One private native commit keeps the two disjoint ownership sets at
-    // the same durable boundary, before SharedSync sends an ACK.
+    // Both ownership sets share one native checkpoint. The managed host
+    // commits the staged bytes before releasing this worker's acknowledgments.
     ae::RamDomainStorage checkpoint = user;
     checkpoint.state.insert(local.state.begin(), local.state.end());
     checkpoint.object_scopes.insert(local.object_scopes.begin(), local.object_scopes.end());
-    if (!replica_store.empty() && (!checkpoint_policy || checkpoint_policy->interval) &&
-        !SaveUserStorageFile(checkpoint, ReplicaCheckpoint()))
-      return false;
+    if (!checkpoint_policy || checkpoint_policy->interval) {
+      if (replica_state) {
+        if (!SerializeUserStorage(checkpoint, *replica_state)) return false;
+      } else if (!replica_store.empty() && !SaveUserStorageFile(checkpoint, ReplicaCheckpoint())) {
+        return false;
+      }
+    }
     if (!shared_text) {
       for (auto const& [id, scope] : user.object_scopes) {
         if (auto object = domain->Find(id)) object->SetObjectScope(scope);
@@ -1592,13 +1604,15 @@ struct ChatSession::Impl {
     text_received.clear();
     resume_node = {};
     resumed_peers.clear();
-    if (checkpoint_policy && replica_store.empty()) replica_store = profile / "replica";
-    // Reject unsupported replica formats before opening the SDK profile.
-    if (HasUnsupportedReplica() || (prepare_profile && !prepare_profile())) {
-      SetError(ChatStatus::OpenProfileFailed);
-      finished = true;
-      Publish();
-      return;
+    if (!replica_state) {
+      if (checkpoint_policy && replica_store.empty()) replica_store = profile / "replica";
+      // Reject unsupported replica formats before opening the SDK profile.
+      if (HasUnsupportedReplica() || (prepare_profile && !prepare_profile())) {
+        SetError(ChatStatus::OpenProfileFailed);
+        finished = true;
+        Publish();
+        return;
+      }
     }
     if (name.size() > 256) {
       SetError(ChatStatus::NameTooLong);
@@ -1606,14 +1620,18 @@ struct ChatSession::Impl {
       return;
     }
     EnsureSharedNodeRegistration();
-    std::error_code directory_error;
-    std::filesystem::create_directories(profile, directory_error);
-    if (directory_error) {
-      SetError(ChatStatus::CreateProfileFailed);
-      Publish();
-      return;
+    std::filesystem::path sdk_profile;
+    if (!replica_state) {
+      std::error_code directory_error;
+      std::filesystem::create_directories(profile, directory_error);
+      if (directory_error) {
+        SetError(ChatStatus::CreateProfileFailed);
+        Publish();
+        return;
+      }
+      sdk_profile = profile / "sdk";
     }
-    auto adapters = adapters_factory ? adapters_factory(profile / "sdk")
+    auto adapters = adapters_factory ? adapters_factory(sdk_profile)
                                      : ConnectionAdapters{};
     if (!adapters.transport || !adapters.presence) {
       SetError(ChatStatus::ConnectionFailed);
@@ -1650,7 +1668,7 @@ struct ChatSession::Impl {
               }, [this] { push_reader.Reset(); });
         }
         // Flush only the independently owned SDK identity, before any chat model.
-        if (flush_profile && !flush_profile())
+        if (!replica_state && flush_profile && !flush_profile())
           SetError(ChatStatus::IdentitySaveFailed);
         if (!failed && !InitializeModel()) {
           SetError(ChatStatus::InitializationFailed);
@@ -1789,7 +1807,13 @@ ChatSession::ChatSession(std::filesystem::path profile, std::string name,
                                    std::move(adapters))} {}
 ChatSession::~ChatSession() { Stop(); }
 void ChatSession::SetReplicaStore(std::filesystem::path directory) {
+  impl_->replica_state.reset();
   impl_->replica_store = std::move(directory);
+}
+
+void ChatSession::SetReplicaState(std::vector<std::uint8_t> snapshot) {
+  impl_->replica_store.clear();
+  impl_->replica_state = std::move(snapshot);
 }
 bool ChatSession::SetCheckpointInterval(std::optional<std::chrono::microseconds> interval) {
   if (interval && interval->count() < 0) return false;
@@ -1813,7 +1837,7 @@ bool ChatSession::ConfigureCheckpointsFromEnvironment() {
 }
 bool ChatSession::CheckpointWritesEnabled() const {
   return impl_->checkpoint_policy ? impl_->checkpoint_policy->interval.has_value()
-                                 : !impl_->replica_store.empty();
+                                 : impl_->replica_state.has_value() || !impl_->replica_store.empty();
 }
 void ChatSession::ConfigurePush(std::string uid) {
   std::transform(uid.begin(),uid.end(),uid.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
@@ -1881,6 +1905,17 @@ void ChatSession::Checkpoint(std::function<void(bool)> completion, CheckpointMod
         if (!ok) impl->SetError(ChatStatus::CheckpointFailed);
         completion(ok);
       }, std::move(reject));
+}
+
+void ChatSession::CheckpointState(
+    std::function<void(std::optional<std::vector<std::uint8_t>>)> completion, CheckpointMode mode) {
+  if (!impl_->replica_state) {
+    completion(std::nullopt);
+    return;
+  }
+  Checkpoint([impl = impl_.get(), completion = std::move(completion)](bool ok) {
+    completion(ok ? impl->replica_state : std::nullopt);
+  }, mode);
 }
 void ChatSession::EnableSharedText() { impl_->shared_text = true; }
 void ChatSession::EnableManagedRoomRelay() { impl_->managed_room_relay = true; }

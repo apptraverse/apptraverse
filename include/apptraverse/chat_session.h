@@ -163,6 +163,10 @@ class ChatSession {
   // checkpoint commits portable room state and installation-local delivery.
   // Checkpoint-enabled chat defaults to a replica directory in its profile.
   void SetReplicaStore(std::filesystem::path directory);
+  // Before Start: use a native checkpoint supplied by the host and stage
+  // subsequent snapshots in memory. Empty bytes bootstrap a fresh replica.
+  // The adapter factory receives an empty SDK path in this mode.
+  void SetReplicaState(std::vector<std::uint8_t> snapshot);
   // Before Start. nullopt disables disk checkpoints, zero writes an accepted
   // event immediately, a positive duration batches incoming events.
   bool SetCheckpointInterval(std::optional<std::chrono::microseconds> interval);
@@ -180,6 +184,10 @@ class ChatSession {
   // previously committed snapshot and outgoing packets in the same turn.
   void Checkpoint(std::function<void(bool)> completion,
                   CheckpointMode mode = CheckpointMode::Save);
+  // For host-managed state, return the staged native snapshot on the model
+  // worker. The host commits it before releasing accompanying packets.
+  void CheckpointState(std::function<void(std::optional<std::vector<std::uint8_t>>)> completion,
+                       CheckpointMode mode = CheckpointMode::Save);
   // Select before Start and use a dedicated replica profile.
   void EnableSharedText();
   void CreateRoom();

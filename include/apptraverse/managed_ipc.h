@@ -37,6 +37,9 @@ struct Command {
 
 bool ValidUid(std::string_view uid);
 ReadResult ReadCommand(std::FILE& input, Command& command);
+// State-IPC placements confirm every R/C after the host's durable commit.
+// Ordinals start at one and identify exchanges within this placement.
+bool ReadCommit(std::FILE& input, std::uint64_t expected_revision);
 bool WriteCheckpoint(std::FILE& output, bool ready,
                      std::vector<std::uint8_t> const& state,
                      std::vector<Packet> const& packets);

@@ -7,6 +7,7 @@
   "sharedNode": {
     "executable": "shared-node",
     "stateVersion": 1,
+    "stateStorage": "ipc",
     "compatibleStateVersions": [1],
     "idleSeconds": 30,
     "alwaysOn": true,

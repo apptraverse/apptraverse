@@ -13,6 +13,8 @@ import time
 
 HOST, ALICE, BOB = (f"00000000-0000-0000-0000-{i:012d}".encode() for i in (1, 2, 3))
 UINT = struct.Struct("<I")
+REVISION = struct.Struct("<Q")
+STATE_IPC = "APPTRAVERSE_MANAGED_STATE_IPC"
 
 
 def frame(body):
@@ -34,15 +36,23 @@ def read_exactly(stream, size):
 
 
 class Worker:
-    def __init__(self, executable, work, uid, inbox, checkpoint, args):
+    def __init__(self, executable, work, uid, inbox, checkpoint, args, *, state_ipc=True):
         self.uid = uid
         self.inbox = inbox
         self.checkpoint = checkpoint
+        self.state_ipc = state_ipc
+        self.revision = 0
         self.log = work.with_suffix(".log")
+        env = {**os.environ, "APPTRAVERSE_MANAGED_WORK": str(work)}
+        if state_ipc:
+            env[STATE_IPC] = "1"
+            work.write_text("The managed worker has no writable work directory.\n", encoding="utf-8")
+        else:
+            env.pop(STATE_IPC, None)
         with self.log.open("wb") as stderr:
             self.process = subprocess.Popen(
                 [executable, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=stderr, env={**os.environ, "APPTRAVERSE_MANAGED_WORK": str(work)},
+                stderr=stderr, env=env,
             )
 
     def __enter__(self):
@@ -60,7 +70,7 @@ class Worker:
         self.process.stdin.close()
         self.process.stdout.close()
 
-    def request(self, body, response=b"C"):
+    def request(self, body, response=b"C", *, commit=True):
         self.process.stdin.write(frame(body))
         self.process.stdin.flush()
         size, = UINT.unpack(read_exactly(self.process.stdout, UINT.size))
@@ -83,6 +93,13 @@ class Worker:
             if self.uid == HOST or target == HOST:
                 self.inbox[target].append((self.uid, reply[offset:offset + amount]))
             offset += amount
+        self.revision += 1
+        if self.state_ipc and commit:
+            self.confirm(self.revision)
+
+    def confirm(self, revision):
+        self.process.stdin.write(frame(b"A" + REVISION.pack(revision)))
+        self.process.stdin.flush()
 
     def tick(self):
         pending = self.inbox[self.uid]
@@ -112,7 +129,8 @@ def run(executable, directory, upgraded=None, legacy=None):
     inbox = defaultdict(deque)
 
     def launch(name, uid, state=b"", *args, binary=None):
-        return Worker(binary or executable, directory / name, uid, inbox, state, args)
+        return Worker(binary or executable, directory / name, uid, inbox, state, args,
+                      state_ipc=legacy is None or binary != legacy)
 
     with launch("host-first", HOST, binary=legacy) as host:
         with launch("alice-first", ALICE, b"", "--join", HOST.decode(),
@@ -151,16 +169,15 @@ def run(executable, directory, upgraded=None, legacy=None):
     )
     assert wrong_uid.returncode != 0 and not wrong_uid.stdout, wrong_uid
 
-    with launch("write-failure", HOST, host_state) as host:
-        checkpoint = directory / "write-failure" / "replica" / "local" / "chat-checkpoint"
-        checkpoint.rename(checkpoint.with_suffix(".previous"))
-        checkpoint.write_bytes(b"The worker cannot create a checkpoint under a file.")
-        try:
-            host.request(b"T")
-        except EOFError:
-            assert host.process.wait(timeout=5) != 0, host.log.read_text()
-        else:
-            raise AssertionError("Worker emitted a successful response after checkpoint failure")
+    with launch("wrong-receipt", HOST, host_state) as host:
+        host.request(b"T", commit=False)
+        host.confirm(host.revision + 1)
+        assert host.process.wait(timeout=5) != 0, host.log.read_text()
+
+    with Worker(executable, directory / "legacy-transport", HOST, inbox, host_state, (),
+                state_ipc=False) as host:
+        host.stop()
+    assert not (directory / "legacy-transport").exists()
 
 
 if __name__ == "__main__":
@@ -173,7 +190,7 @@ if __name__ == "__main__":
         upgraded = arguments.worker_v2.resolve(strict=True) if arguments.worker_v2 else None
         legacy = arguments.legacy_worker.resolve(strict=True) if arguments.legacy_worker else None
         run(arguments.worker.resolve(strict=True), Path(directory), upgraded, legacy)
-    print("Managed chat restore, disjoint clients, UID binding, and write failure passed")
+    print("Managed chat restore, disjoint clients, UID binding, and state IPC receipts passed")
     if upgraded:
         print("Managed chat v2 upgrade, v1 readback, and v2 reaction passed")
     if legacy:
