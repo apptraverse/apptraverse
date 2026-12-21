@@ -1,0 +1,20 @@
+{
+  "schema": 2,
+  "release": "v1",
+  "files": [
+    {"name": "shared-node", "kind": "executable", "platform": "linux-x64"}
+  ],
+  "sharedNode": {
+    "executable": "shared-node",
+    "stateVersion": 1,
+    "compatibleStateVersions": [1],
+    "idleSeconds": 30,
+    "alwaysOn": true,
+    "resources": {
+      "cpuMillis": 500,
+      "memoryBytes": 134217728,
+      "diskBytes": 16777216,
+      "pids": 64
+    }
+  }
+}

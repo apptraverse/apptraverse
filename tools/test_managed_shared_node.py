@@ -106,11 +106,11 @@ def drive_until(host, client, *lines):
     raise AssertionError(client.log.read_text())
 
 
-def run(executable, directory):
+def run(executable, directory, upgraded=None):
     inbox = defaultdict(deque)
 
-    def launch(name, uid, state=b"", *args):
-        return Worker(executable, directory / name, uid, inbox, state, args)
+    def launch(name, uid, state=b"", *args, binary=None):
+        return Worker(binary or executable, directory / name, uid, inbox, state, args)
 
     with launch("host-first", HOST) as host:
         with launch("alice-first", ALICE, b"", "--join", HOST.decode(),
@@ -120,16 +120,24 @@ def run(executable, directory):
             host.tick()
         host_state = host.stop()
 
-    with launch("host-restored", HOST, host_state) as host:
+    reaction = ("--react-to", "Hello Bob", "--reaction", "like") if upgraded else ()
+    reaction_sent = ("CHAT_REACTION_SENT",) if upgraded else ()
+    legacy_reaction = ('"Liked a message [',) if upgraded else ()
+    with launch("host-restored", HOST, host_state, binary=upgraded) as host:
         with launch("bob", BOB, b"", "--join", HOST.decode(), "--name", "Bob",
-                    "--send", "Hello Alice") as bob:
-            drive_until(host, bob, '"Hello Bob"', "CHAT_SENT")
+                    "--send", "Hello Alice", *reaction, binary=upgraded) as bob:
+            drive_until(host, bob, '"Hello Bob"', "CHAT_SENT", *reaction_sent)
             bob.stop()
             host.tick()
         with launch("alice-restored", ALICE, alice_state, "--join", HOST.decode(),
                     "--name", "Alice") as alice:
-            drive_until(host, alice, '"Hello Alice"')
-            alice.stop()
+            drive_until(host, alice, '"Hello Alice"', *legacy_reaction)
+            alice_state = alice.stop()
+        if upgraded:
+            with launch("alice-upgraded", ALICE, alice_state, "--join", HOST.decode(),
+                        "--name", "Alice", binary=upgraded) as alice:
+                drive_until(host, alice, f'CHAT_REACTION "{BOB.decode()}" "Hello Bob" "like"')
+                alice.stop()
         host_state = host.stop()
 
     wrong_uid = subprocess.run(
@@ -153,7 +161,11 @@ def run(executable, directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("worker", type=Path)
+    parser.add_argument("--worker-v2", type=Path, help="also test the compatible chat upgrade and reaction")
     arguments = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="managed-chat-test-") as directory:
-        run(arguments.worker.resolve(), Path(directory))
+        upgraded = arguments.worker_v2.resolve(strict=True) if arguments.worker_v2 else None
+        run(arguments.worker.resolve(strict=True), Path(directory), upgraded)
     print("Managed chat restore, disjoint clients, UID binding, and write failure passed")
+    if upgraded:
+        print("Managed chat v2 upgrade, v1 readback, and v2 reaction passed")

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -24,9 +25,17 @@ namespace {
 
 namespace fs = std::filesystem;
 namespace managed = apptraverse::managed;
+using apptraverse::chat::ChatMessageView;
 using apptraverse::chat::ChatSession;
+using apptraverse::chat::ChatView;
 
 constexpr auto kCommandTimeout = std::chrono::seconds{30};
+#ifdef APPTRAVERSE_MANAGED_CHAT_REACTIONS
+constexpr bool kReactions = true;
+#else
+constexpr bool kReactions = false;
+#endif
+
 struct CloseFile {
   void operator()(std::FILE* file) const { std::fclose(file); }
 };
@@ -45,6 +54,8 @@ struct DemoOptions {
   std::string name = "Managed Chat";
   std::string host_uid;
   std::string message;
+  std::string react_to;
+  bool like = false;
 };
 
 bool ParseOptions(int argc, char** argv, DemoOptions& options) {
@@ -54,10 +65,68 @@ bool ParseOptions(int argc, char** argv, DemoOptions& options) {
     if (argument == "--name") options.name = argv[i];
     else if (argument == "--join") options.host_uid = argv[i];
     else if (argument == "--send") options.message = argv[i];
+    else if (kReactions && argument == "--react-to") options.react_to = argv[i];
+    else if (kReactions && argument == "--reaction" && std::string_view{argv[i]} == "like")
+      options.like = true;
     else return false;
   }
-  return options.host_uid.empty() ? options.message.empty()
+  if (options.like != !options.react_to.empty()) return false;
+  return options.host_uid.empty() ? options.message.empty() && !options.like
                                   : managed::ValidUid(options.host_uid);
+}
+
+// Keep the established TextEvent and checkpoint schema. Version one renders
+// the authored event as a readable text message.
+constexpr std::string_view kLikePrefix{"Liked a message ["};
+
+std::string_view LikedMessageId(std::string_view text) {
+  if (!text.starts_with(kLikePrefix) || !text.ends_with(']')) return {};
+  auto const id = text.substr(kLikePrefix.size(), text.size() - kLikePrefix.size() - 1);
+  if (id.size() <= managed::kUidSize + 1 || id[managed::kUidSize] != ':' ||
+      !managed::ValidUid(id.substr(0, managed::kUidSize))) return {};
+  auto const number = id.substr(managed::kUidSize + 1);
+  if (!std::ranges::all_of(number, [](char c) { return c >= '0' && c <= '9'; }))
+    return {};
+  return id;
+}
+
+void DisplayMessages(ChatView const& view, std::set<std::string>& displayed) {
+  for (auto const& message : view.message_records) {
+    if (displayed.contains(message.id)) continue;
+    if constexpr (kReactions) {
+      if (auto const target_id = LikedMessageId(message.text); !target_id.empty()) {
+        auto const target = std::ranges::find(view.message_records, target_id, &ChatMessageView::id);
+        if (target == view.message_records.end()) continue;
+        displayed.insert(message.id);
+        std::cerr << "CHAT_REACTION " << std::quoted(message.author_uid) << ' '
+                  << std::quoted(target->text) << " \"like\"\n";
+        continue;
+      }
+    }
+    displayed.insert(message.id);
+    std::cerr << "CHAT_MESSAGE " << std::quoted(message.author_uid) << ' '
+              << std::quoted(message.text) << '\n';
+  }
+}
+
+void SubmitLike(ChatSession& session, ChatView const& view,
+                std::string const& target_text, bool& submitted) {
+  auto const target = std::ranges::find_if(view.message_records, [&](auto const& message) {
+    return message.text == target_text && LikedMessageId(message.text).empty();
+  });
+  if (target == view.message_records.end()) return;
+  submitted = true;
+  auto payload = std::string{kLikePrefix} + target->id + ']';
+  auto const already_liked = std::ranges::any_of(view.message_records, [&](auto const& message) {
+    return message.author_uid == view.local_uid && message.text == payload;
+  });
+  if (already_liked) {
+    std::cerr << "CHAT_REACTION_SENT\n";
+    return;
+  }
+  session.Send(std::move(payload), [](bool sent) {
+    std::cerr << (sent ? "CHAT_REACTION_SENT\n" : "CHAT_REACTION_FAILED\n");
+  });
 }
 
 bool SeedCheckpoint(fs::path const& replica, fs::path const& checkpoint,
@@ -131,20 +200,21 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
   std::condition_variable changed;
   std::set<std::string> displayed_messages;
   bool send_submitted = false;
+  bool reaction_submitted = false;
   auto channel = std::make_shared<managed::IpcChannel>();
   ChatSession session{profile, options.name, [&] {
     if (!options.host_uid.empty()) {
       auto const view = session.View();
-      for (auto const& message : view.message_records) {
-        if (displayed_messages.insert(message.id).second)
-          std::cerr << "CHAT_MESSAGE " << std::quoted(message.author_uid) << ' '
-                    << std::quoted(message.text) << '\n';
-      }
+      DisplayMessages(view, displayed_messages);
       if (view.ready && view.in_room && !options.message.empty() && !send_submitted) {
         send_submitted = true;
         session.Send(options.message, [](bool sent) {
           std::cerr << (sent ? "CHAT_SENT\n" : "CHAT_SEND_FAILED\n");
         });
+      }
+      if constexpr (kReactions) {
+        if (view.ready && view.in_room && options.like && !reaction_submitted)
+          SubmitLike(session, view, options.react_to, reaction_submitted);
       }
     }
     std::lock_guard lock{mutex};
@@ -182,7 +252,10 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
 int main(int argc, char** argv) {
   DemoOptions options;
   if (!ParseOptions(argc, argv, options)) {
-    std::cerr << "Usage: shared_node_chat_managed [--name NAME] [--join HOST_UID [--send MESSAGE]]\n";
+    std::cerr << "Usage: " << fs::path{argv[0]}.filename().string()
+              << " [--name NAME] [--join HOST_UID [--send MESSAGE]";
+    if constexpr (kReactions) std::cerr << " [--react-to MESSAGE --reaction like]";
+    std::cerr << "]\n";
     return 2;
   }
   auto output = OpenWireOutput();

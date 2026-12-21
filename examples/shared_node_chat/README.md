@@ -13,6 +13,10 @@ The window uses the same native controls, font/DPI measurements, accessibility
 notifications and constraint solver as WindowCatalog. Each profile restores
 the normal window rectangle, preferred monitor and maximized state.
 
+The managed Linux targets demonstrate a headless room in gVisor, alternating
+terminal clients, and an upgrade that adds reactions while retaining history.
+[Build and publish the managed chat](../../docs/architecture/ManagedSharedNodeIpc.md#publish-the-managed-chat-example).
+
 ## Offline Windows verification
 
 For a Debug build with `BUILD_TESTING=ON`, enable

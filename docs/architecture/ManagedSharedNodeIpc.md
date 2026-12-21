@@ -30,3 +30,46 @@ Each `R` or `C` contains a four-byte little-endian checkpoint size followed by t
 Send `I` once, then keep at most one command outstanding. The host durably commits each accepted checkpoint and its outgoing obligations under the current lease before acknowledging ingress or delivering egress. Retry ingress from its durable queue after an interrupted response. ACKs embedded in outgoing application packets belong to SharedSync and are transferred as ordinary packet bytes. During release verification, keep the candidate's `R` checkpoint staged and withhold its outgoing packets until the release activation decision. Malformed input or model checkpoint failure exits with an error, leaving the host's last committed checkpoint available for recovery.
 
 For a local demonstration, pass `--name Alice --join HOST_UID` or `--name Bob --join HOST_UID`. This runs a client over the same byte protocol, with the host connecting each client to the room UID. Add `--send 'Hello'` to submit a message once that invocation joins or restores its room. Client diagnostics report `CHAT_SENT` for a local commit and `CHAT_MESSAGE` with quoted author UID and text for published messages. Omit `--send` on a later invocation that only observes the restored chat. To demonstrate clients with disjoint online periods, save each client's checkpoint after `Q`, keep its packets buffered outside its worker, and provide the checkpoint again in `I` at its next launch.
+
+## Publish the managed chat example
+
+Build both versions in Linux x64 or WSL2 from the public checkout using the
+configuration above. The example accepts a persistent room UID and separate
+UIDs for Alice and Bob. Its portable profile runs as either the headless room
+or a terminal client using the same IPC entry point.
+
+~~~sh
+cmake --build build --target shared_node_chat_managed shared_node_chat_managed_v2
+python3 tools/test_managed_shared_node.py build/shared_node_chat_managed \
+  --worker-v2 build/shared_node_chat_managed_v2
+mkdir -p build/chat-release
+cp examples/shared_node_chat/managed-release.json build/chat-release/manifest.json
+cp build/shared_node_chat_managed build/chat-release/shared-node
+python3 tools/publish_managed_shared_node.py \
+  --endpoint "$APPTRAVERSE_PUBLISH_ENDPOINT" --app "$APPTRAVERSE_APP_ID" \
+  --manifest build/chat-release/manifest.json
+~~~
+
+Use the publication token for your provisioned application in
+`APPTRAVERSE_PUBLISH_TOKEN`. With a local CA, give the publisher's public CA
+file to `--ca-certificate`. The sample manifest starts the room as an
+always-on instance. Configure the host to allow both client UIDs and start
+the trusted room gateway on the assigned Æthernet identity. The workers
+continue to exchange packets over IPC. Run the server worker in gVisor using
+the host's restore and ready protocol described above.
+
+For the update, stage `build/shared_node_chat_managed_v2` as `shared-node` in a
+new release and set its manifest release to `v2`. Both releases use native
+state version 1. Start Alice on v1, send a message and shut down her client.
+Start Bob separately, read Alice's message and send a reply. Promote the v2
+release, then reopen Alice from her saved v1 client checkpoint. The old
+client can read and write the room. A v2 client can send a reaction with
+`--react-to 'exact earlier message text' --reaction like` and displays received
+reactions as `CHAT_REACTION`.
+
+To reproduce this for another application, keep its existing native checkpoint
+serialization and replace its transport factory with `MakeIpcAdapters` at the
+headless entry point. Package that Linux executable with its actual state
+version, compatible versions and resource limits in the managed manifest.
+Provision identities and the trusted Æthernet gateway independently of the
+application executable.
