@@ -663,7 +663,20 @@ bool SharedSyncRuntime::ValidateBoundGraph(SharedGraphSnapshot const& snapshot) 
 }
 
 void SharedSyncRuntime::SetRelayAuthority(RelayAuthority authority) {
-  relay_authority_ = std::move(authority);
+  if (!authority) {
+    SetRelayPolicy({});
+    return;
+  }
+  SetRelayPolicy([authority = std::move(authority)](
+      SharedNode const& node, SharedSyncMessage const& message,
+      std::optional<std::string_view> endpoint) {
+    auto const relay = authority(node, message);
+    return !relay.empty() && (!endpoint || relay == *endpoint);
+  });
+}
+
+void SharedSyncRuntime::SetRelayPolicy(RelayPolicy policy) {
+  relay_policy_ = std::move(policy);
 }
 
 void SharedSyncRuntime::InitializeLocalState(SharedNode& node) {
@@ -971,13 +984,12 @@ bool SharedSyncRuntime::QueueLocalEvents(SharedNode& node) {
   return true;
 }
 
-std::string_view SharedSyncRuntime::RelayHost(
-    SharedNode const& node, SharedSyncMessage const& message) const {
-  if (!relay_authority_ || message.kind != SharedSyncKind::Event ||
-      message.minor < 2 || HasAdmission(message.admission)) {
-    return {};
-  }
-  return relay_authority_(node, message);
+bool SharedSyncRuntime::RelayAllowed(
+    SharedNode const& node, SharedSyncMessage const& message,
+    std::optional<std::string_view> endpoint) const {
+  return relay_policy_ && message.kind == SharedSyncKind::Event &&
+         message.minor >= 2 && !HasAdmission(message.admission) &&
+         relay_policy_(node, message, endpoint);
 }
 
 bool SharedSyncRuntime::QueueRelayedEvent(
@@ -1006,7 +1018,7 @@ bool SharedSyncRuntime::QueueRelayedEvent(
 bool SharedSyncRuntime::RecoverRetainedRelays(
     ae::ObjId node_id, ImmutableRelayEvent const& immutable) {
   auto node = FindNode(node_id);
-  if (failed_ || !node.is_valid() || !relay_authority_ || !immutable) return false;
+  if (failed_ || !node.is_valid() || !relay_policy_ || !immutable) return false;
   bool queued = false;
   for (auto const& record : node->journal) {
     auto const id = record.event.id();
@@ -1025,7 +1037,7 @@ bool SharedSyncRuntime::RecoverRetainedRelays(
     std::vector<std::uint8_t> bytes;
     if (stamp->timestamp_us != message.timestamp_us ||
         !CaptureSharedGraph(*record.event, message.graph) ||
-        RelayHost(*node, message) != local_endpoint_ ||
+        !RelayAllowed(*node, message, local_endpoint_) ||
         !SerializeSharedSyncMessage(message, bytes)) {
       failed_ = true;
       return false;
@@ -1504,16 +1516,16 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
     return false;
   }
   auto const& author = sequenced ? message.stamp.author_uid : source;
-  std::string_view const relay_host = RelayHost(*node, message);
+  bool const relay_allowed = RelayAllowed(*node, message);
   bool const relayed = author != source;
-  if (relayed && (relay_host.empty() || !FindPeer(*node, author).is_valid())) {
+  if (relayed && (!relay_allowed || !FindPeer(*node, author).is_valid())) {
     return false;
   }
   // A participant can relay an exact Event we already authenticated. Only
-  // the designated host may introduce a previously missing Event on behalf
+  // a designated relay may introduce a previously missing Event on behalf
   // of a different author.
-  bool const from_untrusted_relay = relayed && source != relay_host;
-  bool const forward = !relay_host.empty() && !from_untrusted_relay;
+  bool const from_untrusted_relay = relayed && !RelayAllowed(*node, message, source);
+  bool const forward = relay_allowed && !from_untrusted_relay;
   auto acknowledge = [&](bool changed = false) { return AcknowledgeEvent(source, message, changed); };
   if (message.timestamp_us <= node->local_state->checkpoint_us) {
     auto const* retired = node->local_state->FindStreamEvent(message.event_id);
@@ -1801,11 +1813,11 @@ bool SharedSyncRuntime::OnRelayAck(
     SharedSyncMessage const& message) {
   auto const* pending = peer.FindPending(message.packet_id);
   SharedSyncMessage packet;
-  if (!relay_authority_ || pending == nullptr || pending->event_id != message.event_id ||
+  if (!relay_policy_ || pending == nullptr || pending->event_id != message.event_id ||
       pending->stamp != message.stamp ||
       !DeserializeSharedSyncMessage(pending->bytes, packet) ||
       packet.node_id != message.node_id || packet.packet_id != message.packet_id ||
-      packet.stamp != message.stamp || RelayHost(node, packet).empty()) {
+      packet.stamp != message.stamp || !RelayAllowed(node, packet)) {
     return false;
   }
   // A relay ACK confirms this persisted packet, not our own author prefix.

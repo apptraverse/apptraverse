@@ -178,6 +178,9 @@ class ChatSession {
   // room host relays text events between clients that may never overlap. This
   // setting is independent of whether checkpoints are local or host-managed.
   void EnableManagedRoomRelay();
+  // Before Start on the founding silent node. The trusted second UID becomes
+  // part of the room graph and joins as a separate SharedSync peer.
+  void SetManagedRoomReplica(std::string uid);
   // OS connectivity observation, queued onto the SDK/model worker.
   void NetworkChanged(NetworkObservation observation);
   enum class CheckpointMode { Save, InspectSaved };

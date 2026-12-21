@@ -23,15 +23,21 @@ SharedSync smoke test, and packages `shared-node` and `starter-chat` under
 `build/releases/v1/`. Edit `managed-release.json` to change resource limits,
 checkpoint timing or state compatibility. The `prepare` command sets the release
 ID and includes the Linux client in the generated manifest.
+Use repeated `--client PLATFORM:ARTIFACT=PATH` options to include builds of
+the existing cross-platform chat alongside the headless worker. Pass a packaged
+file for each platform, such as a Web bundle archive or Android APK.
 
 To build against an existing AppTraverse checkout, pass
 `--cmake-arg=-DFETCHCONTENT_SOURCE_DIR_APPTRAVERSE=/absolute/path/to/apptraverse`.
 
 ## Connect and publish
 
-Get the Distribution Service HTTPS URL, an application ID and a publication
-token from the operator. The operator provides a room UID on a managed host,
-registers both client UIDs as allowed peers, and configures release tracking.
+Get a discovery UID, application ID and authorized publisher account from the
+operator. For two active copies, the hosting operator provisions two silent
+UIDs on separate sites with distinct checkpoints. The first declares the second
+as its room replica; the second joins the room created by the first. The
+operator grants the two clients access on both sites. Use the founding UID
+when joining the room the first time.
 Start each client with a private profile to get its own UID. It prints its UID
 when the Æthernet connection is ready.
 
@@ -40,12 +46,19 @@ build/releases/v1/starter-chat .profiles/alice Alice
 build/releases/v1/starter-chat .profiles/bob Bob
 ```
 
-Set `APPTRAVERSE_PUBLISH_TOKEN` in the environment and publish the prepared release.
+Publish the prepared release through Æthernet.
 
 ```sh
-python3 release.py publish v1 --endpoint "$APPTRAVERSE_PUBLISH_ENDPOINT" \
-  --app "$APPTRAVERSE_APP_ID"
+python3 release.py publish v1 --discovery-uid "$APPTRAVERSE_DISCOVERY_UID" \
+  --app "$APPTRAVERSE_APP_ID" --profile .profiles/publisher --email "$PUBLISHER_EMAIL" \
+  --password-file "$PUBLISHER_PASSWORD_FILE"
 ```
+
+Supply `--distribution-uid` when the directory advertises several publishers.
+A test-credit authority requires `--beta-check` for the exact envelope. Run
+`python3 tools/publish_managed_shared_node.py --help` for envelope preparation.
+For an existing HTTPS-only stand, use `--endpoint` and
+`APPTRAVERSE_PUBLISH_TOKEN`.
 
 The receipt identifies the uploaded release. Wait for the operator's deployment
 status to show that the room is ready. In Alice's client, type `join ROOM_UID`

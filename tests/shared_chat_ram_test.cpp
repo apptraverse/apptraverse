@@ -209,6 +209,83 @@ void TestChatProfileOwnership(std::filesystem::path const& path) {
   std::cout << "PASS ChatSession portable USER, destination LOCAL and native checkpoint rejection\n";
 }
 
+void TestHostedRoomReplicas(std::filesystem::path const& path) {
+  Hub hub;
+  std::string const primary_uid = "a1111111-1111-4111-8111-111111111111";
+  std::string const replica_uid = "b2222222-2222-4222-8222-222222222222";
+  std::string const alice_uid = "c3333333-3333-4333-8333-333333333333";
+  std::string const bob_uid = "d4444444-4444-4444-8444-444444444444";
+  std::string const message = "message before either replica stops";
+  std::string const reply = "reply to the second silent node";
+
+  using chat::test::Adapters;
+  auto create = [&](std::string const& name, std::string const& uid) {
+    auto session = std::make_unique<chat::ChatSession>(
+        path / name, name, chat::ChatSession::Changed{}, chat::ChatSession::PrepareProfile{},
+        chat::ChatSession::FlushProfile{}, Adapters(hub, uid));
+    session->SetReplicaStore(path / name / "replica");
+    CHECK(session->SetCheckpointInterval(0us));
+    return session;
+  };
+  auto primary = create("Primary", primary_uid);
+  primary->SetManagedRoomReplica(replica_uid);
+  auto replica = create("Replica", replica_uid);
+  auto alice = create("Alice", alice_uid);
+  auto bob = create("Bob", bob_uid);
+  auto start = [&](chat::ChatSession& session) {
+    session.Start();
+    Until([&] { return session.View().ready; });
+  };
+  start(*primary);
+  primary->CreateRoom();
+  Until([&] { return primary->View().in_room; });
+  start(*alice);
+  alice->JoinRoom(primary_uid);
+  Until([&] { return alice->View().in_room; });
+  auto const initial = alice->View();
+  CHECK(std::any_of(initial.participants.begin(), initial.participants.end(),
+                    [&](auto const& person) { return person.uid == replica_uid; }));
+  for (auto* session : {replica.get(), bob.get()}) {
+    start(*session);
+    session->JoinRoom(primary_uid);
+    Until([&] { return session->View().in_room; });
+  }
+  for (auto* session : {primary.get(), replica.get(), alice.get(), bob.get()})
+    Until([&] { return session->View().participants.size() == 4; });
+
+  auto count = [](chat::ChatSession& session, std::string const& uid,
+                  std::string const& body) {
+    auto const view = session.View();
+    return std::count_if(view.message_records.begin(), view.message_records.end(),
+        [&](auto const& row) { return row.author_uid == uid && row.text == body; });
+  };
+  bob->Stop();
+  alice->Send(message);
+  Until([&] {
+    return count(*primary, alice_uid, message) == 1 &&
+           count(*replica, alice_uid, message) == 1;
+  });
+  alice->Stop();
+  start(*bob);
+  Until([&] { return count(*bob, alice_uid, message) == 1; });
+  primary->Stop();
+
+  bob->Send(reply);
+  Until([&] { return count(*replica, bob_uid, reply) == 1; });
+  bob->Stop();
+  replica->Stop();
+
+  start(*alice);
+  CHECK(count(*alice, alice_uid, message) == 1 && count(*alice, bob_uid, reply) == 0);
+  start(*replica);
+  Until([&] { return count(*alice, bob_uid, reply) == 1; });
+  CHECK(count(*replica, bob_uid, reply) == 1);
+  start(*primary);
+  Until([&] { return count(*primary, bob_uid, reply) == 1; });
+  CHECK(count(*alice, bob_uid, reply) == 1);
+  std::cout << "PASS two active silent nodes replicate, restore and relay once\n";
+}
+
 void TestSharedTextProfileOwnership(std::filesystem::path const& path) {
   Hub hub;
   auto make_transport = [&hub](std::string uid) {
@@ -605,6 +682,7 @@ int main() {
     std::cout << "PASS shared text append, timestamp, snapshot, removal, leave and restart\n";
   }
   TestChatProfileOwnership(path / "shared-chat-s0");
+  TestHostedRoomReplicas(path / "hosted-chat");
   TestSharedTextProfileOwnership(path / "shared-text-s0");
   std::filesystem::remove_all(path);
   std::cout << "PASS chat RAM commit/checkpoint, same-identity "
