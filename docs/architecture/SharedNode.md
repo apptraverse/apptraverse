@@ -58,7 +58,7 @@ same-class collisions are not resolved by this slice.
 `SharedSyncRuntime` is model-thread code over `IByteLink`. Its native reflected
 `SharedSyncMessage` carries InitialState, Event, ACK, CoverageReceipt or Progress, target
 Node, packet/Event identity, timestamp and a typed `SharedGraphSnapshot`.
-New messages use version 1.3 with progress reports and checkpoint boundaries,
+The standard delivery messages use version 1.3 with progress reports and checkpoint boundaries,
 typed author stamps, initial stream receipts and continuous ACK cursors.
 Native 1.0/1.1/1.2 layouts remain readable/writable and
 retain their frozen bytes; their replies use the same minor version. Indexed
@@ -177,6 +177,40 @@ Old history remains unstamped: loading it does not assign guessed authors or
 indexes. Its frozen 1.0/1.1 packets retain individual ACK behavior. New indexed
 events begin at 1 for an author with no saved indexed stream. This is format
 compatibility, not mixed-build indexed synchronization.
+
+### Recoverable receiver sessions
+
+An application with durable native snapshots can opt in on both endpoints with
+`EnableRecoverableDelivery()` before registering any Shared Nodes. Load the
+last committed snapshot, register its root, and call `RequestResume(node_id,
+peer_uid)` for each peer. Call it again when reopening a receiver session.
+`Service()` drives the handshake over `IByteLink`, including transports that
+report unknown availability. The sender replaces the previous session only
+after the receiver answers a fresh challenge from that peer. A delayed frame
+from an inactive session has no effect on its retry schedule.
+
+Indexed Event receipts can then defer retries with a `FastAck` for a bounded
+interval. An event remains in the sender's native pending ledger until durable
+confirmation, and the receiver can apply several events in memory before
+calling `CommitCheckpoint(node_id)`. The checkpoint captures the continuous
+per-author prefixes and uses the existing `Persist` callback to save the
+native graph and local receipt ledger together. The callback must return
+success only after the snapshot is durable. A `Saved` frame then advertises
+the captured prefixes. If that frame is lost, the receiver can answer the
+next retry with a durable ACK for an event covered by its saved prefix.
+
+After a restart, `Resume` begins at the positions reconstructed from the
+loaded native receipt ledger. The sender clears the peer's volatile retry
+deadlines, completes pending entries covered by verified saved positions,
+and retries the remaining entries. Existing native event identities suppress
+duplicate application. Version 1.4 carries these control frames. Standard
+data and fallback ACK frames keep their 1.0–1.3 wire layouts.
+
+`FastAck` and `Saved` do not advance the journal compaction boundary. The
+existing all-member `Progress` policy still determines when payloads can be
+retired, so an ordinary crash leaves every missing event pending. Explicitly
+rolling back beyond a checkpoint already advertised as durable requires
+bootstrapping a replica from retained state.
 
 ## Progress promises and confirmed checkpoints
 

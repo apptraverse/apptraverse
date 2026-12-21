@@ -16,6 +16,51 @@ namespace apptraverse {
 namespace {
 
 constexpr std::size_t kMaxDeferredAcks = 256;
+constexpr std::uint16_t kRecoveryMinor = 4;
+constexpr std::uint64_t kFastAckRetryIntervals = 4;
+
+struct SharedSyncRecoveryFrame {
+  std::uint16_t major;
+  std::uint16_t minor;
+  SharedSyncKind kind;
+  ae::ObjId node_id;
+  ae::ObjId session_id;
+  ae::ObjId packet_id;
+  std::vector<SharedStreamCursor> saved_prefixes;
+  AE_REFLECT_MEMBERS(major, minor, kind, node_id, session_id, packet_id, saved_prefixes)
+};
+
+bool IsRecoveryKind(SharedSyncKind kind) {
+  return kind >= SharedSyncKind::Resume && kind <= SharedSyncKind::Saved;
+}
+
+bool ValidRecoveryFrame(SharedSyncRecoveryFrame const& frame) {
+  if (frame.major != 1 || frame.minor != kRecoveryMinor ||
+      !IsRecoveryKind(frame.kind) || !frame.node_id.is_valid() ||
+      !frame.session_id.is_valid()) {
+    return false;
+  }
+  if (frame.packet_id.is_valid() != (frame.kind != SharedSyncKind::Resume &&
+                                    frame.kind != SharedSyncKind::Saved)) {
+    return false;
+  }
+  if (frame.kind != SharedSyncKind::ResumeConfirm && frame.kind != SharedSyncKind::Saved) {
+    return frame.saved_prefixes.empty();
+  }
+  std::string_view previous;
+  for (auto const& cursor : frame.saved_prefixes) {
+    if (cursor.author_uid <= previous || cursor.index == 0 || cursor.timestamp_us == 0) {
+      return false;
+    }
+    previous = cursor.author_uid;
+  }
+  return true;
+}
+
+std::uint64_t RetryDeadline(std::uint64_t now, std::uint64_t interval) {
+  auto const max = std::numeric_limits<std::uint64_t>::max();
+  return interval > max - now ? max : now + interval;
+}
 
 // The original 1.0 schema remains a native reflected type so persisted frozen
 // packets can still be decoded without changing their identity or bytes.
@@ -181,6 +226,31 @@ std::vector<std::string> Members(SharedNode const& node) {
   for (auto const& link : node.links) { result.push_back(link->endpoint_uid); }
   std::sort(result.begin(), result.end());
   return result;
+}
+
+std::vector<SharedStreamCursor> CaptureSavedPrefixes(SharedNode const& node) {
+  auto const members = Members(node);
+  std::vector<SharedEventStamp const*> ordered;
+  ordered.reserve(node.local_state->stream_events.size());
+  for (auto const& stamp : node.local_state->stream_events) {
+    if (std::binary_search(members.begin(), members.end(), stamp.author_uid)) {
+      ordered.push_back(&stamp);
+    }
+  }
+  std::sort(ordered.begin(), ordered.end(), [](auto const* left, auto const* right) {
+    return std::tie(left->author_uid, left->index) < std::tie(right->author_uid, right->index);
+  });
+  std::vector<SharedStreamCursor> prefixes;
+  for (auto const* stamp : ordered) {
+    if (stamp->index == 1) {
+      prefixes.push_back({stamp->author_uid, stamp->index, stamp->timestamp_us});
+    } else if (!prefixes.empty() && prefixes.back().author_uid == stamp->author_uid &&
+               stamp->index - 1 == prefixes.back().index) {
+      prefixes.back().index = stamp->index;
+      prefixes.back().timestamp_us = stamp->timestamp_us;
+    }
+  }
+  return prefixes;
 }
 
 SharedStreamCursor const* Receipt(SharedProgressMarker const& marker,
@@ -442,14 +512,30 @@ bool ValidMessageShape(SharedSyncMessage const& message) {
              message.event_id == message.packet_id && !HasAdmission(plan) &&
              message.graph.layers.empty() && !message.graph.root_id.is_valid() &&
              message.covered_events.empty() && message.timestamp_us == 0;
+    default:
+      return false;
   }
-  return false;
 }
 
 }  // namespace
 
 bool SerializeSharedSyncMessage(SharedSyncMessage const& message,
                                 std::vector<std::uint8_t>& bytes) {
+  if (message.minor == kRecoveryMinor) {
+    SharedSyncRecoveryFrame frame{message.major, message.minor, message.kind,
+        message.node_id, message.session_id, message.packet_id, message.saved_prefixes};
+    if (!ValidRecoveryFrame(frame)) return false;
+    std::vector<std::uint8_t> output;
+    ae::seri::BinaryVectorBuffer buffer{output};
+    ae::seri::BinaryArchive archive{buffer};
+    if (archive.Save(frame).IsErr()) return false;
+    bytes = std::move(output);
+    return true;
+  }
+  if (message.minor > 3 || IsRecoveryKind(message.kind) ||
+      message.session_id.is_valid() || !message.saved_prefixes.empty()) {
+    return false;
+  }
   // The old reflected tuple cannot carry admission metadata or its control
   // messages. Reject a lossy downgrade rather than silently dropping that state.
   if (message.minor == 0 &&
@@ -491,12 +577,29 @@ bool DeserializeSharedSyncMessage(std::vector<std::uint8_t> const& bytes,
   std::uint16_t major = 0;
   std::uint16_t minor = 0;
   if (prefix.Load(major).IsErr() || prefix.Load(minor).IsErr() ||
-      major != 1 || minor > 3) {
+      major != 1 || minor > kRecoveryMinor) {
     return false;
   }
   ae::seri::BinaryVectorBuffer buffer{copy};
   ae::seri::BinaryArchive archive{buffer};
   SharedSyncMessage parsed;
+  if (minor == kRecoveryMinor) {
+    SharedSyncRecoveryFrame frame{};
+    if (archive.Load(frame).IsErr() || archive.buffer().read_position() != copy.size() ||
+        !ValidRecoveryFrame(frame)) {
+      return false;
+    }
+    parsed.major = frame.major;
+    parsed.minor = frame.minor;
+    parsed.kind = frame.kind;
+    parsed.node_id = frame.node_id;
+    parsed.session_id = frame.session_id;
+    parsed.packet_id = frame.packet_id;
+    if (frame.kind == SharedSyncKind::FastAck) parsed.event_id = frame.packet_id;
+    parsed.saved_prefixes = std::move(frame.saved_prefixes);
+    message = std::move(parsed);
+    return true;
+  }
   bool loaded = false;
   if (minor == 0) {
     SharedSyncMessageV0 old;
@@ -590,6 +693,9 @@ void SharedSyncRuntime::RegisterNode(SharedNode::ptr node) {
   }
   node->local_state->SetImmediateEventCompaction(true);
   ReconcilePeers(*node);
+  if (recoverable_delivery_ && !saved_prefixes_.contains(node.id())) {
+    saved_prefixes_.emplace(node.id(), CaptureSavedPrefixes(*node));
+  }
   nodes_[node.id()] = std::move(node);
 }
 
@@ -602,6 +708,8 @@ void SharedSyncRuntime::UnregisterNode(ae::ObjId node_id) {
   std::erase_if(deferred_acks_, [&](auto const& item) {
     return std::get<0>(item.first) == node_id;
   });
+  saved_prefixes_.erase(node_id);
+  std::erase_if(recovery_peers_, [&](auto const& item) { return item.first.first == node_id; });
 }
 
 void SharedSyncRuntime::ReconcilePeers(SharedNode& node) {
@@ -620,6 +728,7 @@ void SharedSyncRuntime::ReconcilePeers(SharedNode& node) {
         return std::get<0>(item.first) == node.obj_id &&
                std::get<1>(item.first) == endpoint;
       });
+      recovery_peers_.erase(PeerKey{node.obj_id, endpoint});
     }
   }
   // Membership changes in the local metadata subtree are local Events.
@@ -677,6 +786,77 @@ bool SharedSyncRuntime::PersistState() {
     return false;
   }
   return true;
+}
+
+void SharedSyncRuntime::EnableRecoverableDelivery() {
+  assert(nodes_.empty());
+  recoverable_delivery_ = true;
+}
+
+bool SharedSyncRuntime::RequestResume(ae::ObjId node_id,
+                                      std::string const& destination) {
+  auto node = FindNode(node_id);
+  if (!recoverable_delivery_ || failed_ || !node.is_valid() ||
+      !FindPeer(*node, destination).is_valid()) {
+    return false;
+  }
+  auto& state = recovery_peers_[{node_id, destination}];
+  state.receiving = {ae::ObjId::GenerateUnique(), {}};
+  state.receiving_ready = false;
+  state.next_resume = now_us_;
+  return true;
+}
+
+bool SharedSyncRuntime::CommitCheckpoint(ae::ObjId node_id) {
+  auto node = FindNode(node_id);
+  if (!recoverable_delivery_ || failed_ || !node.is_valid()) return false;
+  auto const prefixes = CaptureSavedPrefixes(*node);
+  if (!PersistState()) return false;
+  saved_prefixes_.insert_or_assign(node_id, prefixes);
+  std::vector<std::pair<std::string, ae::ObjId>> receivers;
+  for (auto const& [key, state] : recovery_peers_) {
+    if (key.first == node_id && state.receiving_ready) {
+      receivers.emplace_back(key.second, state.receiving.id);
+    }
+  }
+  for (auto const& [destination, session] : receivers) {
+    SendRecovery(destination, node_id, SharedSyncKind::Saved, {session, {}}, prefixes);
+  }
+  return true;
+}
+
+void SharedSyncRuntime::ServiceResume(std::uint64_t now_us) {
+  std::vector<PeerKey> outstanding;
+  for (auto const& [key, state] : recovery_peers_) {
+    if (state.receiving.id.is_valid() && !state.receiving_ready && now_us >= state.next_resume) {
+      outstanding.push_back(key);
+    }
+  }
+  for (auto const& key : outstanding) {
+    auto found = recovery_peers_.find(key);
+    if (found == recovery_peers_.end() || found->second.receiving_ready ||
+        link_.Availability(key.second) == LinkAvailability::Offline) {
+      continue;
+    }
+    auto& state = found->second;
+    state.next_resume = RetryDeadline(now_us, retry_interval_us_);
+    SendRecovery(key.second, key.first, SharedSyncKind::Resume, {state.receiving.id, {}});
+  }
+}
+
+void SharedSyncRuntime::SendRecovery(std::string const& destination, ae::ObjId node_id,
+                                     SharedSyncKind kind, SessionToken token,
+                                     std::vector<SharedStreamCursor> const& prefixes) {
+  if (failed_ || link_.Availability(destination) == LinkAvailability::Offline) return;
+  SharedSyncMessage message;
+  message.minor = kRecoveryMinor;
+  message.kind = kind;
+  message.node_id = node_id;
+  message.session_id = token.id;
+  message.packet_id = token.challenge;
+  message.saved_prefixes = prefixes;
+  std::vector<std::uint8_t> bytes;
+  if (SerializeSharedSyncMessage(message, bytes)) link_.Send(destination, bytes);
 }
 
 bool SharedSyncRuntime::QueueInitialState(ae::ObjId node_id,
@@ -1088,6 +1268,8 @@ void SharedSyncRuntime::Service(std::uint64_t now_us) {
   if (failed_) {
     return;
   }
+  ServiceResume(now_us);
+  if (failed_) return;
   // A long fragmented write may occupy the transport when peer data arrives.
   // Give replies for persisted state the next slot before retrying our data.
   // Copy keys: Send can call this runtime synchronously. A newer reply with
@@ -1138,9 +1320,7 @@ void SharedSyncRuntime::Service(std::uint64_t now_us) {
         if (scheduled != next_send_.end() && now_us < scheduled->second) {
           continue;
         }
-        auto const max = std::numeric_limits<std::uint64_t>::max();
-        next_send_[key] = retry_interval_us_ > max - now_us
-                             ? max : now_us + retry_interval_us_;
+        next_send_[key] = RetryDeadline(now_us, retry_interval_us_);
         // A local queue refusal transmitted nothing: it must not consume the
         // peer's ACK timeout. Retry admission on the next Service turn. Set
         // the tentative deadline before Send so a synchronous ACK can erase
@@ -1168,6 +1348,7 @@ void SharedSyncRuntime::OnBytes(std::string const& source,
       case SharedSyncKind::Ack: accepted = OnAck(source, message); break;
       case SharedSyncKind::CoverageReceipt: accepted = OnCoverage(source, message); break;
       case SharedSyncKind::Progress: accepted = OnProgress(source, message); break;
+      default: accepted = OnRecovery(source, message); break;
     }
   }
   if (!accepted) {
@@ -1247,6 +1428,9 @@ bool SharedSyncRuntime::OnInitial(std::string const& source,
   if (!PersistState()) {
     return false;
   }
+  if (recoverable_delivery_) {
+    saved_prefixes_.insert_or_assign(node.id(), CaptureSavedPrefixes(*node));
+  }
   SendAck(source, message);
   return true;
 }
@@ -1276,11 +1460,7 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
   // of a different author.
   bool const from_untrusted_relay = relayed && source != relay_host;
   bool const forward = !relay_host.empty() && !from_untrusted_relay;
-  auto acknowledge = [&] {
-    if (!PersistState()) return false;
-    SendAck(source, message);
-    return true;
-  };
+  auto acknowledge = [&] { return AcknowledgeEvent(source, message); };
   if (message.timestamp_us <= node->local_state->checkpoint_us) {
     auto const* retired = node->local_state->FindStreamEvent(message.event_id);
     if (!sequenced || retired == nullptr || *retired != message.stamp ||
@@ -1357,8 +1537,7 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
                     known_graph.layers == message.graph.layers)) {
       QueueRelayedEvent(*node, source, message, bytes);
     }
-    // A known journal entry may have been created by local model work since
-    // the last save. Every success ACK still answers durable state.
+    // The receipt still distinguishes a working entry from a saved one.
     return acknowledge();
   }
   if (!CanInsert(*node, message.graph, message.timestamp_us,
@@ -1382,12 +1561,145 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
       return false;
     }
   }
-  // The relay obligation belongs to the same durable commit as receipt of the
-  // original Event. Losing the worker after acknowledging cannot lose it.
+  // Stage forwarding in the same native graph as receipt of the original.
   if (forward) {
     QueueRelayedEvent(*node, source, message, bytes);
   }
   return acknowledge();
+}
+
+bool SharedSyncRuntime::AcknowledgeEvent(std::string const& source,
+                                         SharedSyncMessage const& message) {
+  auto const state = recovery_peers_.find({message.node_id, source});
+  if (message.minor < 2 || HasAdmission(message.admission) ||
+      state == recovery_peers_.end() || !state->second.receiving_ready) {
+    if (!PersistState()) return false;
+    SendAck(source, message);
+    return true;
+  }
+
+  auto const& prefixes = saved_prefixes_.at(message.node_id);
+  auto const saved = std::find_if(prefixes.begin(), prefixes.end(), [&](auto const& cursor) {
+    return cursor.author_uid == message.stamp.author_uid && cursor.index >= message.stamp.index;
+  });
+  if (saved != prefixes.end()) {
+    // Reissue a durable ACK if a Saved frame was lost. Use the event's exact
+    // boundary even if we saved more events than this sender has seen.
+    SharedStreamCursor const cursor{message.stamp.author_uid, message.stamp.index,
+                                    message.stamp.timestamp_us};
+    SendAck(source, message, &cursor);
+  } else {
+    SendRecovery(source, message.node_id, SharedSyncKind::FastAck,
+                 {state->second.receiving.id, message.packet_id});
+  }
+  return true;
+}
+
+bool SharedSyncRuntime::ApplySaved(SharedNode const& node, SharedPeerState& peer,
+                                   std::vector<SharedStreamCursor> const& prefixes) {
+  std::map<std::string, SharedStreamCursor const*> known;
+  for (auto const& cursor : prefixes) {
+    auto const* boundary = node.local_state->FindStreamIndex(cursor.author_uid, cursor.index);
+    if (boundary && boundary->timestamp_us == cursor.timestamp_us) {
+      known.emplace(cursor.author_uid, &cursor);
+    }
+  }
+  std::vector<ae::ObjId> complete;
+  for (auto const& packet : peer.pending_packets) {
+    if (packet.initial || packet.coverage_notice || packet.progress || !packet.stamp.is_valid()) {
+      continue;
+    }
+    auto const found = known.find(packet.stamp.author_uid);
+    if (found != known.end() && packet.stamp.index <= found->second->index) {
+      complete.push_back(packet.packet_id);
+    }
+  }
+  if (complete.empty()) return true;
+  for (auto const packet_id : complete) {
+    peer.CompletePacket(packet_id);
+    next_send_.erase(RetryKey{node.obj_id, peer.link->endpoint_uid, packet_id});
+  }
+  auto const local = known.find(local_endpoint_);
+  if (local != known.end()) peer.ConfirmPrefix(*local->second);
+  return PersistState();
+}
+
+bool SharedSyncRuntime::OnRecovery(std::string const& source,
+                                    SharedSyncMessage const& message) {
+  if (!recoverable_delivery_) return false;
+  auto node = FindNode(message.node_id);
+  if (!node.is_valid()) return false;
+  auto peer = FindPeer(*node, source);
+  if (!peer.is_valid()) return false;
+  auto& state = recovery_peers_[{message.node_id, source}];
+  auto const reply = [&](SharedSyncKind kind, SessionToken token,
+                         std::vector<SharedStreamCursor> const& prefixes = {}) {
+    SendRecovery(source, message.node_id, kind, token, prefixes);
+  };
+
+  switch (message.kind) {
+    case SharedSyncKind::Resume:
+      if (state.sending.id == message.session_id) {
+        reply(SharedSyncKind::ResumeChallenge, state.sending);
+        return true;
+      }
+      if (state.proposed.id != message.session_id) {
+        state.proposed = {message.session_id, ae::ObjId::GenerateUnique()};
+      }
+      reply(SharedSyncKind::ResumeChallenge, state.proposed);
+      return true;
+
+    case SharedSyncKind::ResumeChallenge:
+      if (state.receiving.id == message.session_id && !state.receiving_ready) {
+        state.receiving = {message.session_id, message.packet_id};
+        state.receiving_ready = false;
+        state.next_resume = RetryDeadline(now_us_, retry_interval_us_);
+        reply(SharedSyncKind::ResumeConfirm, state.receiving, saved_prefixes_.at(message.node_id));
+      }
+      return true;
+
+    case SharedSyncKind::ResumeConfirm:
+      if (state.proposed.id == message.session_id && state.proposed.challenge == message.packet_id) {
+        if (!ApplySaved(*node, *peer, message.saved_prefixes)) return false;
+        state.sending = state.proposed;
+        state.proposed = {};
+        std::erase_if(next_send_, [&](auto const& item) {
+          return std::get<0>(item.first) == message.node_id && std::get<1>(item.first) == source;
+        });
+      }
+      if (state.sending.id == message.session_id && state.sending.challenge == message.packet_id) {
+        reply(SharedSyncKind::ResumeReady, state.sending);
+      }
+      return true;
+
+    case SharedSyncKind::ResumeReady:
+      if (state.receiving.id == message.session_id && state.receiving.challenge == message.packet_id) {
+        state.receiving_ready = true;
+      }
+      return true;
+
+    case SharedSyncKind::FastAck: {
+      if (state.sending.id != message.session_id) return true;
+      auto const* pending = peer->FindPending(message.packet_id);
+      if (!pending || !pending->stamp.is_valid() || pending->event_id != message.packet_id ||
+          pending->initial || pending->coverage_notice || pending->progress) {
+        return true;
+      }
+      // Keep the native packet queued. A finite pause also handles a lost
+      // Saved frame or a receiver that never comes back to open a new session.
+      auto const max = std::numeric_limits<std::uint64_t>::max();
+      auto const pause = retry_interval_us_ > max / kFastAckRetryIntervals
+          ? max : retry_interval_us_ * kFastAckRetryIntervals;
+      next_send_[RetryKey{message.node_id, source, message.packet_id}] = RetryDeadline(now_us_, pause);
+      return true;
+    }
+
+    case SharedSyncKind::Saved:
+      return state.sending.id != message.session_id || ApplySaved(*node, *peer, message.saved_prefixes);
+
+    default:
+      return false;
+  }
 }
 
 bool SharedSyncRuntime::OnRelayAck(
@@ -1553,7 +1865,8 @@ bool SharedSyncRuntime::OnProgress(std::string const& source,
 }
 
 void SharedSyncRuntime::SendAck(std::string const& destination,
-                                SharedSyncMessage const& original) {
+                                SharedSyncMessage const& original,
+                                SharedStreamCursor const* saved_prefix) {
   if (failed_ || link_.Availability(destination) == LinkAvailability::Offline) {
     return;
   }
@@ -1569,8 +1882,8 @@ void SharedSyncRuntime::SendAck(std::string const& destination,
     auto node = FindNode(original.node_id);
     assert(node.is_valid());
     ack.stamp = original.stamp;
-    ack.received_prefix = node->local_state->ReceivedPrefix(
-        original.stamp.author_uid);
+    ack.received_prefix = saved_prefix ? *saved_prefix :
+        node->local_state->ReceivedPrefix(original.stamp.author_uid);
   }
   std::vector<std::uint8_t> bytes;
   if (SerializeSharedSyncMessage(ack, bytes)) {
