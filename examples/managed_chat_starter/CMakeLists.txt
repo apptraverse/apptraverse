@@ -16,12 +16,13 @@ set(AE_NO_DEBUG_LOG ON CACHE BOOL "Disable verbose per-object Debug diagnostics"
 include(FetchContent)
 FetchContent_Declare(AppTraverse
   GIT_REPOSITORY https://github.com/apptraverse/apptraverse.git
-  GIT_TAG 4030ae66504677a5b355baaa69725e772e90c6b9
+  GIT_TAG 9553eceb652fbfead1d925698a602628e8fc0430
 )
 FetchContent_MakeAvailable(AppTraverse)
 
 add_executable(starter_chat client.cpp)
 target_link_libraries(starter_chat PRIVATE apptraverse_shared_chat_session apptraverse_shared_aether)
+target_compile_definitions(starter_chat PRIVATE APPTRAVERSE_CHAT_DEFAULT_MANAGED_ROOM)
 
 foreach(room IN ITEMS starter_room_v1 starter_room_v2)
   add_executable(${room} shared_node.cpp)

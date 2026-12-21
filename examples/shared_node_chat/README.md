@@ -46,6 +46,8 @@ Run `shared_node_chat_headless PROFILE NAME` on Windows, Linux or macOS, then en
 `host`, `join HOST-AETHER-UID`, `send MESSAGE`, or `stop` on stdin. It prints
 the local UID and newly materialized messages. Use a separate private profile
 per process. Push configuration is optional and not needed for ordinary chat.
+Pass `--managed-room` after the name to join a hosted room that relays remote
+authors' events. The managed chat starter enables this for its terminal client.
 
 Enable `APPTRAVERSE_BUILD_AETHER_LINK=ON` and
 `APPTRAVERSE_BUILD_SHARED_NODE_CHAT=ON` in an existing Debug build. The SDK must
