@@ -22,7 +22,6 @@
 
 #include "apptraverse/client_local_state.h"
 #include "apptraverse/embedded_distilled_domain.h"
-#include "apptraverse/managed_state_tree.h"
 #include "apptraverse/model_object_proxy.h"
 #include "apptraverse/noninteractive_crt.h"
 #include "apptraverse/object_clone.h"
@@ -762,11 +761,7 @@ struct ChatSession::Impl {
 
   std::filesystem::path profile;
   std::filesystem::path replica_store;
-  struct StagedReplicaState {
-    std::vector<std::uint8_t> bytes;
-    ReplicaStateFormat format;
-  };
-  std::optional<StagedReplicaState> replica_state;
+  std::optional<std::vector<std::uint8_t>> replica_state;
   std::optional<SharedSyncCheckpointPolicy> checkpoint_policy;
   std::string name;
   Changed on_changed;
@@ -887,55 +882,37 @@ struct ChatSession::Impl {
          error);
   }
 
-  bool ImportReplicaPartition(ae::RamDomainStorage& checkpoint,
-                              std::optional<bool> expected_local = std::nullopt) {
-    if (!shared_text && checkpoint.object_scopes.size() != checkpoint.state.size()) return false;
+  bool OpenReplicaStorage() {
+    ae::RamDomainStorage checkpoint;
+    if (replica_state) {
+      if (!replica_state->empty() && !DeserializeUserStorage(checkpoint, *replica_state)) return false;
+    } else if (!replica_store.empty() && !LoadUserStorageFile(checkpoint, ReplicaCheckpoint())) {
+      return false;
+    }
+    if (!shared_text) {
+      if (checkpoint.object_scopes.size() != checkpoint.state.size()) return false;
+      if (checkpoint.state.empty()) {
+        if (replica_state) {
+          if (!replica_state->empty()) return false;
+        } else {
+          std::error_code error;
+          if (std::filesystem::exists(ReplicaCheckpoint() / "user.bin", error) || error)
+            return false;
+        }
+      }
+    }
     for (auto& [id, layers] : checkpoint.state) {
       auto const scope = checkpoint.ReadObjectScope(id);
       if (!scope || !scope->root_id.is_valid() || scope->is_constant) return false;
       if (!shared_text && (!layers || scope->parent_root_id.is_valid() || id == kReplicaLocalRoot))
         return false;
-      auto const local = scope->root_id == kReplicaLocalRoot;
-      if ((expected_local && local != *expected_local) || storage.state.contains(id) ||
-          local_storage.state.contains(id)) return false;
-      auto& owner = local ? local_storage : storage;
+      auto& owner = scope->root_id == kReplicaLocalRoot ? local_storage : storage;
       owner.state.emplace(id, std::move(layers));
       owner.object_scopes.emplace(id, *scope);
     }
-    return true;
-  }
-
-  bool LoadReplicaState() {
-    if (replica_state && replica_state->format == ReplicaStateFormat::UserLocalPair) {
-      if (replica_state->bytes.empty()) return true;
-      ae::RamDomainStorage user, local;
-      return managed::DeserializeStatePair(user, local, replica_state->bytes) &&
-             (shared_text || !user.state.empty() || !local.state.empty()) &&
-             ImportReplicaPartition(user, false) && ImportReplicaPartition(local, true);
-    }
-
-    ae::RamDomainStorage checkpoint;
-    if (replica_state) {
-      if (!replica_state->bytes.empty() && !DeserializeUserStorage(checkpoint, replica_state->bytes))
-        return false;
-    } else if (!replica_store.empty() && !LoadUserStorageFile(checkpoint, ReplicaCheckpoint())) {
+    if (!checkpoint.state.empty() && !local_storage.state.contains(kApplicationId))
       return false;
-    }
-    if (!shared_text && checkpoint.state.empty()) {
-      if (replica_state) {
-        if (!replica_state->bytes.empty()) return false;
-      } else {
-        std::error_code error;
-        if (std::filesystem::exists(ReplicaCheckpoint() / "user.bin", error) || error) return false;
-      }
-    }
-    return ImportReplicaPartition(checkpoint);
-  }
 
-  bool OpenReplicaStorage() {
-    if (!LoadReplicaState()) return false;
-    if ((!storage.state.empty() || !local_storage.state.empty()) &&
-        !local_storage.state.contains(kApplicationId)) return false;
     EnsureClientLocalStateRegistration();
     auto const roots = CollectClientLocalRoots(backing);
     if (!roots.contains(kReplicaLocalRoot)) return false;
@@ -1034,20 +1011,16 @@ struct ChatSession::Impl {
         (!local.state.contains(kApplicationId) ||
          (room && !local.state.contains(room->local_state.id())))) return false;
 
-    // The managed host commits both partitions before releasing this worker's
-    // acknowledgments. Native callers still use the combined single-file archive.
-    if ((!checkpoint_policy || checkpoint_policy->interval) && (replica_state || !replica_store.empty())) {
-      if (replica_state && replica_state->format == ReplicaStateFormat::UserLocalPair) {
-        if (!managed::SerializeStatePair(user, local, replica_state->bytes)) return false;
-      } else {
-        ae::RamDomainStorage checkpoint = user;
-        checkpoint.state.insert(local.state.begin(), local.state.end());
-        checkpoint.object_scopes.insert(local.object_scopes.begin(), local.object_scopes.end());
-        if (replica_state) {
-          if (!SerializeUserStorage(checkpoint, replica_state->bytes)) return false;
-        } else if (!SaveUserStorageFile(checkpoint, ReplicaCheckpoint())) {
-          return false;
-        }
+    // Both ownership sets share one native checkpoint. The managed host
+    // commits the staged bytes before releasing this worker's acknowledgments.
+    ae::RamDomainStorage checkpoint = user;
+    checkpoint.state.insert(local.state.begin(), local.state.end());
+    checkpoint.object_scopes.insert(local.object_scopes.begin(), local.object_scopes.end());
+    if (!checkpoint_policy || checkpoint_policy->interval) {
+      if (replica_state) {
+        if (!SerializeUserStorage(checkpoint, *replica_state)) return false;
+      } else if (!replica_store.empty() && !SaveUserStorageFile(checkpoint, ReplicaCheckpoint())) {
+        return false;
       }
     }
     if (!shared_text) {
@@ -1838,9 +1811,9 @@ void ChatSession::SetReplicaStore(std::filesystem::path directory) {
   impl_->replica_store = std::move(directory);
 }
 
-void ChatSession::SetReplicaState(std::vector<std::uint8_t> snapshot, ReplicaStateFormat format) {
+void ChatSession::SetReplicaState(std::vector<std::uint8_t> snapshot) {
   impl_->replica_store.clear();
-  impl_->replica_state = Impl::StagedReplicaState{std::move(snapshot), format};
+  impl_->replica_state = std::move(snapshot);
 }
 bool ChatSession::SetCheckpointInterval(std::optional<std::chrono::microseconds> interval) {
   if (interval && interval->count() < 0) return false;
@@ -1941,7 +1914,7 @@ void ChatSession::CheckpointState(
     return;
   }
   Checkpoint([impl = impl_.get(), completion = std::move(completion)](bool ok) {
-    completion(ok ? std::optional{impl->replica_state->bytes} : std::nullopt);
+    completion(ok ? impl->replica_state : std::nullopt);
   }, mode);
 }
 void ChatSession::EnableSharedText() { impl_->shared_text = true; }
