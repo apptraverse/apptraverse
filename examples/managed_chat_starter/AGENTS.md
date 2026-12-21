@@ -19,7 +19,7 @@ After configuring the default build, the canons are in
 `build/_deps/apptraverse-src/docs/architecture/`. For a custom build directory,
 use its corresponding `_deps` path. With a source override, use that checkout's
 `docs/architecture/`. Before configuring, use the
-[pinned architecture documents](https://github.com/apptraverse/apptraverse/tree/4030ae66504677a5b355baaa69725e772e90c6b9/docs/architecture).
+[pinned architecture documents](https://github.com/apptraverse/apptraverse/tree/9553eceb652fbfead1d925698a602628e8fc0430/docs/architecture).
 
 | Change | Read before editing |
 | --- | --- |
