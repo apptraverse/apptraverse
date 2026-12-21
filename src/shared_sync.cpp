@@ -1758,11 +1758,11 @@ bool SharedSyncRuntime::OnRecovery(std::string const& source,
         // A new session advertises the receiver's actual checkpoint. A receipt
         // from an earlier session cannot suppress replay above that checkpoint.
         bool replay_queued = false;
-        for (auto const& record : node->journal) {
-          auto const id = record.event.id();
-          auto const* stamp = node->local_state->FindStreamEvent(id);
-          if (!stamp || stamp->author_uid == source || !peer->HasDelivered(id) ||
-              peer->FindPending(id)) continue;
+        for (auto const& saved_stamp : node->local_state->stream_events) {
+          auto const* stamp = &saved_stamp;
+          auto const id = stamp->event_id;
+          bool const retired = stamp->timestamp_us <= node->local_state->checkpoint_us;
+          if (stamp->author_uid == source || peer->FindPending(id)) continue;
           auto const covered = std::any_of(message.saved_prefixes.begin(), message.saved_prefixes.end(),
               [&](auto const& cursor) {
                 if (cursor.author_uid != stamp->author_uid || cursor.index < stamp->index) return false;
@@ -1770,7 +1770,7 @@ bool SharedSyncRuntime::OnRecovery(std::string const& source,
                 return boundary && boundary->timestamp_us == cursor.timestamp_us;
               });
           if (covered) continue;
-          if (stamp->author_uid == local_endpoint_) {
+          if (!retired && stamp->author_uid == local_endpoint_) {
             auto const* saved = node->local_state->FindLocalFrame(id);
             if (!saved || peer->FindPending(saved->packet_id)) continue;
             peer->QueuePacket(*saved);
@@ -1781,8 +1781,11 @@ bool SharedSyncRuntime::OnRecovery(std::string const& source,
             event.event_id = id;
             event.timestamp_us = stamp->timestamp_us;
             event.stamp = *stamp;
-            if (!CaptureSharedGraph(*record.event, event.graph) ||
-                !RelayAllowed(*node, event, local_endpoint_)) continue;
+            auto const* record = FindRecord(*node, id);
+            if (record ? !CaptureSharedGraph(*record->event, event.graph)
+                       : !retired_replay_ || !retired_replay_(*node, event)) continue;
+            if (!RelayAllowed(*node, event, local_endpoint_) ||
+                (!event_origins_.empty() && !ValidateBoundGraph(event.graph))) continue;
             SharedPendingPacket packet;
             packet.packet_id = id;
             packet.event_id = id;

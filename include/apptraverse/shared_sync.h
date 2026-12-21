@@ -116,6 +116,10 @@ class SharedSyncRuntime {
   // With no endpoint, returns whether this Event may be relayed. With an
   // endpoint, returns whether that peer may introduce it for another author.
   void SetRelayPolicy(RelayPolicy policy);
+  // Supply the graph of an immutable, compacted event from materialized
+  // application state. Preserve the original event ID and stream stamp.
+  using RetiredReplay = std::function<bool(SharedNode const&, SharedSyncMessage&)>;
+  void SetRetiredReplay(RetiredReplay replay) { retired_replay_ = std::move(replay); }
   // Recover delivery obligations for retained events from before relaying.
   // The caller must affirm that the event and its dependencies are immutable.
   bool RecoverRetainedRelays(ae::ObjId node_id, ImmutableRelayEvent const& immutable);
@@ -240,6 +244,7 @@ class SharedSyncRuntime {
   std::string local_endpoint_;
   Persist persist_;
   RelayPolicy relay_policy_;
+  RetiredReplay retired_replay_;
   std::uint64_t retry_interval_us_;
   std::uint64_t now_us_{0};
   std::map<ae::ObjId, SharedNode::ptr> nodes_;
