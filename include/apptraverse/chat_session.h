@@ -166,7 +166,9 @@ class ChatSession {
   // Before Start: use a native checkpoint supplied by the host and stage
   // subsequent snapshots in memory. Empty bytes bootstrap a fresh replica.
   // The adapter factory receives an empty SDK path in this mode.
-  void SetReplicaState(std::vector<std::uint8_t> snapshot);
+  enum class ReplicaStateFormat { Combined, UserLocalPair };
+  void SetReplicaState(std::vector<std::uint8_t> snapshot,
+                       ReplicaStateFormat format = ReplicaStateFormat::Combined);
   // Before Start. nullopt disables disk checkpoints, zero writes an accepted
   // event immediately, a positive duration batches incoming events.
   bool SetCheckpointInterval(std::optional<std::chrono::microseconds> interval);

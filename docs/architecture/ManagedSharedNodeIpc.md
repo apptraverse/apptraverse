@@ -35,6 +35,16 @@ this check to restored state and to every new snapshot before publishing it.
 The existing release/state compatibility checks and retained release snapshots
 remain in the trusted controller.
 
+The demo also selects `sharedNode.stateHistory: "user-local-tree"`. The host
+sets `APPTRAVERSE_MANAGED_STATE_TREE=1` on IPC placements for that release.
+The checkpoint payload carries two ordinary native archives, USER and LOCAL.
+It starts with the tag `ATS\x01` and two unsigned 32-bit little-endian sizes
+followed by the two archives. An empty payload still bootstraps a fresh replica.
+The trusted host uses `managed_state_tree` to load and save the existing AppTraverse
+tree. It writes paired deltas as ordinary files and records the committed node
+ID with its queues. A replacement receives the restored pair in `I`. Hosts
+using legacy releases continue to exchange their existing checkpoint format.
+
 ## Wire protocol v1
 
 The host sends requests on stdin and reads replies on stdout. Diagnostics go to stderr. Every frame starts with a four-byte unsigned little-endian body size. The body starts with one ASCII type byte. The body limit is 40 MiB. Each UID occupies 36 bytes as a nonzero lowercase UUID with hyphens. The host obtains ingress source identity from its trusted communication layer and binds the worker's UID to its own runtime assignment.

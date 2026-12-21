@@ -141,6 +141,7 @@ add_library(apptraverse STATIC
   src/connection_runtime.cpp
   src/process_services.cpp
   src/apptraverse.cpp
+  src/managed_state_tree.cpp
   src/object_registration.cpp
   src/noninteractive_crt.cpp
   src/client_local_state.cpp
@@ -241,6 +242,8 @@ if(APPTRAVERSE_BUILD_MANAGED_SHARED_NODE)
   if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "The managed SharedNode demo requires Linux")
   endif()
+  add_executable(managed_state_tree tools/managed_state_tree.cpp)
+  target_link_libraries(managed_state_tree PRIVATE apptraverse)
   foreach(chat_target IN ITEMS shared_node_chat_managed shared_node_chat_managed_v2)
     add_executable(${chat_target} examples/shared_node_chat/main_managed.cpp)
     target_link_libraries(${chat_target} PRIVATE

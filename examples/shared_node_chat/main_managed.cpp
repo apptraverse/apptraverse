@@ -165,7 +165,7 @@ bool Serve(ChatSession& session, std::shared_ptr<managed::IpcChannel> const& cha
 }
 
 bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
-         bool wait_for_commit) {
+         bool wait_for_commit, ChatSession::ReplicaStateFormat format) {
   managed::Command command;
   if (managed::ReadCommand(input, command) != managed::ReadResult::Command ||
       command.operation != managed::Operation::Initialize) return false;
@@ -201,7 +201,7 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
     std::cerr << "Invalid shared node checkpoint interval\n";
     return false;
   }
-  session.SetReplicaState(std::move(command.data.bytes));
+  session.SetReplicaState(std::move(command.data.bytes), format);
   command.data = {};
   session.EnableManagedRoomRelay();
   bool const allow_empty = !session.CheckpointWritesEnabled() && !has_saved_checkpoint;
@@ -249,8 +249,11 @@ int main(int argc, char** argv) {
   }
   auto output = OpenWireOutput();
   auto const* state_ipc = std::getenv("APPTRAVERSE_MANAGED_STATE_IPC");
+  auto const* state_tree = std::getenv("APPTRAVERSE_MANAGED_STATE_TREE");
   bool const wait_for_commit = state_ipc && std::string_view{state_ipc} == "1";
-  if (!output || !Run(options, *stdin, *output, wait_for_commit)) {
+  auto const format = wait_for_commit && state_tree && std::string_view{state_tree} == "1"
+      ? ChatSession::ReplicaStateFormat::UserLocalPair : ChatSession::ReplicaStateFormat::Combined;
+  if (!output || !Run(options, *stdin, *output, wait_for_commit, format)) {
     std::cerr << "Managed SharedNode failed to complete its checkpoint protocol\n";
     return 1;
   }
