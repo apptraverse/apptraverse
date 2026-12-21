@@ -59,7 +59,7 @@ target `shared_node_chat`.
 
 Native GUI, headless and managed workers read
 `APPTRAVERSE_SHARED_NODE_CHECKPOINT_INTERVAL_MS` before startup. The default is
-`250`. Set it to `0` to save each newly accepted ordinary indexed Event, or to
+`60000` (one minute). Set it to `0` to save each newly accepted ordinary indexed Event, or to
 a positive number of milliseconds to batch Events from the first pending Event.
 Accepted numeric values range from `0` to `INT64_MAX / 1000`. The explicit
 value `disabled` leaves the last saved checkpoint intact and sends no new
