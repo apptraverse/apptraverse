@@ -15,8 +15,8 @@ python3 tools/test_managed_shared_node.py build/shared_node_chat_managed
 `shared_node_chat_managed` hosts the existing headless chat in a portable replica profile. Give each launch a fresh writable `APPTRAVERSE_MANAGED_WORK` directory, which defaults to `/work`. The worker restores the native combined USER and LOCAL checkpoint including SharedSync delivery metadata, or creates the room when bootstrapped with empty bytes. Startup validates the checkpoint against the executable's embedded supply and the host-provided UID. The owner must retain the checkpoint outside this directory and restore it to a new launch as needed.
 
 The worker configures `APPTRAVERSE_SHARED_NODE_CHECKPOINT_INTERVAL_MS` before
-starting its model. The default is `250`. A value of `0` writes after each new
-ordinary indexed Event. Positive values batch writes in milliseconds, up to
+starting its model. The default is `60000` (one minute). A value of `0` writes
+after each new ordinary indexed Event. Positive values batch writes in milliseconds, up to
 `INT64_MAX / 1000`. `disabled` retains the input snapshot as the recovery
 baseline and leaves new ordinary Events without durable confirmations. Set
 the policy on the managed host with `sharedNode.checkpointIntervalMs` in the

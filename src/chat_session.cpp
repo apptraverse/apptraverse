@@ -61,7 +61,7 @@ constexpr ae::ObjId kJoinEventPrefabId{0x7a000014};
 constexpr ae::ObjId kTextEventPrefabId{0x7a000015};
 constexpr ae::ObjId kAppendTextEventPrefabId{0x7a000016};
 constexpr ae::ObjId kRemoveParticipantEventPrefabId{0x7a000017};
-constexpr auto kChatCheckpointInterval = std::chrono::milliseconds{250};
+constexpr auto kChatCheckpointInterval = std::chrono::minutes{1};
 constexpr std::array kApplicationPrefabIds{
     kApplicationEventPrefabsId, kAttachEventPrefabId, kExpectEventPrefabId,
     kIdentityEventPrefabId, kJoinEventPrefabId, kTextEventPrefabId,
