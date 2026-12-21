@@ -1011,7 +1011,22 @@ struct ChatSession::Impl {
       return false;
     }
     for (auto const& peer : delivery.peers) {
-      if (!std::all_of(peer->pending_packets.begin(), peer->pending_packets.end(), matches_supply)) {
+      auto packets = peer->pending_packets;
+      for (auto const& packet : packets) {
+        if (matches_supply(packet)) continue;
+        auto const* stamp = delivery.FindStreamEvent(packet.event_id);
+        SharedSyncMessage rejected;
+        if (!DeserializeSharedSyncMessage(packet.bytes, rejected)) return false;
+        auto const layer = rejected.graph.layers.find(rejected.graph.root_id);
+        if (replica_state && RoomRelays(static_cast<Room const&>(room), native->EndpointId()) &&
+            stamp && packet.stamp == *stamp &&
+            stamp->timestamp_us <= delivery.checkpoint_us &&
+            layer != rejected.graph.layers.end() && layer->second &&
+            layer->second->contains(TextEvent::kClassId) &&
+            !packet.initial && !packet.coverage_notice && !packet.progress) {
+          peer->CompletePacket(packet.packet_id);
+          continue;
+        }
         WriteFatalStderr("ChatSession checkpoint has a pending packet from a different S0 supply\n");
         return false;
       }
@@ -1225,6 +1240,31 @@ struct ChatSession::Impl {
         native->EndpointId(), [this] { return CommitReplica(); });
     if (checkpoint_policy && !sync->EnableRecoverableDelivery(*checkpoint_policy)) return false;
     if (!shared_text) {
+      sync->SetRetiredReplay([this](SharedNode const& node, SharedSyncMessage& event) {
+        auto const* room = CurrentRoom();
+        if (!room || room->obj_id != node.obj_id) return false;
+        auto const key = event.stamp.author_uid + ":" + std::to_string(event.event_id.id());
+        auto const item = std::find_if(room->messages.begin(), room->messages.end(),
+            [&](auto const& message) { return message.id == key; });
+        auto const author = std::find_if(room->participants.begin(), room->participants.end(),
+            [&](auto const& person) { return person->link->endpoint_uid == event.stamp.author_uid; });
+        if (item == room->messages.end() || author == room->participants.end() ||
+            item->author_uid != event.stamp.author_uid) return false;
+        if (auto existing = node.domain->Find(event.event_id)) {
+          if (existing->GetClassId() != TextEvent::kClassId) return false;
+          return CaptureSharedGraph(*existing, event.graph);
+        }
+        auto prefab = node.domain->Find(kTextEventPrefabId);
+        if (!prefab || prefab->GetClassId() != TextEvent::kClassId) return false;
+        auto clone = CloneCanonicalRoot(*node.domain, *prefab, *node.domain,
+            {.stable_origin = kTextEventPrefabId, .stable_prefab_ids = {kTextEventPrefabId},
+             .new_root_id = event.event_id});
+        if (!clone) return false;
+        TextEvent::ptr restored{clone.root};
+        restored->author = *author;
+        restored->text = item->text;
+        return CaptureSharedGraph(*restored, event.graph);
+      });
       sync->SetRelayPolicy([this](SharedNode const& node, SharedSyncMessage const& message,
                                   std::optional<std::string_view> endpoint) {
         auto const* room = CurrentRoom();
