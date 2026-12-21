@@ -98,6 +98,21 @@ ReadResult ReadCommand(std::FILE& input, Command& command) {
   return ReadResult::Command;
 }
 
+bool ReadCommit(std::FILE& input, std::uint64_t expected_revision) {
+  std::array<std::uint8_t, 4> size{};
+  std::array<std::uint8_t, 9> receipt{};
+  if (expected_revision == 0 || !Read(input, size.data(), size.size()) ||
+      DecodeSize(size) != receipt.size() || !Read(input, receipt.data(), receipt.size()) ||
+      receipt.front() != 'A') {
+    return false;
+  }
+  for (std::size_t index = 1; index < receipt.size(); ++index) {
+    if (receipt[index] != static_cast<std::uint8_t>(expected_revision)) return false;
+    expected_revision >>= 8;
+  }
+  return true;
+}
+
 bool WriteCheckpoint(std::FILE& output, bool ready,
                      std::vector<std::uint8_t> const& state,
                      std::vector<Packet> const& packets) {

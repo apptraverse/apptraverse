@@ -70,8 +70,8 @@ The native replica checkpoint is
 to a `transport` directory inside the supplied profile. The headless terminal
 uses its `PROFILE` argument as the transport profile. A restart loads the saved
 room state and delivery ledger and asks peers for Events after its saved
-positions. The managed worker uses its own staging path and commits through
-the host. [Managed SharedNode IPC](../../docs/architecture/ManagedSharedNodeIpc.md).
+positions. The managed worker serializes snapshots in memory and commits through
+the host's state IPC. [Managed SharedNode IPC](../../docs/architecture/ManagedSharedNodeIpc.md).
 
 The GUI's separate USER (`user.bin`) stores the explicit or imported language
 preference. Copy only that file between closed profiles using the current S0

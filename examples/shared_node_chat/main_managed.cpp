@@ -1,9 +1,9 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <future>
 #include <iomanip>
 #include <iostream>
@@ -13,7 +13,6 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -130,44 +129,13 @@ void SubmitLike(ChatSession& session, ChatView const& view,
   });
 }
 
-bool SeedCheckpoint(fs::path const& replica, fs::path const& checkpoint,
-                    std::vector<std::uint8_t> const& bytes) {
-  std::error_code error;
-  fs::create_directories(replica.parent_path(), error);
-  if (error || !fs::create_directory(replica, error)) return false;
-  fs::create_directories(checkpoint.parent_path(), error);
-  if (error) return false;
-  if (bytes.empty()) return true;
-  std::ofstream output{checkpoint, std::ios::binary};
-  output.write(reinterpret_cast<char const*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-  output.close();
-  return static_cast<bool>(output);
-}
-
 struct Checkpoint {
   std::vector<std::uint8_t> bytes;
   std::vector<managed::Packet> packets;
 };
 
-std::optional<Checkpoint> CollectCheckpoint(fs::path const& file, managed::IpcChannel& channel,
-                                            bool include_output, bool allow_empty) {
-  std::error_code error;
-  auto const size = fs::file_size(file, error);
-  Checkpoint checkpoint;
-  if (!allow_empty || error != std::errc::no_such_file_or_directory) {
-    if (error || size == 0 || size > managed::kMaxState) return std::nullopt;
-    checkpoint.bytes.resize(size);
-    std::ifstream input{file, std::ios::binary};
-    input.read(reinterpret_cast<char*>(checkpoint.bytes.data()), static_cast<std::streamsize>(size));
-    if (!input) return std::nullopt;
-  }
-  if (include_output) checkpoint.packets = channel.TakeOutput();
-  return checkpoint;
-}
-
 bool Serve(ChatSession& session, std::shared_ptr<managed::IpcChannel> const& channel,
-           fs::path const& file, managed::Command command, std::FILE& output,
-           bool allow_empty) {
+           managed::Command command, std::FILE& output, bool allow_empty) {
   auto result = std::make_shared<std::promise<std::optional<Checkpoint>>>();
   auto done = result->get_future();
   bool const ready = command.operation == managed::Operation::Initialize;
@@ -175,15 +143,20 @@ bool Serve(ChatSession& session, std::shared_ptr<managed::IpcChannel> const& cha
       ? ChatSession::CheckpointMode::Save : ChatSession::CheckpointMode::InspectSaved;
   std::optional<managed::Packet> packet;
   if (command.operation == managed::Operation::Deliver) packet = std::move(command.data);
-  if (!channel->Submit(std::move(packet), [&session, channel, file, result, ready, mode,
+  if (!channel->Submit(std::move(packet), [&session, channel, result, ready, mode,
                                           allow_empty](bool delivered) {
         if (!delivered) {
           result->set_value(std::nullopt);
           return;
         }
-        session.Checkpoint([channel, file, result, ready, allow_empty](bool saved) {
-          result->set_value(saved ? CollectCheckpoint(file, *channel, !ready, allow_empty)
-                                  : std::nullopt);
+        session.CheckpointState([channel, result, ready, allow_empty](auto state) {
+          if (!state || (!allow_empty && state->empty()) || state->size() > managed::kMaxState) {
+            result->set_value(std::nullopt);
+            return;
+          }
+          Checkpoint checkpoint{std::move(*state), {}};
+          if (!ready) checkpoint.packets = channel->TakeOutput();
+          result->set_value(std::move(checkpoint));
         }, mode);
       })) return false;
   if (done.wait_for(kCommandTimeout) != std::future_status::ready) return false;
@@ -192,18 +165,13 @@ bool Serve(ChatSession& session, std::shared_ptr<managed::IpcChannel> const& cha
 }
 
 bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
-         fs::path const& work) {
+         bool wait_for_commit) {
   managed::Command command;
   if (managed::ReadCommand(input, command) != managed::ReadResult::Command ||
       command.operation != managed::Operation::Initialize) return false;
 
-  auto const profile = work / "profile";
-  auto const replica = work / "replica";
-  auto const checkpoint = replica / "local" / "chat-checkpoint" / "user.bin";
   bool const has_saved_checkpoint = !command.data.bytes.empty();
-  if (!SeedCheckpoint(replica, checkpoint, command.data.bytes)) return false;
   auto const endpoint = std::move(command.data.uid);
-  command.data = {};
 
   std::mutex mutex;
   std::condition_variable changed;
@@ -211,7 +179,7 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
   bool send_submitted = false;
   bool reaction_submitted = false;
   auto channel = std::make_shared<managed::IpcChannel>();
-  ChatSession session{profile, options.name, [&] {
+  ChatSession session{{}, options.name, [&] {
     if (!options.host_uid.empty()) {
       auto const view = session.View();
       DisplayMessages(view, displayed_messages);
@@ -233,7 +201,8 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
     std::cerr << "Invalid shared node checkpoint interval\n";
     return false;
   }
-  session.SetReplicaStore(replica);
+  session.SetReplicaState(std::move(command.data.bytes));
+  command.data = {};
   session.EnableManagedRoomRelay();
   bool const allow_empty = !session.CheckpointWritesEnabled() && !has_saved_checkpoint;
   session.Start();
@@ -252,11 +221,16 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
     session.JoinRoom(options.host_uid);
   }
 
-  if (!Serve(session, channel, checkpoint, std::move(command), output, allow_empty)) return false;
+  std::uint64_t revision = 1;
+  auto const exchange = [&](managed::Command request) {
+    return Serve(session, channel, std::move(request), output, allow_empty) &&
+           (!wait_for_commit || managed::ReadCommit(input, revision++));
+  };
+  if (!exchange(std::move(command))) return false;
   while (managed::ReadCommand(input, command) == managed::ReadResult::Command) {
     auto const operation = command.operation;
     if (operation == managed::Operation::Initialize ||
-        !Serve(session, channel, checkpoint, std::move(command), output, allow_empty)) return false;
+        !exchange(std::move(command))) return false;
     if (operation == managed::Operation::Stop) return true;
   }
   return false;
@@ -274,8 +248,9 @@ int main(int argc, char** argv) {
     return 2;
   }
   auto output = OpenWireOutput();
-  auto const* work = std::getenv("APPTRAVERSE_MANAGED_WORK");
-  if (!output || !Run(options, *stdin, *output, work && *work ? work : "/work")) {
+  auto const* state_ipc = std::getenv("APPTRAVERSE_MANAGED_STATE_IPC");
+  bool const wait_for_commit = state_ipc && std::string_view{state_ipc} == "1";
+  if (!output || !Run(options, *stdin, *output, wait_for_commit)) {
     std::cerr << "Managed SharedNode failed to complete its checkpoint protocol\n";
     return 1;
   }

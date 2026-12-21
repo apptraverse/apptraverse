@@ -12,7 +12,12 @@ python3 tools/test_managed_shared_node.py build/shared_node_chat_managed
 
 `apptraverse_managed_ipc` implements `IConnectionTransport` and its `IByteLink` byte delivery contract. `MakeIpcAdapters` supplies the transport and reports unknown presence. The model worker calls the byte receiver, retaining SharedSync journal, retransmit, and duplicate-handling semantics. The adapter buffers outgoing packets until the next host exchange that collects them. It requires no Æthernet SDK, registration profile, or secrets. A local or private host can implement the same protocol and substitute its own trusted routing.
 
-`shared_node_chat_managed` hosts the existing headless chat in a portable replica profile. Give each launch a fresh writable `APPTRAVERSE_MANAGED_WORK` directory, which defaults to `/work`. The worker restores the native combined USER and LOCAL checkpoint including SharedSync delivery metadata, or creates the room when bootstrapped with empty bytes. Startup validates the checkpoint against the executable's embedded supply and the host-provided UID. The owner must retain the checkpoint outside this directory and restore it to a new launch as needed.
+`shared_node_chat_managed` restores its native combined USER and LOCAL checkpoint
+directly from IPC bytes. Startup validates the checkpoint against the executable's
+embedded supply and the host-provided UID. It creates the room when bootstrapped
+with empty bytes. The worker serializes snapshots in memory in the same format
+as a native profile. The host owns persistence and supplies the last committed
+snapshot to each replacement.
 
 The worker configures `APPTRAVERSE_SHARED_NODE_CHECKPOINT_INTERVAL_MS` before
 starting its model. The default is `60000` (one minute). A value of `0` writes
@@ -20,8 +25,15 @@ after each new ordinary indexed Event. Positive values batch writes in milliseco
 `INT64_MAX / 1000`. `disabled` retains the input snapshot as the recovery
 baseline and leaves new ordinary Events without durable confirmations. Set
 the policy on the managed host with `sharedNode.checkpointIntervalMs` in the
-release manifest. The worker stages any new snapshot in
-`/work/replica/local/chat-checkpoint/user.bin` with the default work directory.
+release manifest.
+
+The example manifest sets `sharedNode.stateStorage` to `"ipc"`. In this mode
+the Host Agent exposes the program and assets read-only and omits the writable
+`/work` mount. `sharedNode.resources.diskBytes` limits the encoded bytes of
+each native snapshot, up to the wire limit of 32 MiB. The controller applies
+this check to restored state and to every new snapshot before publishing it.
+The existing release/state compatibility checks and retained release snapshots
+remain in the trusted controller.
 
 ## Wire protocol v1
 
@@ -32,7 +44,8 @@ The host sends requests on stdin and reads replies on stdout. Diagnostics go to 
 | `I` | Worker UID and up to 32 MiB of native checkpoint bytes. Empty bytes provision a new instance. | `R` after startup, forcing a checkpoint when writes are enabled. |
 | `D` | Source UID and one opaque application packet of 1 byte to 1 MiB. | `C` after the model has serviced the packet. |
 | `T` | Empty. Drives service and collects pending outgoing packets. | `C` |
-| `Q` | Empty. Forces a final checkpoint when writes are enabled, then exits. | `C` |
+| `Q` | Empty. Forces a final checkpoint when writes are enabled, then exits after commit. | `C` |
+| `A` | Eight-byte unsigned little-endian exchange ordinal starting at 1. Sent by the host after committing each `R` or `C` in state IPC mode. | None |
 
 The layout of `R` and `C` is unchanged. Each contains a four-byte
 little-endian checkpoint size followed by the latest written native checkpoint.
@@ -48,8 +61,11 @@ Send `I` once, then keep at most one command outstanding. `C` can contain a
 SharedSync fast ACK for an Event applied in memory. `Saved` covers only the
 prefix in the worker's saved checkpoint. The host durably commits the checkpoint
 and outgoing obligations under its current lease before the outgoing packets
-become routable, including when the last batch was saved inside gVisor.
-Retry ingress from its durable queue after an interrupted response. During
+become routable. When the Host Agent sets `APPTRAVERSE_MANAGED_STATE_IPC=1`,
+the worker waits for the corresponding `A` before accepting another command
+or finishing a stop. A rejected or over-limit snapshot gets no commit receipt.
+Workers running under the legacy transport can use the original exchanges
+without `A`. Retry ingress from the durable queue after an interrupted response. During
 release verification, keep the candidate's `R` checkpoint staged and withhold
 its outgoing packets until the release activation decision. Malformed input or
 model checkpoint failure exits with an error and leaves the host's last
