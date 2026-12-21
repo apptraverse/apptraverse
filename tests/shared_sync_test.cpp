@@ -1,7 +1,9 @@
 #include "apptraverse/memory_link.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <initializer_list>
 #include <iostream>
 #include <memory>
@@ -15,6 +17,7 @@
 #include "apptraverse/p2p_message_fragments.h"
 #include "apptraverse/runtime_node.h"
 #include "apptraverse/shared_sync.h"
+#include "apptraverse/single_file_user_storage.h"
 
 namespace apptraverse::test {
 namespace {
@@ -204,6 +207,43 @@ struct Durable {
   ae::RamDomainStorage storage;
   ae::ObjId app_id;
   std::size_t saves{0};
+  std::filesystem::path profile;
+
+  void Load(ae::RamDomainStorage& checkpoint) const {
+    if (profile.empty()) {
+      checkpoint = storage;
+    } else {
+      CHECK(LoadUserStorageFile(checkpoint, profile));
+    }
+  }
+};
+
+struct CheckpointDirectory {
+  CheckpointDirectory() {
+    auto const root = std::filesystem::canonical(std::filesystem::temp_directory_path());
+    auto const token = std::chrono::steady_clock::now().time_since_epoch().count();
+    for (unsigned attempt = 0; attempt != 16; ++attempt) {
+      auto candidate = root / ("apptraverse-sync-" + std::to_string(token) +
+                               "-" + std::to_string(attempt));
+      std::error_code error;
+      if (std::filesystem::create_directory(candidate, error)) {
+        path = std::move(candidate);
+        return;
+      }
+      CHECK(!error);
+    }
+    CHECK(false);
+  }
+
+  ~CheckpointDirectory() {
+    std::error_code error;
+    std::filesystem::remove(path / "user.bin.pending", error);
+    std::filesystem::remove(path / "user.bin", error);
+    std::filesystem::remove(path, error);
+    CHECK(!error);
+  }
+
+  std::filesystem::path path;
 };
 
 struct Sent {
@@ -285,9 +325,9 @@ struct Replica {
   std::unique_ptr<SharedSyncRuntime> runtime;
 
   Replica(MemoryLinkNetwork& network, std::string uid, Durable& disk,
-          CountingLink::Observer observer)
+          CountingLink::Observer observer, bool recoverable_delivery = false)
       : durable{disk} {
-    storage = durable.storage;
+    durable.Load(storage);
     domain = std::make_unique<ae::Domain>(storage);
     if (durable.app_id.is_valid()) {
       ae::DomainGraph graph{domain.get()};
@@ -307,6 +347,7 @@ struct Replica {
     runtime = std::make_unique<SharedSyncRuntime>(
         *domain, storage, *transport, uid, [this] { return Persist(); },
         kRetry);
+    if (recoverable_delivery) runtime->EnableRecoverableDelivery();
     for (auto const& room : app->rooms) {
       runtime->RegisterNode(room);
     }
@@ -340,7 +381,11 @@ struct Replica {
     ae::RamDomainStorage checkpoint;
     SavePersistedObjectGraphToRam(*app, checkpoint);
     storage = std::move(checkpoint);
-    durable.storage = storage;
+    if (durable.profile.empty()) {
+      durable.storage = storage;
+    } else if (!SaveUserStorageFile(storage, durable.profile)) {
+      return false;
+    }
     durable.app_id = app.id();
     ++durable.saves;
     return true;
@@ -416,8 +461,11 @@ struct Pair {
   std::vector<Sent> sent;
   std::unique_ptr<Replica> h, b;
   std::size_t checked_acks{0};
+  bool const recoverable_delivery;
 
-  Pair() {
+  explicit Pair(bool recoverable = false, std::filesystem::path receiver_profile = {})
+      : recoverable_delivery{recoverable} {
+    disk_b.profile = std::move(receiver_profile);
     RestartH();
     RestartB();
   }
@@ -434,11 +482,13 @@ struct Pair {
 
   void RestartH() {
     h.reset();  // No Save at destruction.
-    h = std::make_unique<Replica>(network, "H", disk_h, Observer());
+    h = std::make_unique<Replica>(network, "H", disk_h, Observer(),
+                                  recoverable_delivery);
   }
   void RestartB() {
     b.reset();
-    b = std::make_unique<Replica>(network, "B", disk_b, Observer());
+    b = std::make_unique<Replica>(network, "B", disk_b, Observer(),
+                                  recoverable_delivery);
   }
 
   ae::ObjId AddRoom(std::initializer_list<char const*> endpoints = {"H", "B"}) {
@@ -537,7 +587,8 @@ struct Pair {
     CHECK(disk.app_id.is_valid());
     // Read from the durable snapshot through the Application's saved edge,
     // never from the live receiver or an incidental stored orphan object.
-    auto durable = disk.storage;
+    ae::RamDomainStorage durable;
+    disk.Load(durable);
     ae::Domain domain{durable};
     ae::DomainGraph graph{&domain};
     auto held = graph.LoadRoot(disk.app_id);
@@ -1030,6 +1081,104 @@ void TestLostAckAndReceiverRestart() {
   pair.Equal(id, 2);
 }
 
+void TestFastAckRecoversFromLastSavedCheckpoint() {
+  CheckpointDirectory receiver_checkpoint;
+  Pair pair{true, receiver_checkpoint.path};
+  auto const id = pair.AddRoom();
+  pair.Bootstrap(id);
+  auto resume_receiver = [&](std::uint64_t now) {
+    CHECK(pair.b->runtime->RequestResume(id, "H"));
+    auto deliver = [&](SharedSyncKind kind, char const* source) {
+      pair.Service(now);
+      CHECK(pair.network.Deliver(pair.Packet(kind, source).id));
+    };
+    deliver(SharedSyncKind::Resume, "B");
+    deliver(SharedSyncKind::ResumeChallenge, "H");
+    deliver(SharedSyncKind::ResumeConfirm, "B");
+    deliver(SharedSyncKind::ResumeReady, "H");
+  };
+  resume_receiver(0);
+
+  auto const earlier = pair.h->Append(id, "|already-saved", 100);
+  pair.Service(0);
+  CHECK(pair.network.Deliver(pair.Packet(SharedSyncKind::Event, "H", earlier).id));
+  pair.Drain();
+  CHECK(pair.b->runtime->CommitCheckpoint(id));
+  pair.Drain();
+  CHECK(!pair.h->Peer(id, "B").FindPending(earlier));
+
+  auto const before = pair.disk_b.saves;
+  auto const event = pair.h->Append(id, "|not-lost", 200);
+  pair.Service(0);
+  auto const original = pair.Packet(SharedSyncKind::Event, "H", event);
+  CHECK(pair.network.Deliver(original.id));
+  auto const fast = pair.Packet(SharedSyncKind::FastAck, "B");
+  CHECK(pair.Decode(fast).packet_id == event);
+  auto const stale = pair.network.Duplicate(fast.id);
+  CHECK(stale != 0);
+  CHECK(pair.network.Deliver(fast.id));
+  pair.Equal(id, 2);
+  CHECK(pair.disk_b.saves == before);
+  CHECK(pair.h->Peer(id, "B").FindPending(event));
+
+  pair.Service(kRetry);
+  // The first retry interval is suppressed while B is alive. Its duplicate
+  // receipt remains in flight across the restart.
+  CHECK(std::count_if(pair.sent.begin(), pair.sent.end(), [&](Sent const& frame) {
+    return frame.source == "H" && frame.message.kind == SharedSyncKind::Event &&
+           frame.message.event_id == event;
+  }) == 1);
+  CHECK(std::filesystem::is_regular_file(receiver_checkpoint.path / "user.bin"));
+  CHECK(pair.disk_b.storage.state.empty());
+  pair.RestartB();
+  CHECK(pair.b->Room(id).text == "room:|already-saved");
+  CHECK(pair.b->Room(id).journal.size() == 1);
+  CHECK(pair.b->Room(id).journal.front().event.id() == earlier);
+  resume_receiver(kRetry);
+  pair.Service(kRetry);
+  auto const first_replay = pair.Packet(SharedSyncKind::Event, "H", event);
+  CHECK(pair.Decode(first_replay).stamp == pair.Decode(original).stamp);
+  CHECK(pair.network.Drop(first_replay.id));
+  CHECK(pair.network.Deliver(stale));
+
+  // An old fast receipt must not defer retry in the new receiver session.
+  pair.Service(2 * kRetry);
+  auto const replay = pair.Packet(SharedSyncKind::Event, "H", event);
+  CHECK(pair.network.Duplicate(replay.id) != 0);
+  pair.Drain();
+  pair.Equal(id, 2);
+  CHECK(pair.h->Peer(id, "B").FindPending(event));
+  CHECK(std::count_if(pair.sent.begin(), pair.sent.end(), [&](Sent const& frame) {
+    return frame.source == "H" && frame.message.kind == SharedSyncKind::Event &&
+           frame.message.event_id == earlier;
+  }) == 1);
+
+  CHECK(pair.b->runtime->CommitCheckpoint(id));
+  pair.Service(2 * kRetry);
+  CHECK(pair.network.Deliver(pair.Packet(SharedSyncKind::Saved, "B").id));
+  pair.Drain();
+  CHECK(!pair.h->Peer(id, "B").FindPending(event));
+  pair.RestartB();
+  pair.Equal(id, 2);
+
+  resume_receiver(2 * kRetry);
+  auto const lost_saved = pair.h->Append(id, "|saved-reply-lost", 300);
+  pair.Service(2 * kRetry);
+  pair.Drain();
+  CHECK(pair.b->runtime->CommitCheckpoint(id));
+  CHECK(pair.network.Drop(pair.Packet(SharedSyncKind::Saved, "B").id));
+  CHECK(pair.h->Peer(id, "B").FindPending(lost_saved));
+
+  // A lost Saved frame leaves the original packet queued. Retrying the event
+  // elicits a durable ACK because this receiver has since saved the event.
+  pair.Service(6 * kRetry);
+  CHECK(pair.network.Deliver(pair.Packet(SharedSyncKind::Event, "H", lost_saved).id));
+  auto const ack = pair.Packet(SharedSyncKind::Ack, "B", lost_saved);
+  CHECK(pair.network.Deliver(ack.id));
+  CHECK(!pair.h->Peer(id, "B").FindPending(lost_saved));
+  pair.Equal(id, 3);
+}
+
 void TestPendingBeforeSendAndBothSidesRestart() {
   Pair pair;
   auto const id = pair.AddRoom();
@@ -1438,6 +1587,7 @@ int main() {
   apptraverse::test::TestInitialRestartBeforeSendAndAfterApply();
   apptraverse::test::TestLiveEventLossDuplicateAndReorderedBothDirections();
   apptraverse::test::TestLostAckAndReceiverRestart();
+  apptraverse::test::TestFastAckRecoversFromLastSavedCheckpoint();
   apptraverse::test::TestRefusedSendDoesNotStartAckTimeout();
   apptraverse::test::TestSynchronousPrefixAckStopsCurrentRetries();
   apptraverse::test::

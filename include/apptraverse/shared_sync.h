@@ -9,6 +9,7 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "apptraverse/byte_link.h"
@@ -22,7 +23,13 @@ enum class SharedSyncKind : std::uint8_t {
   Event = 2,
   Ack = 3,
   CoverageReceipt = 4,
-  Progress = 5
+  Progress = 5,
+  Resume = 6,
+  ResumeChallenge = 7,
+  ResumeConfirm = 8,
+  ResumeReady = 9,
+  FastAck = 10,
+  Saved = 11
 };
 
 // The entire message, including native object layers, uses BinaryArchive.
@@ -46,6 +53,11 @@ struct SharedSyncMessage {
   SharedStreamCursor received_prefix;
   SharedProgressMarker progress;
   std::uint64_t checkpoint_us{0};
+
+  // Minor 4 control frames use a separate native archive tuple. In those
+  // frames packet_id identifies a challenge or the event being acknowledged.
+  ae::ObjId session_id;
+  std::vector<SharedStreamCursor> saved_prefixes;
 
   AE_REFLECT_MEMBERS(major, minor, kind, acknowledged_kind, node_id, packet_id,
                      event_id, timestamp_us, graph, covered_events, admission,
@@ -118,6 +130,16 @@ class SharedSyncRuntime {
   // adopted snapshot floor. Zero selects a durable-monotonic automatic time.
   bool CommitLocal(ae::ObjId node_id, Event::ptr event,
                    std::uint64_t timestamp_us = 0);
+
+  // Opt in on both peers before registering nodes. Persist must commit the
+  // ordinary native snapshot to stable storage before reporting success.
+  void EnableRecoverableDelivery();
+  // Open a new receiver session using the registered snapshot or the latest
+  // checkpoint. Call after restoring a node and when reopening a peer session.
+  bool RequestResume(ae::ObjId node_id, std::string const& destination);
+  // Save applied events and their native receipt ledger together, then publish
+  // the saved prefixes. Applications choose when to checkpoint a batch.
+  bool CommitCheckpoint(ae::ObjId node_id);
   // Persist a promise closing this author's past and broadcast durable receipt
   // evidence. Explicit refresh is allowed at the same time after new receipts.
   bool PublishProgress(ae::ObjId node_id,
@@ -136,6 +158,20 @@ class SharedSyncRuntime {
     AttachInitial attach;
   };
   using RetryKey = std::tuple<ae::ObjId, std::string, ae::ObjId>;
+  using PeerKey = std::pair<ae::ObjId, std::string>;
+
+  struct SessionToken {
+    ae::ObjId id;
+    ae::ObjId challenge;
+  };
+
+  struct RecoveryPeer {
+    SessionToken receiving;
+    SessionToken sending;
+    SessionToken proposed;
+    std::uint64_t next_resume{0};
+    bool receiving_ready{false};
+  };
 
   SharedPeerState::ptr FindPeer(SharedNode const& node,
                                 std::string const& endpoint) const;
@@ -161,8 +197,17 @@ class SharedSyncRuntime {
                   std::string const& source, SharedSyncMessage const& message);
   bool OnCoverage(std::string const& source, SharedSyncMessage const& message);
   bool OnProgress(std::string const& source, SharedSyncMessage const& message);
+  bool OnRecovery(std::string const& source, SharedSyncMessage const& message);
+  bool ApplySaved(SharedNode const& node, SharedPeerState& peer,
+                  std::vector<SharedStreamCursor> const& prefixes);
+  bool AcknowledgeEvent(std::string const& source, SharedSyncMessage const& message);
+  void ServiceResume(std::uint64_t now_us);
+  void SendRecovery(std::string const& destination, ae::ObjId node_id,
+                    SharedSyncKind kind, SessionToken token,
+                    std::vector<SharedStreamCursor> const& prefixes = {});
   void SendAck(std::string const& destination,
-               SharedSyncMessage const& original);
+               SharedSyncMessage const& original,
+               SharedStreamCursor const* saved_prefix = nullptr);
 
   ae::Domain& domain_;
   ae::IDomainStorage& storage_;
@@ -180,6 +225,9 @@ class SharedSyncRuntime {
   // simultaneous bounded/fragmented writes cannot starve each other's ACKs.
   // Losing this cache at restart is safe: the durable sender retries data.
   std::map<RetryKey, std::vector<std::uint8_t>> deferred_acks_;
+  std::map<PeerKey, RecoveryPeer> recovery_peers_;
+  std::map<ae::ObjId, std::vector<SharedStreamCursor>> saved_prefixes_;
+  bool recoverable_delivery_{false};
   bool failed_{false};
   std::size_t rejected_messages_{0};
 };
