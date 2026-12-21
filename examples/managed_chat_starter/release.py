@@ -49,7 +49,7 @@ def same_bundle(staging, existing):
                and filecmp.cmp(staging / name, existing / name, shallow=False) for name in files)
 
 
-def package(build, release, room_variant):
+def package(build, release, room_variant, extra_clients=()):
     manifest = json.loads((PROJECT / "managed-release.json").read_text(encoding="utf-8"))
     manifest["release"] = release
     executable = manifest["sharedNode"]["executable"]
@@ -58,6 +58,13 @@ def package(build, release, room_variant):
     manifest["files"].append({"name": "starter-chat", "kind": "client", "platform": "linux-x64"})
     binaries = {executable: build / "bin" / WORKERS[room_variant],
                 "starter-chat": build / "bin" / CLIENT}
+    for spec in extra_clients:
+        label, equals, source = spec.partition("=")
+        platform, colon, name = label.partition(":")
+        if not equals or not colon or not RELEASE_ID.fullmatch(platform) or not ARTIFACT_NAME.fullmatch(name):
+            raise ValueError("Use --client PLATFORM:ARTIFACT=PATH")
+        manifest["files"].append({"name": name, "kind": "client", "platform": platform})
+        binaries[name] = Path(source).resolve(strict=True)
     releases = build / "releases"
     releases.mkdir(parents=True, exist_ok=True)
     destination = releases / release
@@ -91,7 +98,7 @@ def prepare(args):
     run([sys.executable, PROJECT / "tools/test_managed_shared_node.py", build / "bin" / WORKERS["v1"],
          "--worker-v2", build / "bin" / WORKERS["v2"]])
     variant = args.room_variant or ("v1" if args.release == "v1" else "v2")
-    print(package(build, args.release, variant))
+    print(package(build, args.release, variant, args.client))
 
 
 def publish(args):
@@ -102,9 +109,15 @@ def publish(args):
     if json.loads(manifest.read_text(encoding="utf-8"))["release"] != args.release:
         raise ValueError("Prepared manifest does not match the requested release")
     command = [sys.executable, PROJECT / "tools/publish_managed_shared_node.py", "--app", args.app,
-               "--endpoint", args.endpoint, "--manifest", manifest, "--artifacts", bundle]
-    if args.ca_certificate:
-        command.extend(("--ca-certificate", args.ca_certificate.resolve()))
+               "--manifest", manifest, "--artifacts", bundle]
+    for option, value in (
+        ("endpoint", args.endpoint), ("ca-certificate", args.ca_certificate), ("discovery-uid", args.discovery_uid),
+        ("distribution-uid", args.distribution_uid), ("aether-cli", args.aether_cli), ("profile", args.profile),
+        ("email", args.email), ("password-file", args.password_file), ("registration-parent", args.registration_parent),
+        ("beta-check", args.beta_check),
+    ):
+        if value:
+            command.extend((f"--{option}", str(value)))
     run(command)
 
 
@@ -119,12 +132,19 @@ def main():
     prepare_parser.add_argument("--cmake-arg", action="append", default=[],
                                 help="extra CMake configuration argument (use --cmake-arg=-DNAME=VALUE)")
     prepare_parser.add_argument("--jobs", type=positive_integer, default=2)
+    prepare_parser.add_argument("--client", action="append", default=[], metavar="PLATFORM:ARTIFACT=PATH",
+                                help="include an existing platform build in the same release")
     prepare_parser.add_argument("--room-variant", choices=WORKERS,
                                 help="room build to package, defaults to v1 for release v1 and v2 otherwise")
     prepare_parser.set_defaults(action=prepare)
-    publish_parser.add_argument("--endpoint", required=True)
+    destination = publish_parser.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--endpoint")
+    destination.add_argument("--discovery-uid")
     publish_parser.add_argument("--app", required=True)
     publish_parser.add_argument("--ca-certificate", type=Path)
+    for option in ("distribution-uid", "aether-cli", "profile", "email", "password-file",
+                   "registration-parent", "beta-check"):
+        publish_parser.add_argument(f"--{option}")
     publish_parser.set_defaults(action=publish)
     args = parser.parse_args()
     try:

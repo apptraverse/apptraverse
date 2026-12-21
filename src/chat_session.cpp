@@ -141,6 +141,28 @@ class Room : public NodeFor<Room, SharedNode> {
   std::map<std::string,std::uint64_t> message_times;
 };
 
+class HostedRoom : public NodeFor<HostedRoom, Room> {
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::HostedRoom", HostedRoom, Room, 0)
+ protected:
+  HostedRoom() = default;
+
+ public:
+  explicit HostedRoom(ae::ObjProp prop) : NodeFor{prop} {}
+  AE_OBJECT_REFLECT(AE_MMBR(replica_uid))
+  template <typename Dnv>
+  void Load(ae::Version<0>, Dnv& d) { d(base_, replica_uid); }
+  template <typename Dnv>
+  void Save(ae::Version<0>, Dnv& d) const { d(base_, replica_uid); }
+
+  std::string replica_uid;
+};
+
+std::string_view HostedReplica(Room const& room) {
+  return room.GetClassId() == HostedRoom::kClassId
+      ? static_cast<HostedRoom const&>(room).replica_uid
+      : std::string_view{};
+}
+
 class TextEvent : public EventFor<Room, TextEvent> {
   APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::TextEvent", TextEvent, Event, 0)
  protected:
@@ -501,6 +523,7 @@ void Application::Apply(IdentityEvent const& event) {
 }
 APPTRAVERSE_REGISTER(Participant);
 APPTRAVERSE_REGISTER(Room);
+APPTRAVERSE_REGISTER(HostedRoom);
 APPTRAVERSE_REGISTER(TextRoom);
 APPTRAVERSE_REGISTER(AppendTextEvent);
 APPTRAVERSE_REGISTER(RemoveParticipantEvent);
@@ -697,6 +720,7 @@ class ChatLink final : public IByteLink {
 struct ChatSession::Impl {
   bool shared_text{};
   bool managed_room_relay{};
+  std::string managed_room_replica;
   bool text_view_attached{};
   std::map<std::string, std::optional<std::int64_t>> text_received;
   std::function<void(bool)> leaving;
@@ -707,6 +731,15 @@ struct ChatSession::Impl {
   std::uint32_t RoomClass() const {
     return shared_text ? TextRoom::kClassId : Room::kClassId;
   }
+
+  bool RoomRelays(Room const& room,
+                  std::optional<std::string_view> endpoint = std::nullopt) const {
+    auto const replica = HostedReplica(room);
+    if (replica.empty() && !managed_room_relay) return false;
+    return !endpoint || *endpoint == room.host_uid ||
+        (!replica.empty() && *endpoint == replica);
+  }
+
   std::string push_service, push_token;
   std::string registered_token;
   std::uint8_t push_registration_method{1};
@@ -829,7 +862,8 @@ struct ChatSession::Impl {
       return nullptr;
     }
     auto held = domain->Find(app->room.id());
-    if (!held || held->GetClassId() != RoomClass()) {
+    if (!held || (held->GetClassId() != RoomClass() &&
+                  (shared_text || held->GetClassId() != HostedRoom::kClassId))) {
       return nullptr;
     }
     return held.as<Room>();
@@ -1190,17 +1224,17 @@ struct ChatSession::Impl {
         // Rebuild retries from the delivery obligations in the native graph.
         native->EndpointId(), [this] { return CommitReplica(); });
     if (checkpoint_policy && !sync->EnableRecoverableDelivery(*checkpoint_policy)) return false;
-    if (managed_room_relay && !shared_text) {
-      sync->SetRelayAuthority([this](SharedNode const& node,
-                                     SharedSyncMessage const& message) -> std::string_view {
+    if (!shared_text) {
+      sync->SetRelayPolicy([this](SharedNode const& node, SharedSyncMessage const& message,
+                                  std::optional<std::string_view> endpoint) {
         auto const* room = CurrentRoom();
         auto const root = message.graph.layers.find(message.graph.root_id);
         if (!room || room->obj_id != node.obj_id ||
             root == message.graph.layers.end() || !root->second ||
             !root->second->contains(TextEvent::kClassId)) {
-          return {};
+          return false;
         }
-        return room->host_uid;
+        return RoomRelays(*room, endpoint);
       });
     }
     if (!app->BindRoomOrigins(*sync, backing)) {
@@ -1212,8 +1246,9 @@ struct ChatSession::Impl {
       sync->RegisterNode(app->room);
       Observe(*app->room);
       auto const* room = CurrentRoom();
-      if (managed_room_relay && !shared_text && room &&
-          room->host_uid == native->EndpointId() &&
+      if (room && !managed_room_replica.empty() &&
+          HostedReplica(*room) != managed_room_replica) return false;
+      if (!shared_text && room && RoomRelays(*room, native->EndpointId()) &&
           !sync->RecoverRetainedRelays(room->obj_id, [](Event const& event, std::string_view author) {
             // Normal chat never modifies a text event or its participant/link
             // after admission. Membership events need their original frame.
@@ -1242,6 +1277,10 @@ struct ChatSession::Impl {
     Room::ptr room;
     if (shared_text) {
       room = TextRoom::ptr::Create(ae::CreateWith{*domain});
+    } else if (!managed_room_replica.empty()) {
+      auto hosted = HostedRoom::ptr::Create(ae::CreateWith{*domain});
+      hosted->replica_uid = managed_room_replica;
+      room = std::move(hosted);
     } else {
       room = Room::ptr::Create(ae::CreateWith{*domain});
     }
@@ -1249,6 +1288,11 @@ struct ChatSession::Impl {
     room->host_uid = native->EndpointId();
     room->participants = {host};
     room->links = {host->link};
+    if (!shared_text && !managed_room_replica.empty()) {
+      auto replica = MakeParticipant(*domain, managed_room_replica, "Silent replica");
+      room->participants.push_back(replica);
+      room->links.push_back(replica->link);
+    }
     SharedSyncRuntime::InitializeLocalState(*room);
     InitializeRuntimeNode(*room);
     Observe(*room);
@@ -1920,6 +1964,9 @@ void ChatSession::CheckpointState(
 }
 void ChatSession::EnableSharedText() { impl_->shared_text = true; }
 void ChatSession::EnableManagedRoomRelay() { impl_->managed_room_relay = true; }
+void ChatSession::SetManagedRoomReplica(std::string uid) {
+  impl_->managed_room_replica = std::move(uid);
+}
 void ChatSession::AppendText(std::string line, std::function<void(bool)> committed) {
   auto reject = [committed] { committed(false); };
   impl_->Enqueue([impl = impl_.get(), line = std::move(line),
