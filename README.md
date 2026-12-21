@@ -33,6 +33,21 @@ when authoring controls or adapters. For updates and rollback, follow the
 
 Dependencies are fetched with [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake). No other package managers are used.
 
+## Start a managed Shared Node app
+
+Generate an independent chat project on Linux x64 or WSL:
+
+```sh
+python3 tools/create_managed_chat_project.py ../my-chat
+cd ../my-chat
+python3 release.py prepare v1
+```
+
+The project builds a terminal client and headless room, checks offline sync, and
+prepares a managed release for the Distribution Service. The
+[starter guide](examples/managed_chat_starter/README.md) covers publishing and
+connecting to a provisioned room.
+
 ## Build
 
 ```bash
