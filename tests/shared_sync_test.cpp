@@ -1192,6 +1192,26 @@ void TestFastAckRecoversFromLastSavedCheckpoint() {
   pair.Equal(id, 3);
 }
 
+void TestResumeReplaysAcknowledgedRetainedEventAfterRollback() {
+  Pair pair{true, {}, SharedSyncCheckpointPolicy{.interval = std::chrono::microseconds{0}}};
+  auto const id = pair.AddRoom();
+  pair.Bootstrap(id);
+  pair.ResumeReceiver(id, 0);
+  auto const archived = pair.disk_b.storage;
+  auto const event = pair.h->Append(id, "|acknowledged-before-rollback", 100);
+  pair.Service(10);
+  pair.Drain();
+  CHECK(!pair.h->Peer(id, "B").FindPending(event));
+  pair.Equal(id, 1);
+  pair.disk_b.storage = archived;
+  pair.RestartB();
+  pair.ResumeReceiver(id, kRetry);
+  pair.Service(2 * kRetry);
+  pair.Drain();
+  pair.Equal(id, 1);
+  CHECK(!pair.h->Peer(id, "B").FindPending(event));
+}
+
 void TestCheckpointIntervalBatchesReceiptsAndProgress() {
   Pair pair{true, {}, SharedSyncCheckpointPolicy{
       .interval = std::chrono::microseconds{50}, .publish_progress = true}};
@@ -1768,6 +1788,7 @@ int main() {
   apptraverse::test::TestZeroCheckpointIntervalSavesBeforeEachReceipt();
   apptraverse::test::TestDisabledCheckpointNeverConfirmsUnsavedEvents();
   apptraverse::test::TestCheckpointIntervalAllowsLegacySenderWithoutResume();
+  apptraverse::test::TestResumeReplaysAcknowledgedRetainedEventAfterRollback();
   apptraverse::test::TestFastAckReopensSessionAfterSenderRestart();
   apptraverse::test::TestRefusedSendDoesNotStartAckTimeout();
   apptraverse::test::TestSynchronousPrefixAckStopsCurrentRetries();

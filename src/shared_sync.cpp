@@ -1755,6 +1755,44 @@ bool SharedSyncRuntime::OnRecovery(std::string const& source,
     case SharedSyncKind::ResumeConfirm:
       if (state.proposed.id == message.session_id && state.proposed.challenge == message.packet_id) {
         if (!ApplySaved(*node, *peer, message.saved_prefixes)) return false;
+        // A new session advertises the receiver's actual checkpoint. A receipt
+        // from an earlier session cannot suppress replay above that checkpoint.
+        bool replay_queued = false;
+        for (auto const& record : node->journal) {
+          auto const id = record.event.id();
+          auto const* stamp = node->local_state->FindStreamEvent(id);
+          if (!stamp || stamp->author_uid == source || !peer->HasDelivered(id) ||
+              peer->FindPending(id)) continue;
+          auto const covered = std::any_of(message.saved_prefixes.begin(), message.saved_prefixes.end(),
+              [&](auto const& cursor) {
+                if (cursor.author_uid != stamp->author_uid || cursor.index < stamp->index) return false;
+                auto const* boundary = node->local_state->FindStreamIndex(cursor.author_uid, cursor.index);
+                return boundary && boundary->timestamp_us == cursor.timestamp_us;
+              });
+          if (covered) continue;
+          if (stamp->author_uid == local_endpoint_) {
+            auto const* saved = node->local_state->FindLocalFrame(id);
+            if (!saved || peer->FindPending(saved->packet_id)) continue;
+            peer->QueuePacket(*saved);
+          } else {
+            SharedSyncMessage event;
+            event.node_id = message.node_id;
+            event.packet_id = id;
+            event.event_id = id;
+            event.timestamp_us = stamp->timestamp_us;
+            event.stamp = *stamp;
+            if (!CaptureSharedGraph(*record.event, event.graph) ||
+                !RelayAllowed(*node, event, local_endpoint_)) continue;
+            SharedPendingPacket packet;
+            packet.packet_id = id;
+            packet.event_id = id;
+            packet.stamp = *stamp;
+            if (!SerializeSharedSyncMessage(event, packet.bytes)) return false;
+            peer->QueuePacket(std::move(packet));
+          }
+          replay_queued = true;
+        }
+        if (replay_queued && !PersistState()) return false;
         state.sending = state.proposed;
         state.proposed = {};
         std::erase_if(next_send_, [&](auto const& item) {
