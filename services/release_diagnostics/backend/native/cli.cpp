@@ -28,6 +28,12 @@ int main(int argc, char** argv) {
   positional.insert(positional.end(), argv + first, argv + argc);
   argc = static_cast<int>(positional.size()); argv = positional.data();
   if (check_input && argc != 1) return 2;
+#ifdef NOTE_DISTRIBUTION_CLI
+  if (argc > 1 && std::string_view{argv[1]} == "distribution-discover") {
+    if ((argc != 4 && argc != 5) || password_stdin || !password_file.empty()) return 2;
+    return DiscoverDistributionServices(argv[2], argv[3], argc == 5 ? argv[4] : "", std::move(registration_parent));
+  }
+#endif
   bool const help = argc == 2 && std::string_view{argv[1]} == "--help";
   if ((argc < 6 && !check_input) || help) {
     auto& usage = help ? std::cout : std::cerr;
@@ -35,6 +41,11 @@ int main(int argc, char** argv) {
                  "Commands: create APP, grant EMAIL ROLE, dashboard, write TEXT, read,\n"
                  "publish PLATFORM VERSION FILE SHA256 CHANNEL, download PLATFORM CHANNEL OUTPUT,\n"
 #ifdef NOTE_DISTRIBUTION_CLI
+                 "Discovery: simplenote_cli [--registration-parent UID] distribution-discover DISCOVERY_UID PROFILE [SERVICE]\n"
+                 "distribution-publish-managed RELEASE SHA256 ENVELOPE [BETA_CHECK],\n"
+                 "distribution-beta balance|issue|inspect|redeem-change|dispute|cancel|fund-hosting [arguments...],\n"
+                 "distribution-stats [INSTANCE_UID],\n"
+                 "hosting-deploy DEPLOYMENT_ID RELEASE REPLICAS SPREAD [PEER_UID...], hosting-status DEPLOYMENT_ID,\n"
                  "distribution-publish PUBLICATION APP_STORE_DIR, distribution-manifest stable|beta [OUTPUT_CATALOG],\n"
                  "distribution-select stable|beta EXPECTED_OR_none PUBLICATION, distribution-rollback CHANNEL EXPECTED PUBLICATION,\n"
 #endif
@@ -95,7 +106,7 @@ int main(int argc, char** argv) {
   };
   if (command == "register") return 0;
 #ifdef NOTE_DISTRIBUTION_CLI
-  if (command.starts_with("distribution-")) {
+  if (command.starts_with("distribution-") || command.starts_with("hosting-")) {
     std::vector<std::string> arguments(argv + 6, argv + argc);
     return DistributionCli(command, arguments, request, call, response);
   }

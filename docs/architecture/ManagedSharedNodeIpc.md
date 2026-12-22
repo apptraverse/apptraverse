@@ -91,6 +91,18 @@ restored an older local checkpoint. Other peers can relay a copy for receipt
 only after the recipient has verified that event from its authenticated origin.
 Default SharedSync deployments retain their existing direct-author checks.
 
+For a room with two active silent nodes, use distinct hosted UIDs and separate
+checkpoints. Configure the founding worker with
+`APPTRAVERSE_APP_CHAT_REPLICA_UID` and the second worker with
+`APPTRAVERSE_APP_CHAT_JOIN_UID` set to the founding UID. Clients first join
+through the founding UID and learn the second from the authenticated room
+state, including when that worker is still stopped. SharedSync exchanges
+events between the two room members and preserves their original identities.
+The saved receipt of each node describes its own durable snapshot prefix.
+Host placement may put those UIDs on separate sites without sharing their
+storage. Clients that already joined keep their room identities across an
+outage and can communicate through the remaining replica.
+
 The room can also rebuild missing delivery obligations for retained text events
 in pre-relay checkpoints. The chat only opts in its immutable text events for
 that recovery. The public IPC smoke test can use a pre-relay executable through
@@ -112,17 +124,23 @@ mkdir -p build/chat-release
 cp examples/shared_node_chat/managed-release.json build/chat-release/manifest.json
 cp build/shared_node_chat_managed build/chat-release/shared-node
 python3 tools/publish_managed_shared_node.py \
-  --endpoint "$APPTRAVERSE_PUBLISH_ENDPOINT" --app "$APPTRAVERSE_APP_ID" \
-  --manifest build/chat-release/manifest.json
+  --discovery-uid "$APPTRAVERSE_DISCOVERY_UID" --app "$APPTRAVERSE_APP_ID" \
+  --profile .profiles/publisher --email "$PUBLISHER_EMAIL" \
+  --password-file "$PUBLISHER_PASSWORD_FILE" --manifest build/chat-release/manifest.json
 ~~~
 
-Use the publication token for your provisioned application in
-`APPTRAVERSE_PUBLISH_TOKEN`. With a local CA, give the publisher's public CA
-file to `--ca-certificate`. The sample manifest starts the room as an
-always-on instance. Configure the host to allow both client UIDs and start
-the trusted room gateway on the assigned Æthernet identity. The workers
-continue to exchange packets over IPC. Run the server worker in gVisor using
-the host's restore and ready protocol described above.
+Pin `--distribution-uid` throughout a publication when discovery advertises
+several writers. When the provisioned service uses beta credits, prepare
+the exact envelope first, obtain a check for that envelope and pass
+`--envelope` and `--beta-check`. An existing HTTPS stand can use
+`--endpoint` with `APPTRAVERSE_PUBLISH_TOKEN` and its public CA.
+
+Publishing creates an immutable release. The hosting provider separately
+installs the release, provisions the gateway UIDs and configures allowed
+peers and resource limits. The sample manifest starts the worker as always-on.
+For wake-on-message, set `sharedNode.alwaysOn` to false and route ingress
+through the trusted gateway or hosting wake interface. Run the worker under
+gVisor using the restore and ready protocol above.
 
 For the update, stage `build/shared_node_chat_managed_v2` as `shared-node` in a
 new release and set its manifest release to `v2`. Both releases use native

@@ -94,6 +94,10 @@ partition is still RAM-backed and persisted only at the lifecycle boundary.
 
 ## SharedNode task — 2026-11-11
 
+For released Shared Nodes, evolve checkpoint state by adding native object
+layers. Treat bidirectional checkpoint readability and post-Ready rollback as
+release acceptance criteria. See [Distribution canon](docs/architecture/DistributionCanon.md).
+
 The user explicitly authorized new SharedNode implementation in a separate
 branch from main, beginning with native serialization and headless memory
 tests. `feature/shared-node-native-memory` owns this opt-in extension; its

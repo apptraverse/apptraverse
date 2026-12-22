@@ -20,6 +20,14 @@ FetchContent_Declare(AppTraverse
 )
 FetchContent_MakeAvailable(AppTraverse)
 
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  include(CheckCXXCompilerFlag)
+  check_cxx_compiler_flag(-frelaxed-template-template-args STARTER_HAS_RELAXED_TEMPLATES)
+  if(STARTER_HAS_RELAXED_TEMPLATES)
+    target_compile_options(aether PUBLIC -frelaxed-template-template-args)
+  endif()
+endif()
+
 add_executable(starter_chat client.cpp)
 target_link_libraries(starter_chat PRIVATE apptraverse_shared_chat_session apptraverse_shared_aether)
 target_compile_definitions(starter_chat PRIVATE APPTRAVERSE_CHAT_DEFAULT_MANAGED_ROOM)

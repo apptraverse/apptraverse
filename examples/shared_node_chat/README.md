@@ -15,7 +15,33 @@ the normal window rectangle, preferred monitor and maximized state.
 
 The managed Linux targets demonstrate a headless room in gVisor, alternating
 terminal clients, and an upgrade that adds reactions while retaining history.
+
+To exercise native checkpoint evolution as part of that upgrade, build the
+candidate with `-DAPPTRAVERSE_CHAT_ROOM_LAYER_V1=ON`. This adds a native
+`Room` layer and leaves the existing layer layout and managed checkpoint
+format unchanged. Build the baseline in a separate CMake build directory with
+the option off. Use the two executables in the managed chat release test to
+check both checkpoint read directions, including history saved by the candidate.
 [Build and publish the managed chat](../../docs/architecture/ManagedSharedNodeIpc.md#publish-the-managed-chat-example).
+For a room with two active silent replicas, deploy the same managed Linux ELF
+twice with distinct Æthernet UIDs and separate checkpoint storage. On the copy
+that creates the room, set `APPTRAVERSE_APP_CHAT_REPLICA_UID` to the other
+copy's UID. On the other copy, set `APPTRAVERSE_APP_CHAT_JOIN_UID` to the
+founding copy's UID. The same values are accepted as `--replica UID` and
+`--join UID` for a direct IPC invocation. The replicas and participants must
+be allowed to exchange traffic through the room's gateways.
+
+The founding copy registers the second UID in the initial room graph and
+admits participants using the normal SharedSync join. The second copy also
+joins through SharedSync when it starts and receives its own local replica.
+Participants on all six platforms join using the founding UID and learn the
+second UID from that graph even if the second copy is still asleep. Both copies
+actively receive, checkpoint and relay Events, preserving the original author
+and Event ID. An already admitted client with its checkpoint can receive
+missed messages while either silent copy is offline. Fresh admission requires
+the founding UID. Use builds that support two-copy rooms on all participants
+before creating such a room.
+
 To start an independent project with a pinned AppTraverse dependency, run
 `python3 tools/create_managed_chat_project.py /path/to/new-chat` from the
 AppTraverse checkout. The [starter guide](../managed_chat_starter/README.md)
@@ -32,7 +58,9 @@ the transport SDK. Build these targets explicitly.
   supply into a headless mirror and transfers USER between two isolated profiles.
 - `apptraverse_shared_chat_win32_local_test ANOTHER_NEW_DIRECTORY` uses real
   HWNDs and two in-memory peers. It verifies accessible names, delivery, scroll
-  restoration after reconnect, window maximization and appearance.
+  restoration after reconnect, window maximization and appearance with RAM-only
+  chat state. Add `--checkpoint` to verify visible transcript restoration from
+  the default checkpoint with its peer stopped.
 
 Use a distinct, absent directory for each invocation. The two session fixtures
 consume the embedded UI supply. The network acceptance runner also passes
@@ -97,6 +125,12 @@ application and delivery ledger have the installation's LOCAL owner. A USER
 export consists of the room-owned records from this checkpoint. Use a fresh
 fixture profile for the current format and retain any earlier
 `replica/user.bin` with the build that authored it.
+
+The fixture `apptraverse_shared_chat_embedded_test` covers two silent
+copies and two clients over the in-memory transport. It alternates the client
+sessions, persists the second copy's undelivered reply, restarts that copy,
+and checks recovery without resetting the recipient's profile or duplicating
+the message.
 
 On Windows and GTK an ordinary Debug run builds a fresh UI graph under
 `debug-run-*`. Pass `--load-only` to use the embedded S0 supply and reopen
@@ -431,7 +465,9 @@ GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a sh -c '
 ```
 
 The same fixture accepts a Wayland display and drives GTK entry activation
-through the native widget APIs.
+through the native widget APIs. It uses RAM-only chat state by default.
+Pass `--checkpoint` after the profile path to test cold restoration of the
+visible GTK transcript from a default native checkpoint with its peer stopped.
 
 The Web helper
 `tools/shared_chat_web_generic_test.py --url CHAT_URL --profile-dir NEW_BROWSER_PROFILE`

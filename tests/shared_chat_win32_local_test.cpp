@@ -146,8 +146,12 @@ void Send(Peer& peer, wchar_t const* text, bool via_enter) {
 
 int wmain(int argc, wchar_t** argv) {
   apptraverse::EnableNoninteractiveCrt();
-  Require(argc == 2 && !std::filesystem::exists(argv[1]),
-          "Usage: apptraverse_shared_chat_win32_local_test NEW_PROFILE");
+  bool const checkpoint = argc == 3 && std::wstring_view{argv[2]} == L"--checkpoint";
+  Require((argc == 2 || checkpoint) && !std::filesystem::exists(argv[1]),
+          "Usage: apptraverse_shared_chat_win32_local_test NEW_PROFILE [--checkpoint]");
+  Require(_putenv_s("APPTRAVERSE_SHARED_NODE_CHECKPOINT_INTERVAL_MS",
+                    checkpoint ? "" : "disabled") == 0,
+          "Cannot configure chat fixture checkpoint policy");
   Require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)),
           "Cannot initialize Win32 accessibility");
   auto profile = std::filesystem::absolute(argv[1]);
@@ -187,6 +191,26 @@ int wmain(int argc, wchar_t** argv) {
       }
       return true;
     });
+    if (checkpoint) {
+      auto const expected = client.session.Mirror()->connection.messages;
+      client.session.Stop();
+      host.session.Stop();
+      Peer reopened{profile / "client", "FixtureClient", false, hub, kClientId, kHostId};
+      Until(reopened, nullptr, "Restoring the Win32 transcript from the local checkpoint", [&] {
+        reopened.window = FindWindowW(kWindowClass, L"SharedNode Chat - FixtureClient");
+        auto const* model = reopened.session.Mirror();
+        if (!reopened.window || !model || model->connection.messages != expected) return false;
+        wchar_t text[512]{};
+        GetWindowTextW(reopened.Control(kMessagesControl), text, 512);
+        std::wstring_view value{text};
+        return value.find(L"Win32 host") != value.npos &&
+               value.find(L"Win32 client") != value.npos;
+      });
+      reopened.session.Stop();
+      CoUninitialize();
+      std::cout << "PASS Win32 visible transcript restored from default checkpoint\n";
+      return 0;
+    }
     std::string long_message;
     for (int line = 0; line < 55; ++line)
       long_message += "Numbered line " + std::to_string(line) +
