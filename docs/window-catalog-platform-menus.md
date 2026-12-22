@@ -9,7 +9,7 @@ select controls.
 WindowCatalog exposes two groups:
 
 - Theme: From system, Light, Dark, Soft dark.
-- Language: English, English (language endonyms)
+- Language: `English`, `Русский` (language endonyms).
 
 On macOS the groups are in the native menu bar for the focused catalogue
 window. On iOS the gear in the catalogue opens a Settings sheet that contains

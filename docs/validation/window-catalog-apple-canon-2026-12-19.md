@@ -320,7 +320,7 @@ native List selection.
 
 **PASS for the mounted selection and activation paths.** In a fresh Russian
 catalog, the selection binding selected a closed row and activating the
-mounted `Open` button opened that row's window. The backend lifecycle
+mounted `Открыть` button opened that row's window. The backend lifecycle
 test also passed in 2.33 s. **BLOCKED for dispatching AX Press itself.**
 The in-process accessibility tree returned no SwiftUI row, and the external
 command-line AX probe had no Accessibility permission. The fixture reported
