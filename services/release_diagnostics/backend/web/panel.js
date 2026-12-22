@@ -163,6 +163,7 @@ form('diagnostics', async fields => {
     $('diagnostics-status').textContent = summary.status === 'ready' ?
       'Matched explicit product, emitter UID and build commit bindings for ' + app + ' / ' + platform + ' / ' + version + '.' :
       'No matching telemetry has been captured for this explicitly configured release.';
+    if (summary.attribution_scope === 'build') $('diagnostics-status').textContent += ' Historical records have build scope; release context is unavailable.';
     $('diagnostics-time').textContent = 'Keeper receipt window: ' + summary.receipt_from + ' — ' + summary.receipt_to +
       '. Exported: ' + summary.generated_at + '. Latest receipt: ' + (summary.latest_received || 'none') + '.';
     notify('Release diagnostics loaded.');

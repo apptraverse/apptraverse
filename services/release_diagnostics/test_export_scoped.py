@@ -103,6 +103,39 @@ class ExportIsolation(unittest.TestCase):
         self.assertEqual(result[0]["matched_records"], 2)
         self.assertEqual(enrolled_bindings(apps)[0]["source_uid"], self.one["source_uid"])
 
+    def test_delayed_cross_release_epochs_do_not_follow_receipt_time(self):
+        a, b = "a" * 64, "b" * 64
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("ALTER TABLE records ADD COLUMN build_id TEXT DEFAULT ''")
+            db.execute("UPDATE records SET build_id=?,received=190 WHERE id=1", (a,))
+            db.execute("INSERT INTO records VALUES(7,'editor','10000000000000000000000000000001','rev-a','apptraverse','log','info',90,17,'new-r1-arrives-first',0,'{}',?)", (b,))
+            db.commit()
+        apps = self.root / "epoch-service/apps"
+        def record(path, strings, timestamp=None):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = struct.pack("<Q", 2)
+            for value in strings:
+                raw = value.encode()
+                data += struct.pack("<Q", len(raw)) + raw
+            if timestamp is not None:
+                data += struct.pack("<Q", timestamp)
+            path.write_bytes(data)
+        for release, epoch in [("r0", a), ("r1", b)]:
+            common = ["shared-editor", "windows", release, "editor"]
+            record(apps / "shared-editor/telemetry-builds/windows" / release, common + ["rev-a", epoch])
+            record(apps / "shared-editor/telemetry-bindings/windows" / release / self.one["source_uid"],
+                   common + [self.one["source_uid"], "rev-a", epoch], 120)
+        output = self.root / "epoch-exports"
+        export(self.db, None, output, 0, 200, enrollments=apps)
+        old = self.details(output / "shared-editor/windows/r0")
+        new = self.details(output / "shared-editor/windows/r1")
+        self.assertEqual([row["message"] for row in old["records"]], ["own"])
+        self.assertEqual([row["message"] for row in new["records"]], ["new-r1-arrives-first"])
+        self.assertEqual(old["attribution_scope"], "release")
+        self.assertEqual(new["attribution_scope"], "release")
+        # Unscoped historical metrics were not relabeled to either latest R.
+        self.assertEqual(old["total_records"] + new["total_records"], 2)
+
     def test_enrollment_path_cannot_reassign_another_sender(self):
         apps, path = self.enrollment()
         path.rename(path.with_name("10000000-0000-0000-0000-000000000002"))

@@ -52,7 +52,10 @@ def _bindings(content):
                 not isinstance(commit, str) or not commit or len(commit) > 256:
             raise ValueError("Each binding requires exact product and build_commit")
         source = str(uuid.UUID(binding["source_uid"]))
-        key = product, source, commit
+        build_id = binding.get("build_id")
+        if build_id is not None and (not isinstance(build_id, str) or not re.fullmatch(r"[0-9a-f]{64}", build_id)):
+            raise ValueError("Invalid exact deployment build_id")
+        key = product, source, commit, build_id
         target = app, platform, release
         if key in assigned:
             if assigned[key] == target:
@@ -108,21 +111,29 @@ def enrolled_bindings(apps):
         if not within(path.resolve(), apps):
             raise ValueError("Enrollment path escapes the trusted service store")
         record = NativeRecord(path)
-        if record.number() != 1:
+        schema = record.number()
+        if schema not in {1, 2}:
             raise ValueError("Unsupported native enrollment schema")
         app, platform, release, product, source, commit = [record.text() for _ in range(6)]
+        build_id = record.text() if schema == 2 else None
         record.number()  # Enrollment receipt seconds, independent from telemetry clocks.
         record.done()
         if (app, platform, release, source) != (
                 path.parents[3].name, path.parents[1].name, path.parent.name, path.name):
             raise ValueError("Enrollment scope does not match its service path")
         declaration = NativeRecord(apps / app / "telemetry-builds" / platform / release)
-        if declaration.number() != 1 or [declaration.text() for _ in range(5)] != \
+        declaration_schema = declaration.number()
+        if declaration_schema != schema or [declaration.text() for _ in range(5)] != \
                 [app, platform, release, product, commit]:
             raise ValueError("Enrollment is not backed by the published build declaration")
+        if schema == 2 and declaration.text() != build_id:
+            raise ValueError("Enrollment deployment epoch does not match its declaration")
         declaration.done()
-        entries.append(dict(application=app, platform=platform, release=release,
-                            product=product, source_uid=source, build_commit=commit))
+        entry = dict(application=app, platform=platform, release=release,
+                     product=product, source_uid=source, build_commit=commit)
+        if build_id is not None:
+            entry["build_id"] = build_id
+        entries.append(entry)
     return entries
 
 
@@ -161,15 +172,23 @@ def export(database, binding_file, output, since=0, until=None, max_rows=500, en
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
+        has_build_id = "build_id" in {row[1] for row in db.execute("PRAGMA table_info(records)")}
         for (app, platform, release), emitters in sorted(groups.items()):
             rows = []
             log_records = metric_records = metric_samples = total_records = 0
             levels, modules, sources = Counter(), Counter(), set()
             latest_received = None
-            for product, source, commit in emitters:
+            for product, source, commit, build_id in emitters:
                 where = ("product=? AND (source=? OR source=?) AND commit_id=? "
                          "AND module<>'aether' AND received>=? AND received<=?")
                 args = product, source, uuid.UUID(source).hex, commit, since, until
+                if build_id is not None:
+                    if not has_build_id:
+                        continue  # No release-context fallback into a historical index.
+                    where += " AND build_id=?"
+                    args += (build_id,)
+                elif has_build_id:
+                    where += " AND COALESCE(build_id,'')=''"  # Legacy build-only rows, never new release epochs.
                 for row in db.execute("SELECT kind,level,COUNT(*) n,SUM(samples) samples,"
                                       "MAX(received) latest FROM records WHERE " + where +
                                       " GROUP BY kind,level", args):
@@ -196,7 +215,8 @@ def export(database, binding_file, output, since=0, until=None, max_rows=500, en
                           binding_reference=binding_reference,
                           receipt_from=stamp(since), receipt_to=stamp(until),
                           time_basis="received is keeper receipt time; time_us is the emitter clock",
-                          attribution="explicit product, source UID and build commit only")
+                          attribution="explicit product, source UID, source commit and deployment build id",
+                          attribution_scope="release" if all(entry[3] for entry in emitters) else "build")
             summary = dict(shared, status="ready" if total_records else "no-matching-telemetry",
                            log_records=log_records, error_records=levels["error"],
                            warning_records=levels["warning"],

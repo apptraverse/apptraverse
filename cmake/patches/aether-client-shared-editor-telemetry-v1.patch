@@ -1,0 +1,172 @@
+--- a/aether/telemetry_namespaces.h
++++ b/aether/telemetry_namespaces.h
+@@ -7,7 +7,14 @@
+ #include <vector>
+ #include "aether-miscpp/reflect/reflect.h"
+ #include "aether-tele/raw/backend.h"
++#define AE_SHARED_EDITOR_TELEMETRY_REQUEST_API 1
+ namespace ae {
++struct TeleStatisticsArchive;
++// Runtime-only hooks. Dispatch happens on the requesting SDK context thread.
++bool RegisterProductTelemetryRequest(void const* context, std::function<void()> callback);
++void UnregisterProductTelemetryRequest(void const* context);
++bool DispatchProductTelemetryRequest(void const* context);
++TeleStatisticsArchive SdkTelemetryRequestSnapshot();
+ struct TelemetryProductInfo {
+   std::string product, commit, build_id, manifest_json;
+   AE_REFLECT_MEMBERS(product, commit, build_id, manifest_json)
+--- a/aether/telemetry_namespaces.cpp
++++ b/aether/telemetry_namespaces.cpp
+@@ -1,11 +1,13 @@
+ // Copyright 2026 Aethernet Inc. Licensed under the Apache License, Version 2.0.
+ #include "aether/telemetry_namespaces.h"
+ #include <cstdlib>
++#include <algorithm>
+ #include <map>
+ #include <mutex>
+ #include <stdexcept>
+ #include <utility>
+ #include "aether/aether_tele.h"
++#include "aether/tele_statistics_backend.h"
+ #if AE_OBJECTS_RAW_TELE
+ #  include "aether-objects/telemetry.h"
+ #endif
+@@ -29,6 +31,7 @@
+   std::map<std::string, Entry> entries;
+   std::map<std::string, TelemetryCatalogInfo> catalogs;
+   TelemetryProductInfo product;
++  std::map<void const*, std::function<void()>> requests;
+ };
+ Registry& State() {
+   static Registry state;
+@@ -94,7 +97,7 @@
+ void ConfigureProductTelemetry(std::string product, std::string commit,
+                                std::string build_id,
+                                std::string manifest_json) {
+-  if (product != "apptraverse-app" && product != "aeroadmin-chat") {
++  if (product != "apptraverse-app" && product != "aeroadmin-chat" && product != "shared-editor") {
+     telemetry_namespaces_internal::InvalidConfiguration(
+         "Unknown telemetry product");
+   }
+@@ -106,6 +109,38 @@
+   auto lock = std::scoped_lock{state.mutex};
+   state.product = {std::move(product), std::move(commit), std::move(build_id),
+                    std::move(manifest_json)};
++}
++bool RegisterProductTelemetryRequest(void const* context, std::function<void()> callback) {
++  if (!context || !callback) return false;
++  auto& state = telemetry_namespaces_internal::State();
++  auto lock = std::scoped_lock{state.mutex};
++  return state.requests.emplace(context, std::move(callback)).second;
++}
++void UnregisterProductTelemetryRequest(void const* context) {
++  auto& state = telemetry_namespaces_internal::State();
++  auto lock = std::scoped_lock{state.mutex};
++  state.requests.erase(context);
++}
++bool DispatchProductTelemetryRequest(void const* context) {
++  std::function<void()> callback;
++  {
++    auto& state = telemetry_namespaces_internal::State();
++    auto lock = std::scoped_lock{state.mutex};
++    auto found = state.requests.find(context);
++    if (found == state.requests.end()) return false;
++    callback = found->second;
++  }
++  callback();
++  return true;
++}
++TeleStatisticsArchive SdkTelemetryRequestSnapshot() {
++  auto backend = AetherTeleSink::Instance().GetBackend();
++  if (!backend || backend->TypeToken() != TeleStatisticsBackend::StaticTypeToken()) return {};
++  auto snapshot = std::static_pointer_cast<TeleStatisticsBackend>(backend)->Snapshot();
++  std::erase_if(snapshot.spaces, [](auto const& entry) {
++    return entry.first != "aether" && entry.first != "objects";
++  });
++  return snapshot;
+ }
+ TelemetryProductInfo GetTelemetryProductInfo() {
+   auto& state = telemetry_namespaces_internal::State();
+--- a/aether/telemetry_delivery.cpp
++++ b/aether/telemetry_delivery.cpp
+@@ -20,7 +20,7 @@
+ }
+ }  // namespace telemetry_delivery_internal
+ bool ValidTelemetryProduct(std::string_view product) {
+-  return product == "apptraverse-app" || product == "aeroadmin-chat";
++  return product == "apptraverse-app" || product == "aeroadmin-chat" || product == "shared-editor";
+ }
+ bool ValidTelemetryArtifact(std::span<std::uint8_t const> artifact) {
+   if (artifact.size() < 14 || artifact.size() > kTelemetryMaxArtifactBytes ||
+--- a/aether/telemetry_capture.cpp
++++ b/aether/telemetry_capture.cpp
+@@ -251,6 +251,8 @@
+   constexpr std::size_t kPayloadBudget = 8 * 1024 * 1024;
+   std::string entries;
+   for (auto const& [name, space] : snapshot.spaces) {
++    // SDK namespaces keep their native server-requested SendTelemetry route.
++    if (product.product == "shared-editor" && name != "apptraverse" && name != "product.shared-editor") continue;
+     auto cursor = cursors[name];
+     std::uint64_t end = space.blocks.size();
+     if (!epochs_.empty()) {
+@@ -275,6 +277,17 @@
+     if (!catalog || !telemetry_capture_internal::Digest(*catalog) ||
+         !repository) {
+       return false;
++    }
++    if (product.product == "shared-editor") {
++      auto schema = telemetry_capture_internal::Text(*descriptor, "schema_sha256");
++      auto registered = RegisteredTelemetryCatalogs();
++      auto found = std::find_if(registered.begin(), registered.end(), [&](auto const& entry) {
++        return entry.name == name;
++      });
++      if (!schema || found == registered.end() || schema != found->schema ||
++          space.catalog != found->digest || (epochs_.empty() && *catalog != found->digest)) {
++        return false;  // Never relabel source-callsite-v1 or an unregistered map.
++      }
+     }
+     auto remaining = std::span<std::uint8_t const>{space.blocks}.subspan(
+         static_cast<std::size_t>(cursor),
+--- a/aether/tele_statistics.cpp
++++ b/aether/tele_statistics.cpp
+@@ -529,6 +529,7 @@
+     TelemetrySourceEpoch epoch;
+     epoch.source = loaded_state_.source;
+     for (auto const& [name, space] : loaded_state_.archive.spaces) {
++      if (epoch.source.product == "shared-editor" && name != "apptraverse" && name != "product.shared-editor") continue;
+       epoch.ends[name] = space.blocks.size();
+     }
+     if (!completed(epoch)) {
+--- a/aether/ae_actions/telemetry.cpp
++++ b/aether/ae_actions/telemetry.cpp
+@@ -241,7 +241,8 @@
+ void Telemetry::SendTelemetry() {
+   // These products route every namespace to their dedicated keeper. Keep the
+   // legacy server RPC for SDK consumers that have not selected a product route.
+-  if (!GetTelemetryProductInfo().product.empty()) {
++  auto const product = GetTelemetryProductInfo().product;
++  if (!product.empty() && product != "shared-editor") {
+     return;
+   }
+   if (send_queue_.busy()) {
+@@ -281,6 +282,9 @@
+ }
+ 
+ void Telemetry::OnRequestTelemetry(CloudServerConnection* server) {
++  if (GetTelemetryProductInfo().product == "shared-editor") {
++    static_cast<void>(DispatchProductTelemetryRequest(&ae_context_.aether()));
++  }
+   request_for_server_ = RequestTarget{server, server->server_id()};
+   SendTelemetry();
+ }
+@@ -291,7 +295,9 @@
+     return {};
+   }
+   auto statistics = TeleStatistics::ptr{ae_context_.aether().tele_statistics};
+-  return MakeTelemetryPayloads(statistics->backend()->Snapshot(),
++  auto snapshot = GetTelemetryProductInfo().product == "shared-editor"
++                      ? SdkTelemetryRequestSnapshot() : statistics->backend()->Snapshot();
++  return MakeTelemetryPayloads(snapshot,
+                                connection.stream_info().max_element_size,
+                                [&connection](std::size_t inner) {
+                                  return connection.AuthorizedApiCallSize(inner);
