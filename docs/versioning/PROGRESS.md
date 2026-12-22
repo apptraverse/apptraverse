@@ -1,3 +1,10 @@
+## Offline mailbox integrated with current main — 2026-12-22
+
+The optional RocksDB mailbox is integrated with current recovery, relay,
+peer admission and retry behavior. Six selected Windows Debug tests passed;
+the service and chat session linked. Empty service UID removes the decorator
+references from the transport object. Live cloud and other platforms were not
+run. See [verification](../validation/offline-mailbox-2026-12-22.md).
 ## Command Library — Windows Termemo example
 
 The [Command Library](../../examples/termemo/README.md) stores each command
