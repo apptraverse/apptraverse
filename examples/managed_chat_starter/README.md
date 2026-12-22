@@ -103,8 +103,9 @@ python3 release.py status demo-room --app "$APPTRAVERSE_APP_ID" \
   --email "$PUBLISHER_EMAIL" --password-file "$PUBLISHER_PASSWORD_FILE" --aether-cli "$CLI"
 ```
 
-Poll `status` until the deployment reports `phase: "ready"` and both entries in
-`replicas` report `phase: "running"`. After a service interruption, repeat
+Poll `status` at intervals of 10 seconds or more until the deployment reports
+`phase: "ready"` and both entries in `replicas` report `phase: "running"`.
+After a service interruption, repeat
 `deploy` with the same deployment ID, release, placement and peers to resume
 the existing request. Use the first replica's UID from the ready response as
 `ROOM_UID`. In Alice's client, type `join ROOM_UID` and `send hello`, then
