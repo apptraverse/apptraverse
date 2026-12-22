@@ -157,7 +157,7 @@ def check_transcript_scroll(page):
     transcript = control(page, 106)
     for label in ("first", "second"):
         message = "\n".join(
-            f"{label} {index:02d} Проверка 🌍 " + "wrapped text " * 6
+            f"{label} {index:02d} Check 🌍 " + "wrapped text " * 6
             for index in range(22)
         )
         peer_command(page, "_SharedFixturePeerSend", message)
@@ -227,9 +227,9 @@ def check_host(page, profile, evidence):
     expect(composer).to_have_value("native-caret")
     composer.press("Home")
     composer.press("ArrowRight")
-    peer_command(page, "_SharedFixturePeerSend", "fixture reply Привет 🌍")
+    peer_command(page, "_SharedFixturePeerSend", "fixture reply Hello 🌍")
     expect(transcript).to_have_value(
-        f"{PEER}: fixture reply Привет 🌍", timeout=30_000
+        f"{PEER}: fixture reply Hello 🌍", timeout=30_000
     )
     assert composer.evaluate("(el) => document.activeElement === el && el.selectionStart === 1")
     composer.press("Enter")

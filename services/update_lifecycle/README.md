@@ -1,35 +1,35 @@
-# Публикация и получение выпусков UpdateLab
+# Publishing and receiving UpdateLab releases
 
-`update_lab_pack publish` готовит каталог `catalog.bin`, полные образы,
-дельты и компоненты. Сценарии сборки Windows и Linux используют этот
-упаковщик. Классический UpdateLab по умолчанию читает локальный каталог.
-Укажите `-Provider <UID_Æther>` при запуске для получения обновлений через
-Æther. Оператор поставщика сообщает UID и ID приложения. [Руководство UpdateLab](../../docs/update_lab.md)
+`update_lab_pack publish` prepares the `catalog.bin` catalog, full images,
+deltas, and components. The Windows and Linux build scripts use this packer.
+Classic UpdateLab reads the local catalog by default. Pass `-Provider <Æther_UID>`
+at launch to receive updates over Æther. The provider operator supplies the
+provider UID and the application ID. [UpdateLab guide](../../docs/update_lab.md)
 
-## Публикация с Windows
+## Publishing from Windows
 
 ```powershell
 ./tools/publish_update_lifecycle.ps1 -Endpoint https://publish.example.org -App lifecycle-demo -Through 3
 ./tools/publish_update_lifecycle.ps1 -Endpoint https://publish.example.org -App lifecycle-artwork-presets -DevicePresets -NoBuild
 ```
 
-Для HTTPS-публикации нужен `curl.exe` 7.76 или новее. Получите токен
-приложения у оператора и передайте его через `APPTRAVERSE_PUBLISH_TOKEN`.
-`-CaCertificate` принимает доверенный корневой сертификат в формате PEM.
-`-NoBuild` использует готовые EXE, а `-LinuxBinaries` включает сборки из
-каталога `update-lab-package`. Режим, выбранный через `-BitmapCache` и
-`-DevicePresets`, должен совпадать с режимом приложения у оператора.
+Publishing over HTTPS requires `curl.exe` 7.76 or later. Obtain the application's
+token from the operator and set `APPTRAVERSE_PUBLISH_TOKEN` before publishing.
+`-CaCertificate` accepts a trusted root certificate in PEM format.
+`-NoBuild` uses existing executables. `-LinuxBinaries` includes builds from
+the `update-lab-package` directory. The mode selected with `-BitmapCache` and
+`-DevicePresets` must match the application's configured mode on the server.
 
-Для существующего SSH-процесса публикации скрипт принимает `-Remote USER@HOST`
-и `-IdentityFile`. Используйте хост и учётную запись, выданные оператором.
+For the existing SSH publishing process, the script accepts `-Remote USER@HOST`
+and `-IdentityFile`. Use the host and account issued by the operator.
 
-## Протокол публикации HTTPS
+## Protocol of publication of HTTPS
 
-`POST /v1/apps/<id>/publications` использует `Authorization: Bearer <token>`
-и тип содержимого `application/vnd.apptraverse.publication`. Тело содержит
-четырёхбайтовую длину UTF-8-манифеста в little-endian, JSON с полями `through`,
-`mode` и упорядоченным списком `files` (пары `name`, `size`), затем байты
-файлов в том же порядке. Режимы — `classic`, `bitmap` и `bitmap-presets`.
-Ответ `201` сообщает ID приложения и последний опубликованный выпуск.
+`POST /v1/apps/<id>/publications` exploit `Authorization: Bearer <token>`
+and content type `application/vnd.apptraverse.publication`. The body contains
+four-byte length of the UTF-8 manifest in little-endian, JSON with fields `through`,
+`mode` and orderedly `files` (pairs `name`, `size`), then bytes
+the files are in the same order — `classic`, `bitmap` and `bitmap-presets`.
+Answer `201` report the application ID and the latest published release.
 
-[Канон дистрибуции](../../docs/architecture/DistributionCanon.md)
+[Distribution canon](../../docs/architecture/DistributionCanon.md)

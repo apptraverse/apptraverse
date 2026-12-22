@@ -244,13 +244,13 @@ The Windows launcher forwards the optional mailbox UID and resolves the reposito
 
 The common opt-in snapshot API publishes both native partitions in one device-local node archive. Each non-root node records its parent and two sparse deltas. Loading reconstructs the selected branch in private RAM and commits both stores together. Listing returns numeric ID, parent ID and stored size. The existing `user.bin` paths, numbered USER chain, portable USER export and SharedNode persistence remain available through their existing APIs.
 
-Windows x64 Debug and Linux x64 Debug (WSL) passed the storage, scope, USER/BACKING overlay and MinimalApp headless tests (4/4 each). The storage test covers branching after restoration, unchanged ancestors, deletion and inheritance in separate USER and LOCAL namespaces, staging files and a broken sibling. The MinimalApp scenario cold-opens two independent branches and their common parent through the embedded model lifecycle. Each opens with its own USER window title and LOCAL window width and theme. [Snapshot storage contract](../architecture/AppTraverse_Architecture_RU.md)
+Windows x64 Debug and Linux x64 Debug (WSL) passed the storage, scope, USER/BACKING overlay and MinimalApp headless tests (4/4 each). The storage test covers branching after restoration, unchanged ancestors, deletion and inheritance in separate USER and LOCAL namespaces, staging files and a broken sibling. The MinimalApp scenario cold-opens two independent branches and their common parent through the embedded model lifecycle. Each opens with its own USER window title and LOCAL window width and theme. [Snapshot storage contract](../architecture/AppTraverse_Architecture.md)
 
 ## Numbered USER snapshots — 2026-12-10
 
 The common storage API now supports an opt-in numbered chain for ordinary USER state. `user0.bin` is a native full image. Each later file stores changed object/class/version layers, removals and scope changes. The loader opens the requested generation or the latest numeric generation and follows its predecessors. Saving an unchanged current generation avoids rewriting it. Same-generation replacement and appending the next generation use atomic publication. SharedNode and the default `user.bin` lifecycle retain their existing entry points.
 
-The Windows x64 Debug and Linux x64 Debug (WSL) runs each passed 3/3 storage tests. The numbered test covers the legacy file, sparse layers, removals, reusing an object ID after deletion, empty layers, numeric ordering through generation 10, an unchanged save, incomplete chains and LOCAL preservation. [USER storage contract](../architecture/AppTraverse_Architecture_RU.md)
+The Windows x64 Debug and Linux x64 Debug (WSL) runs each passed 3/3 storage tests. The numbered test covers the legacy file, sparse layers, removals, reusing an object ID after deletion, empty layers, numeric ordering through generation 10, an unchanged save, incomplete chains and LOCAL preservation. [USER storage contract](../architecture/AppTraverse_Architecture.md)
 
 ## Shared editor — TCP receive deadlock, 2026-12-10
 
@@ -280,7 +280,7 @@ The live E1 download reached a block timeout at byte 3,080,192 of 3,476,657. The
 
 The cloud reverse plan requested the 3,471,863-byte E0 bundle. For the rest of this run the same installation used a local copy of the exact published files. R2→R1 confirmed `UPDATE_HEALTHY E0`. A second E1 candidate with its health signal suppressed logged `UPDATE_ROLLED_BACK E0`. The final window showed R1/E0 in Russian with S0, the original UID and the edited USER clone label.
 
-Windows Debug CTest passed the editor model, three-replica session, mailbox and UI-model tests (4/4 in 124.81 seconds). The accounts, legacy release fixture, release, bitmap cache and update tests passed in a separate Windows Debug build (5/5 in 23.87 seconds). The test transport supplied delivery for the local convergence, caret publication, cold restoration and durable mailbox scenarios. [Shared Editor acceptance scenarios](../shared_editor.md#матрица-подтверждения)
+Windows Debug CTest passed the editor model, three-replica session, mailbox and UI-model tests (4/4 in 124.81 seconds). The accounts, legacy release fixture, release, bitmap cache and update tests passed in a separate Windows Debug build (5/5 in 23.87 seconds). The test transport supplied delivery for the local convergence, caret publication, cold restoration and durable mailbox scenarios. [Shared Editor acceptance scenarios](../shared_editor.md#confirmation-matrix)
 
 With a read-only local copy of the published catalog and Windows packages, the native Windows UI downloaded Russian (425 bytes), activated R1 on E0 from a 109-byte state delta, and showed German as available. R2 used a 563-byte state delta, a 423-byte delta for the installed Russian package and the 3,476,657-byte E1 bundle. The launcher reported `UPDATE_HEALTHY E1`, the UI showed the inherited S1 badge, and the installer populated the 262,198-byte LOCAL Bitmap. The normal reverse transition to R1 confirmed `UPDATE_HEALTHY E0` and restored S0. Suppressing the E1 candidate's health signal caused `UPDATE_ROLLED_BACK E0`, and the recovered window showed R1/E0 with S0. The edited USER clone label, active Russian and registered SDK UID survived these transitions. The installation used a clean profile and no collaborative document because the live account and document scenario was incomplete.
 
@@ -336,7 +336,7 @@ UpdateLab distills ownership roots into compiled state, an installation file or 
 
 ## UpdateLab download pause — 2026-11-23
 
-The Windows lifecycle demo keeps language, version and update controls available while downloading. Catalog checks run independently. The persisted pause survives a restart and resumes at the last committed block. Native Windows and real Æther tests passed against the separately published demo catalog. [Evidence](../validation/update-lab-lifecycle-2026-11-23.md#пауза-и-работа-с-окном-во-время-загрузки).
+The Windows lifecycle demo keeps language, version and update controls available while downloading. Catalog checks run independently. The persisted pause survives a restart and resumes at the last committed block. Native Windows and real Æther tests passed against the separately published demo catalog. [Evidence](../validation/update-lab-lifecycle-2026-11-23.md#pause-and-work-with-the-window-during-loading).
 
 ## Seven-platform Canon review — 2026-11-23
 
@@ -348,11 +348,11 @@ Added a minimal Win32 window with shipped English, an explicitly slowed and resu
 
 ## UpdateLab LZMA1 delivery — 2026-11-23
 
-The provider publishes full images, adjacent state/resource deltas and executable packages with raw LZMA1 at level 9. Windows/Linux Debug state tests, both native UI smoke tests, 44 process checks, four Windows Æther cases and a Linux download from a Windows provider passed. A legacy profile and portable export retained their native data. [Results](../validation/update-lab-lzma1-2026-11-23.md). [Remote publishing protocol options](../update_lab.md#предлагаемый-протокол-удалённой-публикации).
+The provider publishes full images, adjacent state/resource deltas and executable packages with raw LZMA1 at level 9. Windows/Linux Debug state tests, both native UI smoke tests, 44 process checks, four Windows Æther cases and a Linux download from a Windows provider passed. A legacy profile and portable export retained their native data. [Results](../validation/update-lab-lzma1-2026-11-23.md). [Remote publishing protocol options](../update_lab.md#publication).
 
 ## UpdateLab versioned distribution — 2026-11-22
 
-Published full R0–R3 Windows/Linux images, native layer trees, adjacent state and optional-resource deltas, platform binaries and SDK decoding assets. Startup resolves the latest compatible supply, executable change and remaining bytes through the component service. Installed inactive resources follow their delta chains. Prepared activation recovers before the first UI publication. Windows/Linux Debug state tests, native Win32/GTK smoke, 43 process checks, four real Windows Æther cases and a Linux download from the Windows provider passed. [Evidence and measured payload sizes](../validation/update-lab-2026-11-22.md#версионная-поставка-и-сервис-разрешения-обновлений).
+Published full R0–R3 Windows/Linux images, native layer trees, adjacent state and optional-resource deltas, platform binaries and SDK decoding assets. Startup resolves the latest compatible supply, executable change and remaining bytes through the component service. Installed inactive resources follow their delta chains. Prepared activation recovers before the first UI publication. Windows/Linux Debug state tests, native Win32/GTK smoke, 43 process checks, four real Windows Æther cases and a Linux download from the Windows provider passed. [Evidence and measured payload sizes](../validation/update-lab-2026-11-22.md#version-delivery-and-update-resolution-service).
 
 ## UpdateLab: Windows/Linux updates and USER transfer — 2026-11-22
 
@@ -1195,7 +1195,7 @@ chat works. Windows was not built per user instruction.
 
 AppTraverse main integrated; SDK and telemetry pinned to current upstream main. Ten core/object Debug tests PASS. Full SDK/adapter integration BLOCKED by missing Objects telemetry API and obsolete native presence API/test references. No new cloud/chat PASS. See [validation](../validation/shared-node-main-update-2026-11-12.md).
 
-# AppTraverse — прогресс версионирования поставок
+# AppTraverse – Progress in Versioning Supplies
 
 ## SharedNode backpressure latency cause — 2026-11-12 — FIXED / VERIFIED
 
@@ -1570,76 +1570,76 @@ Branch: `feature/domain-hierarchy-cloning`; completion work started from `580f36
 
 ## Source of truth
 
-1. Google Doc: [AppTraverse — версионирование состояния и жизненный цикл поставок](https://docs.google.com/document/d/196STRvU1QMbMu0ArGRLahPpgnTb6HQoldUV-7tOIcfo/edit) — **прямая сверка не выполнена** (403 при fetch).
-2. Архитектурный контракт и roadmap: [PLAN.md](./PLAN.md) — **AppTraverse Libraries Architecture RU v0.3 (25.10.2026)** + Object Core **`01_Object_Core_Versioning_PLAN.md` (25.10.2026)** ([share](https://chatgpt.com/library/share/libfile_c97b08ed7af88191a916944ac06566f7?account_id=personal)).
+1. Google Doc: [AppTraverse – Status Versioning and Supply Life Cycle](https://docs.google.com/document/d/196STRvU1QMbMu0ArGRLahPpgnTb6HQoldUV-7tOIcfo/edit) — **direct reconciliation not performed** (403 at fetch).
+2. Architectural contract and roadmap: [PLAN.md](./PLAN.md) — **AppTraverse Libraries Architecture RU v0.3 (25.10.2026)** + Object Core **`01_Object_Core_Versioning_PLAN.md` (25.10.2026)** ([share](https://chatgpt.com/library/share/libfile_c97b08ed7af88191a916944ac06566f7?account_id=personal)).
 
-**Branch (рабочая):** **`feature/window-catalog-adaptive`** (платформенная приёмка Windows→…); историческая **`feature/linux-window-catalog`**, base `d590ee7f932d1f6df82c196f36c99e3b5e0b9102` (`origin/integration/unified-application`). Историческая координация: [PLAN §Unified](./PLAN.md#unified-integration-историческая-координация--merge).
+**Branch (worker):** **`feature/window-catalog-adaptive`** (Windows → platform acceptance...); historical **`feature/linux-window-catalog`**, base `d590ee7f932d1f6df82c196f36c99e3b5e0b9102` (`origin/integration/unified-application`). Historical coordination: [PLAN §Unified](./PLAN.md#unified-integration-historical-coordination).
 
 <a id="p4-wc-close-timing-diagnostic--2026-11-08"></a>
 
-## P4 / WindowCatalog — диагностика Close timing harness + `AE_NO_DEBUG_LOG` A/B (2026-11-08)
+## P4 / WindowCatalog - Close timing harness + `AE_NO_DEBUG_LOG` A/B (2026-11-08)
 
-**База harness:** `088ea28e59610c3b95a66f65979293baed13354f`. **Production:** без изменений. **Target:** `apptraverse_window_catalog_win32_close_timing_diagnostic_test` — только subprocess demo Debug, логи stdout/stderr в каталог прогона **вне** USER.
+**Base harness:** `088ea28e59610c3b95a66f65979293baed13354f`. **Production:** unchanged. **Target:** `apptraverse_window_catalog_win32_close_timing_diagnostic_test` — - only subprocess demo Debug, logs stdout / stderr in the run directory **outside** USER.
 
-**Ошибки старого harness (до fix, ~30 s «зависания» — не подтверждённый production hang):** подстрока в title (`Window 1` / локаль / `Window 10`); stderr-файл внутри профиля; `PeekMessage` в harness; `(Closed)` в list трактовался как destroy HWND; timeout записывался как время операции; MinSizeRel/in-process смешаны в отчёт.
+**Errors of the old harness (up to fix, ~30s "hang" - unconfirmed production hang):** substrate in title (`Window 1` / locale / `Window 10`); stderr file within the profile; `PeekMessage` in harness; `(Closed)` the list was treated as destroying HWND; timeout was recorded as the time of the operation; MinSizeRel/in-process is mixed into the report.
 
-**Исправленный harness:** HWND child по Δ top-level после Add или точное совпадение строки list ↔ title; `TARGET_NOT_FOUND` без WM_CLOSE; отдельно wm_close / hidden / destroy / list / main exit; burst = `WM_ENTERSIZEMOVE`…`WM_EXITSIZEMOVE` на HWND demo; CMakeCache `AE_NO_DEBUG_LOG` + compile defs `aether-objects` (`-DAE_NO_DEBUG_LOG=1` при ON). Артефакт `surfaces_catalog_agent_fresh_embedded` рядом с demo **невалиден** (`LoadApplication failed id=1`); seed для saved-сценария — runtime copy после cold Add+Save (`SAVED_PROFILE_SEED=runtime_prepared`).
+**Corrected harness:** HWND child at Δ top-level after Add or exact match of line list  ⁇  title; `TARGET_NOT_FOUND` without WM_CLOSE; separately wm_close / hidden / destroy / list / main exit; burst = `WM_ENTERSIZEMOVE`…`WM_EXITSIZEMOVE` at HWND demo; CMakeCache `AE_NO_DEBUG_LOG` + compile defs `aether-objects` (`-DAE_NO_DEBUG_LOG=1` artifact at ON `surfaces_catalog_agent_fresh_embedded` sideways **faultless** (`LoadApplication failed id=1`); seed for saved script - runtime copy after cold Add+Save (`SAVED_PROFILE_SEED=runtime_prepared`).
 
-**Медианы HWND destroy / list (ms), 3× rep, `win64-ninja-msvc-debug`:**
+**Media HWND destroy / list (ms), 3x rep, `win64-ninja-msvc-debug`:**
 
-| Сценарий | `AE_NO_DEBUG_LOG=OFF` | `AE_NO_DEBUG_LOG=ON` |
+| Script | `AE_NO_DEBUG_LOG=OFF` | `AE_NO_DEBUG_LOG=ON` |
 | --- | --- | --- |
 | COLD_ADD_CLOSE | 354 / 344 | 352 / 329 |
 | BURST_CLOSE_IMMEDIATE | 527 / 516 | 476 / 451 |
 | BURST_CLOSE_AFTER_SETTLE | 580 / 568 | 515 / 499 |
 | SAVED_PROFILE (runtime seed) | 200 / 179 | 153 / 131 |
 
-**OBJ_SYS (subprocess stdout, не stderr после redirect):** OFF ~4.6k–11.7k строк/close (burst выше); ON → **0**. Main exit ~107–185 ms; **30 s child timeout на исправленном harness не воспроизведён**. Debugger stacks / CPU% — **NOT RUN** (нет реального timeout).
+**OBJ_SYS (subprocess stdout, not stderr after redirect):** OFF ~4.6k–11.7k rows/close (burst above); ON → **0**. Main exit ~107–185 ms; **30 s child timeout on fixed harness not played**. Debugger stacks / CPU% — **NOT RUN** (There's no real timeout).
 
-**Политика USER (embedded session, @ `87302ee`+):** `session_overlay` владеет конкретная model-сессия; **нет** process-global `Active()` — flush привязан через `ApplicationModelRuntime::BindUserSessionStorage` + `WindowCatalog::BindEmbeddedUserSession` / `MinimalApplication::BindEmbeddedUserSession`. **Close:** `UnloadPresentedWindow` → `WindowHolder::Save` → `FlushReachableSubgraphToDisk(holder)`: `SavePersistedObjectGraphToRam` в staged, **слои из `session_overlay` (в т.ч. окно после `Save`) накрывают staged**, запись на `DirectoryDomainStorage` (optional `InstrumentedDomainStorage`), снятие flushed id из RAM. **Aux close:** flush по `domain.Find(aux_window_id)` после `UnloadPresentedWindow`. **Shutdown:** snapshot + `StagePersistentGraphInSessionOverlay` + `FlushEntireSessionOverlayToDisk`. Тест `apptraverse_window_catalog_user_persistence_boundary_test`: `InstrumentedDomainStorage` **0** `Store` до close; после close — holder+window USER dirs + layers; existing USER / две сессии изолированы; shutdown cold — язык/ObjId **PASS** (boot **0**, close **+17**, shutdown **204** в прогоне @ flush-fix). Регрессия Debug `AE_NO_DEBUG_LOG=ON`: WC model/headless/embedded_overlay/win32_acceptance, minimal headless, application_contract, unload round-trips, boundary — **PASS**. Close-timing harness medians hwnd_destroy: cold **158**, burst imm **204**, after settle **249**, saved **112** ms (`AE_NO_DEBUG_LOG=ON`, 5×). **Ручная Win32** — **NOT RUN** (агент).
+**USER policy (embedded session, @ `87302ee`+):** `session_overlay` has a specific model session; **no** process-global `Active()` — Flush is tied through `ApplicationModelRuntime::BindUserSessionStorage` + `WindowCatalog::BindEmbeddedUserSession` / `MinimalApplication::BindEmbeddedUserSession`. **Close:** `UnloadPresentedWindow` → `WindowHolder::Save` → `FlushReachableSubgraphToDisk(holder)`: `SavePersistedObjectGraphToRam` in staged, **layered `session_overlay` (including the window after `Save`) cover the staged**, note-on `DirectoryDomainStorage` (optional `InstrumentedDomainStorage`), removal of flushed id from RAM. **Aux close:** flush `domain.Find(aux_window_id)` afterward `UnloadPresentedWindow`. **Shutdown:** snapshot + `StagePersistentGraphInSessionOverlay` + `FlushEntireSessionOverlayToDisk`. The test `apptraverse_window_catalog_user_persistence_boundary_test`: `InstrumentedDomainStorage` **0** `Store` close - holder+window USER dirs + layers; existing USER / two sessions isolated; shutdown cold - language / ObjId **PASS** (boot **0**, close **+17**, shutdown **204** in run @ flush-fix.Regression Debug `AE_NO_DEBUG_LOG=ON`: WC model/headless/embedded_overlay/win32_acceptance, minimal headless, application_contract, unload round-trips, boundary — **PASS**. Close-timing harness medians hwnd_destroy: cold **158**, burst imm **204**, after settle **249**, saved **112** ms (`AE_NO_DEBUG_LOG=ON`, 5×). **Manual Win32** — **NOT RUN** (agent)
 
-**Локализация (Debug, `AE_NO_DEBUG_LOG=ON`, disk USER+BACKING):** узкое место — **двойной `Save` в `UnloadPresentedWindow`**: pre-`presenter.Reset()` сохранял уже выгружаемый loaded-presenter subgraph; достаточен один `Save` после `Reset` (unloaded lazy flags; open-state — journal `SetWindowCatalogOpenEvent`). Harness medians hwnd_destroy (до RAM-buffer, @ `2eca5e2`): cold **381→319 ms**, burst immediate **520→430**, after settle **563→474** (5× rep). Тест `apptraverse_window_catalog_close_unload_disk_stage_test` — model-only close ms + `InstrumentedDomainStorage` store_calls.
+**Localization (Debug, `AE_NO_DEBUG_LOG=ON`, disk USER+BACKING):** bottleneck — **double `Save` into `UnloadPresentedWindow`**: pre-`presenter.Reset()` preserve the loaded-presenter subgraph already unloaded; one is sufficient `Save` afterward `Reset` (unloaded lazy flags; open-state — journal `SetWindowCatalogOpenEvent`). Harness medians hwnd_destroy (up to RAM-buffer, @ `2eca5e2`): cold **381→319 ms**, burst immediate **520→430**, after settle **563→474** (5x rep) Test `apptraverse_window_catalog_close_unload_disk_stage_test` — model-only close ms + `InstrumentedDomainStorage` store_calls.
 
-**Обратная совместимость `UnloadPresentedWindow` (Debug disk USER, `AE_NO_DEBUG_LOG=ON`):**
+**Backward compatibility `UnloadPresentedWindow` (Debug disk USER, `AE_NO_DEBUG_LOG=ON`):**
 
-- **Shared-title (MinimalApp):** `apptraverse_unload_presented_window_minimal_disk_roundtrip_test` — общий `aux_title` с `closer->window_title` / controls; только `ui::UnloadPresentedWindow`. Helper **4fe19b2** vs **2eca5e2**: оба **PASS**, probe на диске и через presenter/closer.
-- **Presenter-only title (без дублирующих refs):** `apptraverse_unload_presented_window_presenter_branch_disk_roundtrip_test` — root держит только `presented_window`; `title`/`locale` только через `ComposePresentedWindow` → presenter; baseline `PresenterBranchBaseline` → probe `PresenterBranchProbe-X9` via `pres.title->strings[0]`; harness сбрасывает временные владеющие копии presenter/title/string до `UnloadPresentedWindow`; reload — lazy window valid/unloaded, presenter, probe. Helper **4fe19b2** vs **2eca5e2**: оба **PASS** (ожидание probe в обоих вариантах). **Путь:** мутация materialized `UiString` + post-`Reset` `window.Save()` сериализует изменённый leaf без pre-`Reset` Save; внешних ссылок на title в графе нет. **Регрессия данных** (потеря presenter-эксклюзивной ветви без pre-`Reset` Save): **не воспроизведена** — production helper **2eca5e2** **не откатывали**. Close-timing harness — **NOT RUN** (production helper без изменений).
+- **Shared-title (MinimalApp):** `apptraverse_unload_presented_window_minimal_disk_roundtrip_test` — general `aux_title` on `closer->window_title` / controls; only `ui::UnloadPresentedWindow`. Helper **4fe19b2** vs **2eca5e2**: both **PASS**, probe on disk and via presenter/closer.
+- **Presenter-only title (without duplicate refs):** `apptraverse_unload_presented_window_presenter_branch_disk_roundtrip_test` — The root only holds `presented_window`; `title`/`locale` only through `ComposePresentedWindow` → presenter; baseline `PresenterBranchBaseline` → probe `PresenterBranchProbe-X9` via `pres.title->strings[0]`; harness resets temporary possessing copies of presenter/title/string to `UnloadPresentedWindow`; reload — lazy window valid/unloaded, presenter, probe. Helper **4fe19b2** vs **2eca5e2**: both **PASS** (Waiting for probe in both versions). **Path:** materialized `UiString` + post-`Reset` `window.Save()` serializes modified leaf without pre-`Reset` Save; there are no external references to the title in the column. **Data regression** (Loss of presenter-exclusive branch without pre-exclusive branch)`Reset` Save): **unreproduced** — production helper **2eca5e2** **didn't roll back**. Close-timing harness — **NOT RUN** (production helper unchanged)
 
-**Неизвестно:** decrement graph / sampling на UI keepalive teardown; валидность bundled `agent_fresh_embedded` в tree.
+**Unknown:** decrement graph / sampling on UI keepalive teardown; validity bundled `agent_fresh_embedded` in the tree.
 
-**Устаревшие строки (первый прогон `088ea28e`, невалидный измеритель):** MinSizeRel cold ~30 s, burst/saved «timeout 30 s» — **снято как доказательство production**, оставлено только как артефакт flawed harness.
+**Outdated lines (first run `088ea28e`, invalid meter):** MinSizeRel cold ~30 s, burst/saved «timeout 30 s» — **filmed as proof of production**, It is left only as an artifact flawed harness.
 
 <a id="p4-wc-adaptive-windows-acceptance--2026-11-07"></a>
 
-## P4 / WindowCatalog adaptive — Windows приёмка (2026-11-07) — IN_PROGRESS (автотесты verified; ручная resize/layout PASS @ `baa90bf`; очередь — повторная ручная после ownership fix)
+## P4 / WindowCatalog adaptive - Windows Acceptance (2026-11-07) - IN_PROGRESS (autotest verified; manual resize/layout PASS @ `baa90bf`; queue - repeated manual after ownership fix
 
-**Worktree:** `apptraverse-wt-adaptive`. **Ветка:** `feature/window-catalog-adaptive`. **База этапа (resize coalesce):** `d7fb0267e7fc0f4e0675d57265b020d5ddf211e4`. **Google Doc** «архитектура / каталог» и «версионирование» — **прямая сверка не выполнена** (403); опора — repo `docs/architecture/AppTraverse_Architecture_RU.md` (§25.3 production hooks), [PLAN](./PLAN.md).
+**Worktree:** `apptraverse-wt-adaptive`. **Branch:** `feature/window-catalog-adaptive`. **Base of the stage (resize coalesce):** `d7fb0267e7fc0f4e0675d57265b020d5ddf211e4`. **Google Doc** "architecture/catalogue" and "version" — **direct reconciliation not performed** (403); support - repo `docs/architecture/AppTraverse_Architecture.md` (§25.3 production hooks), [PLAN](./PLAN.md).
 
 **Debug exe:** `build/win64-ninja-msvc-debug/examples/window_catalog/windows/win32_window_catalog_demo.exe`
 
-**Ручная приёмка (мышь/клавиатура):** новый профиль, напр. `--state-dir %TEMP%\apptraverse_wc_manual_acceptance` — **NOT RUN** (агент; полный чеклист — задача пользователя).
+**Manual reception (mouse/keyboard):** new profile, e.g. `--state-dir %TEMP%\apptraverse_wc_manual_acceptance` — **NOT RUN** (agent; full checklist is the user's task).
 
-### Исправления (подтверждённые дефекты)
+### Corrections (confirmed defects)
 
-| # | Принцип / место | Нарушение | Исправление / проверка | Статус |
+| # | Principle/place | Violation | Correction/verification | Status |
 | --- | --- | --- | --- | --- |
-| 1 | List layout ← mirror | `WinListContainerPresenter::SyncFromMirror` не двигал LISTBOX | `ApplyListLayoutFromMirror` из mirror `layout_*` | PASS (`win32_acceptance`, materialization) |
-| 2 | Viewport native → model (без mirror loop) | После снятия list `OnModelChanged` report не было Windows-доставки | `ReportNativeFrameToModel` → Main: один coalesced `runtime.Post` (frame+viewport); child: `SubmitFrameFromNative` | PASS (`win32_chrome_adaptive_test`) |
-| 2b | Interactive resize backlog | Два FIFO job на resize → хвост публикаций; geometry/viewport рассинхрон | `WindowCatalogMainNativeFrameQueue` на `WindowCatalogModelSession`, bind через `ModelObjectProxy`; coalesce до drain | PASS (coalesce/isolation tests; user live resize **PASS** @ `baa90bf`, не полная архитектурная приёмка) |
-| 2c | Queue ownership | process-global queue, fallback 2× Post, `_for_test`, `BindPostWork` сбрасывал slot | Сессионная очередь, без fallback/shared; proxy route; `ClosePosting` + drain | PASS (авто isolation/shutdown) |
-| 3 | Startup / lazy | Молчаливые return при failed HWND | Повторный обзор: обязательный граф по-прежнему в Prepare; create-fail на child — как раньше; list layout — `FatalWin32` на границе | CHECKED (нового нарушения нет) |
-| 4 | §25.3 без production hooks | Файловый focus-счётчик в demo + presenter test counters | Удалены; acceptance — `GetForegroundWindow` / HWND geometry / `pending_reports` | PASS |
-| 5 | Close → Unload → Save USER | RAM-only / лишние записи | Без изменения ядра: `window_catalog_embedded_overlay_test` + model save/close сценарии | PASS (существующие тесты) |
-| 6 | Поздний native input после Close/Delete | Lifetime presenter vs model | Штатный proxy + lifecycle в acceptance; interactive resize: live client + viewport до `WM_EXITSIZEMOVE`, restore geometry — на exit | PASS |
-| 7 | Embedded Load → … → new process | Цепочка end-to-end | Win32 acceptance two-process + embedded overlay cold | PASS (авто) |
+| 1 | List layout ← mirror | `WinListContainerPresenter::SyncFromMirror` didn't move LISTBOX | `ApplyListLayoutFromMirror` mirror `layout_*` | PASS (`win32_acceptance`, materialization) |
+| 2 | Viewport native model (without mirror loop) | After the list was removed `OnModelChanged` The report did not have Windows delivery | `ReportNativeFrameToModel` Main: One coalesced `runtime.Post` (frame+viewport); child: `SubmitFrameFromNative` | PASS (`win32_chrome_adaptive_test`) |
+| 2b | Interactive resize backlog | Two FIFO jobs on resize → tail of publications; geometry/viewport | `WindowCatalogMainNativeFrameQueue` on `WindowCatalogModelSession`, bind through `ModelObjectProxy`; coalesce to drain | PASS (coalesce/isolation tests; user live resize **PASS** @ `baa90bf`, not a complete architectural acceptance) |
+| 2c | Queue ownership | process-global queue, fallback 2× Post, `_for_test`, `BindPostWork` slot-drop | Session queue, no fallback/shared; proxy route; `ClosePosting` + drain | PASS (auto isolation/shutdown) |
+| 3 | Startup / lazy | Silent returns with failed HWND | Repeat review: mandatory graph still in Prepare; create-fail on child as before; list layout - — `FatalWin32` border | CHECKED (no new infringement) |
+| 4 | §25.3 without production hooks | File focus counter in demo + presenter test counters | Removed; acceptance -- — `GetForegroundWindow` / HWND geometry / `pending_reports` | PASS |
+| 5 | Close → Unload → Save USER | RAM-only/extra recordings | Without changing the kernel: `window_catalog_embedded_overlay_test` + model save/close scripts | PASS (Existing Tests) |
+| 6 | Late native input after Close/Delete | Lifetime presenter vs model | Proxy + lifecycle in acceptance; interactive resize: live client + viewport `WM_EXITSIZEMOVE`, Restore geometry - on the exit | PASS |
+| 7 | Embedded Load → … → new process | The end-to-end chain | Win32 acceptance two-process + embedded overlay cold | PASS (auto) |
 
-### Расхождение спецификации (отдельно, без правки loader)
+### Specification discrepancy (separately, without loader editing)
 
-Google Doc **§5.1** — платформенный потомок presenter из **stored-most-derived** слоя графа; в коде — **`GetMostRelatedStoredFactory`** / patch chain (leaf-related stored factory). **Зафиксировано**; loader и автоматический leaf-only rollback **не** делались.
+Google Doc **§5.1** — The platform descendant of the presenter **stored-most-derived** the graph layer; in the code — **`GetMostRelatedStoredFactory`** / patch chain (leaf-related stored factory). **Locked**; Loader and automatic leaf-only rollback **not** it's done.
 
-### Автотесты (incremental `win64-ninja-msvc-debug`, 2026-11-07)
+### Auto-tests (incremental `win64-ninja-msvc-debug`, 2026-11-07)
 
-| Контур | Итог |
+| Contour | Outcome |
 | --- | --- |
 | `apptraverse_window_catalog_{headless,model,embedded_overlay,win32_acceptance}_test` | PASS |
 | `apptraverse_presenter_win_desktop_{frame_sync,interactive_drag_e2e,frame_publication_e2e}_test` | PASS |
@@ -1647,40 +1647,40 @@ Google Doc **§5.1** — платформенный потомок presenter и�
 | `apptraverse_window_catalog_main_native_frame_coalesce_test` | PASS |
 | `apptraverse_win_ui_native_push_button_test`, `apptraverse_ui_control_materialization_test` | PASS |
 | `apptraverse_application_contract_headless_test` | PASS |
-| persistence / Clone / origin disk matrix | **NOT RUN** (общий storage не менялся) |
+| persistence / Clone / origin disk matrix | **NOT RUN** (total storage hasn't changed) |
 
-**Измерения (harness, не live drag):** pending model jobs на 8 burst resize Main — **16** (fallback) vs **1** (coalesce); время публикации/live lag — **NOT MEASURED** (без внешнего профиля в этом прогоне).
+**Measurements (harness, not live drag):** pending model jobs 8 burst resize Main — **16** (fallback) vs **1** (coalesce); time of publication/live lag — **NOT MEASURED** (without an external profile in this run).
 
-**NEXT (Windows):** повторная ручная проверка ownership-fix на свежем Debug EXE / отдельном `--state-dir`; user resize/layout **PASS** зафиксирован @ `baa90bf` (не full arch). Linux/Android/Web/Apple — **не начинать** без отдельной команды.
+**NEXT (Windows):** manual verification of ownership-fix on fresh Debug EXE / separate `--state-dir`; user resize/layout **PASS** fixed @ `baa90bf` (Linux/Android/Web/Apple — **start off** without a separate team.
 
 <a id="p4-wc-adaptive-save-after-close-language--2026-11-07"></a>
 
-## P4 / WindowCatalog — Save после close child + смена языка, supply-локализация (2026-11-07) — PASS (Windows/Android Debug, verified)
+## P4 / WindowCatalog - Save after close child + language change, supply localization (2026-11-07) - PASS (Windows/Android Debug, verified)
 
-**Ветка:** **`feature/window-catalog-adaptive`**, base `9b74f16`.
+**Branch:** **`feature/window-catalog-adaptive`**, base `9b74f16`.
 
-### Причина (cdb)
+### Cause (cdb)
 
-- **Chrome E2E assert:** UI-поток, домен UI mirror: `ResolveWindowCatalogHolderListRowText` → `ObjPtr<UiString>::operator->` для слота EN у `list_row_title_format`. Модель (`MaterializeCatalogStrings`) не материализовала активный слот у `list_row_title_format`, `list_row_title_closed_suffix` и `window_title_prefix`, поэтому слот не попадал в publication и mirror не мог его загрузить. Общий `primary_text` и Save здесь ни при чём.
-- **`TestCatalogSaveAfterLanguageToggleAndChildClose` exit 3:** `dynamic_cast` в `BindCatalogDesktopPresenter` при `/GR-` → `__RTDynamicCast` → terminate.
+- **Chrome E2E assert:** UI stream, UI mirror domain: `ResolveWindowCatalogHolderListRowText` → `ObjPtr<UiString>::operator->` eN-y slot `list_row_title_format`. The model (`MaterializeCatalogStrings`) has not materialized an active slot `list_row_title_format`, `list_row_title_closed_suffix` and `window_title_prefix`, So the slot didn't make it to the publication and the mirror couldn't download it `primary_text` and Save has nothing to do with it.
+- **`TestCatalogSaveAfterLanguageToggleAndChildClose` exit 3:** `dynamic_cast` into `BindCatalogDesktopPresenter` upon `/GR-` → `__RTDynamicCast` → terminate.
 
-### Исправление
+### Correction
 
-- `MaterializeCatalogStrings` материализует активный язык у format/suffix/title prefix.
-- Связь presenter → catalog задаётся при создании presenter-а (typed `create_window(domain, id, catalog)`), а не отдельным Bind. `window_catalog_presenter_wiring.h` и все `Bind*` удалены, RTTI нет.
-- Удалены обходы WIP: `Declare` в `UnloadPresentedWindow`, `FinalizeWindowCatalogJournalForPersist`, Clear/Rebind `primary_text`, close-mark, overlay-подмена в headless E2E. Save — единственный путь.
-- Supply-классификация по роли (`CollectWindowCatalogSupplyConstantIds`) используется во всех экспортёрах (Windows, Linux, Android): тела локализации лежат только в BACKING.
-- Win32 acceptance: профиль читается так, как его читает приложение (USER поверх embedded BACKING). `--user-only-load-probe` берёт user-owned объекты только из USER, а supply — из embedded. Позитивный контроль на валидном профиле проходит. Negative «нет `label_add` в USER» заменён проверкой контракта: `label_add` — supply, в USER тела нет.
+- `MaterializeCatalogStrings` the active language is format/suffix/title prefix.
+- Presenter → catalog is set when creating a presenter (typed `create_window(domain, id, catalog)`), not a separate Bind. `window_catalog_presenter_wiring.h` all `Bind*` deleted, RTTI not.
+- WIP bypasses removed: `Declare` into `UnloadPresentedWindow`, `FinalizeWindowCatalogJournalForPersist`, Clear/Rebind `primary_text`, close-mark, overlay substitution in headless E2E. Save is the only way.
+- Supply-classification by role (`CollectWindowCatalogSupplyConstantIds`) It is used in all exporters (Windows, Linux, Android): localization bodies are located only in BACKING.
+- Win32 Acceptance: The profile reads as the app reads it (USER over embedded backing). `--user-only-load-probe` it takes user-owned objects only from USER, and supply from embedded. Positive control on a valid profile passes. Negative no `label_add` uSER is replaced by a contract check: `label_add` — - Supply, there's no body in USER.
 
-### Прогоны (incremental Debug)
+### Proceedings (incremental Debug)
 
-| Контур | Итог |
+| Contour | Outcome |
 | --- | --- |
-| `apptraverse_window_catalog_headless_test` (вкл. Chrome E2E) | PASS |
+| `apptraverse_window_catalog_headless_test` (includes Chrome E2E) | PASS |
 | `apptraverse_window_catalog_embedded_overlay_test` (close → EN→RU→EN → Save → reopen → cold) | PASS |
 | `apptraverse_window_catalog_win32_acceptance_test` | PASS |
-| `TestCatalogSaveAfterLanguageToggleAndChildClose` и прочие сценарии model | PASS (по отдельности) |
-| `apptraverse_window_catalog_model_test` целиком | PASS (historical remap: live presenter; mutable leaves always isolated; PrepareReachable… + distill persist before Init) |
+| `TestCatalogSaveAfterLanguageToggleAndChildClose` other model scenarios | PASS (individually) |
+| `apptraverse_window_catalog_model_test` wholesomely | PASS (historical remap: live presenter; mutable leaves always isolated; PrepareReachable… + distill persist before Init) |
 | Android `:app:assembleDebug` | PASS |
 | Linux | NOT RUN |
 
@@ -1688,121 +1688,121 @@ Google Doc **§5.1** — платформенный потомок presenter и�
 
 ## P4 / WindowCatalog — Linux child close SIGSEGV, list identity, frame request (2026-11-05) — PASS (Linux slice, verified)
 
-**Ветка:** **`feature/linux-window-catalog`**, base remote **`59e54bb`** (production-код **`847f898`**).
+**Branch:** **`feature/linux-window-catalog`**, base remote **`59e54bb`** (production code **`847f898`**).
 
-### Подтверждено (core dump / GDB / проба)
+### Confirmed (core dump/GDB/sample)
 
-- **SIGSEGV exit 139 (ручной MinSizeRel):** core `wsl-crash-…-28334-…linux_window_catalog_demo-11.dmp`. Модельный поток: `LinuxDesktopWindowPresenter` → `ModelObjectProxy::Invoke<UiDesktopWindow,int×4>` → `UiDesktopWindow::SubmitFrameFromNative+49` (`cmp …,0x108(%rdi)`, **`rdi=0`**). UI-поток в это время — штатный `ApplyStructuralPublication`. Это обращение к цели, которой нет в домене (`domain.Find(id) == nullptr`), а не UAF: окно уже выгружено `UserCloseWindow` / `CloseHolderWindow` (`UnloadPresentedWindow`). В MinSizeRel `assert` отсутствует, поэтому происходит null-разыменование.
-- **Debug-воспроизведение под GDB** (main + 3 child, move + close child): срабатывает `assert("model proxy target must exist")`. Порядок: `OnDeleteEvent` → `UserCloseWindow` в очереди модели → далее `configure-event` того же presenter-а → `SubmitFrameFromNative` для уже выгруженного окна.
-- **«Закрытие child завершает приложение»** — это то же падение. Breakpoint на `RequestStop` при закрытии child **не срабатывает**. Время работы (~50 мин) причиной не является: достаточно одного move + close.
-- **WSLg X11 (Weston xwm), проба `gtk_window_move`:** client оказывается в `(x+6, y+27)`, а `_NET_FRAME_EXTENTS` = l38 t59, то есть смещение не описано extents. До размещения WM приходят `configure` с позициями 0,0 / −32768. Прежний presenter отправлял их в модель как кадры.
-- **Случайная позиция main на cold:** у main не было `USPosition`/`PPosition` (`XGetWMNormalHints`), у child был `PPosition`. WM размещал окно, запрошенное в (0,0), по своему усмотрению. С `GDK_HINT_USER_POS` main 3 из 3 раз оказывается в (6,27), raw-кадры save и cold совпадают.
-- **Мерцание selection:** `UpdatePresentersAfterStructuralPublication` вызывает `OnModelChanged` на каждую publication, включая отчёты о геометрии. `LinuxListContainerPresenter::SyncFromMirror` пересоздавал все `GtkListBoxRow` и заново выставлял selection. Тест identity на прежнем presenter-е падает: `fatal: geometry publication recreated GTK list rows`.
-- **Падения Weston во время прогонов:** дампы `_usr_bin_weston-6.dmp` (17:24:19, 17:29:57) содержат `window-manager.c:1387: weston_wm_handle_map_request: Assertion '!window->shsurf' failed`, WSLg 1.0.79. Первое падение произошло во время цикла чистой GTK-пробы, без процессов приложения. Вместе с Weston завершился ручной процесс пользователя (pid 28430). Профиль `linux_window_catalog_geom_z_manual_wslg` не изменялся.
+- **SIGSEGV exit 139 (manual MinSizeRel):** core `wsl-crash-…-28334-…linux_window_catalog_demo-11.dmp`. Model flow: `LinuxDesktopWindowPresenter` → `ModelObjectProxy::Invoke<UiDesktopWindow,int×4>` → `UiDesktopWindow::SubmitFrameFromNative+49` (`cmp …,0x108(%rdi)`, **`rdi=0`**). The UI stream at this time is regular `ApplyStructuralPublication`. This is an appeal to a purpose that is not in the domain (`domain.Find(id) == nullptr`), not UAF: the window has already been unloaded `UserCloseWindow` / `CloseHolderWindow` (`UnloadPresentedWindow`). In MinSizeRel `assert` there is no null name, so there is a null name.
+- **Debug-playing under GDB** (main + 3 child, move + close child `assert("model proxy target must exist")`. Order: `OnDeleteEvent` → `UserCloseWindow` in the queue of the model further `configure-event` the same presenter `SubmitFrameFromNative` for a window that's already unloaded.
+- **"Closing the child completes the app"** — It's the same fall. Breakpoint `RequestStop` child-closing **fails**. Operating time (~50 min) is not the reason: one move + close is enough.
+- **WSLg X11 (Weston xwm), sample `gtk_window_move`:** The client appears to be in `(x+6, y+27)`, eh `_NET_FRAME_EXTENTS` = l38 t59, so the offset is not described by the extents `configure` the previous presenter sent them to the model as frames.
+- **Random position main on cold:** the main didn't `USPosition`/`PPosition` (`XGetWMNormalHints`), the child had `PPosition`. WM placed the window requested in (0.0) at its discretion `GDK_HINT_USER_POS` main 3 out of 3 times is (6.27), raw-frame save and cold match.
+- **Flicker selection:** `UpdatePresentersAfterStructuralPublication` trigger `OnModelChanged` every publication, including geometry reports. `LinuxListContainerPresenter::SyncFromMirror` recreated `GtkListBoxRow` the identity test on the previous presenter drops: `fatal: geometry publication recreated GTK list rows`.
+- **Weston falls during runs:** dumps `_usr_bin_weston-6.dmp` (17:24:19, 17:29:57) contain `window-manager.c:1387: weston_wm_handle_map_request: Assertion '!window->shsurf' failed`, The first drop occurred during the cycle of a pure GTK sample, without application processes. Together with Weston, the manual user process (pid 28430) was completed `linux_window_catalog_geom_z_manual_wslg` it hasn't changed.
 
-### Исправление
+### Correction
 
 - **`LinuxDesktopWindowPresenter`:**
-  - `OnDeleteEvent` отправляет последний кадр, затем выставляет `user_close_requested_` и отключает `configure-event`/`size-allocate` **до** команды закрытия. После команды, которая может удалить окно из модели, presenter больше не шлёт отчёты.
-  - Кадры отправляются только после размещения WM: окно mapped, client-прямоугольник на мониторе. Координаты переводятся в систему `gtk_window_move` через смещение первого размещения относительно последнего запроса.
-  - `OnModelChanged` обновляет только title. Кадр применяется только по request-sidecar (`ApplyRequestedFrameFromMirror`), поэтому запоздавший отражённый report не становится командой.
-  - `GDK_HINT_USER_POS` при `OnLoad`.
-- **`LinuxListContainerPresenter`:** native rows хранятся по `ObjId`. Text, порядок и selection обновляются адресно, selection — только если целевая строка отличается от текущей. Программный sync не порождает selection-команду.
+  - `OnDeleteEvent` sends out the last frame, then exposes `user_close_requested_` and off `configure-event`/`size-allocate` **before** after the command that can remove the window from the model, the presenter no longer sends reports.
+  - The frames are sent only after the WM is placed: mapped window, client rectangle on the monitor. Coordinates are translated into the system `gtk_window_move` by shifting the first placement relative to the last request.
+  - `OnModelChanged` updates the title only. The frame applies only to the request-sidecar (`ApplyRequestedFrameFromMirror`), therefore, a late reflected report does not become a team.
+  - `GDK_HINT_USER_POS` upon `OnLoad`.
+- **`LinuxListContainerPresenter`:** The native rows are stored by `ObjId`. Text, order, and selection are updated in a targeted manner, selection only if the target line differs from the current one. Program sync does not generate a selection command.
 - **Automation/smoke:**
-  - `l3_child_close_save`/`_cold`: 6 итераций move + close child с проверкой, что main и соседи не затронуты, и повторное открытие.
-  - Identity строк и отсутствие `row-selected` при move/resize.
-  - Raw-кадры save == cold, язык RU после cold.
-  - `l3_geom_z_*` ждут, пока окна устоятся, перед move и перед close. Раньше тест проходил только за счёт отчётов, пришедших после delete.
-  - Между запусками процессов в smoke пауза 3 с (см. гипотезы).
+  - `l3_child_close_save`/`_cold`: 6 iterations move + close child with check that main and neighbors are not affected, and reopen.
+  - Identity of strings and lack of `row-selected` when moving/resize.
+  - Raw frames save = = cold, RU language after cold.
+  - `l3_geom_z_*` they wait until the windows settle, before the move and before the close, and the test used to be done only with reports that came after the delete.
+  - Between the start of processes in the smoke pause of 3 seconds (see hypotheses).
 
-### Гипотезы (не подтверждены)
+### Hypotheses (unconfirmed)
 
-- **Delete кнопкой во время in-flight `configure` удаляемого child:** `DeleteSelected` выгружает окно до unload presenter-а, и тот же класс null-target теоретически возможен. **Не воспроизведено** и не исправлено.
-- **Механизм падения Weston:** предположительно повторное использование XID окнами последовательных процессов, пока у xwm ещё есть запись с `shsurf`. Доказана только корреляция: без пауз 1 полное прохождение из 3 и 2 падения Weston, с паузой 3 с — 36/36 фаз и 5/5 smoke без падений.
+- **Delete button during in-flight `configure` removed child:** `DeleteSelected` it unloads the window to unload presenter, and the same null-target class is theoretically possible. **Not reproduced** it's not fixed.
+- **Weston's fall mechanism:** presumably reuse of XID by successive process windows while xwm still has a record with `shsurf`. Only correlation is proved: without pauses 1 complete passage of the 3 and 2 falls of Weston, with a pause of 3 seconds - 36/36 phases and 5/5 smoke without falls.
 
-### Прогоны (WSL Ubuntu, incremental, `GDK_BACKEND=x11`)
+### WSL Ubuntu, incremental, `GDK_BACKEND=x11`)
 
-| Контур | Debug | MinSizeRel |
+| Contour | Debug | MinSizeRel |
 | --- | --- | --- |
-| `tools/linux_window_catalog_l3_smoke.py` (child close + L3 + geom/Z) | **PASS** (2/2 повтора) | **PASS** (3/3 повтора) |
+| `tools/linux_window_catalog_l3_smoke.py` (child close + L3 + geom/Z) | **PASS** (2/2 repetitions) | **PASS** (3/3 repetition) |
 | `tools/linux_minimal_app_l3_smoke.py` | **PASS** | **PASS** |
 | `apptraverse_window_catalog_headless_test` | **PASS** | **PASS** |
 | `apptraverse_minimal_app_headless_test` | **PASS** | **PASS** |
 | `apptraverse_ui_control_materialization_test` | **PASS** | **PASS** |
-| Win32 / WASM / Android | **NOT RUN** (изменены только Linux-файлы) | |
+| Win32 / WASM / Android | **NOT RUN** (Only Linux files have been changed) | |
 
-**MinSizeRel exe:** 792 192 B; stripped-копия 518 568 B.
+**MinSizeRel exe:** 792 192 B; stripped copy 518 568 B.
 
 <a id="p4-wc-linux-gtk-embedded--2026-11-05"></a>
 
 ## P4 / WindowCatalog — Linux/GTK geom + Z-order persist (2026-11-05) — PASS (Linux slice, verified)
 
-**Ветка:** **`feature/linux-window-catalog`** @ **`847f8985ee33cf2b57e417a892b435b1be237f41`** (base **`bc3a5d03525495c0384f3151ce02834f659abc7f`**).
+**Branch:** **`feature/linux-window-catalog`** @ **`847f8985ee33cf2b57e417a892b435b1be237f41`** (base **`bc3a5d03525495c0384f3151ce02834f659abc7f`**).
 
-### Дефект (подтверждён на `@bc3a5d0`, `GDK_BACKEND=x11`)
+### Defect (confirmed by `@bc3a5d0`, `GDK_BACKEND=x11`)
 
-После native move/resize и смены перекрытия окон shutdown → cold launch **не** восстанавливал геометрию (main оставался на bootstrap **80,80**) и не применял stacking. Причина: `LinuxDesktopWindowPresenter` — frame только в `OnLoad`; shutdown копировал **устаревший** `desktop_z_order` из модели; `after_initial` не вызывал restore.
+After native move/resize and changing the windows shutdown → cold launch **not** restored geometry (main stayed on bootstrap **80,80**) and did not use stacking: `LinuxDesktopWindowPresenter` — - Only in the frame `OnLoad`; shutdown copied **obsolete** `desktop_z_order` from the model; `after_initial` I didn't call restore.
 
-**Среда smoke (WSL Ubuntu + WSLg):** для полного сценария geom+Z smoke **явно** задаёт **`GDK_BACKEND=x11`** (Wayland: native stack через `_NET_CLIENT_LIST_STACKING` недоступен — не подставляем порядок списка/focus). При X11 — EWMH `_NET_CLIENT_LIST_STACKING` + `gdk_window_raise` (ограничения compositor/WSLg: cold Z-verify в smoke **best-effort**, marker `WINDOW_CATALOG_LINUX_Z_ORDER_COLD_OK` при совпадении).
+**Smoking environment (WSL Ubuntu + WSLg):** full Screenplay for Geom+Z Smoke **plainly** fixture **`GDK_BACKEND=x11`** (Wayland: native stack through `_NET_CLIENT_LIST_STACKING` inaccessible - do not substitute the order of the list / focus. In X11 - EWMH `_NET_CLIENT_LIST_STACKING` + `gdk_window_raise` (Compositor/WSLg: Cold Z-verify in Smoke **best-effort**, marker `WINDOW_CATALOG_LINUX_Z_ORDER_COLD_OK` by coincidence.
 
-### Исправление
+### Correction
 
-- **`LinuxDesktopWindowPresenter`:** `configure-event` / `size-allocate` на client → `ReportNativeClientFrame` → `SubmitFrameFromNative` (без отката к mirror при user drag; `ApplyRequestedFrameFromMirror` только из model request).
-- **`linux_desktop_window_stack`:** X11 capture/apply desktop stack (только окна каталога).
-- **`window_catalog_linux_desktop_zorder`:** catalog ObjId mapping; shutdown — `FlushCatalogNativeFrames` + native capture → `SetDesktopZOrderFromObjIds`; cold — `RestoreCatalogDesktopZOrder` в `after_initial`.
-- Smoke: main + 3 child, geom+Z native, два save/cold цикла (`l3_geom_z_*`).
+- **`LinuxDesktopWindowPresenter`:** `configure-event` / `size-allocate` on the client `ReportNativeClientFrame` → `SubmitFrameFromNative` (No pullback to mirror when user drag; `ApplyRequestedFrameFromMirror` only from the model request.
+- **`linux_desktop_window_stack`:** X11 capture/apply desktop stack (directory windows only).
+- **`window_catalog_linux_desktop_zorder`:** catalog ObjId mapping; shutdown — `FlushCatalogNativeFrames` + native capture → `SetDesktopZOrderFromObjIds`; cold — `RestoreCatalogDesktopZOrder` into `after_initial`.
+- Smoke: main + 3 child, geom+Z native, two save/cold cycles (`l3_geom_z_*`).
 
-**Ветка (prior slice):** base `d590ee7` (integration).
+**Branch (prior slice):** base `d590ee7` (integration).
 
-### Переиспользование
+### Re-use
 
-- Общая модель: `examples/window_catalog/common/window_catalog_*` (builder, model, actions, prepare, localization, `WindowCatalogModelSession` + `RunEmbeddedApplicationModelSession`).
-- Платформа: `LinuxApplicationHost`, `LinuxPresentationHost`, `LinuxDesktopWindowPresenter`, `LinuxListContainerPresenter`, `LinuxPushButtonPresenter`.
-- Образец embedded: `examples/minimal_app/linux/` (exporter + `apptraverse_embed_distilled_supply.cmake`).
-- Legacy **`linux_window_catalog`** / `linux_app` / `linux_presenters` **не** трогались.
+- General model: `examples/window_catalog/common/window_catalog_*` (builder, model, actions, prepare, localization, `WindowCatalogModelSession` + `RunEmbeddedApplicationModelSession`).
+- Platform: `LinuxApplicationHost`, `LinuxPresentationHost`, `LinuxDesktopWindowPresenter`, `LinuxListContainerPresenter`, `LinuxPushButtonPresenter`.
+- Sample embedded: `examples/minimal_app/linux/` (exporter + `apptraverse_embed_distilled_supply.cmake`).
+- Legacy **`linux_window_catalog`** / `linux_app` / `linux_presenters` **not** let's go.
 
-### Добавлено
+### Added
 
 - `examples/window_catalog/linux/window_catalog_graph_linux.cpp` — `CatalogListContainerPresenter` + `BuildWindowCatalogGraph` (Linux factories).
 - `examples/window_catalog/linux/window_catalog_export_linux.cpp` — host exporter → `embedded_distilled_window_catalog_supply.h` (Linux ClassId/layers).
 - `examples/window_catalog/linux/window_catalog_main.cpp` — thin GTK host (close/focus/persist; flush frames + native Z capture on main close; Z restore after initial load).
 - `window_catalog_linux_desktop_zorder.*`, `linux_desktop_window_stack.*` — X11 stack + catalog wiring.
 - `examples/window_catalog/linux/window_catalog_linux_session_automation.*` + `tools/linux_window_catalog_l3_smoke.py`.
-- `examples/window_catalog/common/window_catalog_graph.h` (общий заголовок graph API; Windows graph .cpp без изменения семантики).
-- Маркеры embedded load в `window_catalog_lifecycle.cpp`: `WINDOW_CATALOG_LOADED_FROM_EMBEDDED_BACKING` / `…_PROFILE`.
+- `examples/window_catalog/common/window_catalog_graph.h` (general title graph API; Windows graph .cpp without changing semantics)
+- Markers of embedded load in `window_catalog_lifecycle.cpp`: `WINDOW_CATALOG_LOADED_FROM_EMBEDDED_BACKING` / `…_PROFILE`.
 
 **Target:** `linux_window_catalog_demo` (`APPTRAVERSE_WINDOW_CATALOG_USE_EMBEDDED_DISTILL`).
 
-### Ограничения GTK / WM
+### GTK/WM restrictions
 
-- **Wayland / default WSLg без `GDK_BACKEND=x11`:** native desktop Z-order **не** читается/не применяется (пустой capture, без подстановки порядка rows/focus).
-- **X11 + EWMH:** persist/restore stacking только для top-level окон каталога; чужие окна не трогаем.
+- **Wayland/default WSLg `GDK_BACKEND=x11`:** native desktop Z-order **not** read/do not apply (empty capture, without substituting the rows/focus order).
+- **X11 + EWMH:** persist/restore stacking only for top-level directory windows; no other windows are touched.
 
-### Прогоны (WSL **`Ubuntu`**, incremental, smoke с **`GDK_BACKEND=x11`**)
+### Runs (WSL **`Ubuntu`**, incremental, smoke with **`GDK_BACKEND=x11`**)
 
-| Контур | Результат |
+| Contour | The result |
 | --- | --- |
 | `tools/linux_window_catalog_l3_smoke.py` (**Debug**, geom/Z two-cycle) | **PASS** |
 | `tools/linux_window_catalog_l3_smoke.py` (**MinSizeRel**, geom/Z) | **PASS** |
 | `apptraverse_window_catalog_headless_test` (Debug) | **PASS** |
 | `tools/linux_minimal_app_l3_smoke.py` (Debug) | **PASS** |
-| `apptraverse_window_catalog_win32_acceptance_test` (Win Debug) | **NOT RUN** (exe не собран на хосте) |
+| `apptraverse_window_catalog_win32_acceptance_test` (Win Debug) | **NOT RUN** (exe not collected on the host) |
 | WASM `wasm_window_catalog_browser_smoke.py` | **NOT RUN** |
 | `apptraverse_window_catalog_embedded_overlay_test` | **NOT RUN** (Win-only target) |
 
 ### MinSizeRel executable (x86-64, GCC 13.3, `-DCMAKE_BUILD_TYPE=MinSizeRel`, `build/linux-x64-minsizerel`)
 
-| | Байты | KiB (1024) |
+| | Bytes | KiB (1024) |
 | --- | --- | --- |
-| **Оригинал** (not stripped) | 769 984 | ~752.0 |
-| **Копия + `strip`** (оригинал не заменялся) | 501 984 | ~490.2 |
+| **Original** (not stripped) | 769 984 | ~752.0 |
+| **Copy + `strip`** (original not replaced) | 501 984 | ~490.2 |
 
-**Путь:** `build/linux-x64-minsizerel/examples/window_catalog/linux/linux_window_catalog_demo`
+**Path:** `build/linux-x64-minsizerel/examples/window_catalog/linux/linux_window_catalog_demo`
 **Debug:** `build/linux-x64-debug/examples/window_catalog/linux/linux_window_catalog_demo`
 
-**Динамические зависимости (ldd):** `libgtk-3`, `libgdk-3`, GLib/GObject/GIO, Pango/Cairo, X11/Wayland client libs, … — **размер ELF не включает** системные GTK/shared libraries.
+**Dynamic dependencies (ldd):** `libgtk-3`, `libgdk-3`, GLib/GObject/GIO, Pango/Cairo, X11/Wayland client libs, … — **eLF size does not include** gTK/shared system libraries.
 
-### Ручной запуск (MinSizeRel, отдельный USER, X11 geom+Z)
+### Manual launch (MinSizeRel, separate USER, X11 geom+Z)
 
 PowerShell:
 
@@ -1810,19 +1810,19 @@ PowerShell:
 wsl -d Ubuntu env GDK_BACKEND=x11 /mnt/c/Users/nickc/Projects/apptraverse-wt-web5/build/linux-x64-minsizerel/examples/window_catalog/linux/linux_window_catalog_demo --state-dir /mnt/c/Users/nickc/Projects/apptraverse-wt-web5/build/manual_profiles/linux_window_catalog_geom_z_manual_wslg
 ```
 
-Повтор с тем же `--state-dir` восстанавливает USER overlay. Профили **`linux_window_catalog_manual_wslg`**, **`linux_window_catalog_clean_state`** не удалялись. После прогона агента MinSizeRel оставлен открытым на **`linux_window_catalog_geom_z_manual_wslg`**.
+Repeat the same `--state-dir` it restores USER overlay **`linux_window_catalog_manual_wslg`**, **`linux_window_catalog_clean_state`** after the agent's run, MinSizeRel is left open **`linux_window_catalog_geom_z_manual_wslg`**.
 
 <a id="window-geometry-contract--2026-11-06"></a>
 
 ## Window geometry contract — restore vs live client (2026-11-06) — PASS (headless, verified)
 
-**Ветка:** **`feature/window-geometry-contract`** @ **`d13d7d6`**, base **`d590ee7`** (`origin/integration/unified-application`). **`feature/linux-window-catalog`** @ **`ae8ed7e`** — не вливалась. macOS / Android WC — не трогались.
+**Branch:** **`feature/window-geometry-contract`** @ **`d13d7d6`**, base **`d590ee7`** (`origin/integration/unified-application`). **`feature/linux-window-catalog`** @ **`ae8ed7e`** — macOS/Android WC didn't move.
 
 - Persist: **`x_`/`y_`/`restore_client_width_`/`restore_client_height_`**. Live: **`UiWindow` client size**.
-- **`ReportUiDesktopWindowFrameFromNativeEvent::updates_restore_geometry`**: user vs system; report alone не вызывает `ApplyRequestedFrameFromMirror`.
-- Win32: interactive → restore+live; иначе только live client. Linux `OnLoad`: restore client для GTK size (без merge Linux WC presenter).
+- **`ReportUiDesktopWindowFrameFromNativeEvent::updates_restore_geometry`**: user vs system; report alone does not call `ApplyRequestedFrameFromMirror`.
+- Win32: interactive → restore+live; otherwise only live client `OnLoad`: restore client for GTK size (without merge Linux WC presenter).
 
-| Прогон | Результат |
+| A run | The result |
 | --- | --- |
 | `apptraverse_ui_desktop_window_geometry_test` | **PASS** (Win64 Debug, Linux WSL Debug) |
 | `apptraverse_application_contract_headless_test` | **PASS** (Win + Linux) |
@@ -1835,94 +1835,94 @@ wsl -d Ubuntu env GDK_BACKEND=x11 /mnt/c/Users/nickc/Projects/apptraverse-wt-web
 
 ## P4 / WindowCatalog — Windows Debug embedded executable (post-`c9a608f`, 2026-11-05) — PASS (Win slice, verified)
 
-**Ветка:** **`feature/windows-window-catalog-complete`** → merge в **`integration/unified-application`** после проверки. **iOS runtime:** см. §[P3.T3.I](#p3t3i--ios-minimalapp-prototype-2026-11-05) — **BLOCKED** (Simulator); не отменяется этим срезом.
+**Branch:** **`feature/windows-window-catalog-complete`** merge in **`integration/unified-application`** after the check. **iOS runtime:** see §[P3.T3.I](#p3t3i--ios-minimalapp-prototype-2026-11-05) — **BLOCKED** (Simulator); it is not cancelled by this cut.
 
-### Причина первого timeout (установлено)
+### Reason for the first timeout (established)
 
-| Сценарий | Exe | Факт |
+| Script | Exe | Fact |
 | --- | --- | --- |
-| **`missing_root`** (subprocess, до fix) | `win32_window_catalog_demo_load_only.exe` | Пустой USER + embedded → штатный cold start из BACKING, GUI loop → **30s timeout** `:622`. **Не** «BACKING подставляет presenter при `Remove`». |
-| **`unsupported_schema_window_catalog_root`** (subprocess) | тот же load_only | USER только S1, overlay **`Load(v0)` → kLoaded из BACKING** (`DiagnoseUnsupportedSchemaOverlayFallback`); subprocess не fatal. |
-| **`missing_presenter_object`** и прочие **`Remove` → kRemoved** | load_only subprocess | **USER kRemoved, overlay kRemoved, id=3 не supply constant** — probe OK; subprocess **`fatal: LoadApplication failed`** без timeout. |
+| **`missing_root`** (subprocess, until fix) | `win32_window_catalog_demo_load_only.exe` | Empty USER + embedded → staff cold start from Backing, GUI loop **30s timeout** `:622`. **Not** BACKING substitutes the presenter for `Remove`». |
+| **`unsupported_schema_window_catalog_root`** (subprocess) | same load_only | USER only S1, overlay **`Load(v0)` kLoaded from Bucking** (`DiagnoseUnsupportedSchemaOverlayFallback`); subprocess is not fatal. |
+| **`missing_presenter_object`** others **`Remove` → kRemoved** | load_only subprocess | **USER kRemoved, overlay kRemoved, id=3 not supply constant** — probe OK; subprocess **`fatal: LoadApplication failed`** without timeout. |
 
-Убран искусственный **`UserProfilePresent`** в lifecycle. **`missing_root`**: USER-only probe (`kEmpty`), не subprocess embedded exe.
+Removed artificially **`UserProfilePresent`** in lifecycle. **`missing_root`**: USER-only probe (`kEmpty`), not subprocess embedded exe.
 
-### Supply (единый артеfact)
+### Supply (single artefact)
 
-- Одна CMake-команда → **`build/.../examples/window_catalog/generated_distilled/embedded_distilled_window_catalog_supply.h`** (`apptraverse_window_catalog_embedded_supply`): main, load_only, overlay-тест.
-- Exporter: уникальный temp dir per output path (нет гонок `remove_all`).
+- One CMake team **`build/.../examples/window_catalog/generated_distilled/embedded_distilled_window_catalog_supply.h`** (`apptraverse_window_catalog_embedded_supply`): main, load_only, overlay test.
+- Exporter: unique temp dir per output path `remove_all`).
 
-### Продукт (без новой политики загрузки)
+### Product (without a new download policy)
 
-- Debug embedded на **`win32_window_catalog_demo`** + **`win32_window_catalog_demo_load_only`**; persist USER через embedded session (как MinimalApp).
+- Debug embedded **`win32_window_catalog_demo`** + **`win32_window_catalog_demo_load_only`**; persist USER via embedded session (as MinimalApp).
 
-### Acceptance (покрытие)
+### Acceptance (coverage)
 
-- **`RunRestartPersistenceAcceptance`**: Add/Open/native Close/reopen, identity, **два cold-load цикла**.
-- **`RunDeleteAndColdReloadAcceptance`**: Delete chrome → proxy/Event, **состояние списка** и cold reload (соседняя строка, новая команда); **не** проверяет HWND identity открытых окон (это в restart/open-path acceptance).
-- **`RunLanguageAndFocusAcceptance`**: EN→RU→EN **до** negative subprocess (не зависит от порядка negatives).
-- Negatives: **`Remove`/tombstone** — overlay in-process probe + embedded load_only subprocess; **schema/unknown ClassId** — **`--user-only-load-probe`** (user-owned объекты только из USER `DirectoryDomainStorage`, supply-константы из embedded; не embedded exe).
+- **`RunRestartPersistenceAcceptance`**: Add/Open/native Close/reopen, identity, **two cold-load cycles**.
+- **`RunDeleteAndColdReloadAcceptance`**: Delete chrome → proxy/Event, **listing** cold reload (neighboring line, new command); **not** check the HWND identity of open windows (in restart/open-path acceptance).
+- **`RunLanguageAndFocusAcceptance`**: EN→RU→EN **before** Negative subprocess does not depend on the order of negatives.
+- Negatives: **`Remove`/tombstone** — overlay in-process probe + embedded load_only subprocess; **schema/unknown ClassId** — **`--user-only-load-probe`** (user-owned properties only from USER `DirectoryDomainStorage`, Supply constants from embedded; not embedded exe.
 
-### Прогоны (incremental Debug)
+### Proceedings (incremental Debug)
 
-| Контур | 1-й FAIL / итог |
+| Contour | 1st FAIL/result |
 | --- | --- |
-| acceptance после `e96c915` | **SEGFAULT** (overlay probe UAF: overlay outlived stack `backing`/`user`) → **исправлено** |
-| acceptance до USER-only schema probes | **timeout** `unsupported_schema_window_catalog_root` на load_only |
-| **Финальный** acceptance + §W2 (14) + overlay/model/headless + minimal export (post-`c9a608f`, merge `bcd4dcf`) | **14/14 PASS** (1-й прогон, без retry) |
-| Точность acceptance tombstone ClassId (`CatalogAddButton`, `UiLocalizationString`) | Исправление **только теста** (не loader); включено в интеграционный merge |
+| acceptance `e96c915` | **SEGFAULT** (overlay probe UAF: overlay outlived stack `backing`/`user`) → **corrected** |
+| acceptance to USER-only schema probes | **timeout** `unsupported_schema_window_catalog_root` on load_only |
+| **Finals** acceptance + §W2 (14) + overlay/model/headless + minimal export (post-`c9a608f`, merge `bcd4dcf`) | **14/14 PASS** (1st run, no retry) |
+| Acceptance of Tomstone ClassId Acceptance (`CatalogAddButton`, `UiLocalizationString`) | Correction **dough-only** (not loader); included in integration merge |
 
-### DEFERRED (без изменений)
+### DEFERRED (unchanged)
 
-- Несовместимые USER/schema и расширенное версионирование — **не** входят в этот срез; loader/overlay policy **не** менялись.
+- Incompatible USER/Schema and extended versioning — **not** included in this section; loader/overlay policy **not** changed.
 
 ### Executable
 
 - `build/win64-ninja-msvc-debug/examples/window_catalog/windows/win32_window_catalog_demo.exe`
-- `…/win32_window_catalog_demo_load_only.exe` (`--state-dir`; schema/unknown ClassId negatives — `--user-only-load-probe`, не embedded subprocess).
+- `…/win32_window_catalog_demo_load_only.exe` (`--state-dir`; schema/unknown ClassId negatives — `--user-only-load-probe`, not embedded subprocess.
 
-### Ограничение (не блокер среза)
+### Limitation (not cut blocker)
 
-- Embedded subprocess **не** годится для проверки «несовместимый USER-слой без v0»: overlay fallback на BACKING v0 — задокументировано probe; контракт loader — отдельно от WindowCatalog app.
+- Embedded subprocess **not** suitable for checking "incompatible USER-layer without v0": overlay fallback on BACKING v0 - documented probe; contract loader - separately from WindowCatalog app.
 
-### USER-профиль — read-only аудит (MinSizeRel manual, 2026-11-05)
+### USER profile – read-only audit (MinSizeRel manual, 2026-11-05)
 
-**Контекст executable / supply (не регенерировали supply для сравнения):**
+**Executable/Supply Context (Not Regenerated Supply):**
 
-| | Путь |
+| | Pathway |
 | --- | --- |
 | Exe | `build/win64-ninja-msvc-minsizerel/examples/window_catalog/windows/MinSizeRel/win32_window_catalog_demo.exe` (~405 504 B) |
-| Профиль | `…/MinSizeRel/surfaces_catalog_s0_proto_state` — **DefaultStateDir** (явный `--state-dir` не требовался) |
-| Embedded BACKING, linked при сборке exe | `build/win64-ninja-msvc-minsizerel/examples/window_catalog/generated_distilled/embedded_distilled_window_catalog_supply.h` — `kEmbeddedGraph` **165** layers, `kSupplyConstantIds[] = {15, 16}` |
+| Profile | `…/MinSizeRel/surfaces_catalog_s0_proto_state` — **DefaultStateDir** (obviously `--state-dir` was not required) |
+| Embedded Backing, linked to exe assembly | `build/win64-ninja-msvc-minsizerel/examples/window_catalog/generated_distilled/embedded_distilled_window_catalog_supply.h` — `kEmbeddedGraph` **165** layers, `kSupplyConstantIds[] = {15, 16}` |
 
-**Ограничение снимка «34 файла / 3 окна»:** тот же каталог профиля после ручных сессий **перезаписан** (агентская фиксация ~12:08: **34** layer-файла, **10** ObjId-подкаталогов, ~**300** B; аудит на HEAD того же пути: **302** файла, **89** ObjId-подкаталогов). Пофайловую таблицу для раннего снимка **восстановить нельзя** (копия не сохранялась); ниже — установленные факты и разбор наблюдения **34**.
+**Restriction of the photo "34 files / 3 windows":** same profile directory after manual sessions **rewrite** (agent fixation ~12:08: **34** layer-file, **10** ObjId subdirectories, ~**300** B; audit on the HEAD of the same path: **302** file, **89** ObjId subdirectories. File table for early snapshot **restore** (copy not retained); below are established facts and analysis of observation **34**.
 
-**Формат USER (DirectoryDomainStorage):** только `ObjId/ClassId/version` (файлы); посторонних имён нет. Supply-constant prefab **15/16 в USER отсутствуют** (`user_dir/15`, `user_dir/16` — нет) — ожидаемо (BACKING-only).
+**USER (DirectoryDomainStorage) format):** only `ObjId/ClassId/version` (files); no foreign names. Supply-constant prefab **15/16 USER missing** (`user_dir/15`, `user_dir/16` — - No - expected (Backing-only).
 
-**Почему 34 файла при ~3 окнах — не дефект плотности:** `SaveWindowCatalogPersistentSnapshot` пишет `WindowCatalog` root, `SavePresentedWindow(main)`, на каждый holder — `primary_text.Save()` + `SavePresentedWindow(window)` при loaded; каждое **AddWindow** (Clone prefab) создаёт **несколько** dynamic ObjId (holder, window, presenter, localized strings, Event/journal слои `3527371339`). **34 layer-файла** согласуются с **несколькими** ObjId-подкаталогами (~10) и мелкими v0-слоями (Node `2178182515`, Obj `3486612257`, …), а не с «одним файлом на окно».
+**Why 34 files at ~3 windows are not a density defect:** `SaveWindowCatalogPersistentSnapshot` write-up `WindowCatalog` root, `SavePresentedWindow(main)`, For every holder — `primary_text.Save()` + `SavePresentedWindow(window)` when loaded; each of them **AddWindow** (Clone prefab) creates **few** dynamic ObjId (holder, window, presenter, localized strings, Event/journal layers `3527371339`). **34 layer files** consistent **several** ObjId subdirectories (~10) and small v0 layers (Node `2178182515`, Obj `3486612257`, rather than with a single file on the window.
 
-**Аудит копии текущего профиля** (read-only, `%TEMP%\\wc_user_audit_copy`; полная таблица **302** строк локально, **не** в git): byte-сравнение с тем же `embedded_distilled_window_catalog_supply.h`:
+**Auditing copies of the current profile** (read-only, `%TEMP%\\wc_user_audit_copy`; full table **302** locally, **not** in git: byte comparison with the same `embedded_distilled_window_catalog_supply.h`:
 
-| vs BACKING (302 слоя) | count |
+| vs BACKING (302 layers) | count |
 | --- | ---: |
 | byte-identical | 110 |
 | USER-only-key (dynamic ObjId) | 176 |
-| BACKING-override (длина/содержимое USER ≠ BACKING) | 16 |
+| Backing-override (length/content of USER  ⁇  Backing) | 16 |
 
-**Overrides без нарушения:** root `1/3486612257/0` и `1/3951442439/0` — USER больше BACKING (catalog state + list/selection после Add); **не** классифицировано как дефект. **110 byte-identical** слоёв vs embedded BACKING: **причина записи в USER не установлена**; **нарушение не доказано** (отдельный audit `force_materialize` / оптимизация хранения **не** начинались).
+**Overrides without violation:** root `1/3486612257/0` and `1/3951442439/0` — USER more BACKING (catalog state + list/selection after Add); **not** classified as a defect. **110 byte-identical** layers vs embedded backing: **the reason for the entry in USER is not established**; **infraction unproven** (Separate audit `force_materialize` / Storage optimization **not** have begun.
 
-**Состав USER (текущая копия):** dynamic holders/windows (~80 ObjId, ~265 слоёв); chrome enum ObjId 2–13 частично в USER (identical или малые overrides); **EventRecord** 18 слоёв на 18 ObjId; journal/base в USER как сериализованные Node/Event слои, **не** отдельный sidecar.
+**Composition of USER (current copy):** dynamic holders/windows (~80 ObjId, ~265 layers); chrome enum ObjId 2–13 partly in USER (identical or small overrides); **EventRecord** 18 layers on 18 ObjId; journal/base in USER as serialized Node/Event layers, **not** separate sidecar.
 
-**Нарушений контракта USER/BACKING в аудите не установлено** (prefab 15/16 не в USER; «34 файла» объясняется моделью persist/Clone). **Пофайловый снимок на 34 layer-файла отсутствует** (см. ограничение выше).
+**USER/BACKING contract violations not identified in audit** (Prefab 15/16 is not in USER; "34 files" is explained by the persist/Clone model). **File image on 34 layer file is missing** (see limitation above).
 
-### WindowCatalog model — удаление избыточных guard (2026-11-05)
+### WindowCatalog model - removing redundant guard (2026-11-05)
 
-**Scope:** `examples/window_catalog/common/window_catalog_model.cpp` only. **Не** исправление воспроизведённого сбоя — снятие дублирующих проверок там, где граф уже гарантирует `locale` и `list`/`domain`.
+**Scope:** `examples/window_catalog/common/window_catalog_model.cpp` only. **Not** repairing the duplicate checks where the graph already guarantees `locale` and `list`/`domain`.
 
-- **`MakeHolderTitleString`:** `language_index` через `catalog.locale->language_index()` (без `catalog.locale ? … : 0`).
-- **`AddWindow`:** убраны `!list` / `list->domain == nullptr` + fatal/abort; тело без замены guard.
+- **`MakeHolderTitleString`:** `language_index` through `catalog.locale->language_index()` (without `catalog.locale ? … : 0`).
+- **`AddWindow`:** cleaned `!list` / `list->domain == nullptr` + fatal/abort; body without replacement guard.
 
-**Regression (incremental Debug, 1-й прогон):** WindowCatalog model / headless / embedded overlay / Win32 acceptance **PASS**; Windows §W2 **14/14 PASS**; WASM `wasm_window_catalog_browser_smoke.py` **PASS** (serve **8765**).
+**Regression (incremental Debug, 1st run):** WindowCatalog model / headless / embedded overlay / Win32 acceptance **PASS**; Windows §W2 **14/14 PASS**; WASM `wasm_window_catalog_browser_smoke.py` **PASS** (serve **8765**).
 
 <a id="p3t3i--ios-minimalapp-prototype-2026-11-05"></a>
 
@@ -1963,30 +1963,30 @@ wsl -d Ubuntu env GDK_BACKEND=x11 /mnt/c/Users/nickc/Projects/apptraverse-wt-web
 
 ## P3.T3.M — macOS MinimalApp: SwiftUI + embedded BACKING + USER (2026-11-05) — PASS
 
-**Base:** `43c66bdb802a64e8f4b48cef95eee2551207b35f`. **Scope:** только macOS; iOS/iPadOS и WindowCatalog не начинались. **NEXT:** P3.T3.I — iOS/iPadOS отдельной итерацией.
+**Base:** `43c66bdb802a64e8f4b48cef95eee2551207b35f`. **Scope:** only macOS; iOS/iPadOS and WindowCatalog didn't start. **NEXT:** P3.T3.I is iOS/iPadOS in a separate iteration.
 
-### Граница платформы
+### Platform boundary
 
-- **C++:** `minimal_app_common`, `RunEmbeddedApplicationModelSession`, `ApplicationUiSession`, `ModelObjectProxy`, штатные Prepare/Normalize/Persist; зарегистрированные `MacDesktopWindowPresenter`, `MacPushButtonPresenter`, `MacListContainerPresenter` содержат только сериализуемые common-связи и делегируют lifecycle в `MacUiNativeViews`.
-- **Objective-C++:** `ATMinimalNativeBridge.mm` реализует только boundary ownership, immutable display snapshots, publication apply и передачу Swift-команд существующим presenters/proxy. Model pointers в Swift не передаются.
-- **Swift/AppKit/SwiftUI:** `NSApplication` lifecycle/main-thread dispatch, `NSWindow`/delegates, SwiftUI Window/List/Button и runtime-only `ObservableObject` adapters из UI mirror. Detail — отдельное non-modal окно; native close отправляет common close Event. Main/Cmd-Q выполняют stop → drain → persist → teardown без ожидания worker на main thread.
+- **C++:** `minimal_app_common`, `RunEmbeddedApplicationModelSession`, `ApplicationUiSession`, `ModelObjectProxy`, Prepare/Normalize/Persist; registered `MacDesktopWindowPresenter`, `MacPushButtonPresenter`, `MacListContainerPresenter` contain only serialized common links and delegate lifecycle to `MacUiNativeViews`.
+- **Objective-C++:** `ATMinimalNativeBridge.mm` it only implements boundary ownership, immutable display snapshots, publication apply and transferring Swift commands to existing presenters/proxy.
+- **Swift/AppKit/SwiftUI:** `NSApplication` lifecycle/main-thread dispatch, `NSWindow`/delegates, SwiftUI Window/List/Button and runtime-only `ObservableObject` Detail is a separate non-modal window; native close sends common close Event. Main/Cmd-Q perform stop → drain → persist → teardown without waiting for worker on main thread.
 
-### Toolchain и сборка
+### Toolchain and assembly
 
-- Отдельное дерево `build/macos-x64-mp20-debug`, Ninja, Debug, x86_64, deployment 13.0, macOS 14.2 SDK.
-- C/C++/Objective-C/Objective-C++: `/opt/local/bin/clang{,++}-mp-20`; Swift: Xcode `swiftc`. Реальные compile/link commands проверены; финальный link выполнен MacPorts `clang++`, Swift и Objective-C++ targets разделены.
-- Первый compile FAIL: в macOS graph ошибочно использовался отсутствующий helper `MakeMinimalPresenterFactory`; заменён на штатные typed factory lambdas.
-- Повторный compile FAIL: MacPorts Objective-C++ оставлял Objective-C exceptions включёнными при `-fno-exceptions`; target получил `-fno-objc-exceptions`. Следующий incremental build PASS. Clean/Release не запускались.
+- Separate tree `build/macos-x64-mp20-debug`, Ninja, Debug, x86_64, deployment 13.0, macOS 14.2 SDK.
+- C/C++/Objective-C/Objective-C++: `/opt/local/bin/clang{,++}-mp-20`; Swift: Xcode `swiftc`. Real compile/link commands verified; final link executed by MacPorts `clang++`, Swift and Objective-C++ targets are separated.
+- The first compile FAIL: macOS graph mistakenly used the missing helper `MakeMinimalPresenterFactory`; It was replaced by Typed Factory Lambdas.
+- Re-compile FAIL: MacPorts Objective-C++ left Objective-C exceptions turned on `-fno-exceptions`; target received `-fno-objc-exceptions`. The next incremental build PASS. Clean/Release didn't run.
 
-### Проверки
+### Checks
 
 - Focused CTest: `apptraverse_embedded_distilled_domain_test`, `apptraverse_overlay_user_backing_test`, `apptraverse_minimal_app_headless_test` — **3/3 PASS** (38.30 s).
-- macOS exporter — **PASS**; generated embedded header до/после двух процессов: SHA-256 `cbdad4ebc8fc0f02018961ff41ec30f9bfdcec662ee0546c8755aa120d605f77` (BACKING неизменён).
-- Первый native E2E обнаружил lifecycle FAIL: AppKit `terminateLater` вошёл во вложенное ожидание после завершения model worker. Исправлено без common-изменений: первый termination request отменяется, затем после worker drain/persist и UI teardown выполняется повторный terminate. Диагностический процесс был остановлен после подтверждённой записи USER.
-- Чистый повтор на `/tmp/apptraverse-minimal-macos-e2e-20261105-b` — **PASS**: embedded startup (`Minimal App`, Apply/Open Detail, Row A/Row B) → native Row B → Apply (`Applied`, Apply disabled, selection cleared) → Detail open → native Detail close (Main остаётся) → native Main close и exit 0 → новый процесс (`LOADED_FROM_PROFILE`) восстанавливает `Applied`/disabled/cleared до кликов → native Row A → publication показывает Row A selected → native close и exit 0.
-- Windows/Android/Web/Linux backend runners — **NOT RUN**: на текущем macOS host нет соответствующих штатных runner profiles; их последний зафиксированный результат на базовой unified-ветке сохранён. Известные matrix FAIL не запускались.
+- macOS exporter — **PASS**; Created embedded header before/after two processes: SHA-256 `cbdad4ebc8fc0f02018961ff41ec30f9bfdcec662ee0546c8755aa120d605f77` (Backing unchanged).
+- The first native E2E discovered lifecycle FAIL: AppKit `terminateLater` it entered the nested wait after the model worker was completed. Corrected without common changes: the first termination request is canceled, then after the worker drain/persist and UI teardown, the second terminate is performed.
+- Pure repetition on `/tmp/apptraverse-minimal-macos-e2e-20261105-b` — **PASS**: embedded startup (`Minimal App`, Apply/Open Detail, Row A/Row B) → native Row B → Apply (`Applied`, Apply disabled, selection cleared) → Detail open → native Detail close (Main remains) → native Main close and exit 0 → new process (`LOADED_FROM_PROFILE`) restore `Applied`/disabled/cleared before clicks → native Row A → publication shows Row A selected → native close and exit 0.
+- Windows/Android/Web/Linux backend runners — **NOT RUN**: on the current macOS host, there are no corresponding regular runner profiles; their last recorded result on the base unified branch is saved.
 
-**Common changes for other branches:** нет. Изменены только macOS backend/example и platform-gated CMake.
+**Common changes for other branches:** only macOS backend/example and platform-gated CMake have been changed.
 
 ### Corrective library-backend slice (post-`717c1c4`, 2026-11-05) — PASS
 
@@ -2038,274 +2038,274 @@ wsl -d Ubuntu env GDK_BACKEND=x11 /mnt/c/Users/nickc/Projects/apptraverse-wt-web
 
 <a id="p3t3ae--android-embedded-backing--user-2026-11-04--pass"></a>
 
-## P3.T3.AE — Android MinimalApp: build-time embedded BACKING + USER (post-`3b9aa26`, 2026-11-04) — PASS; regression: 2 открытых pre-existing FAIL
+## P3.T3.AE — Android MinimalApp: build-time embedded BACKING + USER (post-`3b9aa26`, 2026-11-04) — PASS; regression: 2 open pre-existing FAIL
 
-**Base:** `3b9aa26`. **NEXT:** **P3.T3.M — macOS MinimalApp** (Apple не начинался).
+**Base:** `3b9aa26`. **NEXT:** **P3.T3.M — macOS MinimalApp** (Apple didn't start.)
 
-### Поставка (build host)
+### Delivery (build host)
 
-- **Разделение presenters:** portable описание (`OnLoad/OnModelChanged/OnUnload`, регистрация ClassId) — `apptraverse_ui_android_presenters` (все платформы); JNI-реализация — `AndroidPresentationHost : AndroidUiNativeViews` в `apptraverse_ui_android` (только ANDROID). ClassId и сериализация presenters не дублируются.
-- **Exporter:** `examples/minimal_app/android/host_export` → `apptraverse_export_minimal_distilled_graph_android` (штатный `BuildAndroidMinimalApplicationGraph` + `FinalizeDistilledGraph` + `SaveDistilledRoot` + `WriteEmbeddedDistilledSupplyHeader`).
-- **NDK CMake:** вложенная host-сборка `build/android-host-export/<type>-<abi>` → `embedded_distilled_minimal_app_supply.h` перед `minimal_app_android`; пересборка от builder/schema sources. AVD/adb для экспорта не используется; Windows supply не копируется.
-- Production `libapptraverse_minimal_app.so`: builder-символов **0**, есть `InstallEmbeddedDistilledBacking`; builder линкуется только в test fixture `.so`.
+- **Division of presenters:** portable description (`OnLoad/OnModelChanged/OnUnload`, ClassId registration -) — `apptraverse_ui_android_presenters` (all platforms); JNI implementation — `AndroidPresentationHost : AndroidUiNativeViews` into `apptraverse_ui_android` (ClassId and serialization of presenters are not duplicated.
+- **Exporter:** `examples/minimal_app/android/host_export` → `apptraverse_export_minimal_distilled_graph_android` (staffed `BuildAndroidMinimalApplicationGraph` + `FinalizeDistilledGraph` + `SaveDistilledRoot` + `WriteEmbeddedDistilledSupplyHeader`).
+- **NDK CMake:** nested host assembly `build/android-host-export/<type>-<abi>` → `embedded_distilled_minimal_app_supply.h` beforehand `minimal_app_android`; reassembly from builder/schema sources. AVD/adb is not used for export; Windows supply is not copied.
+- Production `libapptraverse_minimal_app.so`: builder symbols **0**, there `InstallEmbeddedDistilledBacking`; builder links only in test fixture `.so`.
 
-### Lifecycle и persist
+### Lifecycle and persist
 
-- `RunMinimalApplicationModel(user_storage, …)` → `RunEmbeddedApplicationModelSession` (BACKING из supply + USER `DirectoryDomainStorage` через overlay); prepare → `PrepareMinimalApplicationForRun` (+ `NormalizeMinimalApplicationAfterEmbeddedUserLoad` при непустом USER). Bootstrap/builder в production не вызываются; `APPTRAVERSE_ENABLE_DISTILLATION` не отключался.
-- **Оба persist пути** — `hooks.persist` и checkpoint `callbacks.persist_model` (model thread, сессия продолжается) — `PersistMinimalApplicationEmbeddedUserOverlay`; `PersistMinimalApplicationFromDomain` удалён. BACKING неизменяем.
+- `RunMinimalApplicationModel(user_storage, …)` → `RunEmbeddedApplicationModelSession` (Backing from supply + USER `DirectoryDomainStorage` through overlay; prepare `PrepareMinimalApplicationForRun` (+ `NormalizeMinimalApplicationAfterEmbeddedUserLoad` bootstrap / builder in production is not called; `APPTRAVERSE_ENABLE_DISTILLATION` he didn't.
+- **Both continue** — `hooks.persist` checkpoint `callbacks.persist_model` (Model thread, the session continues) — `PersistMinimalApplicationEmbeddedUserOverlay`; `PersistMinimalApplicationFromDomain` backing is immutable.
 
-### Тесты
+### Tests
 
-- Probes (cold-load label, initial publication, early save, pending race, model-thread start, cold reload/apply) читают BACKING + USER; новый `RunAndroidEmbeddedBackingProbe`: USER содержит изменения, ни один supply constant id не имеет USER-слоя, пустой USER → состояние supply.
-- **`EmbeddedColdStartInstrumentedTest`** (профиль `minimal_app_embedded_cold_start_e2e`): пустой USER → UI из supply (native marker `EMBEDDED_BACKING`) → Row B → Apply → Home + подтверждённый checkpoint → foreground → Row A → Home re-save → kill только `:demo` + подтверждение смерти → новый `:demo` с тем же USER (`LOADED_FROM_PROFILE`) → восстановленное состояние до кликов → новая команда.
-- **Kill `:demo`:** прежний helper liveness (`test -d … && echo`) через `UiDevice.executeShellCommand` без shell всегда давал false — прежние проверки смерти были фиктивными; broadcast к non-exported `DemoProcessExitReceiver` от shell UID не доставлялся, `kill -9` от shell UID не действует. Теперь: liveness по `ps -A -o PID,NAME` (точный pid + `:demo`), kill — `Process.killProcess(pid)` из instrumentation (тот же UID); receiver и `MinimalAppTestControl` (main source set) удалены.
+- Probes (cold-load label, initial publication, early save, pending race, model-thread start, cold reload/apply) read BACKING + USER `RunAndroidEmbeddedBackingProbe`: USER contains changes, no supply constant id has a USER layer, an empty USER → supply state.
+- **`EmbeddedColdStartInstrumentedTest`** (profile `minimal_app_embedded_cold_start_e2e`): empty USER → UI from supply (native marker `EMBEDDED_BACKING`) → Row B → Apply → Home + confirmed checkpoint → foreground → Row A → Home re-save → kill only `:demo` + Confirmation of death new `:demo` with the same USER (`LOADED_FROM_PROFILE`) → restored state before clicks → new team.
+- **Kill `:demo`:** former helper liveness (former helper (`test -d … && echo`) through `UiDevice.executeShellCommand` without shell always gave false - previous death checks were fictitious; broadcast to non-exported `DemoProcessExitReceiver` the shell UID was not delivered, `kill -9` from shell, the UID's not working `ps -A -o PID,NAME` (exact pid + `:demo`), kill — `Process.killProcess(pid)` from instrumentation (the same UID); receiver and `MinimalAppTestControl` (main source set) deleted.
 
-### Прогоны (incremental Debug)
+### Proceedings (incremental Debug)
 
-| Контур | Результат |
+| Contour | The result |
 | --- | --- |
-| Android `connectedDebugAndroidTest`, **первый прогон** | **13/13 существующих PASS; новый `EmbeddedColdStart` FAIL** (liveness до kill) |
-| Android, второй прогон (реальная liveness) | **10 PASS / 4 FAIL** — `EmbeddedColdStart`, `NewPidColdReload`, `SaveColdReload`×2: «demo pid still alive after kill» |
-| Android, третий прогон (`Process.killProcess`) | **14/14 PASS** |
-| Windows full incremental build | **FAIL** (первый FAIL контура): link `win32_window_catalog{,_v1,_load_only}.exe` — `window_catalog_win32_registration.cpp` / `_attach.cpp` не в CMake sources; `examples/window_catalog` срезом не менялся, на HEAD отдельно не проверялось; остальные цели собраны (`-k 0`) |
-| Windows 14 + embedded export + Android exporter на host | **14/14 PASS**; exporter → `kEmbeddedGraph = {127991809u, …, 224}` |
-| Linux materialization/model runtime/headless/historical base + Android exporter; L3 | **4/4 PASS**, exporter тот же граф, **L3 PASS** |
+| Android `connectedDebugAndroidTest`, **first-run** | **13/13 of existing PASS; new `EmbeddedColdStart` FAIL** (liveness to kill) |
+| Android, the second run (real liveness) | **10 PASS / 4 FAIL** — `EmbeddedColdStart`, `NewPidColdReload`, `SaveColdReload`×2: «demo pid still alive after kill» |
+| Android, third run (`Process.killProcess`) | **14/14 PASS** |
+| Windows full incremental build | **FAIL** (First FAIL contour): link `win32_window_catalog{,_v1,_load_only}.exe` — `window_catalog_win32_registration.cpp` / `_attach.cpp` not in CMake sources; `examples/window_catalog` the cut did not change, the HEAD was not separately checked; the remaining targets were collected (`-k 0`) |
+| Windows 14 + embedded export + Android exporter | **14/14 PASS**; exporter → `kEmbeddedGraph = {127991809u, …, 224}` |
+| Linux materialization/model runtime/headless/historical base + Android exporter; L3 | **4/4 PASS**, exporter the same count, **L3 PASS** |
 | WASM origin facet + MinimalApp / presenter lifecycle / WindowCatalog smoke | **PASS** |
-| `event_version_matrix`, `surfaces_distilled_embedded_matrix` | не запускались; известные **FAIL** без изменений |
+| `event_version_matrix`, `surfaces_distilled_embedded_matrix` | it was not launched; it was known **FAIL** changeless |
 
-### Ограничения
+### Restrictions
 
-- Один `Bootstrap…` символ остаётся мёртвым кодом в production `.so` (общий объект `minimal_app_persistence.cpp`), не вызывается.
-- Вложенная host-сборка exporter использует host toolchain (на Windows — генератор SDK CMake по умолчанию, VS 2022); первая конфигурация длительная.
-- Разные PID для `:demo` не требуются и не проверяются как критерий; критерий — подтверждённая смерть процесса и cold load того же USER.
+- One `Bootstrap…` the symbol remains a dead code in production `.so` (common object `minimal_app_persistence.cpp`), not called.
+- The nested host-assembly exporter uses host toolchain (on Windows – SDK CMake generator by default, VS 2022); the first configuration is long.
+- Different PIDs for `:demo` it is not required or tested as a criterion; the criterion is the confirmed death of the process and the cold load of the same USER.
 
 <a id="p3t3o1pub3--historical-base-snapshot-scope-2026-11-04--pass"></a>
 
-## P3.T3.O1pub3 — HistoricalBaseSnapshot: capture vs UI publication (post-`24e989e`, 2026-11-04) — PASS; regression: 2 открытых pre-existing FAIL
+## P3.T3.O1pub3 — HistoricalBaseSnapshot: capture vs UI publication (post-`24e989e`, 2026-11-04) — PASS; regression: 2 open pre-existing FAIL
 
-**Base:** `24e989e`. **NEXT:** без изменений.
+**Base:** `24e989e`. **NEXT:** unchanged.
 
-### Красный контроль (на `24e989e`, до fix)
+### Red Control (on the `24e989e`, before fixing
 
-- **`CaptureBaseStateInto` на `LocalPersistent`:** parent → child, **100** committed Events на child; один `parent.CaptureBaseState()` сериализовал **100** `EventRecord` и **1** child base (`journal_entries_serialized` / `node_base_snapshots_serialized` ≠ 0). Новый **`TestCaptureParentOmitsChildNodeHistory`** в `historical_base_materialization_test` — **FAIL** на `24e989e`.
-- **`OpCompactJournal` с unlimited retention:** журнал оставался длиной 1 без реального уплотнения; `expect_replay_item` не проверял `replay_ok` / value.
+- **`CaptureBaseStateInto` on `LocalPersistent`:** parent → child, **100** committed Events on a child; one `parent.CaptureBaseState()` serialized **100** `EventRecord` and **1** child base (`journal_entries_serialized` / `node_base_snapshots_serialized` New **`TestCaptureParentOmitsChildNodeHistory`** into `historical_base_materialization_test` — **FAIL** on `24e989e`.
+- **`OpCompactJournal` with unlimited retention:** the journal remained 1 length without real sealing; `expect_replay_item` unchecked `replay_ok` / value.
 
-### Механизм (две политики)
+### Mechanism (two policies)
 
-| Назначение | Scope | `ShouldSaveVersion` | Node `base`/`journal` в обходе |
+| Appointment | Scope | `ShouldSaveVersion` | Node `base`/`journal` roundabout |
 | --- | --- | --- | --- |
-| UI publication | `MaterializedPublication` | не применяется (материализованный S1) | опускаются |
-| Historical base capture | **`HistoricalBaseSnapshot`** (Æther patch `historical-base-snapshot-scope`, 17-й в chain) | **применяется** (нет «своего» S1 без `own_tag`) | опускаются (`OmitNodeHistoryForHistoricalBaseSnapshot` в `Node::Save`) |
+| UI publication | `MaterializedPublication` | not applicable (materialized S1) | descend |
+| Historical base capture | **`HistoricalBaseSnapshot`** (Æther patch `historical-base-snapshot-scope`, 17th in the chain) | **apply** (There is no "own" S1 without it `own_tag`) | downwards (`OmitNodeHistoryForHistoricalBaseSnapshot` into `Node::Save`) |
 
-`Node::CaptureBaseStateInto` переведён на **`HistoricalBaseSnapshot`**. Исправления **`5e935e7`** (UI S1) и **fresh replay** сохранены. CPM dir: **`8e2d`** win64/WASM/Android (Linux — отдельный reconfigure при прогоне).
+`Node::CaptureBaseStateInto` transferred **`HistoricalBaseSnapshot`**. Corrections **`5e935e7`** (UI S1) and **fresh replay** cPM dir: **`8e2d`** Win64/WASM/Android (Linux is a separate reconfigure).
 
-### Тесты origin evolution (расширение)
+### Tests of Origin Evolution (Extension)
 
-- **fresh replay** + **compact S0-only:** `max_events=0` перед `CompactJournal`; проверки journal до/после, `base_value`, `replay_ok`, value/tag после replay, USER без Item/S1, BACKING неизменён; **`publish-ui`** (252 / 999) — PASS.
+- **fresh replay** + **compact S0-only:** `max_events=0` beforehand `CompactJournal`; journal checks before/after, `base_value`, `replay_ok`, value/tag after replay, USER without Item/S1, BACKING unchanged; **`publish-ui`** (252 / 999) — PASS.
 
 ### Regression (incremental Debug)
 
-| Контур | Результат |
+| Contour | The result |
 | --- | --- |
 | origin evolution (full matrix), historical base (+ child-history test), checkpoint rehydration + load-cycle, origin facet | **PASS** win64 |
 | Windows 14 + embedded export | **14/14 PASS** |
 | Linux materialization/model runtime/headless + evolution + historical base; L3 | **5/5 PASS** + **L3 PASS** |
 | WASM origin facet + ×3 smoke (PIDs 28264 / 46492) | **PASS** |
 | Android connectedDebugAndroidTest | **13/13 PASS** |
-| `event_version_matrix`, `surfaces_distilled_embedded_matrix` | **FAIL** (без изменений) |
+| `event_version_matrix`, `surfaces_distilled_embedded_matrix` | **FAIL** (unchanged) |
 
 <a id="p3t3o1pub2--historical-base-capture-scope-2026-11-04--pass"></a>
 
-## P3.T3.O1pub2 — historical base capture vs UI publication scope (post-`5e935e7`, 2026-11-04) — PASS; regression: 2 открытых pre-existing FAIL
+## P3.T3.O1pub2 — historical base capture vs UI publication scope (post-`5e935e7`, 2026-11-04) — PASS; regression: 2 open pre-existing FAIL
 
-**Base:** `5e935e7`. **NEXT:** без изменений.
+**Base:** `5e935e7`. **NEXT:** unchanged.
 
-### Регрессия от P3.T3.O1pub
+### Regression from P3.T3.O1pub
 
-`should-save-version-scope` отключил `ShouldSaveVersion` в **`MaterializedPublication`**, но **`Node::CaptureBaseStateInto`** использовал тот же scope при `InitializeRuntimeNode` → `CaptureBaseState()` на clone. На свежем USER (rev1 export → create-instances, без Event) в USER/base попадал **Item/S1** с `tag=0`, origin lookup при replay больше не подставлял prefab S1 → **`TryReplayFromBase()`** обнулял модель (**252→0**). Модель до replay: **252**, историческая base: **0**, `replay_ok=true`. На **`3dee9fc`** (до scope-fix) replay сохранял **252**.
+`should-save-version-scope` switch off `ShouldSaveVersion` into **`MaterializedPublication`**, but **`Node::CaptureBaseStateInto`** it used the same scope as the `InitializeRuntimeNode` → `CaptureBaseState()` fresh USER (rev1 export → create-instances, no Event) hits USER/base **Item/S1** on `tag=0`, Origin lookup no longer substituted prefab S1 **`TryReplayFromBase()`** nullified the model (**252→0**). Model before replay: **252**, historical base: **0**, `replay_ok=true`. On **`3dee9fc`** (up to scope-fix) the replay **252**.
 
-### Красный тест (до fix CaptureBaseStateInto)
+### Red Test (up to fix CaptureBaseStateInto)
 
-`origin_evolution_matrix`: отдельные сценарии **`fresh replay`** (export → create → cold → `replay-base`) и **`compact S0-only`** (set-value на A → `compact-journal` → cold → replay); проверка `model/base tag` до и после replay, отсутствие USER/Item/S1 без `own_tag`. На **`5e935e7`**: FAIL «fresh replay: a model tag after replay» (0 vs 252).
+`origin_evolution_matrix`: individual scenarios **`fresh replay`** (export → create → cold → `replay-base`) and **`compact S0-only`** (set-value on A `compact-journal` cold → replay; check it out `model/base tag` before and after replay, no USER/Item/S1 `own_tag`. On **`5e935e7`**: FAIL «fresh replay: a model tag after replay» (0 vs 252).
 
 ### Fix
 
-**`Node::CaptureBaseStateInto`:** snapshot исторической base пишется с **`GraphSerializationScope::LocalPersistent`** (правила владения слоями / `ShouldSaveVersion`); UI publication по-прежнему через **`MaterializedPublication`** в `SerializeObjectGraphToBuffer`. Æther chain **без изменений** (`0084` / `596e`).
+**`Node::CaptureBaseStateInto`:** Snapshot Historical Base is written with **`GraphSerializationScope::LocalPersistent`** (Rules of ownership of layers / `ShouldSaveVersion`); UI publication continues through **`MaterializedPublication`** into `SerializeObjectGraphToBuffer`. Æther chain **changeless** (`0084` / `596e`).
 
 ### Regression
 
-| Контур | Результат |
+| Contour | The result |
 | --- | --- |
 | `apptraverse_origin_evolution_matrix` (publish-ui + fresh replay + compact S0) | **PASS** win64 / Linux |
 | `apptraverse_historical_base_materialization_test`, checkpoint rehydration + load-cycle | **PASS** win64 |
 | Windows headless subset (4) | **PASS** |
-| `event_version_matrix`, `surfaces_distilled_embedded_matrix` | **FAIL** (без изменений) |
+| `event_version_matrix`, `surfaces_distilled_embedded_matrix` | **FAIL** (unchanged) |
 
 <a id="p3t3o1pub--origin-s1-ui-publication-2026-11-04--pass"></a>
 
-## P3.T3.O1pub — origin-resolved S1 в UI publication (post-`3dee9fc`, 2026-11-04) — PASS; regression: 2 открытых pre-existing FAIL
+## P3.T3.O1pub – origin-resolved S1 in UI publication`3dee9fc`, 2026-11-04) — PASS; regression: 2 open pre-existing FAIL
 
-**Base:** `3dee9fc`. **NEXT:** без изменений (Android embedded; ссылки внутри S1 — отдельная задача).
+**Base:** `3dee9fc`. **NEXT:** unchanged (Android embedded; links within S1 are a separate task).
 
-### Дефект
+### Defect
 
-После cold load на rev1 экземпляр **A** без собственного USER/S1 читает `tag=252` из prefab (origin lookup); **B** с USER/S1 — `tag=999`. В модели значения верные, но **initial** и **structural** publication (`SerializeInitialPublication` / `SerializeStructuralNodePublication` → UI `RamDomain` без prefab BACKING) теряли S1 у **A**: `mirror.tag` становился **0** при `model.tag=252`. У **B** зеркало совпадало (**999**). Изменение S0 через `EvolutionSetValueEvent` + structural publication доходило до UI — отличало потерю S1 от полного обрыва публикации.
+After cold load on rev1 instance **A** without its own USER/S1, it reads `tag=252` from prefab (origin lookup); **B** with USER/S1 - — `tag=999`. In the model, the values are correct, but **initial** and **structural** publication (`SerializeInitialPublication` / `SerializeStructuralNodePublication` → UI `RamDomain` without prefab BACKING, lost S1 **A**: `mirror.tag` became **0** upon `model.tag=252`. Ugh **B** the mirror matched (**999**). Modification of S0 by `EvolutionSetValueEvent` Structural publication reached UI, distinguishing the loss of S1 from the complete cliff of publication.
 
-### Воспроизведение (до fix)
+### Reproduction (before fix)
 
-Расширены `tests/origin_evolution_fixture.cpp` (`--op publish-ui`) и `tests/origin_evolution_matrix.py` (после `set-tag` на B, до финального `set-value` на A): штатная initial publication обоих экземпляров, Event на S0, structural publication в то же UI-зеркало; проверка `mirror.tag == model.tag` и value на A. **FAIL:** «publish-ui: A initial mirror tag must match model» (252 vs 0).
+Expanded `tests/origin_evolution_fixture.cpp` (`--op publish-ui`) and `tests/origin_evolution_matrix.py` (afterwards `set-tag` on B, until the final `set-value` on A: full-time initial publication of both copies, Event on S0, structural publication in the same UI-mirror; verification `mirror.tag == model.tag` and value on A. **FAIL:** «publish-ui: A initial mirror tag must match model» (252 vs 0).
 
 ### Fix
 
-Patch **`aether-objects-should-save-version-scope.patch`** (заменяет **`should-save-version`** в CPM-списке): в `DomainGraph::Save` `ShouldSaveVersion` применяется только вне **`GraphSerializationScope::MaterializedPublication`**. Запись в USER (`LocalPersistent`) по-прежнему не создаёт A/Item/S1 без `own_tag`; publication сериализует материализованное состояние модели (в т.ч. S1, полученный через origin load). `Node::CaptureBaseStateInto` остаётся на том же scope — **PASS** `apptraverse_historical_base_materialization_test`. CPM source dir: `0084` win64/WASM/Android, `596e` Linux; `full patch chain OK (16 patches)`.
+Patch **`aether-objects-should-save-version-scope.patch`** (replaces **`should-save-version`** in the CPM list: in `DomainGraph::Save` `ShouldSaveVersion` applies only outside **`GraphSerializationScope::MaterializedPublication`**. The USER entry (`LocalPersistent`) still does not create A/Item/S1 without `own_tag`; The publication serializes the materialized state of the model (including S1, obtained through origin load). `Node::CaptureBaseStateInto` it stays on the same scope — **PASS** `apptraverse_historical_base_materialization_test`. CPM source dir: `0084` win64/WASM/Android, `596e` Linux; `full patch chain OK (16 patches)`.
 
 ### Regression (incremental Debug)
 
-| Контур | Результат |
+| Contour | The result |
 | --- | --- |
-| `apptraverse_origin_evolution_matrix` (включая publish-ui) | **PASS** win64 / Linux |
+| `apptraverse_origin_evolution_matrix` (including publish-ui) | **PASS** win64 / Linux |
 | `apptraverse_object_origin_facet_test`, checkpoint rehydration + load-cycle | **PASS** win64 |
 | `apptraverse_historical_base_materialization_test` | **PASS** win64 |
 | Windows 14 + headless/materialization | **14/14 PASS** |
 | Linux L3 | **PASS** |
-| WASM facet + ×3 smoke (serve PIDs 35368 / 3144, stop по PID) | **PASS** |
+| WASM facet + × 3 smoke (serve PIDs 35368 / 3144, stop by PID) | **PASS** |
 | Android `connectedDebugAndroidTest` | **13/13 PASS** |
-| `apptraverse_event_version_matrix`, `apptraverse_surfaces_distilled_embedded_matrix` | **FAIL** (без изменений, не в срезе) |
+| `apptraverse_event_version_matrix`, `apptraverse_surfaces_distilled_embedded_matrix` | **FAIL** (no change, no cut) |
 
 <a id="p3t3o1--origin-objs0--prefab-layers-2026-11-04--pass"></a>
 
-## P3.T3.O1 — origin в Obj/S0 + слои prefab по origin (post-`6e39ef2`, 2026-11-04) — PASS (срез); regression: 2 открытых pre-existing FAIL
+## P3.T3.O1 – origin in Obj/S0 + prefab layers by origin`6e39ef2`, 2026-11-04) — PASS (slice); regression: 2 open pre-existing FAIL
 
-**Base:** `6e39ef2`. **NEXT:** Android embedded (без изменений); Apple — не начинать.
+**Base:** `6e39ef2`. **NEXT:** Android embedded (no changes); Apple does not start.
 
-### Два механизма (разделены)
+### Two mechanisms (separated)
 
-- **Ссылка на origin — часть исходной схемы Obj/S0.** Patch **`origin-s0`**: `Obj` получает `AE_REFLECT(AE_MMBR(origin_))` (private lazy `ObjPtr<Obj>`), `SetOriginId`/`origin_id()`. Обычный обход базовых классов пишет `Obj/0` у каждого объекта (5 байт: ObjId + flags); у `Obj` нет Load/Save, поэтому `HasAnyVersioned*` для `Obj` и reflection-only потомков = false на всех toolchain. Patch **`obj-layer-factory`**: фабрика `Obj` загружает Obj/S0 до производных слоёв.
-- **Новый слой S1 у prefab для существующих экземпляров.** Patch **`origin-layer-lookup`**: в штатном `DomainGraph::LoadVersion<T,V>` (`T != Obj`) при `kEmpty` у узла и валидном origin ≠ собственный id слой `T/V` читается по ObjId origin из того же storage. Один шаг; `kRemoved` не подменяется; P не материализуется, в USER ничего не пишется. Собственный USER-слой экземпляра приоритетен (читается первым). Сохранение S1 экземпляром — существующий `ShouldSaveVersion` (по образцу `PrefabWindow` user-owned S1).
-- **Удалено:** служебный Obj/S1, auto Save hook, наследуемые/private facet Load/Save, patches `origin-facet`, `obj-facet-factory`, `clone-canonical-state`, `emscripten-domain-include`, `origin-facet-overload-set`. Новые: `origin-s0`, `obj-layer-factory`, `clone-canonical-scope`, `emscripten-domain-buffer-split`, `origin-layer-lookup`; context-only перегенерация `domain-registered-objects`, `clone-save-remap`, `clone-reference-visitor`, `nested-obj-archive-deseri`, `graph-load-instance-identity`. Цепочка на чистом clone pin `79283b6`: **full patch chain OK (16 patches)**. Новые CPM source dirs по имени списка: `75d2` (win64/WASM/Android), `5ec7` (Linux); cache вручную не правился.
-- **Профили прежнего формата (Obj/S1)** не загружаются как origin; миграция/fallback не добавлялись (по заданию). Проверки — на новых тестовых профилях.
+- **The origin reference is part of the original Obj/S0 scheme.** Patch **`origin-s0`**: `Obj` receiver `AE_REFLECT(AE_MMBR(origin_))` (private lazy `ObjPtr<Obj>`), `SetOriginId`/`origin_id()`. The usual bypass of basic classes writes `Obj/0` each object (5 bytes: ObjId + flags `Obj` there is no Load/Save, so `HasAnyVersioned*` for `Obj` and reflection-only descendants = false on all toolchains **`obj-layer-factory`**: factory `Obj` loads Obj/S0 to the derivative layers.
+- **New S1 layer on prefab for existing instances.** Patch **`origin-layer-lookup`**: in-house `DomainGraph::LoadVersion<T,V>` (`T != Obj`) under `kEmpty` the node and valid origin  ⁇  its own id layer `T/V` it reads ObjId origin from the same storage; `kRemoved` it doesn't replace it; it doesn't materialize; it doesn't write anything in USER; it prioritizes its own USER layer (read first `ShouldSaveVersion` (simulated `PrefabWindow` user-owned S1).
+- **Deleted:** service Obj/S1, auto Save hook, inheritable/private facet Load/Save, patches `origin-facet`, `obj-facet-factory`, `clone-canonical-state`, `emscripten-domain-include`, `origin-facet-overload-set`. New: `origin-s0`, `obj-layer-factory`, `clone-canonical-scope`, `emscripten-domain-buffer-split`, `origin-layer-lookup`; context-only regeneration `domain-registered-objects`, `clone-save-remap`, `clone-reference-visitor`, `nested-obj-archive-deseri`, `graph-load-instance-identity`. Chain on pure clone pin `79283b6`: **full patch chain OK (16 patches)**. New CPM source dirs by list name: `75d2` (win64/WASM/Android), `5ec7` (Linux); cache was not manually corrected.
+- **Former profile format (Obj/S1)** not loaded as origin; no migration/fallbacks added (on assignment); checks on new test profiles.
 
-### Воспроизведение до исправления
+### Reproduction before correction
 
-- Unit `TestMissingLayerResolvedFromOrigin` без `origin-layer-lookup`: **FAIL** «A: own S0 kept, missing S1 resolved from origin».
-- Сценарий `origin_evolution_matrix` без lookup: **FAIL** «inspect rev1: a.tag expected 252, got 0». С lookup — **PASS**.
-- Первая версия lookup (`static_cast<Obj const&>(obj).origin_id()`) не компилировалась под **em++**: non-dependent выражение с неполным `Obj` в `domain.h` (MSVC/gcc откладывают проверку). Исправлено на `obj.Obj::origin_id()`; patch переименован (`origin-layer-resolution` → `origin-layer-lookup`), т.к. hash CPM следует именам.
+- Unit `TestMissingLayerResolvedFromOrigin` without `origin-layer-lookup`: **FAIL** «A: own S0 kept, missing S1 resolved from origin».
+- Script `origin_evolution_matrix` without lookup: **FAIL** "inspect rev1: a.tag expected 252, got 0." — **PASS**.
+- The first version of the lookup (`static_cast<Obj const&>(obj).origin_id()`) not compiled under **em++**: non-dependent expression with incomplete `Obj` into `domain.h` (MSVC/gcc delays verification `obj.Obj::origin_id()`; patch renamed (`origin-layer-resolution` → `origin-layer-lookup`), because hash CPM follows names.
 
-### Сценарий эволюции (`apptraverse_origin_evolution_matrix`, два EXE: rev0 / rev1)
+### Evolution scenario (`apptraverse_origin_evolution_matrix`, two EXEs: rev0/rev1)
 
-prefab P (S0) в BACKING → два экземпляра A, B (`CloneCanonicalRoot`, origin = P) → индивидуальное изменение S0 экземпляра → save → cold load; доставка rev1 (BACKING P с новым S1 tag=252) → оба экземпляра получают недостающий S1, прежние USER S0 сохранены; Event на B задаёт собственный S1 (priority над P); повторный cold load и новый Event. Штатный load, без ручной правки экземпляров; P не материализован, обычный save экземпляра не копирует слои P в USER. Регрессии reflection-only / EventFor / собственный versioned Load/Save, lazy origin — `apptraverse_object_origin_facet_test` (ожидаемые слои `Obj` {0}).
+prefab P (S0) in BACKING → two instances A, B (`CloneCanonicalRoot`, origin = P) → individual change of S0 instance → save → cold load; delivery of rev1 (BACKING P with new S1 tag=252) → both instances receive the missing S1, the former USER S0 are saved; Event on B sets its own S1 (priority over P); repeated cold load and new Event. Staff load, without manual editing of instances; P is not materialized, the usual save instance does not copy the layers of P in USER. regression reflection-only / EventFor own originated Load/Savezy - — `apptraverse_object_origin_facet_test` (expected layers `Obj` {0}).
 
-### Найдено в regression и исправлено в срезе
+### Found in regression and corrected in slice
 
-- **`apptraverse_window_schema_layers_roundtrip`** (win64) — первый прогон **FAIL** (embedded-first-install, rollback-to-a/b: «LoadRoot failed»). Причина: fixture писал embedded `Obj/0` и seed USER `Obj/0` пустыми байтами (валидно, пока у `Obj` не было полей). Исправлено: константа `kEmbeddedObjV0Layer` = байты штатного save null-origin `00 00 00 00 02` (сверено с файлами `Obj/0` из того же прогона). Повтор — **PASS**.
-- Web `UserProfilePresent`: удалены новые ветки file-error; профиль = USER существует и не пуст.
+- **`apptraverse_window_schema_layers_roundtrip`** (win64) - first run **FAIL** (embedded-first-install, rollback-to-a/b: "LoadRoot failed") Reason: fixture wrote embedded `Obj/0` and seed user `Obj/0` empty bytes (as long as the `Obj` no fields. Corrected: constant `kEmbeddedObjV0Layer` = bytes of regular save null-origin `00 00 00 00 02` (file-checked `Obj/0` from the same run. Repeat — **PASS**.
+- Web `UserProfilePresent`: new file-error branches removed; profile = USER exists and is not empty.
 
-### Incremental regression (без clean, без полного CTest; финальная цепочка `75d2`/`5ec7`)
+### Incremental regression (no clean, no full CTest; final chain `75d2`/`5ec7`)
 
-| Контур | Результат |
+| Contour | The result |
 | --- | --- |
 | win64 origin/clone/evolution (facet, clone, disk roundtrip, disk matrix, evolution matrix) | **5/5 PASS** |
 | Windows 14 + embedded export | **14/14 PASS** |
-| win64 prefab/evolution/persistence (prefab ×10, application evolution, window schema, event downgrade ×2, lazy/surfaces distilled, checkpoint ×2, persistence ×4, directory/overlay storage, embedded distilled + origin 5) | **30/31**: FAIL `apptraverse_surfaces_distilled_embedded_matrix` («LABEL_ADD_EN expected Add, got »). **Pre-existing:** тот же вывод consumer, собранного в отдельном worktree на `6e39ef2` (исходная цепочка patches) |
-| `apptraverse_event_version_matrix` win64 | **FAIL** (первый прогон и повтор на финальной цепочке): «known-prefix A compact-zero journal_len expected 2, got 3». **Pre-existing:** тот же FAIL на `6e39ef2` (worktree). Ожидание не менялось |
-| win64 полный incremental build | все targets, кроме legacy `win32_window_catalog`, `_v1`, `_load_only` — LNK2019 `EnsureSurfacesDemoWin32Registration`/`AttachSurfacesDemoWin32SurfacePresenters` (определяющие `.cpp` не входят ни в один CMakeLists). **Pre-existing:** тот же LNK2019 на `6e39ef2` |
+| win64 prefab/evolution/persistence (prefab ×10, application evolution, window schema, event downgrade ×2, lazy/surfaces distilled, checkpoint ×2, persistence ×4, directory/overlay storage, embedded distilled + origin 5) | **30/31**: FAIL `apptraverse_surfaces_distilled_embedded_matrix` («LABEL_ADD_EN expected Add, got »). **Pre-existing:** the same consumer output collected in a separate worktree `6e39ef2` (source patches chain) |
+| `apptraverse_event_version_matrix` win64 | **FAIL** (First run and repeat on the final chain): "known-prefix A compact-zero journal_len expected 2, got 3.". **Pre-existing:** same fail on `6e39ef2` (worktree) Expectation hasn't changed |
+| Win64 Incremental Build | all targets except legacy `win32_window_catalog`, `_v1`, `_load_only` — LNK2019 `EnsureSurfacesDemoWin32Registration`/`AttachSurfacesDemoWin32SurfacePresenters` (defining `.cpp` they are not members of any CMakeLists). **Pre-existing:** same LNK2019 on the same `6e39ef2` |
 | Linux ctest (materialization, model runtime, minimal headless, Object Core 9 + origin evolution) | **13/13 PASS** |
 | Linux L3 `linux_minimal_app_l3_smoke.py` | **PASS** |
-| Linux `window_schema_layers` fixtures | **NOT BUILT** (pre-existing: `throw` при `-fno-exceptions`); вне Linux scope |
+| Linux `window_schema_layers` fixtures | **NOT BUILT** (pre-existing: `throw` upon `-fno-exceptions`); outside the Linux scope |
 | WASM `apptraverse_object_origin_facet_test` | **PASS** |
-| WASM ×3 (minimal, presenter lifecycle, catalog) | **PASS** ×3; серверы `serve_wasm.py` PID 22752 / 49684 запущены и остановлены по PID |
-| Android `connectedDebugAndroidTest` (`C:/cpm-cache/aether-objects/75d2`) | **13/13 PASS** (первый прогон) |
+| WASM ×3 (minimal, presenter lifecycle, catalog) | **PASS** ×3; servers `serve_wasm.py` PID 22752 / 49684 launched and stopped by PID |
+| Android `connectedDebugAndroidTest` (`C:/cpm-cache/aether-objects/75d2`) | **13/13 PASS** (First run) |
 
-**Открыто (вне среза):** event-version matrix FAIL и surfaces distilled label FAIL — pre-existing, не исправлялись. Обход для origin не многошаговый; новые слои Node/Event/Presenter (сейчас только S0) и отдельный источник слоёв для historical base не реализованы.
+**Open (off the cut):** Event-version matrix FAIL and surfaces distilled label FAIL — pre-existing, not fixed. The bypass for origin is not multi-step; the new Node/Event/Presenter layers (now only S0) and a separate layer source for the historical base are not implemented.
 
 <a id="p3t3web6--web-embedded-backing--idbfs-user-2026-11-04--pass"></a>
 
-## P3.T3.Web6 — Web MinimalApp embedded BACKING + IDBFS USER (post-`8f2b7e5`, 2026-11-04) — PASS (Web slice); regression: 1 открытый pre-existing FAIL
+## P3.T3.Web6 — Web MinimalApp embedded BACKING + IDBFS USER (post-`8f2b7e5`, 2026-11-04 - PASS (Web slice); regression: 1 open pre-existing FAIL
 
-**Base:** `8f2b7e5`. **NEXT:** только **Android embedded** (BACKING + USER, по образцу Web6/Linux L3); Apple — не начинать.
+**Base:** `8f2b7e5`. **NEXT:** only **Android embedded** (BACKING + USER, modeled after Web6/Linux L3); Apple - don't start.
 
-### Web embedded (продукт)
+### Web embedded (product)
 
-- **Exporter (build-time):** `examples/minimal_app/web/minimal_app_export_web.cpp` → target **`apptraverse_export_minimal_distilled_graph_web`** (Emscripten, `-sENVIRONMENT=node -sNODERAWFS=1`, запуск через **`CROSSCOMPILING_EMULATOR`** = node); `BuildWebMinimalApplicationGraph` → `FinalizeDistilledGraph` → `SaveDistilledRoot` → **`WriteEmbeddedDistilledSupplyHeader`** (`embedded_distilled_minimal_app_supply.h`). `apptraverse_embed_distilled_supply` передаёт exporter как **имя target** (CMake подставляет emulator); прежняя форма `$<TARGET_FILE>` на Windows открывала `.js` через WScript (exit 0, без header).
-- **`web_minimal_app`:** builder (`minimal_app_web_graph.cpp`) **не** входит в product sources; модель — **`RunEmbeddedApplicationModelSession`** (USER `/persistent/minimal_app_web_embedded_user` на IDBFS + `kEmbeddedGraph`). Пустой USER → load из BACKING (**`MINIMAL_APP_LOADED_FROM_EMBEDDED_BACKING`**), bootstrap **нет**; профиль есть → **`NormalizeMinimalApplicationAfterEmbeddedUserLoad`** (**`MINIMAL_APP_LOADED_FROM_PROFILE`**). Save и shutdown → **`PersistMinimalApplicationEmbeddedUserOverlay`**.
-- Порядок host без изменений: IDBFS populate → model session → publication; Save → USER persist → `syncfs(false)` → confirmation; shutdown → persist → UI teardown → flush → join. Fallback builder / ID repair / Ensure / новые форматы — **нет**.
+- **Exporter (build-time):** `examples/minimal_app/web/minimal_app_export_web.cpp` → target **`apptraverse_export_minimal_distilled_graph_web`** (Emscripten, `-sENVIRONMENT=node -sNODERAWFS=1`, launch through **`CROSSCOMPILING_EMULATOR`** = node); `BuildWebMinimalApplicationGraph` → `FinalizeDistilledGraph` → `SaveDistilledRoot` → **`WriteEmbeddedDistilledSupplyHeader`** (`embedded_distilled_minimal_app_supply.h`). `apptraverse_embed_distilled_supply` transfers the exporter as **target** (CMake substitutes emulator); former form `$<TARGET_FILE>` Windows opens `.js` via WScript (exit 0, without header).
+- **`web_minimal_app`:** builder (`minimal_app_web_graph.cpp`) **not** it is part of the product sources; the model — **`RunEmbeddedApplicationModelSession`** (USER `/persistent/minimal_app_web_embedded_user` on IDBFS + `kEmbeddedGraph`). Empty USER → load from BACKING (**`MINIMAL_APP_LOADED_FROM_EMBEDDED_BACKING`**), bootstrap **no**; profile is available **`NormalizeMinimalApplicationAfterEmbeddedUserLoad`** (**`MINIMAL_APP_LOADED_FROM_PROFILE`**). Save and shutdown **`PersistMinimalApplicationEmbeddedUserOverlay`**.
+- Host order unchanged: IDBFS populate → model session → publication; Save → USER persist → `syncfs(false)` → confirmation; shutdown → persist → UI teardown → flush → join. Fallback builder / ID repair / Ensure / new formats — **no**.
 
-### Обнаруженный дефект: выбор versioned/reflection сериализации под Emscripten (aether origin facet)
+### Detected defect: selection of versioned/reflection serialization under Emscripten (aether origin facet)
 
-- **Первый FAIL (до core-fix):** WASM minimal smoke — Save завис на «Saving…»; worker abort **`embedded USER overlay save requires compacted journal`**. Причина: `SetUiDesktopWindowFrameEvent` в USER сохранялся только как layer **v1** (5 байт, `origin_`), payload кадра терялся; `CanCompactStoredState` видел stored v1 > current 0.
-- **Механизм:** `origin-facet.patch` объявлял в `ae::Obj` **protected** `Load/Save(ae::Version<1>, Dnv&)`. Reflection-only потомки (без своих `Load/Save`) наследуют это имя; `VersionSaveTrait`/`VersionLoadTrait` (`declval<U const&>().Save(Version<V>{}, …)` в SFINAE) на **em++ (clang 19)** (и, по probe, **NDK clang 21**) считали перегрузку доступной → `HasAnyVersioned*` = true, bounds [1,1] → сохранялся только `origin_` под ClassId потомка, reflection-путь не выполнялся; у `Obj` пропадал layer v0. На **MSVC** и **gcc** trait = false (штатный reflection-путь). Отдельный probe (protected inherited overload + тот же SFINAE): em++ `Report<1,1>`, MSVC `Report<0,0>` — **расхождение toolchain зафиксировано**, ошибкой компилятора **не** объявлялось (доказательства нет).
-- **Fix (общий механизм):** новый patch **`cmake/patches/aether-objects-origin-facet-overload-set.patch`** (16-й элемент `APPTRAVERSE_AETHER_OBJECTS_PATCH_NAMES`, после `graph-load-instance-identity`): facet переименован в **private** `LoadOriginFacet`/`SaveOriginFacet` (не входит в overload set `Load/Save` потомков); `DomainGraph::LoadVersion`/`SaveVersion` для `Obj`/v1 вызывают facet явно; мёртвый gate `ShouldSaveOriginFacet` в versioned-итерации `Save<T>` удалён. `TryAppendOriginFacetLayer`/`ShouldSaveOriginFacet` без изменений. EventFor workaround / ручная сериализация / fallback — **нет**.
-- **Patch chain:** вся цепочка применена к чистому clone pin **`79283b667cabf689da1059d618fe2a22abf51db4`** — `full patch chain OK`; CPM source dir сменился по hash списка patch (`d580` win64/WASM/Android, `1506` Linux), во всех деревьях `obj.h`/`domain.h` содержат `LoadOriginFacet` (CPM cache вручную не правился).
+- **First FAIL (up to core-fix):** WASM minimal smoke - Save hung on "Saving..."; worker abort **`embedded USER overlay save requires compacted journal`**. Reason: `SetUiDesktopWindowFrameEvent` in the USER, only as a layer was stored **v1** (5 bytes, `origin_`), the payload of the frame was lost; `CanCompactStoredState` I saw stored v1 > current 0.
+- **Mechanism:** `origin-facet.patch` declared `ae::Obj` **protected** `Load/Save(ae::Version<1>, Dnv&)`. Reflection-only descendants (without their own `Load/Save`) inherit the name; `VersionSaveTrait`/`VersionLoadTrait` (`declval<U const&>().Save(Version<V>{}, …)` in SFINAE on **em++ (clang 19)** (and, probe, **NDK clang 21**) considered the overload available `HasAnyVersioned*` = true, bounds [1,1] It has only been preserved `origin_` under the ClassId descendant, the reflection-path was not performed `Obj` layer v0 is missing **MSVC** and **gcc** trait = false: individual probe (protected inherited overload + same SFINAE): em++ `Report<1,1>`, MSVC `Report<0,0>` — **toolchain divergence recorded**, compiler error **not** it has been announced (no evidence).
+- **Fix (general mechanism):** patch **`cmake/patches/aether-objects-origin-facet-overload-set.patch`** (16th element `APPTRAVERSE_AETHER_OBJECTS_PATCH_NAMES`, after `graph-load-instance-identity`): facet renamed **private** `LoadOriginFacet`/`SaveOriginFacet` (Not included in overload set `Load/Save` descendants); `DomainGraph::LoadVersion`/`SaveVersion` for `Obj`/v1 causes facet explicitly; dead gate `ShouldSaveOriginFacet` versioned-iterated `Save<T>` deleted. `TryAppendOriginFacetLayer`/`ShouldSaveOriginFacet` eventFor workaround / manual serialization / fallback - — **no**.
+- **Patch chain:** the whole chain is applied to pure clone pin **`79283b667cabf689da1059d618fe2a22abf51db4`** — `full patch chain OK`; CPM source dir changed to hash patch list (`d580` win64/WASM/Android, `1506` Linux, in all trees `obj.h`/`domain.h` contain `LoadOriginFacet` (CPM cache is not manually corrected.)
 
-### Regression Object Core (Save → новый Domain → Load, с origin)
+### Regression Object Core (Save → new Domain → Load, with origin)
 
-`tests/object_origin_facet_test.cpp`: reflection-only `Obj` потомок (`OriginFacetReflectOnly`), concrete **EventFor** (`SetUiDesktopWindowFrameEvent` 120/80/640/480), класс с собственными versioned `Load/Save` (`OriginFacetTargetV1`). Проверяются ClassId, `origin_id`, payload, prefab не материализуется, точный набор stored layers (`Obj` {0,1}; reflection/event layers v0; `Event` v0).
+`tests/object_origin_facet_test.cpp`: reflection-only `Obj` descendant (`OriginFacetReflectOnly`), concrete **EventFor** (`SetUiDesktopWindowFrameEvent` 120/80/640/480, class with its own versioned `Load/Save` (`OriginFacetTargetV1`). The ClassId is being checked, `origin_id`, payload, prefab does not materialize, exact set of stored layers (`Obj` {0,1}; reflection/event layers v0; `Event` v0).
 
-| Прогон | Результат |
+| A run | The result |
 | --- | --- |
-| WASM **до** fix | **FAIL** ×3: reflect-only «payload lost after new Domain load»; EventFor «payload lost»; own-versioned «unexpected stored layer set» (`Obj/0` отсутствует). Существующий `TestConstPrefabDynamicInstanceRoundtrip` на WASM тоже FAIL («unexpected Obj S layers») — suite на WASM ранее не запускался |
-| win64 **до** fix | PASS |
-| WASM **после** fix | **PASS** (`apptraverse_object_origin_facet_test`) |
-| win64 / Linux **после** fix | **PASS** |
+| WASM **before** fix | **FAIL** ×3: reflect-only «payload lost after new Domain load»; EventFor «payload lost»; own-versioned «unexpected stored layer set» (`Obj/0` not available). Existing `TestConstPrefabDynamicInstanceRoundtrip` wASM is also FAIL ("unexpected Obj S layers") - the suite on WASM has not previously run |
+| win64 **before** fix | PASS |
+| WASM **afterward** fix | **PASS** (`apptraverse_object_origin_facet_test`) |
+| win64 / Linux **afterward** fix | **PASS** |
 
-### Web E2E (WASM ×3, первые прогоны после fix)
+### Web E2E (WASM × 3, first runs after fix)
 
-- **`wasm_minimal_app_browser_smoke.py` — PASS:** пустой USER → markers `["backing"]` → UI-команды → подтверждённый Save → cold reload → восстановленные данные (marker `profile`) → новые команды; итог markers `["backing","profile","profile","profile"]`; Detail (`Detail Panel`), shutdown, stale-callback, EM_VAL (`emval_pre_stop=11 emval_startup=6 emval_after_stop=0`) — PASS. Supply: frame event = `Obj/0` (empty), `Event/0` (empty), `Frame/0` (payload); в product WASM builder не вызывается.
+- **`wasm_minimal_app_browser_smoke.py` — PASS:** empty USER → markers `["backing"]` UI commands → confirmed Save → cold reload → recovered data (marker `profile`) → new commands; markers result `["backing","profile","profile","profile"]`; Detail (`Detail Panel`), shutdown, stale-callback, EM_VAL (`emval_pre_stop=11 emval_startup=6 emval_after_stop=0`) — PASS. Supply: frame event = `Obj/0` (empty), `Event/0` (empty), `Frame/0` (Payload; no WASM builder is called in the product.
 - **lifecycle — PASS**, **catalog — PASS**.
 
-### Incremental regression (без clean, без полного CTest)
+### Incremental regression (no clean, no full CTest)
 
-| Контур | Результат (первый прогон) |
+| Contour | Result (first run) |
 | --- | --- |
 | Windows 14 + embedded export | **14/14 PASS** |
 | Object Core win64 (facet, clone, origin disk roundtrip/matrix, model persistence, checkpoint load-cycle, directory/overlay storage, embedded distilled) | **9/9 PASS** |
-| `apptraverse_event_version_matrix` win64 | **FAIL** (первый прогон и повтор): «known-prefix A compact-zero journal_len expected 2, got 3». **Не вызван** patch: тот же FAIL воспроизведён при временном исключении `origin-facet-overload-set` из списка (сборка fixtures на прежних sources `2915`), список затем восстановлен; uncommitted срез fixtures/`node.h` не трогает. **Открытый pre-existing FAIL**, не исправлялся в этом срезе |
+| `apptraverse_event_version_matrix` win64 | **FAIL** (First run and repeat): "known-prefix A compact-zero journal_len expected 2, got 3.". **Not called** patch: the same FAIL is reproduced with a temporary exception `origin-facet-overload-set` from the list (assembly fixtures on previous sources `2915`), the list is then restored; uncommitted slice fixtures/`node.h` it doesn't. **Open pre-existing FAIL**, not corrected in this section |
 | Linux ctest (materialization, model runtime, minimal headless + Object Core 9) | **12/12 PASS** |
 | Linux L3 `linux_minimal_app_l3_smoke.py` | **PASS** |
-| Linux `apptraverse_event_version_a/b` | **NOT BUILT** (pre-existing: `throw` при `-fno-exceptions` в `tests/event_version_fixture.cpp` под gcc); вне согласованного Linux scope |
-| WASM ×3 | **PASS** (см. выше) |
-| Android `connectedDebugAndroidTest` (patched `d580`) | **13/13 PASS** (прогон 6, после перезапуска host-процесса emulator); история ниже |
+| Linux `apptraverse_event_version_a/b` | **NOT BUILT** (pre-existing: `throw` upon `-fno-exceptions` into `tests/event_version_fixture.cpp` under gcc; outside the agreed Linux scope |
+| WASM ×3 | **PASS** (see above) |
+| Android `connectedDebugAndroidTest` (patched `d580`) | **13/13 PASS** (run 6, after restarting the emulator host process); story below |
 
-**Android — история прогонов (AVD `Aether_NDK_Smoke_x86_64`, API 34):**
+**Android - history of runs (AVD `Aether_NDK_Smoke_x86_64`, API 34):**
 
-- **Прогон 1 (первый):** **12/13 FAIL** — `SaveColdReloadInstrumentedTest.sameProcessResumeAfterBackgroundSaveAcceptsInput` (Apply/Row B не найдены после fresh launch); в logcat `com.android.systemui` FATAL `FinalizerWatchdogDaemon`.
-- **Прогон 2 (повтор):** **11/13 FAIL** — `ListApplyInputInstrumentedTest`, `NewPidColdReloadInstrumentedTest`; ANR systemui/launcher/system. (Промежуточный запуск без тестов — lock каталога результатов, не считается прогоном.)
-- **`adb reboot` (guest uptime был 2 дня, load ≈10) → прогон 3:** **11/13 FAIL** (те же два). ANR trace `com.apptraverse.minimal:demo`: main ждёт `RenderProxy::setStopped`, RenderThread — `qemu_pipe_read` в `glLinkProgram` (host GPU pipe); model thread idle; app abort/«requires compacted journal» — **нет**.
-- **A/B до patch (временно без `origin-facet-overload-set`, sources `2915`):** **13/13 PASS**, ANR-файлов в окне прогона нет. Patched прогон 4: **10/13 FAIL**, прогон 5: **6/13 FAIL** (деградация).
-- **Ручной запуск на том же emulator:** и patched, и pre-patch (`2915`) build — диалог «Minimal App isn't responding» (bootstrap→`INITIAL_RENDER_OK` 10 s / 13 s) → ANR **не** специфичен для patch.
-- **NDK clang 21** на том же probe: `Report<1,1>` (как em++) — т.е. до patch Android тоже выбирал versioned путь для reflection-only классов; patch меняет фактическую сериализацию на Android (payload сохраняется).
-- **Перезапуск host-процесса emulator** (`adb emu kill`, тот же `-avd … -no-snapshot-load`; qemu работал с 2026-11-02) → **прогон 6 patched: 13/13 PASS**, ANR-файлов за прогон нет.
+- **Run 1 (first):** **12/13 FAIL** — `SaveColdReloadInstrumentedTest.sameProcessResumeAfterBackgroundSaveAcceptsInput` (Apply/Row B not found after fresh launch); logcat `com.android.systemui` FATAL `FinalizerWatchdogDaemon`.
+- **Run 2 (repeat):** **11/13 FAIL** — `ListApplyInputInstrumentedTest`, `NewPidColdReloadInstrumentedTest`; ANR systemui/launcher/system. (Intermediate run without tests - results catalog lock, is not considered a run.)
+- **`adb reboot` (guest uptime was 2 days, load ≈10) → run 3:** **11/13 FAIL** (same two). ANR trace `com.apptraverse.minimal:demo`: Main is waiting `RenderProxy::setStopped`, RenderThread — `qemu_pipe_read` into `glLinkProgram` (host GPU pipe); model thread idle; app abort/«requires compacted journal» — **no**.
+- **A/B to patch (temporary without `origin-facet-overload-set`, sources `2915`):** **13/13 PASS**, There are no ANR files in the run window. Patched run 4: **10/13 FAIL**, Run 5: **6/13 FAIL** (degradation).
+- **Manual start on the same emulator:** and patched and pre-patch (`2915`) build - Minimal App isn't responding (bootstrap →`INITIAL_RENDER_OK` 10 s / 13 s) → ANR **not** it's patch-specific.
+- **NDK clang 21** on the same probe: `Report<1,1>` (as em++) – i.e. before patch, Android also chose the versioned path for reflection-only classes; patch changes the actual serialization on Android (payload is saved).
+- **Restart the Emulator Host Process** (`adb emu kill`, same `-avd … -no-snapshot-load`; qemu worked from 2026-11-02 **run 6 patched: 13/13 PASS**, There's no ANR files for the run.
 
-**Pre-existing (вне среза):** полный WASM tree build падает (`window_catalog_evolution` `throw` при `-fno-exceptions`; lazy/prefab test exporters «failed to write» без NODERAWFS) — собирались только названные targets.
+**Pre-existing (outside the cut):** the full WASM tree build is falling (`window_catalog_evolution` `throw` upon `-fno-exceptions`; lazy/prefab test exporters "failed to write" without NODERAWFS
 
 ## WindowCatalog headless active-only localization EN→RU→EN (post-`760dfc0`, 2026-11-03) — PASS (tests/docs)
 
-**Base:** `760dfc0`. Scope: **`tests/window_catalog_headless_test.cpp`** only; **production не менялся** (тест на текущем продукте **PASS**, дефект **не** выявлен — **не** оформлялся как исправление).
+**Base:** `760dfc0`. Scope: **`tests/window_catalog_headless_test.cpp`** only; **Production hasn't changed** (test on current product **PASS**, defect **not** identified — **not** it was issued as a correction).
 
-### Доказанный маршрут (E2E в `TestHeadlessCatalogChromeE2e`)
+### Proven route (E2E) to `TestHeadlessCatalogChromeE2e`)
 
-- **`BuildHeadlessWindowCatalogGraph`** + **`RunApplicationModelSession`** + **`ApplicationUiSession`** + **`ModelObjectProxy`** (model thread / UI mirror разделены).
-- Переключение: **`UiPushButtonPresenter::NotifyClickedFromUi`** (language chrome) → proxy → **`CatalogLanguageButton::HandlePushButtonClicked`** → **`MaterializeCatalogStrings(next)`** + **`UiLocaleSettings::SubmitLanguageIndexFromUi(next)`** → incremental publication; **`before_incremental`** на model thread проверяет model **до** UI apply; UI mirror **не** меняется до **`ApplyStructural`** (проверка stale mirror между publication и apply).
-- Подготовка: два child window (Add×2); второе закрыто **`UserCloseWindow`** через тот же proxy (штатный catalog API, как Win host callback); первое остаётся open с **`presentation_loaded`**.
+- **`BuildHeadlessWindowCatalogGraph`** + **`RunApplicationModelSession`** + **`ApplicationUiSession`** + **`ModelObjectProxy`** (Model thread / UI mirror separated).
+- Switching: **`UiPushButtonPresenter::NotifyClickedFromUi`** (language chrome) → proxy → **`CatalogLanguageButton::HandlePushButtonClicked`** → **`MaterializeCatalogStrings(next)`** + **`UiLocaleSettings::SubmitLanguageIndexFromUi(next)`** → incremental publication; **`before_incremental`** model thread checks the model **before** UI apply; UI mirror **not** changeable **`ApplyStructural`** (Stale mirror check between publication and application)
+- Preparation: two child window (Add×2); second closed **`UserCloseWindow`** via the same proxy (state catalog API, like Win host callback); the former remains open with **`presentation_loaded`**.
 
-### Проверки после каждого переключения (RU и обратно EN)
+### Checks after each switch (RU and back EN)
 
-- Точные тексты chrome (**Add/Добавить**, Open, Delete, language switch **RU/EN**), main **Window Catalog/Каталог окон**, list rows **Window 1/2**, title open child.
-- Active slot **loaded**, inactive **unloaded**; **ObjId** слотов EN/RU сохранены (**без** удержания inactive loaded и **без** диагностического Load неактивных до проверки loaded-состояний).
-- Закрытое окно: ref valid, body **unloaded**, prefab **unloaded**; language toggle **не** reopen.
-- EN return восстанавливает исходные EN-строки.
+- Precise chrome texts (**Add/Add/Add**, Open, Delete, language switch **RU/EN**), main **Window Catalog/Window Catalog**, list rows **Window 1/2**, title open child.
+- Active slot **loaded**, inactive **unloaded**; **ObjId** eN/RU slots are saved (**without** inactive loaded and **without** diagnostic Load is inactive until the loaded states are checked.
+- Closed window: ref valid, body **unloaded**, prefab **unloaded**; language toggle **not** reopen.
+- EN return restores the original EN lines.
 
-### Удалено из теста
+### Removed from the dough
 
-- Явные **`strings[0].Load()` / `strings[1].Load()`** после language switch (маскировали active-only).
+- Clear **`strings[0].Load()` / `strings[1].Load()`** language switch (active-only masking)
 
-### Ограничения / вне среза
+### Limitations/out-of-cut
 
-- Не дублирует **`TestLocalizationLazyInitialPublication`** (`ui_control_materialization_test` — publication/materialize контракт на изолированном `UiLocalizationString`).
-- Без MinimalApp language UI, framework-обёрток, debug-полей, sidecar, счётчиков.
-- **CreateFailed**, GTK ownership, loader/publication refactor, Apple — не включались.
+- No duplication **`TestLocalizationLazyInitialPublication`** (`ui_control_materialization_test` — - publication/materialize contract in isolation `UiLocalizationString`).
+- Without MinimalApp language UI, framework wrappers, debug fields, sidecar, counters.
+- **CreateFailed**, GTK ownership, loader/publication refactor, Apple — not included.
 
-### Регрессии (incremental Debug, tests/docs-only)
+### Regression (incremental Debug, tests/docs-only)
 
 | Check | Result |
 | --- | --- |
@@ -2317,34 +2317,34 @@ prefab P (S0) в BACKING → два экземпляра A, B (`CloneCanonicalRo
 
 **Base:** `03cd5ef`. Scope: **`src/platform/windows/win_ui_presenters.cpp`**, **`tests/presenter_win_desktop_title_test.cpp`** (new), **`tests/CMakeLists.txt`**, **`tests/window_catalog_win32_acceptance_test.cpp`**.
 
-### Title defect (воспроизведён до исправления)
+### Title defect (reproduced before correction)
 
-- **`WinDesktopWindowPresenter::ResolveTitleText`** проверял `!title || !locale`; `ObjPtr::operator bool` = valid **и** loaded → для существующих, но выгруженных title/locale заголовок становился пустым.
-- **`apptraverse_presenter_win_desktop_title_test`:** title (EN/RU `UiString`) и locale (`language_index` 1) сохранены в `RamDomainStorage` через `SaveRoot`, ссылки presenter сброшены **`Reset()`** (`is_valid`, `!is_loaded`, id сохранён). До исправления: **FAIL** `:142` — после `InitializePresenters` текст HWND пустой вместо RU. Отсутствующие title/locale → пустой заголовок (**PASS** и до, и после).
-- **Исправление:** `!title.is_valid() || !locale.is_valid()` → `{}`; иначе штатное разыменование (`title->`, `locale->` загружают тело). Без fallback языка, Declare, Ensure, fatal/assert. Допустимое отсутствие сохранено (fixtures без title/locale и с одним locale). После: **PASS** (cold **`OnLoad`** и **`OnModelChanged`** после повторного `Reset()`).
+- **`WinDesktopWindowPresenter::ResolveTitleText`** check out `!title || !locale`; `ObjPtr::operator bool` = valid **and** For existing, but uploaded title/locale titles, the title becomes empty.
+- **`apptraverse_presenter_win_desktop_title_test`:** title (EN/RU `UiString`) and locale (`language_index` 1) retained in `RamDomainStorage` through `SaveRoot`, links presenter reset **`Reset()`** (`is_valid`, `!is_loaded`, id saved. Until corrected: **FAIL** `:142` — after `InitializePresenters` hWND text is empty instead of RU. Missing title/locale → empty title (**PASS** before and after.
+- **Correction:** `!title.is_valid() || !locale.is_valid()` → `{}`; other than the official appellation (`title->`, `locale->` no fallback language, Declare, Ensure, fatal/assert. Fixtures without title/locale and with one locale: **PASS** (cold **`OnLoad`** and **`OnModelChanged`** afterward `Reset()`).
 
-### Acceptance `RunRestartPersistenceAcceptance` (бывший FAIL `:908`)
+### Acceptance `RunRestartPersistenceAcceptance` (former Fail `:908`)
 
-- Проверки Window 2 (после закрытия Window 1 и после закрытия reopened Window 1) заменены **`ExpectSameTopLevelWithTitle`**: при несовпадении печатает `outcome` = `original_destroyed` / `original_hidden` / `original_retitled` / `other_hwnd_found` / `original_not_enumerated`, оба HWND, их заголовки и все top-level окна pid; только данные Win32 самого теста.
-- **Второй Open перед Close:** прежнее ожидание `FindTopLevelWithTitle(Window 1) == child1_reopened` было истинно ещё до команды. Сценарий теперь включает существующий test-only счётчик **`APPTRAVERSE_WC_FOCUS_APPLY_COUNT_FILE`** (только для первого процесса demo, переменная снимается после `StartDemo`): после reopen требуется count **1**, после второго Open — count **2**, затем identity Window 1. Без Sleep / увеличения timeout / повтора. Проверено: файл счётчика сценария = **2**.
-- **Прежний FAIL `:908` в этом срезе не повторился; причина остаётся неизвестной.** Title-дефект причиной **не** объявляется (не воспроизведено).
+- Window 2 checks (after Window 1 closed and after reopened Window 1 closed) replaced **`ExpectSameTopLevelWithTitle`**: in case of inconsistency prints `outcome` = `original_destroyed` / `original_hidden` / `original_retitled` / `other_hwnd_found` / `original_not_enumerated`, Both HWNDs, their titles and all top-level pid windows; only Win32 data from the test itself.
+- **Second Open before Close:** wait-up `FindTopLevelWithTitle(Window 1) == child1_reopened` the script now includes the existing test-only counter **`APPTRAVERSE_WC_FOCUS_APPLY_COUNT_FILE`** (Only for the first demo process, the variable is removed after the demo process `StartDemo`): count is required after reopen **1**, After the second Open - count **2**, then identity Window 1. No Sleep/enhance timeout/repeat. Verified: script counter file = **2**.
+- **Former Fail `:908` it has not been repeated in this section; the cause remains unknown.** Title-defect cause **not** declared (not reproduced).
 
 ### Build tree note
 
-- Первый reconfigure после правки `tests/CMakeLists.txt` был запущен без MSVC env → `CMAKE_LINKER`/`CMAKE_AR` в кэше `win64-ninja-msvc-debug` указали на msys `ld.exe`/`ar.exe`. Восстановлены на `link.exe`/`lib.exe` toolset **14.44.35207** (`cmake -D… .` под `vcvars64`); без clean, далее incremental.
+- The first reconfigure after editing `tests/CMakeLists.txt` it was launched without MSVC env `CMAKE_LINKER`/`CMAKE_AR` cashy `win64-ninja-msvc-debug` pointed to msys `ld.exe`/`ar.exe`. Restored to `link.exe`/`lib.exe` toolset **14.44.35207** (`cmake -D… .` beneath `vcvars64`); without clean, hereinafter incremental.
 
-### Целевые Windows тесты
+### Targeted Windows tests
 
 | Check | Result |
 | --- | --- |
-| `presenter_win_desktop_title_test` до исправления | **FAIL** `:142` (ожидаемое воспроизведение) |
+| `presenter_win_desktop_title_test` corrective | **FAIL** `:142` (Expected reproduction) |
 | title, hwnd_persistence, frame_sync, frame_publication_e2e, interactive_drag_e2e, native_push_button, command_routing, window_catalog_win32_acceptance | **PASS** 8/8 |
 
-### Регрессии (incremental Debug, один прогон, без повторов)
+### Regression (incremental Debug, one run, no repeats)
 
 | Check | Result |
 | --- | --- |
-| Windows 14 ctest (`-j 4`) incl. minimal headless + embedded export | **PASS** 14/14 (1-й прогон) |
+| Windows 14 ctest (`-j 4`) incl. minimal headless + embedded export | **PASS** 14/14 (1st run) |
 | Linux materialization + model runtime + minimal headless | **PASS** 3/3 |
 | Linux **`linux_minimal_app`** L3 two-cycle | **PASS** |
 | WASM minimal + lifecycle (**8941**), catalog (**8943**) | **PASS** ×3 |
@@ -2352,61 +2352,61 @@ prefab P (S0) в BACKING → два экземпляра A, B (`CloneCanonicalRo
 
 ## Window presenter lifecycle: OnLoad / Sync / OnUnload (post-`c08f03a`, 2026-11-03)
 
-**Base:** `c08f03a`. Scope: **`src/platform/{linux/linux_ui_window_presenter,android/android_ui_window_presenter,web/web_ui_window_presenter,windows/win_ui_presenters}.cpp`**. Geometry, localization, serialization не менялись.
+**Base:** `c08f03a`. Scope: **`src/platform/{linux/linux_ui_window_presenter,android/android_ui_window_presenter,web/web_ui_window_presenter,windows/win_ui_presenters}.cpp`**. Geometry, localization, serialization have not changed.
 
-### Подтверждённые гарантии (`InitializeNewPresenters` / `ApplicationUiSession`)
+### Confirmed guarantees (art (`InitializeNewPresenters` / `ApplicationUiSession`)
 
-- До **`OnLoad`** назначены **`presentation_host`** и **`model_proxy`**, presenter прошёл **`ReadyForPresentation`**; **`ComposePresentedWindow`** всегда задаёт **`window`**, **`title`**, **`locale`**; обход live-графа идёт только по загруженным рёбрам → закрытое окно (ref сброшен) не загружается и **`OnLoad`** не получает.
-- **`OnModelChanged`** вызывается только для **`presentation_loaded`** presenter, т.е. после возврата из **`OnLoad`**. Сам **`presentation_loaded`** не доказывает наличие native окна (Windows **`CreateFailed`** возвращается молча).
-- **`OnUnload`** вызывается **`UnloadPresenter`** только при **`presentation_loaded`** (assert там), ровно один раз, затем флаг сбрасывается.
+- Do **`OnLoad`** appointed **`presentation_host`** and **`model_proxy`**, The presenter passed **`ReadyForPresentation`**; **`ComposePresentedWindow`** always **`window`**, **`title`**, **`locale`**; bypassing the live graph goes only on loaded ribs → a closed window (ref reset) does not load and **`OnLoad`** it doesn't.
+- **`OnModelChanged`** call-up **`presentation_loaded`** presenter, i.e. after the return of the **`OnLoad`**. On your own **`presentation_loaded`** does not prove the presence of a native window (Windows **`CreateFailed`** returns silently).
+- **`OnUnload`** provoked **`UnloadPresenter`** only **`presentation_loaded`** (assert there), exactly once, then the flag is dropped.
 
-### Удалённые проверки
+### Remote checks
 
-- **Linux:** `if (!desktop) return` в **`OnLoad`**; `window_ == nullptr` в **`SyncTitleFromMirror`** / **`OnUnload`**; `delete_handler_ != 0`; повторные **`title.Load()`** / **`locale.Load()`** и fallback **`language_index = 0`**.
-- **Android:** `view_refs_ == nullptr` в **`ClientMount`** / **`SyncTitleFromMirror`** / **`OnUnload`**; `host == nullptr`; `client_mount != nullptr` перед **`releaseClientMount`**; повторные **`Load()`** и fallback **`language_index = 0`**.
-- **Web:** fatal `!desktop_window().is_valid()` в **`OnLoad`**; `dom_refs_ == nullptr` в **`OnUnload`** / **`NativeChildParentHandle`** / **`ClientMountHandle`**; `strings.size() > 0` и fallback **`language_index = 0`** в title sync.
-- **Windows:** `if (!desktop) return` в **`WinDesktopWindowPresenter::OnLoad`**.
-- Ни одна проверка не заменена fatal/assert/Ensure/fallback.
+- **Linux:** `if (!desktop) return` into **`OnLoad`**; `window_ == nullptr` into **`SyncTitleFromMirror`** / **`OnUnload`**; `delete_handler_ != 0`; repeated **`title.Load()`** / **`locale.Load()`** fallback **`language_index = 0`**.
+- **Android:** `view_refs_ == nullptr` into **`ClientMount`** / **`SyncTitleFromMirror`** / **`OnUnload`**; `host == nullptr`; `client_mount != nullptr` beforehand **`releaseClientMount`**; repeated **`Load()`** fallback **`language_index = 0`**.
+- **Web:** fatal `!desktop_window().is_valid()` into **`OnLoad`**; `dom_refs_ == nullptr` into **`OnUnload`** / **`NativeChildParentHandle`** / **`ClientMountHandle`**; `strings.size() > 0` fallback **`language_index = 0`** in title sync.
+- **Windows:** `if (!desktop) return` into **`WinDesktopWindowPresenter::OnLoad`**.
+- No check is replaced by fatal/assert/Ensure/fallback.
 
-### Сохранённые условия (реальные состояния)
+### Preserved conditions (real states)
 
-- **Отсутствующий title допустим:** `title.is_valid()` (Linux/Android/Web) → пустой заголовок.
-- **Android root-only:** `host->activity == nullptr` в **`SyncTitleFromMirror`** — **`PresenterLifecycleInstrumentedTest`** работает без Activity.
-- **Linux teardown:** `GTK_IS_WIDGET(window_)` перед **`gtk_widget_destroy`** (GTK мог уничтожить окно сам); `host != nullptr && callback` в **`OnDeleteEvent`**.
-- **Web/Android env fatals:** main thread / host mount / JNI env в **`OnLoad`** — проверки окружения, не графа.
-- **Windows:** **`ResolveTitleText`** `!title || !locale` и WM_CLOSE `host != nullptr` — frame-sync/drag/HWND-persistence и command-routing тесты строят presenter без title/locale и с `InitializePresenters(root, nullptr, …)` / прямым **`OnLoad()`**; `hwnd_ == nullptr` в **`OnModelChanged`** / **`OnUnload`** — путь **`CreateFailed`** в **`OnLoad`** возвращается молча и оставляет загруженный presenter без HWND (**найденный разрыв контракта, не менялся**: исправление требует fatal).
+- **The missing title is allowed to:** `title.is_valid()` (Linux/Android/Web) is an empty title.
+- **Android root-only:** `host->activity == nullptr` into **`SyncTitleFromMirror`** — **`PresenterLifecycleInstrumentedTest`** it works without Activity.
+- **Linux teardown:** `GTK_IS_WIDGET(window_)` beforehand **`gtk_widget_destroy`** (GTK could have destroyed the window itself); `host != nullptr && callback` into **`OnDeleteEvent`**.
+- **Web/Android env fatals:** Main thread / host mount / JNI env **`OnLoad`** — - environmental checks, not the count.
+- **Windows:** **`ResolveTitleText`** `!title || !locale` wM_CLOSE `host != nullptr` — Frame-sync/drag/HWND-persistence and command-routing tests build a presenter without title/locale and `InitializePresenters(root, nullptr, …)` direct **`OnLoad()`**; `hwnd_ == nullptr` into **`OnModelChanged`** / **`OnUnload`** — path **`CreateFailed`** into **`OnLoad`** returns silently and leaves the downloaded presenter without HWND (**the breach of the contract has not changed**: rectification requires fatal).
 
-### Регрессии (incremental Debug, `apptraverse-wt-web5`, 2026-11-03)
+### Regression (incremental Debug, `apptraverse-wt-web5`, 2026-11-03)
 
 | Check | Result |
 | --- | --- |
-| Windows 14 ctest (`-j 4`) incl. minimal headless + embedded export | 1-й прогон: **FAIL** 13/14 — **`window_catalog_win32_acceptance_test`** `:908` `FindTopLevelWithTitle(pid, L"Window 2") == child2` (после второго закрытия reopened Window 1; 3.59 s). Retry: отдельно **3×** **PASS**, полный набор `-j 4` **2×** **PASS** 14/14. **Причина первого FAIL не установлена** |
+| Windows 14 ctest (`-j 4`) incl. minimal headless + embedded export | 1st run: **FAIL** 13/14 — **`window_catalog_win32_acceptance_test`** `:908` `FindTopLevelWithTitle(pid, L"Window 2") == child2` (after the second close, reopened Window 1; 3.59s.) Retry: separately **3×** **PASS**, full set `-j 4` **2×** **PASS** 14/14. **The cause of the first FAIL is not established** |
 | Linux materialization + model runtime + minimal headless | **PASS** 3/3 |
 | Linux **`linux_minimal_app`** L3 two-cycle | **PASS** |
 | WASM minimal + lifecycle (**8931**) | **PASS** |
-| WASM catalog (**8933**) | 1-й: **FAIL** — `OSError: [Errno 28] No space left on device` (диск C: 0 байт free, затем освободился до ~36 GB); retry **PASS** (binary не линкует `apptraverse_ui_web`) |
+| WASM catalog (**8933**) | 1st: **FAIL** — `OSError: [Errno 28] No space left on device` (C: 0 bytes free, then released to ~36 GB); retry **PASS** (binary doesn't bind `apptraverse_ui_web`) |
 | Android **`connectedDebugAndroidTest`** incl. **`PresenterLifecycleInstrumentedTest`** | **PASS** 13/13 |
 
 ## WASM WindowCatalog initial smoke — «Loading…» investigation (post-`371c92e`, 2026-11-03)
 
-**Base:** `371c92e`. Scope: **`tools/wasm_window_catalog_browser_smoke.py`** (+ PROGRESS); **production не менялся**.
+**Base:** `371c92e`. Scope: **`tools/wasm_window_catalog_browser_smoke.py`** (+ PROGRESS); **Production hasn't changed**.
 
-### Smoke tooling (доказанный дефект smoke)
+### Smoke tooling (proven defect of smoke)
 
-- При любом отказе скрипт печатает собранные **PAGEERROR**, **CONSOLE.ERROR**, **REQUESTFAILED**, маркеры **`IDBFS_LOADED` / `WASM_READY` / `INITIAL_RENDER_OK`** и снимок DOM **до** teardown; **PASS** — только после всех проверок.
-- Раньше диагностика часто не попадала в stderr (ранний `return` / **`PAGEERROR`** после **`finally`**), что маскировало зависание на **«Loading…»**.
-- **f9b9427 follow-up:** накопленные ошибки проверялись **до** **`screenshot()`** → **`PASS`** при **`console.error`** во время screenshot; исправлено: итоговая проверка **после** screenshot (probe **`SMOKE_LATE_ERROR_PROBE`** → exit **1**, без **PASS**).
+- In case of any failure, the script prints the collected **PAGEERROR**, **CONSOLE.ERROR**, **REQUESTFAILED**, markers **`IDBFS_LOADED` / `WASM_READY` / `INITIAL_RENDER_OK`** dom photo **before** teardown; **PASS** — - only after all the checks.
+- Previously, the diagnosis often did not fall into the stderr (early `return` / **`PAGEERROR`** afterward **`finally`**), which masked the hanging on **«Loading…»**.
+- **f9b9427 follow-up:** accumulated errors have been checked **before** **`screenshot()`** → **`PASS`** upon **`console.error`** during screenshot; corrected: final check **afterward** screenshot (probe **`SMOKE_LATE_ERROR_PROBE`** → exit **1**, without **PASS**).
 
-### Исходное зависание (post-Prepare slice, serve **8903**)
+### Post-Prepare Slice (Prepare Slice, Service **8903**)
 
-- Симптом: timeout на **`#catalog-title` == "Window Catalog"**, HTML оставался **«Loading…»**; minimal/lifecycle WASM в том же прогоне **PASS**.
-- **Prepare / catalog WASM не доказаны** причиной: **«Loading…»** — начальное состояние shell до **`WebCatalogWindowPresenter::OnLoad`**; без маркеров отказ мог быть на любой стадии до publication.
+- Symptom: timeout on **`#catalog-title` == "Window Catalog"**, The HTML remained **«Loading…»**; minimal/lifecycle WASM in the same run **PASS**.
+- **Prepare/catalog WASM not proven** cause: **«Loading…»** — The initial state of the shell to **`WebCatalogWindowPresenter::OnLoad`**; without markers, the failure could be at any stage prior to publication.
 
-### Воспроизведение (incremental **`web_window_catalog_demo`**, dedicated **`serve_wasm.py`** **8911**, COOP/COEP подтверждены curl)
+### Reproduction (incremental **`web_window_catalog_demo`**, dedicated **`serve_wasm.py`** **8911**, COOP/COEP confirmed by curl
 
-- Артефакты: **`build/wasm-ninja-debug/examples/window_catalog/web/web_window_catalog_demo.{html,js,wasm,worker.js}`** (mtime **2026-11-03** post-Prepare rebuild).
-- **5×** catalog smoke с обновлённым скриптом: **PASS** (нет FAIL для сбора stderr).
-- **Статус:** зависание **не воспроизведено**, **корневая причина не установлена**.
+- Artifacts: **`build/wasm-ninja-debug/examples/window_catalog/web/web_window_catalog_demo.{html,js,wasm,worker.js}`** (mtime **2026-11-03** post-Prepare rebuild).
+- **5×** catalog smoke with an updated script: **PASS** (No FAIL to collect stderr).
+- **Status:** hanging **reproduced**, **root cause not established**.
 
 ## WindowCatalog Prepare: drop redundant required-graph fatals (post-`e5543a0`, 2026-11-03) — PASS
 
@@ -2767,10 +2767,10 @@ prefab P (S0) в BACKING → два экземпляра A, B (`CloneCanonicalRo
 
 ### Lifetime / ownership (why backing looked «invalid»)
 
-- **`SealAuxiliaryWindowClosed`:** `UnloadPresentedWindow` сбрасывает lazy **window** ref; **`Reset()`** на aux controls/presenters снимает runtime handles, **объекты остаются в `Domain`** (stable ObjIds из graph builder).
-- **`CollectReachableNodes` (scratch):** `SaveObjectGraphToScratch` обходил **все** id, ещё связанные с root через сериализацию, включая **sealed** aux subgraph → **`CompactJournal`** на узлах с **unload** presenter/window → **`RamDomainStorage::Load`** с битым **`this`** (SIGSEGV @ Linux L3 shutdown).
-- **`CollectLiveReachableNodes` alone:** после seal refs на `auxiliary.*` часто **invalid** — finalize не трогал aux, но **`SaveRoot`** без rebind **не писал** materialized aux state в USER → cold load терял «Applied» на Detail.
-- **Fix (layer):** (1) finalize = live reach **минус** aux field subgraph when **`!auxiliary_presented_open`**; (2) **`EnsureMinimalApplicationAuxiliaryLazyRefs`** + **`SaveSealedAuxiliarySubgraphForPersist`** when **`auxiliary_subgraph_materialized_in_session`** (Detail был открыт); (3) session flag **не** в Save/Load bytes.
+- **`SealAuxiliaryWindowClosed`:** `UnloadPresentedWindow` lazy off **window** ref; **`Reset()`** aux controls/presenters removes runtime handles, **facilities remain `Domain`** (Stable ObjIds from graph builder)
+- **`CollectReachableNodes` (scratch):** `SaveObjectGraphToScratch` roundabout **everything** id, also associated with root through serialization, including **sealed** aux subgraph → **`CompactJournal`** knotted **unload** presenter/window → **`RamDomainStorage::Load`** broken **`this`** (SIGSEGV @ Linux L3 shutdown).
+- **`CollectLiveReachableNodes` alone:** after seal refs on `auxiliary.*` frequently **invalid** — - finalize didn't touch the aux, but **`SaveRoot`** rebindless **written** Materialized aux state in USER → cold load lost "Applied" on Detail.
+- **Fix (layer):** (1) finalize = live reach **minus** aux field subgraph when **`!auxiliary_presented_open`**; (2) **`EnsureMinimalApplicationAuxiliaryLazyRefs`** + **`SaveSealedAuxiliarySubgraphForPersist`** when **`auxiliary_subgraph_materialized_in_session`** (Detail opened); (3) session flag **not** at Save/Load bytes.
 
 ### Headless: close → USER save → cold load → reopen Detail
 
@@ -2782,13 +2782,13 @@ prefab P (S0) в BACKING → два экземпляра A, B (`CloneCanonicalRo
 | --- | --- |
 | Linux full **`linux_minimal_app_l3_smoke.py`** | **PASS** |
 | **`apptraverse_minimal_app_headless_test`** (incl. new Detail test) | **PASS** |
-| §W2 subset (7 exe, без minimal win32 acceptance) | **PASS** |
-| **`apptraverse_minimal_app_win32_acceptance_test`** | **FAIL** — `fatal: LoadApplication failed id=127991809` (embedded two-cycle; 1-й прогон post-change; повтор не гонялся) |
+| §W2 subset (7 exe, no minimal win32 acceptance) | **PASS** |
+| **`apptraverse_minimal_app_win32_acceptance_test`** | **FAIL** — `fatal: LoadApplication failed id=127991809` (embedded two-cycle; 1st run post-change; replay not raced) |
 | WindowCatalog overlay + headless | **PASS** |
 | WASM ×3 (8766 / 8770 / 8785) | **PASS** |
 | Android **12/12** | **PASS** |
 
-**NEXT:** разобрать **`LoadApplication` 127991809** в win32 embedded acceptance (USER/BACKING merge vs aux persist flush); повтор acceptance после диагностики.
+**NEXT:** sort out **`LoadApplication` 127991809** win32 embedded acceptance (USER/BACKING merge vs aux persist flush); repeat acceptance after diagnosis.
 
 ## MinimalApp Linux L3 detail close SIGSEGV (post-`96c98a6`, 2026-11-03) — PASS
 
@@ -2816,7 +2816,7 @@ prefab P (S0) в BACKING → два экземпляра A, B (`CloneCanonicalRo
 | **Linux** full `linux_minimal_app_l3_smoke.py` (WSL **Ubuntu**, `linux-x64-debug`) | **PASS** — detail close + two embedded USER cold-load cycles |
 | **§W2 + Headless + WindowCatalog overlay** (9 exe) | **PASS** |
 | **WASM ×3** (8766 / 8770 / 8785) | **PASS** |
-| **Android** `connectedDebugAndroidTest` **12/12** (`Aether_NDK_Smoke_x86_64`) | **PASS** (1-й прогон после Android join fix) |
+| **Android** `connectedDebugAndroidTest` **12/12** (`Aether_NDK_Smoke_x86_64`) | **PASS** (1st run after Android join fix) |
 
 **NEXT:** headless fixture — auxiliary close + embedded USER shutdown finalize (parity with Linux L3 preamble).
 
@@ -2826,142 +2826,142 @@ prefab P (S0) в BACKING → два экземпляра A, B (`CloneCanonicalRo
 
 ### Root cause (Win cold load, save-side bug)
 
-Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): снимал **`Node::base`** без **`CaptureBaseStateInto`**. **`SaveRoot`** записывал materialized слои с неконсистентной base-цепочкой; **`LoadApplication` / `LoadRoot`** падал **до normalize**.
+Embedded USER save **`FinalizeUiNodeState`** (UI publication): filmed **`Node::base`** without **`CaptureBaseStateInto`**. **`SaveRoot`** write materialized layers with nonconsistent base chain; **`LoadApplication` / `LoadRoot`** feller **normalize**.
 
-**ClassId `2178182515`:** **`apptraverse::Node`** — `Node::kClassId` из **`APPTRAVERSE_OBJECT(Node, …)`** (`crc32::from_literal("apptraverse::Node")` в `object_macros.h`; тот же id в embedded supply headers).
+**ClassId `2178182515`:** **`apptraverse::Node`** — `Node::kClassId` from **`APPTRAVERSE_OBJECT(Node, …)`** (`crc32::from_literal("apptraverse::Node")` into `object_macros.h`; the same id in embedded supply headsers.
 
-**Первый отказ при Win cold load:** слой **`Node` (`2178182515`) version=1** — loader не находит historical Node v1 в USER/BACKING overlay (типично на **`MinimalApplicationRootId` `127991809`** или base id из wire после save); v0 часто есть, v1 — нет → **`Unable to find object … version=1`**, затем **`fatal: LoadApplication failed`**. Не первичный баг **`DirectoryDomainStorage`**.
+**First failure at Win Cold Load:** layer **`Node` (`2178182515`) version=1** — Loader does not find historical Node v1 in USER/BACKING overlay **`MinimalApplicationRootId` `127991809`** or base id from wire after save; v0 is often there, v1 is not **`Unable to find object … version=1`**, then **`fatal: LoadApplication failed`**. Not a primary bug **`DirectoryDomainStorage`**.
 
-**Fix (`minimal_app_persistence.cpp`, `79b65cb`):** **`CompactJournal`** + временная **`JournalRetentionPolicy{.max_events = 0}`** (иначе default unlimited → compact no-op); abort если journal остался; load без изменений (**`Normalize…` → `FinalizeDistilledGraph`**).
+**Fix (`minimal_app_persistence.cpp`, `79b65cb`):** **`CompactJournal`** + temporary **`JournalRetentionPolicy{.max_events = 0}`** (otherwise default unlimited → compact no-op); abort if journal remains; load unchanged (**`Normalize…` → `FinalizeDistilledGraph`**).
 
 ### Journal / replay (embedded USER overlay)
 
-**`CompactJournal` с `max_events = 0`** перед USER save **сворачивает journal в base/materialized слои и не пишет Events на диск** — **replay сохранённой event-истории из USER после cold load не поддерживается** (by design для этого path). После reload: materialized state + **новые** Events до следующего shutdown compact. **Не** заявлять полную journal replay semantics на embedded USER overlay.
+**`CompactJournal` on `max_events = 0`** before the USER save **converts the journal into base/materialized layers and does not write Events to disk** — **Replay of saved event history from USER after cold load is not supported** (After reload: materialized state + **new** Events until the next shutdown compact. **Not** report full journal replay semantics on embedded USER overlay.
 
-**Канон (отдельно, без расширения scope):** audit § «Events / journal после cold restart» согласован с materialized-only USER; полный **historical journal replay** как у directory checkpoint — **out of scope** для embedded overlay save.
+**Canon (separately, without scope extension):** audit § "Events/journal after cold restart" agreed with materialized-only USER; complete **historical journal replay** like directory checkpoint — **out of scope** for embedded overlay save.
 
 ### Cold-load E2E
 
 | Platform | Result | Notes |
 | --- | --- | --- |
 | **Win** `apptraverse_minimal_app_win32_acceptance_test` | **PASS** @ `79b65cb` | frame → list B+Apply → `load_only` + list A + commit probe |
-| **Linux** L3 two-cycle cold | **PASS** | `wsl -d Ubuntu`; incremental `linux-x64-debug` rebuild `linux_minimal_app`; phases **`l3_save` → `l3_cold_verify` → `l3_cycle2_select_row_b` → `l3_cycle3_cold_select_row_a`** (markers OK, exit 0). **`tools/linux_minimal_app_l3_smoke.py` целиком:** **FAIL** `l3_detail_close exit -11` (SIGSEGV после `MINIMAL_APP_L3_DETAIL_NATIVE_CLOSE_OK`; preamble auxiliary, не overlay two-cycle). |
-| **WSL default** | **BLOCKED** | `wsl -e …` без `-d Ubuntu`: `getpwuid(0) failed 2`, `Failed to mount C:\`, `execvpe(…) failed` (default distro `docker-desktop-data` Stopped). **Настройки WSL не менялись.** |
+| **Linux** L3 two-cycle cold | **PASS** | `wsl -d Ubuntu`; incremental `linux-x64-debug` rebuild `linux_minimal_app`; phases **`l3_save` → `l3_cold_verify` → `l3_cycle2_select_row_b` → `l3_cycle3_cold_select_row_a`** (markers OK, exit 0). **`tools/linux_minimal_app_l3_smoke.py` whole:** **FAIL** `l3_detail_close exit -11` (SIGSEGV after `MINIMAL_APP_L3_DETAIL_NATIVE_CLOSE_OK`; preamble auxiliary, not overlay two-cycle). |
+| **WSL default** | **BLOCKED** | `wsl -e …` without `-d Ubuntu`: `getpwuid(0) failed 2`, `Failed to mount C:\`, `execvpe(…) failed` (default distro `docker-desktop-data` Stopped). **The WSL settings have not changed.** |
 
-**Regressions @ `79b65cb` (без повторного product diff):** §W2 + Headless **PASS**; **WASM ×3 PASS**; **Android 12/12 PASS** (см. push `79b65cb`).
+**Regressions @ `79b65cb` (without repeat product diff):** §W2 + Headless **PASS**; **WASM ×3 PASS**; **Android 12/12 PASS** (see push `79b65cb`).
 
 **Lease push base:** `79b65cb9d5d9aa8f9cdfc2297d35dbe3694525ea`.
 
-**NEXT:** разобрать **`l3_detail_close` exit -11** в `linux_minimal_app_l3_smoke.py` (shutdown/auxiliary); опционально headless overlay two-cycle fixture.
+**NEXT:** sort out **`l3_detail_close` exit -11** into `linux_minimal_app_l3_smoke.py` (shutdown/auxiliary); headless overlay two-cycle fixture.
 
 ## MinimalApp Win32 embedded two-cycle acceptance (post-`7450392`, 2026-11-02) — superseded
 
-**Fix (product):** `minimal_app_lifecycle.cpp` (Windows) — **`NormalizeMinimalApplicationAfterEmbeddedUserLoad`** в `prepare` (parity с Linux). **List/Apply cold load** — см. секцию выше (post-`05d5a12`).
+**Fix (product):** `minimal_app_lifecycle.cpp` (Windows) — **`NormalizeMinimalApplicationAfterEmbeddedUserLoad`** into `prepare` (parity with Linux). **List/Apply cold load** — - see the section above (post-)`05d5a12`).
 
 ## MinimalApp embedded USER overlay — finalize audit (post-`fc75e7e`, 2026-11-02) — PASS (contract OK)
 
-**Lease review base:** `fc75e7e787364fc59d5a7f82ae9d6b8cb91f942d`. Product persist/normalize **без изменений** (нарушения контракта не найдено).
+**Lease review base:** `fc75e7e787364fc59d5a7f82ae9d6b8cb91f942d`. Product persist/normalize **changeless** (No breach of contract found).
 
 ### Save — `PersistMinimalApplicationEmbeddedUserOverlay`
 
-1. **`FinalizeMinimalApplicationNodesForEmbeddedUserOverlay`** — обходит все достижимые **`Node*`**; для узлов с **непустым `journal`** — **`CompactJournal`** с **`max_events = 0`** (full collapse when guards allow): **`CaptureBaseStateInto`** + persist owner layers; **journal cleared — event history not stored in USER**. **Не** **`FinalizeUiNodeState`** (UI publication only; clears base without storage snapshot).
-2. **`SavePresentedWindow(main_window)`** (+ auxiliary при open) — flush unloaded/lazy presented state в storage.
-3. **`SaveRoot`** — пишет динамику в **USER-only** `DirectoryDomainStorage`; **BACKING** (exe / RAM embed) не трогается.
+1. **`FinalizeMinimalApplicationNodesForEmbeddedUserOverlay`** — - bypasses all achievable **`Node*`**; for knots with **empty `journal`** — **`CompactJournal`** on **`max_events = 0`** (full collapse when guards allow): **`CaptureBaseStateInto`** + persist owner layers; **journal cleared — event history not stored in USER**. **Not** **`FinalizeUiNodeState`** (UI publication only; clears base without storage snapshot).
+2. **`SavePresentedWindow(main_window)`** (+ auxiliary at open) - flush unloaded/lazy presented state in storage.
+3. **`SaveRoot`** — - writes the dynamics in **USER-only** `DirectoryDomainStorage`; **BACKING** (exe/RAM embed) is unmoved.
 
 ### Load — `NormalizeMinimalApplicationAfterEmbeddedUserLoad`
 
-**`FinalizeDistilledGraph(application)`** — для каждого достижимого **`Node`**: если **`base` уже есть** или **`journal` не пуст** — skip; иначе **`InitializeRuntimeNode`**: новый same-class **base `ObjId`**, **`CaptureBaseState()`** из текущего materialized, пустой journal. Это восстанавливает инвариант **`TryInsertEvent`** (требует valid **`base`**) после save-time finalize, **без** повторного **`FinalizeUiNodeState`** на load (который снова снял бы base).
+**`FinalizeDistilledGraph(application)`** — - for every attainable **`Node`**: if **`base` already** or **`journal` flat** — - skip; otherwise **`InitializeRuntimeNode`**: new same-class **base `ObjId`**, **`CaptureBaseState()`** from the current materialized, empty journal. This restores the invariant **`TryInsertEvent`** (requires valid **`base`**) after save-time finalize, **without** repeat **`FinalizeUiNodeState`** on the load (which would take the base off again).
 
-### Events / journal после cold restart
+### Events/journal after cold restart
 
-- После save journal на затронутых узлах **пуст**; динамика — в **materialized persistent слоях USER**, не в event log на диске (**нет replay** сохранённой journal history).
-- После load + normalize **`Commit` / presenter→Event** снова работает (Linux L3: **`InsertEvent`** не падает).
-- **Новые** Events после reload журналируются in-memory до следующего shutdown **`CompactJournal`** finalize.
+- After saving journal on affected nodes **hollow**; dynamics - in **materialized persistent layers of USER**, not in the event log on the disc (**no replay** preserved journal history).
+- After load + normalize **`Commit` / presenter→Event** it works again (Linux L3: **`InsertEvent`** it doesn't fall.
+- **New** Events after reload are journaled in-memory before the next shutdown **`CompactJournal`** finalize.
 
 ### Two-cycle verification
 
-| Platform | Cycle 1 | Cycle 2 (другая UI-команда) | Cold load 3 + Commit | BACKING |
+| Platform | Cycle 1 | Cycle 2 (another UI command) | Cold load 3 + Commit | BACKING |
 | --- | --- | --- | --- | --- |
 | **Linux** (`linux_minimal_app_l3_smoke.py`) | empty USER → Row B + Apply → save | profile → Row A selected → **select Row B** → save | profile → Applied title + sel B → **select Row A** → `MINIMAL_APP_L3_CYCLE3_POST_COMMAND_OK` | unchanged (embedded supply) |
-| **Windows** | `apptraverse_minimal_app_win32_acceptance_test`: resize → save → `load_only` reload (1 cycle) | **NOT RUN** (авто 2-й UI-кадр); тот же **`PersistMinimalApplicationEmbeddedUserOverlay`** + **`Normalize…`** в `minimal_app_lifecycle` | §W2 + headless **PASS** (shared hooks не менялись) | **`ExpectEmbeddedBackingUnchanged`** in acceptance |
+| **Windows** | `apptraverse_minimal_app_win32_acceptance_test`: resize → save → `load_only` reload (1 cycle) | **NOT RUN** (auto 2nd UI frame); same **`PersistMinimalApplicationEmbeddedUserOverlay`** + **`Normalize…`** into `minimal_app_lifecycle` | §W2 + headless **PASS** (shared hooks haven't changed) | **`ExpectEmbeddedBackingUnchanged`** in acceptance |
 
 **Regressions (incremental, post-audit commit):** §W2 + Headless + overlay **PASS**; **Linux L3 two-cycle smoke PASS**; **WASM ×3 PASS**; **Android 12/12 PASS**. **Product code:** NOT CHANGED.
 
 **Lease push:** `fc75e7e787364fc59d5a7f82ae9d6b8cb91f942d`.
 
-**NEXT:** Win32 **session-automation** two-cycle (frame или list) в parity с Linux smoke; опционально headless overlay two-cycle test через стабильный overlay load fixture (без полного `ApplicationModelRuntime` thread в одном процессе с distill export).
+**NEXT:** Win32 **session-automation** Two-cycle (frame or list) in parity with Linux smoke; optionally headless overlay two-cycle test via stable overlay load fixture `ApplicationModelRuntime` thread in the same process as distill export.
 
 ## MinimalApp Linux build-time embedded BACKING/USER (2026-11-02) — PASS
 
 **Supply:** `apptraverse_export_minimal_distilled_graph_linux` → per-target `embedded_distilled_minimal_app_supply.h` (Linux presenter **ClassId** layers; bytes ≠ Win32 header). Shared builder: `BuildLinuxMinimalApplicationGraph` → `BuildMinimalApplicationGraph` + Linux presenter factories (`minimal_app_graph_linux.cpp`).
 
-**Load:** `linux_minimal_app` with `APPTRAVERSE_MINIMAL_APP_USE_EMBEDDED_DISTILL` — `RunEmbeddedApplicationModelSession` + `embedded_distilled::minimal::kEmbeddedGraph`; пустой `--state-dir` → **`MINIMAL_APP_LOADED_FROM_EMBEDDED_BACKING`**, geometry из BACKING, **без** runtime distill bootstrap в USER.
+**Load:** `linux_minimal_app` with `APPTRAVERSE_MINIMAL_APP_USE_EMBEDDED_DISTILL` — `RunEmbeddedApplicationModelSession` + `embedded_distilled::minimal::kEmbeddedGraph`; empty `--state-dir` → **`MINIMAL_APP_LOADED_FROM_EMBEDDED_BACKING`**, geometry from BACKING, **without** runtime distill bootstrap in USER.
 
-**Save:** `PersistMinimalApplicationEmbeddedUserOverlay` — journal finalize перед USER `SaveRoot`; BACKING в exe не меняется.
+**Save:** `PersistMinimalApplicationEmbeddedUserOverlay` — Journal finalize in front of USER `SaveRoot`; BACKING in exe does not change.
 
-**Cold reload (USER overlay):** `NormalizeMinimalApplicationAfterEmbeddedUserLoad` → **`FinalizeDistilledGraph`** (восстановление **Node::base** после journal-finalize save; не `FinalizeUiNodeState` на load). **`tools/linux_minimal_app_l3_smoke.py`** (WSL Ubuntu, incremental `linux-x64-debug`) — empty USER → UI (Row B + Apply) → shutdown persist → новый процесс → **`MINIMAL_APP_LOADED_FROM_PROFILE`** + Applied mirror + Row A GTK selection → **`MINIMAL_APP_L3_POST_COMMAND_OK`** — **PASS** (1-й прогон).
+**Cold reload (USER overlay):** `NormalizeMinimalApplicationAfterEmbeddedUserLoad` → **`FinalizeDistilledGraph`** (reconstruction **Node::base** after journal-finalize save `FinalizeUiNodeState` on the load). **`tools/linux_minimal_app_l3_smoke.py`** (WSL Ubuntu, incremental `linux-x64-debug`) — Empty USER → UI (Row B + Apply) → Shutdown persist → new process → **`MINIMAL_APP_LOADED_FROM_PROFILE`** + Applied mirror + Row A GTK selection → **`MINIMAL_APP_L3_POST_COMMAND_OK`** — **PASS** (1st run).
 
-**Regressions (lease `20b46b9…`, worktree `apptraverse-wt-web5`, incremental, без clean/full CTest):**
+**Regressions (lease `20b46b9…`, worktree `apptraverse-wt-web5`, Incremental, without clean/full CTest):**
 - **Linux L3:** **PASS**
 - **§W2 + Headless + WindowCatalog overlay (9 CTest exe):** **PASS**
 - **WASM ×3 (8766 / 8770 / 8785):** **PASS**
-- **Android `connectedDebugAndroidTest` 12/12** (`Aether_NDK_Smoke_x86_64`) — **PASS** (1-й прогон)
+- **Android `connectedDebugAndroidTest` 12/12** (`Aether_NDK_Smoke_x86_64`) — **PASS** (1st run)
 - **`apptraverse_minimal_app_embedded_export_test`:** **PASS**
 - **NOT RUN:** Web/Android product migration; profile migration; MinSizeRel embedded exes
 
 **Lease push:** `20b46b945fa67de49f61609c22553d7c90fe6606`.
 
-**NEXT:** Win32 cold L3 parity smoke (optional) или embedded **MinSizeRel** acceptance для WindowCatalog/MinimalApp без Debug runtime-distill footnote.
+**NEXT:** Win32 cold L3 parity smoke (optional) or embedded **MinSizeRel** acceptance for WindowCatalog/MinimalApp without Debug runtime-distill footnote.
 
 ## MinimalApp Windows build-time embedded BACKING/USER (2026-11-02) — PASS
 
-**Load:** `RunEmbeddedApplicationModelSession` + `embedded_distilled_minimal_app_supply.h` (cmake `apptraverse_embed_distilled_supply` / `apptraverse_export_minimal_distilled_graph`); пустой `--state-dir` → cold geometry **120/80/640/480** из BACKING, без bootstrap distill в USER.
+**Load:** `RunEmbeddedApplicationModelSession` + `embedded_distilled_minimal_app_supply.h` (cmake `apptraverse_embed_distilled_supply` / `apptraverse_export_minimal_distilled_graph`); empty `--state-dir` → cold geometry **120/80/640/480** from Bucking, no bootstrap distill to USER.
 
-**Save:** `PersistMinimalApplicationEmbeddedUserOverlay` — journal-bearing nodes `FinalizeUiNodeState` перед записью; `SavePresentedWindow` + `SaveRoot` в **USER-only** `DirectoryDomainStorage` (overlay в session); BACKING в exe не меняется.
+**Save:** `PersistMinimalApplicationEmbeddedUserOverlay` — journal-bearing nodes `FinalizeUiNodeState` before recording; `SavePresentedWindow` + `SaveRoot` into **USER-only** `DirectoryDomainStorage` (overlay in session); BACKING in exe does not change.
 
-**Cold reload E2E:** `apptraverse_minimal_app_win32_acceptance_test` — UI resize → WM_CLOSE → probe (BACKING+USER overlay) → `win32_minimal_app_load_only` восстанавливает frame; graph negatives skipped при embedded.
+**Cold reload E2E:** `apptraverse_minimal_app_win32_acceptance_test` — UI resize → WM_CLOSE → probe (BACKING+USER overlay) → `win32_minimal_app_load_only` restore frame; graph negatives skipped when embedded.
 
-**Exporter:** уникальный temp dir per output header (fix parallel embed race).
+**Exporter:** temp dir per output header (fix parallel embed race)
 
 **Regressions (SHA `02b9626`, worktree `apptraverse-wt-web5`, 2026-11-02):**
-- **Win (incremental `win64-ninja-msvc-debug`, ранее на этом SHA):** `apptraverse_minimal_app_embedded_export_test` **PASS**; `apptraverse_minimal_app_win32_acceptance_test` **PASS**; `apptraverse_minimal_app_headless_test` **PASS**; §W2 восемь Win/Headless **PASS**.
-- **Linux L3:** `tools/linux_minimal_app_l3_smoke.py` на `build/linux-x64-debug/.../linux_minimal_app` (WSL **Ubuntu**, incremental build) — **PASS** (1-й прогон).
+- **Win (incremental `win64-ninja-msvc-debug`, earlier on this SHA):** `apptraverse_minimal_app_embedded_export_test` **PASS**; `apptraverse_minimal_app_win32_acceptance_test` **PASS**; `apptraverse_minimal_app_headless_test` **PASS**; §W2 eight Win/Headless **PASS**.
+- **Linux L3:** `tools/linux_minimal_app_l3_smoke.py` on `build/linux-x64-debug/.../linux_minimal_app` (WSL **Ubuntu**, incremental build) — **PASS** (1st run).
 - **WASM ×3 (`wasm-ninja-debug`, incremental):** `wasm_minimal_app_browser_smoke.py` serve **8766** **PASS**; `wasm_web_presenter_lifecycle_test.py` serve **8770** **PASS**; `wasm_window_catalog_browser_smoke.py` serve **8785** **PASS**.
-- **Android:** `examples/minimal_app/android` `connectedDebugAndroidTest` **12/12** на **Aether_NDK_Smoke_x86_64** (Android 14) — **PASS** (1-й прогон, 0 failed).
-- **FAIL / BLOCKED / повторы:** нет.
+- **Android:** `examples/minimal_app/android` `connectedDebugAndroidTest` **12/12** on **Aether_NDK_Smoke_x86_64** (Android 14) — **PASS** (1st run, 0 failed).
+- **FAIL/BLOCKED/Repeat:** nope.
 
 ## WindowCatalog Windows build-time embedded — audit (SHA `5b2bb90`, 2026-11-02) — PASS (scope)
 
-**Кто использует embedded BACKING (без runtime distill bootstrap):** только **`win32_window_catalog_demo`** и **`win32_window_catalog_demo_load_only`** при сборке **`MinSizeRel`** (`APPTRAVERSE_WINDOW_CATALOG_USE_EMBEDDED_DISTILL` в `examples/window_catalog/windows/CMakeLists.txt`). **`RunEmbeddedApplicationModelSession`** + **`generated/window_catalog_distilled.h`** (`embedded_distilled::window_catalog::kEmbeddedGraph`; supply constants **ObjId 15/16** = WindowPrefab / WindowPrefabPresenter). Exporter: **`apptraverse_export_window_catalog_distilled_graph`** → target **`apptraverse_generate_window_catalog_distilled_header`**.
+**Who uses embedded backing (without runtime distill bootstrap):** only **`win32_window_catalog_demo`** and **`win32_window_catalog_demo_load_only`** assembly **`MinSizeRel`** (`APPTRAVERSE_WINDOW_CATALOG_USE_EMBEDDED_DISTILL` into `examples/window_catalog/windows/CMakeLists.txt`). **`RunEmbeddedApplicationModelSession`** + **`generated/window_catalog_distilled.h`** (`embedded_distilled::window_catalog::kEmbeddedGraph`; supply constants **ObjId 15/16** = WindowPrefab / WindowPrefabPresenter). Exporter: **`apptraverse_export_window_catalog_distilled_graph`** → target **`apptraverse_generate_window_catalog_distilled_header`**.
 
-**Debug `win64-ninja-msvc-debug` exe (текущий preset):** **`win32_window_catalog_demo`** — **`APPTRAVERSE_ENABLE_DISTILLATION`** (runtime distill в USER при пустом profile); **`win32_window_catalog_demo_load_only`** — без embedded и без distill (только существующий USER). Это **не** build-time embedded path.
+**Debug `win64-ninja-msvc-debug` exe (current preset):** **`win32_window_catalog_demo`** — **`APPTRAVERSE_ENABLE_DISTILLATION`** (runtime distill in USER with an empty profile); **`win32_window_catalog_demo_load_only`** — - no embedded and no distill (only existing USER **not** build-time embedded path.
 
-**Покрытие (существующие тесты, incremental Debug @ `5b2bb90`, без дублирования):**
-- **`apptraverse_window_catalog_embedded_overlay_test`** — cold load пустой USER; **`AddWindow`** (Clone) → USER persist → cold replay; **origin W/V**; **lazy `window_prefab`**; **`RunEmbeddedApplicationModelSession`** roundtrip (2 sessions). **PASS**.
+**Coverage (existing tests, incremental Debug @ `5b2bb90`, without duplication):**
+- **`apptraverse_window_catalog_embedded_overlay_test`** — Cold load of empty USER; **`AddWindow`** (Clone) → USER persist → cold replay; **origin W/V**; **lazy `window_prefab`**; **`RunEmbeddedApplicationModelSession`** roundtrip (2 sessions). **PASS**.
 - **`apptraverse_window_catalog_model_test`** — prefab Clone / disk layers (directory graph). **PASS**.
-- **`apptraverse_window_catalog_win32_acceptance_test`** — Win32 UI E2E на **Debug** demo (runtime distill), не MinSizeRel embedded exe. **PASS**.
+- **`apptraverse_window_catalog_win32_acceptance_test`** — Win32 UI E2E on **Debug** demo (runtime distill), not MinSizeRel embedded exe. **PASS**.
 
-**Изменения product-кода:** нет. **Linux L3 / WASM×3 / Android 12/12:** **NOT RUN** (нет изменений кода; последний полный прогон — **`5b2bb90`** PROGRESS выше).
+**Changes to product code:** nope. **Linux L3 / WASM×3 / Android 12/12:** **NOT RUN** (No changes to the code; the last full run-- — **`5b2bb90`** PROGRESS above.
 
-**Подтверждённый HEAD (unified, U1):** **`8835d26`**. **Object Core срез до merge:** **`df536e6`** (C0.2.2); docs C0.3 — **`9e91f4d`**. Application docs — [application-versioning.md](../integration/application-versioning.md), [window_catalog_demo.md](../window_catalog_demo.md).
+**Confirmed by HEAD (unified, U1):** **`8835d26`**. **Object Core slice to merge:** **`df536e6`** (C0.2.2); docs C0.3 — **`9e91f4d`**. Application docs — [application-versioning.md](../integration/application-versioning.md), [window_catalog_demo.md](../window_catalog_demo.md).
 
-**Baseline SHA (старт tracking fixtures):** `19d7da61954ddbab02ef098eec540ac17e936fcf`
+**Baseline SHA (start tracking fixtures):** `19d7da61954ddbab02ef098eec540ac17e936fcf`
 
-**Порядок Object Core:** **C0 PASS** → **12R/12B PASS** → **13 IN_PROGRESS** (**13.1–13.2 PASS**, **13.3–13.6 TODO**) → **14–16 TODO**; **17–22** — roadmap ([PLAN §порядок](./PLAN.md#порядок-работ-после-11)).
+**Order Object Core:** **C0 PASS** → **12R/12B PASS** → **13 IN_PROGRESS** (**13.1–13.2 PASS**, **13.3–13.6 TODO**) → **14–16 TODO**; **17–22** — roadmap ([PLAN § order](./PLAN.md#work-order-after-11)).
 
-**Активный порядок (2026-11-04):** **P3.T3.Web6 PASS** (§[P3.T3.Web6](#p3t3web6--web-embedded-backing--idbfs-user-2026-11-04--pass)); **NEXT:** только **Android embedded**; Apple — не NEXT. *(Исполнено: §[P3.T3.AE](#p3t3ae--android-embedded-backing--user-2026-11-04--pass); NEXT — macOS MinimalApp.)*
+**Active order (2026-11-04):** **P3.T3.Web6 PASS** (§[P3.T3.Web6](#p3t3web6--web-embedded-backing--idbfs-user-2026-11-04--pass)); **NEXT:** only **Android embedded**; Apple is not NEXT. * (Executed: §)[P3.T3.AE](#p3t3ae--android-embedded-backing--user-2026-11-04--pass); NEXT — macOS MinimalApp.)*
 
-**Активный порядок (2026-11-02, historical):** **P3.T3.L3 PASS** (§P3.T3.L3). **WindowCatalog обязательный граф** — правки продолжаются (§[WindowCatalog required links](./PROGRESS.md#windowcatalog-required-links-fatal-2026-11-02)). **P3.T3.M (macOS)** — **не NEXT**. Полная Android lifecycle matrix — **не начинать**. **P0/P1 DONE** ([PLAN §P0–P6](./PLAN.md#активный-план-мультиплатформенный-windowcatalog-p0p6)).
+**Active order (2026-11-02, historical):** **P3.T3.L3 PASS** (§P3.T3.L3). **WindowCatalog Obligatory Graph** — - the revisions continue (§)[WindowCatalog required links](./PROGRESS.md#windowcatalog-required-links-fatal-2026-11-02)). **P3.T3.M (macOS)** — **not NEXT**. The full Android lifecycle matrix — **start off**. **P0/P1 DONE** ([PLAN §P0–P6](./PLAN.md#active-multiplatform-windowcatalog-plan-p0p6)).
 
-**Object Core (исторический roadmap, DEFERRED):** **13 IN_PROGRESS**; прежний **NEXT: 13.3** не является активным заданием. **11** **IN_PROGRESS** (частичный PASS). **01–10** **PASS** в заявленном scope. **14–22** — **TODO**. **T16/T17** — фрагменты. Полная Object Core regression на unified не заявлена; снятый U6 не возвращается в активную очередь.
+**Object Core (Historic Roadmap, Deferred):** **13 IN_PROGRESS**; former **NEXT: 13.3** it's not an active task. **11** **IN_PROGRESS** (partial PASS). **01–10** **PASS** within the declared scope. **14–22** — **TODO**. **T16/T17** — Full Object Core regression on unified is not declared; U6 is not returned to active queue.
 
-**OPEN:** динамический источник Clone **без** устойчивого const **P** — явное решение, не silent fallback ([PLAN §13](./PLAN.md#13--универсальный-clone)).
+**OPEN:** dynamic source Clone **without** sustainable const **P** — A clear decision, not a silent fallback ([PLAN §13](./PLAN.md#13--universal-clone-in_progress)).
 
-**Нормативные правила Object Core:** [PLAN §нормативные правила](./PLAN.md#нормативные-правила-object-core-v03--01-plan) (здесь не дублируются).
+**Object Core Regulations:** [PLAN Regulatory Regulations](./PLAN.md#object-core-regulations-v0301-plan) (Not duplicated here).
 
-**Fixture vs библиотека:** **`CloneCanonicalRoot`** — **13.2 PASS** (один объект); **P2.e.1 PASS** — remap штатного Save + двухобъектный graph (**13.3** частично); **P2.e.1R** — общий BACKING + cold **`Load(C)`**; **P2.e.2 PASS** — loaded Node R→D, **`CanonicalClone`**, собственные base/journal; **P2.e.2R PASS** — fresh history по remap-набору (Obj-корень + вложенный Node); **P2.e.3 PASS** — unloaded **`ObjPtr`** child через **`NotifyCloneReference`**, lazy сохранён; **P2.e.4 PASS** — **`UiDesktopWindow`** ↔ **`UiDesktopWindowPresenter`**, **`stable_prefab_ids`**, двойной Clone W→A→B; **P2.e.5 PASS** — **`WindowCatalog::AddWindow`** через **`CloneCanonicalRoot`**, **`WindowCatalog/S1`**; MinSizeRel manual (prefab Add/Open/Close/geom/locale/restart) **user confirmed**; дефект Z-order → **P2.e.5R PASS** — **`WindowCatalog/S2`** (`desktop_z_order`), **`SetWindowCatalogDesktopZOrderEvent`**, shutdown HWND→ObjId capture, **`WinApplicationHostCallbacks::after_initial`**. **P2.f.1 PASS** — MinSizeRel **`WindowCatalogModelSession`**: **`InstallEmbeddedDistilledBacking`** + USER + **`OverlayDomainStorage`**. **P2.f.1R PASS** — **`kSupplyConstantIds` {15,16}** (WindowPrefab / WindowPrefabPresenter); MinSizeRel **`win32_window_catalog_demo_load_only`**; W/V не материализуются в USER. Полный lazy closure / **13** — **TODO**; holder/title builder — **TODO**; **P2.f.2/P2.f.3 PASS** — общий lifecycle API; активный NEXT указан выше.
+**Fixture vs. Library:** **`CloneCanonicalRoot`** — **13.2 PASS** (one object); **P2.e.1 PASS** — Remap of the full-time Save + two-object graph (**13.3** partially); **P2.e.1R** — General BACKING + Cold **`Load(C)`**; **P2.e.2 PASS** — loaded Node R→D, **`CanonicalClone`**, own base/journal; **P2.e.2R PASS** — - fresh history on remap-set (Obj-root + nested Node); **P2.e.3 PASS** — unloaded **`ObjPtr`** baby **`NotifyCloneReference`**, lazy saved; **P2.e.4 PASS** — **`UiDesktopWindow`** ↔ **`UiDesktopWindowPresenter`**, **`stable_prefab_ids`**, double Clone W→A→B; **P2.e.5 PASS** — **`WindowCatalog::AddWindow`** through **`CloneCanonicalRoot`**, **`WindowCatalog/S1`**; MinSizeRel manual (prefab Add/Open/Close/geom/locale/restart) **user confirmed**; defect of Z-order **P2.e.5R PASS** — **`WindowCatalog/S2`** (`desktop_z_order`), **`SetWindowCatalogDesktopZOrderEvent`**, shutdown HWND→ObjId capture, **`WinApplicationHostCallbacks::after_initial`**. **P2.f.1 PASS** — MinSizeRel **`WindowCatalogModelSession`**: **`InstallEmbeddedDistilledBacking`** + USER + **`OverlayDomainStorage`**. **P2.f.1R PASS** — **`kSupplyConstantIds` {15,16}** (WindowPrefab / WindowPrefabPresenter); MinSizeRel **`win32_window_catalog_demo_load_only`**; W/V does not materialize in the USER **13** — **TODO**; holder/title builder — **TODO**; **P2.f.2/P2.f.3 PASS** — Common lifecycle API; active NEXT is listed above.
 
-Общие правила разработки: [.cursor/rules/apptraverse-coding-agent.mdc](../../.cursor/rules/apptraverse-coding-agent.mdc). Корневой журнал других подсистем: [Progress.md](../../Progress.md).
+General rules for development: [.cursor/rules/apptraverse-coding-agent.mdc](../../.cursor/rules/apptraverse-coding-agent.mdc). Root log of other subsystems: [Progress.md](../../Progress.md).
 
 ---
 
@@ -2969,17 +2969,17 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ## P3.T3.W1 — Windows presenter command routing (2026-10-29) — PASS
 
-**Scope (landed on `2629e86`, extended through W1 completion):** `RouteChildCommand` → один вызов child `OnCommand`; `WinPushButtonPresenter::OnCommand` (`BN_CLICKED` → `NotifyClickedFromUi`); `WinListContainerPresenter::OnCommand` → `HandleListNotification`.
+**Scope (landed on `2629e86`, extended through W1 completion):** `RouteChildCommand` One challenge child `OnCommand`; `WinPushButtonPresenter::OnCommand` (`BN_CLICKED` → `NotifyClickedFromUi`); `WinListContainerPresenter::OnCommand` → `HandleListNotification`.
 
-**Published graph (S0 test roots, `win_ui_command_routing_test_nodes.*`):** `CommandRoutingButtonRoot` / `CommandRoutingListRoot` — `UiDesktopWindow` + `WinDesktopWindowPresenter` (`ComposePresentedWindow`, locale, title), control (`TestDisableOnClickButton` / `TestActivationList` + rows), child presenter (`WinPushButtonPresenter` / `WinListContainerPresenter`), initial frame via `SetUiDesktopWindowFrameEvent`; `SerializeInitialPublication` → **`ApplicationUiSession`** (`InitializePresenters` / `ApplyStructural`, teardown в dtor). UI mirror: typed refs с корня; **без** ручного `OnLoad`/`OnUnload`/`presentation_loaded` в сценариях.
+**Published graph (S0 test roots, `win_ui_command_routing_test_nodes.*`):** `CommandRoutingButtonRoot` / `CommandRoutingListRoot` — `UiDesktopWindow` + `WinDesktopWindowPresenter` (`ComposePresentedWindow`, locale, title), control (`TestDisableOnClickButton` / `TestActivationList` + rows), child presenter (`WinPushButtonPresenter` / `WinListContainerPresenter`), initial frame via `SetUiDesktopWindowFrameEvent`; `SerializeInitialPublication` → **`ApplicationUiSession`** (`InitializePresenters` / `ApplyStructural`, UI mirror: typed refs from the root; **without** hand-held `OnLoad`/`OnUnload`/`presentation_loaded` in scripts.
 
-**Native E2E (`apptraverse_win_ui_command_routing_test`, Debug, `main`):** `TestEditRouting` (legacy isolated edit route); **`TestPushButtonNativeClickViaProxyAndPublication`** — drain post-HWND frame work; **`SetWindowPos`** + `win_ui_frame.h` → deferred proxy → `ReportUiDesktopWindowFrameFromNativeEvent` на model (mirror lag до `ApplyStructural`); **BM_CLICK** → один proxy → `SetUiPushButtonEnabledEvent` → structural → mirror/HWND disabled; desktop + child **`model_proxy`**. **`TestListNativeSelectionViaProxyAndPublication`** — LBN_SELCHANGE → selection event → structural mirror; LBN_DBLCLK → `last_activated`. **`TestActivationListStructuralMirrorHeadless`**. **Fixture fix (ранее):** `TestWinPushButtonResolveChildLayoutFromHost` — locale/label.
+**Native E2E (`apptraverse_win_ui_command_routing_test`, Debug, `main`):** `TestEditRouting` (legacy isolated edit route); **`TestPushButtonNativeClickViaProxyAndPublication`** — drain post-HWND frame work; **`SetWindowPos`** + `win_ui_frame.h` → deferred proxy → `ReportUiDesktopWindowFrameFromNativeEvent` on the model (mirror lag up to `ApplyStructural`); **BM_CLICK** There's one proxy `SetUiPushButtonEnabledEvent` → structural → mirror/HWND disabled; desktop + child **`model_proxy`**. **`TestListNativeSelectionViaProxyAndPublication`** — LBN_SELCHANGE → selection event → structural mirror; LBN_DBLCLK → `last_activated`. **`TestActivationListStructuralMirrorHeadless`**. **Fixture fix (formerly):** `TestWinPushButtonResolveChildLayoutFromHost` — locale/label.
 
-**Устранённое ограничение тестов:** split publication (control-only + UI-side desktop без proxy) заменён полным model graph + session lifecycle; frame route и WM_COMMAND проверяются на одном связном зеркале.
+**Eliminated test restriction:** split publication (control-only + UI-side desktop without proxy) is replaced by full model graph + session lifecycle; frame route and WM_COMMAND are checked on one connected mirror.
 
-**WindowCatalog prototype schema (2026-10-29):** единый прикладной **S0** — `window_prefab` + `desktop_z_order` в Load/Save S0; S1/S2 удалены. Default paths: Win **`surfaces_catalog_s0_proto_state`**, Web **`/persistent/window_catalog_s0_proto_state`**. **Catalog acceptance:** root unsupported-schema **S0→S1**; диагностика до CHECK.
+**WindowCatalog prototype schema (2026-10-29):** applied **S0** — `window_prefab` + `desktop_z_order` load/Save S0; S1/S2 removed. Default paths: Win **`surfaces_catalog_s0_proto_state`**, Web **`/persistent/window_catalog_s0_proto_state`**. **Catalog acceptance:** root unsupported-schema **S0→S1**; diagnosis before CHECK.
 
-**Regressions (win64-ninja-msvc-debug, 2026-10-29):** **PASS** — `apptraverse_win_ui_command_routing_test`, `apptraverse_win_ui_native_push_button_test`, `apptraverse_win_application_host_test`, `apptraverse_minimal_app_win32_acceptance_test`, `apptraverse_window_catalog_win32_acceptance_test`, `apptraverse_minimal_app_headless_test`, `apptraverse_window_catalog_headless_test`, `apptraverse_ui_control_materialization_test`. **WASM (post-`ea6a599`, 2026-10-29):** `CMAKE_HOME_DIRECTORY` = `apptraverse-wt-unified`, `EMSCRIPTEN=1`; target `web_window_catalog_demo` (link via `em++`, `--shell-file=…/window_catalog_shell.html`, `OUTPUT_NAME` + `.html`) — артефакты **`build/wasm-ninja-debug/examples/window_catalog/web/`**: `web_window_catalog_demo.html`, `.js`, `.wasm`, `.worker.js`. **Причина ложного «нет HTML» после W1:** поиск артефактов не в каталоге link output (корень `build/wasm-ninja-debug` / пустой recursive glob) + «ninja: no work to do» при сборке только static-lib targets без проверки `examples/window_catalog/web/`. Incremental `--target web_window_catalog_demo` — **build PASS** (без перелинковки). **Browser smoke PASS:** `python tools/serve_wasm.py build/wasm-ninja-debug/examples/window_catalog/web --port 8781` + `python tools/wasm_window_catalog_browser_smoke.py --url http://127.0.0.1:8781/web_window_catalog_demo.html` → `WINDOW_CATALOG_INITIAL_RENDER_OK`, screenshot `docs/smoke_artifacts/window_catalog_web_initial.png`. Исторические WASM smoke PASS (другие SHA) сохранены.
+**Regressions (win64-ninja-msvc-debug, 2026-10-29):** **PASS** — `apptraverse_win_ui_command_routing_test`, `apptraverse_win_ui_native_push_button_test`, `apptraverse_win_application_host_test`, `apptraverse_minimal_app_win32_acceptance_test`, `apptraverse_window_catalog_win32_acceptance_test`, `apptraverse_minimal_app_headless_test`, `apptraverse_window_catalog_headless_test`, `apptraverse_ui_control_materialization_test`. **WASM (post-`ea6a599`, 2026-10-29):** `CMAKE_HOME_DIRECTORY` = `apptraverse-wt-unified`, `EMSCRIPTEN=1`; target `web_window_catalog_demo` (link via `em++`, `--shell-file=…/window_catalog_shell.html`, `OUTPUT_NAME` + `.html`) — - artifacts **`build/wasm-ninja-debug/examples/window_catalog/web/`**: `web_window_catalog_demo.html`, `.js`, `.wasm`, `.worker.js`. **The reason for the false “no HTML” after W1 is:** search for artifacts not in the link output directory `build/wasm-ninja-debug` / empty recursive glob) + "ninja: no work to do" when assembling only static-lib targets without checking `examples/window_catalog/web/`. Incremental `--target web_window_catalog_demo` — **build PASS** (no overlinking). **Browser smoke PASS:** `python tools/serve_wasm.py build/wasm-ninja-debug/examples/window_catalog/web --port 8781` + `python tools/wasm_window_catalog_browser_smoke.py --url http://127.0.0.1:8781/web_window_catalog_demo.html` → `WINDOW_CATALOG_INITIAL_RENDER_OK`, screenshot `docs/smoke_artifacts/window_catalog_web_initial.png`. Historic WASM smoke PASS (other SHAs) are preserved.
 
 ---
 
@@ -2987,15 +2987,15 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ## P3.T3.W2 — Windows list selection sync from mirror (2026-10-29) — PASS
 
-**Library:** `WinListContainerPresenter::SyncFromMirror` (`win_ui_presenters.cpp`) — helper `ApplyPublishedListSelection` при `notify_list_selection_change == true`: после синхронизации строк применяет опубликованный `selection_index`, сравнивая **фактический** `LB_GETCURSEL` с HWND (не кеш модели); `LB_SETCURSEL` только при расхождении (в т.ч. после rebuild, когда native selection мог сброситься); `-1` снимает выделение только если `LB_GETCURSEL != LB_ERR`. **`previous_sel` не восстанавливается** поверх mirror. `notify_list_selection_change == false` — прежняя семантика (`previous_sel` при rebuild). `previous_top` сохранён; без proxy/model из SyncFromMirror. *(Ранее в W2 упоминался production-вызов `LB_GETCURSEL` с выброшенным результатом — это не была проверка; контроль `-1` остаётся в тестах.)*
+**Library:** `WinListContainerPresenter::SyncFromMirror` (`win_ui_presenters.cpp`) — helper `ApplyPublishedListSelection` upon `notify_list_selection_change == true`: after synchronization of lines applies published `selection_index`, comparing **factual** `LB_GETCURSEL` with HWND (not model cache); `LB_SETCURSEL` only in case of divergence (including after rebuild, when the native selection could be reset); `-1` removes the allocation only if `LB_GETCURSEL != LB_ERR`. **`previous_sel` never-repair** on top of the mirror. `notify_list_selection_change == false` — - former semantics (art (`previous_sel` at rebuild). `previous_top` save; no proxy/model from SyncFromMirror. * (W2 previously mentioned production call `LB_GETCURSEL` with a discarded result - it was not a test; control `-1` stays in the tests
 
-**Scroll follow-up (W2, тот же PASS):** до idempotent fix — `TestListTopIndexPreservedWhenTitlePublicationUnchangedSelection` (**FAIL**, exit **3**): после title-only structural apply `LB_GETTOPINDEX` ≠ сохранённому (лишний `LB_SETCURSEL(0)` при неизменённых строках/selection). После idempotent `ApplyPublishedListSelection` — **PASS** (top index сохраняется, title обновлён, proxy пуст).
+**Scroll follow-up (W2, same as PASS):** to idempotent fix -- — `TestListTopIndexPreservedWhenTitlePublicationUnchangedSelection` (**FAIL**, exit **3**): after title-only structural apply `LB_GETTOPINDEX` Preserved (excessive `LB_SETCURSEL(0)` unchanged rows/selections `ApplyPublishedListSelection` — **PASS** (top index is saved, title is updated, proxy is empty).
 
-**Native E2E:** `TestListNativeSelectionViaProxyAndPublication` — три сценария selection/text/remove; **`TestListTopIndexPreservedWhenTitlePublicationUnchangedSelection`** — 26 строк (`ExtendCommandRoutingListGraphForScroll`), selection 0 + `LB_SETTOPINDEX`, publication только title (`SetUiLocalizationSlotUtf8Event` на `window_presenter->title`). Границы mirror/HWND до/после `ApplyStructural`.
+**Native E2E:** `TestListNativeSelectionViaProxyAndPublication` — - three selection/text/remove scenarios; **`TestListTopIndexPreservedWhenTitlePublicationUnchangedSelection`** — - 26 lines (`ExtendCommandRoutingListGraphForScroll`), selection 0 + `LB_SETTOPINDEX`, publication title only (Publishing title only (`SetUiLocalizationSlotUtf8Event` on `window_presenter->title`). The mirror/HWND boundaries before/after `ApplyStructural`.
 
-**Regressions (win64-ninja-msvc-debug, scroll follow-up):** **PASS** — тот же набор §W2 + `apptraverse_win_ui_command_routing_test`. **История:** `apptraverse_window_catalog_win32_acceptance_test` — отдельный прогон W2: 1-й run timeout `IsIconic`, повтор **PASS** (причина не установлена). **WASM:** build + browser smoke (`serve_wasm.py`, `examples/window_catalog/web`, port **8785**) **PASS**.
+**Regressions (win64-ninja-msvc-debug, scroll follow-up):** **PASS** — - the same set of §W2+ `apptraverse_win_ui_command_routing_test`. **History:** `apptraverse_window_catalog_win32_acceptance_test` — Separate run W2: 1st run timeout `IsIconic`, repeat **PASS** (cause not established). **WASM:** build + browser smoke (`serve_wasm.py`, `examples/window_catalog/web`, port **8785**) **PASS**.
 
-**Windows scope (точно):** библиотечные **Window / List / Button** presenters + **MinimalApp** lifecycle/acceptance/headless; семь backend и переносимость профиля **не** заявлены.
+**Windows scope (exactly):** library **Window / List / Button** presenters + **MinimalApp** lifecycle/acceptance/headless; seven backend and profile portability **not** declared.
 
 ---
 
@@ -3009,7 +3009,7 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **WASM (wasm-ninja-debug):** build `web_minimal_app` + `web_window_catalog_demo`; browser smoke **`tools/wasm_minimal_app_browser_smoke.py`** (COOP/COEP, one presenter window, `MINIMAL_APP_INITIAL_RENDER_OK`) **PASS**; catalog initial smoke **PASS**. **WindowCatalog Web** on new backend **not** migrated.
 
-**Regressions (win64-ninja-msvc-debug):** **PASS** — §W2 набор (`apptraverse_win_ui_command_routing_test`, `apptraverse_win_ui_native_push_button_test`, `apptraverse_win_application_host_test`, `apptraverse_minimal_app_win32_acceptance_test`, `apptraverse_window_catalog_win32_acceptance_test`, `apptraverse_minimal_app_headless_test`, `apptraverse_window_catalog_headless_test`, `apptraverse_ui_control_materialization_test`).
+**Regressions (win64-ninja-msvc-debug):** **PASS** — - §W2 set (`apptraverse_win_ui_command_routing_test`, `apptraverse_win_ui_native_push_button_test`, `apptraverse_win_application_host_test`, `apptraverse_minimal_app_win32_acceptance_test`, `apptraverse_window_catalog_win32_acceptance_test`, `apptraverse_minimal_app_headless_test`, `apptraverse_window_catalog_headless_test`, `apptraverse_ui_control_materialization_test`).
 
 **Web1 limits:** no IndexedDB/IDBFS page reload persistence; no shutdown/join on main; incremental handler wired, incremental/UI-input smoke **not** PASS; Web2 not started.
 
@@ -3025,7 +3025,7 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **E2E:** `apptraverse_minimal_app_headless_test` (UI-command sequence + existing cold-load); `tools/wasm_minimal_app_browser_smoke.py` (click/select/dblclick → incremental publication, DOM stability). **WASM:** `web_minimal_app` + catalog initial smoke **PASS** (`8785` serve when `8765` busy).
 
-**Regressions (win64-ninja-msvc-debug):** **PASS** — §W2 набор + `win32_minimal_app` / `win32_minimal_app_load_only` build.
+**Regressions (win64-ninja-msvc-debug):** **PASS** — - §W2 set + `win32_minimal_app` / `win32_minimal_app_load_only` build.
 
 **Web2 limits:** no browser storage save/cold reload (**Web3**); WindowCatalog Web migration not started; shutdown/join on main not implemented.
 
@@ -3053,7 +3053,7 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Limits:** full `WebApplicationHost` shutdown/join **not** implemented; cross-backend profile portability **not** claimed.
 
-**NEXT:** **P3.T3.Web4** — несколько представлений + lifecycle на общем Web host.
+**NEXT:** **P3.T3.Web4** — Multiple views + lifecycle on a shared Web host.
 
 ---
 
@@ -3063,15 +3063,15 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base:** `550575569333c3bd5bc2e25498e7b4bb0f9f2da7` (Web3).
 
-**Common (MinimalApp S0):** второе окно в `MinimalAuxiliaryWindowState` + `auxiliary_presented_open`; `ComposeMinimalWindowPanel`; Open/Close через `MinimalOpenAuxiliaryWindowEvent` / `MinimalCloseAuxiliaryWindowEvent` и `LoadAuxiliaryPresentation` / `SealAuxiliaryWindowClosed` (сброс presenter/control refs с корня при Close); dev bootstrap закрывает auxiliary через `SealAuxiliaryWindowClosed`.
+**Common (MinimalApp S0):** second window `MinimalAuxiliaryWindowState` + `auxiliary_presented_open`; `ComposeMinimalWindowPanel`; Open/Close through `MinimalOpenAuxiliaryWindowEvent` / `MinimalCloseAuxiliaryWindowEvent` and `LoadAuxiliaryPresentation` / `SealAuxiliaryWindowClosed` (reset presenter/control refs from the root at Close); dev bootstrap closes auxiliary through `SealAuxiliaryWindowClosed`.
 
-**Web host:** `DirectoryDomainStorage` создаётся в model-thread `run_model` после `syncfs(true)`; Save блокирует ввод через `#app-mount` **`inert`**; persist берёт live root через `domain.Find`; `DomainGraph::SaveRoot` + cold load через `LoadRoot`; profile `/persistent/minimal_app_web_s1_dual_window_state`.
+**Web host:** `DirectoryDomainStorage` created in model-thread `run_model` afterward `syncfs(true)`; Save blocks input through `#app-mount` **`inert`**; persist takes live root through `domain.Find`; `DomainGraph::SaveRoot` + cold loading through `LoadRoot`; profile `/persistent/minimal_app_web_s1_dual_window_state`.
 
-**E2E:** `wasm_minimal_app_browser_smoke.py` — Web3 два save/reload + dual window Close/Open, независимость controls, cold reload с reopen Detail при lazy presentation; `wasm_web_presenter_lifecycle_test` — dual-window teardown/stale click; catalog initial smoke **PASS**.
+**E2E:** `wasm_minimal_app_browser_smoke.py` — Web3 two save/reload + dual window Close/Open, independence controls, cold reload with reopen Detail at lazy presentation; `wasm_web_presenter_lifecycle_test` — dual-window teardown/stale click; catalog initial smoke **PASS**.
 
 **Headless:** `TestMinimalAppAuxiliaryCloseOpenHeadless`, `TestMinimalAppAuxiliaryPersistColdLoad` (DirectoryDomainStorage round-trip).
 
-**Limits:** после cold reload auxiliary presentation может быть lazy (reopen через UI); cross-backend profile portability **не** заявлена.
+**Limits:** after cold reload auxiliary presentation can be lazy (reopen via UI); cross-backend profile portability **not** stated.
 
 ---
 
@@ -3081,17 +3081,17 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base:** `982b47366bca343f78dc6275fdac7b6eaceb84fb` (Web4).
 
-**Library (`WebApplicationHost`):** `RunModel` → `int` (результат `RunApplicationModelSession`); `RequestShutdown()` — блок Save/ввод, ожидание in-flight Save, `RequestStop`, drain model queue; на worker — final persist; на main — `proxySync` UI teardown после drain публикаций, `syncfs(false)` с подтверждением, `pthread_tryjoin_np` через `emscripten_async_call` (без blocking `join`/`std::thread` на browser main); `Stopped` только после persist+flush+join; destructor не запускает shutdown и не блокирует main.
+**Library (`WebApplicationHost`):** `RunModel` → `int` (outcome `RunApplicationModelSession`); `RequestShutdown()` — - Save block / input, waiting for in-flight Save, `RequestStop`, drain model queue; on worker - final persist; on main - — `proxySync` UI teardown after draining publications, `syncfs(false)` with confirmation, `pthread_tryjoin_np` through `emscripten_async_call` (non-blocking `join`/`std::thread` on browser main); `Stopped` only after persist+flush+join; destructor does not start shutdown or block main.
 
-**MinimalApp Web:** `RunApplicationModelSession<MinimalApplication>` + prepare/persist/bootstrap hooks; shell **Stop** + статус; `ApptraverseMinimalAppRequestShutdown()`.
+**MinimalApp Web:** `RunApplicationModelSession<MinimalApplication>` + prepare/persist/bootstrap hooks; shell **Stop** + status; `ApptraverseMinimalAppRequestShutdown()`.
 
-**E2E:** `wasm_minimal_app_browser_smoke.py` — Web3/Web4 сценарии + Stop без предварительного Save, DOM teardown, cold reload с profile load и UI-команда после reload.
+**E2E:** `wasm_minimal_app_browser_smoke.py` — Web3/Web4 scripts + Stop without Save, DOM teardown, cold reload with profile load and UI command after reload.
 
-**Regressions (incremental Debug, `apptraverse-wt-web5`):** `web_minimal_app` extended smoke **PASS**; `apptraverse_web_presenter_lifecycle_test` + browser runner **PASS**; `web_window_catalog_demo` initial smoke **PASS**; §Web2R1 восемь Win/Headless + `apptraverse_presenter_load_order_test`, `apptraverse_application_ui_session_test`, `apptraverse_application_model_runtime_test`, `apptraverse_application_contract_headless_test` **PASS**; `win32_minimal_app` / `win32_minimal_app_load_only` **build PASS**.
+**Regressions (incremental Debug, `apptraverse-wt-web5`):** `web_minimal_app` extended smoke **PASS**; `apptraverse_web_presenter_lifecycle_test` + browser runner **PASS**; `web_window_catalog_demo` initial smoke **PASS**; §Web2R1 eight Win/Headless+ `apptraverse_presenter_load_order_test`, `apptraverse_application_ui_session_test`, `apptraverse_application_model_runtime_test`, `apptraverse_application_contract_headless_test` **PASS**; `win32_minimal_app` / `win32_minimal_app_load_only` **build PASS**.
 
-**Limits:** auxiliary presentation после reload может быть lazy (Web4); cross-backend profile portability **не** заявлена.
+**Limits:** auxiliary presentation after reload may be lazy (Web4); cross-backend profile portability **not** stated.
 
-**NEXT:** **P3.T3.A** — первый срез по действующему плану (не начат в этой итерации).
+**NEXT:** **P3.T3.A** — - the first slice according to the current plan (not started in this iteration).
 
 ---
 
@@ -3101,13 +3101,13 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base:** `e92f9939ed10b47e05c8fc29b999a3bf985aa443` (Web5).
 
-**Host:** `TryJoinModelThreadOnce` — `kStopped` до completion callback; после callback host не используется.
+**Host:** `TryJoinModelThreadOnce` — `kStopped` until completion callback; after callback host is not used.
 
-**MinimalApp Web:** `g_durable_storage` освобождается на model worker после `RunApplicationModelSession`; на следующем turn main — `g_host` teardown, release owned mount EM_VAL, `Stopped` + `MINIMAL_APP_SHUTDOWN_STOPPED` только после cleanup.
+**MinimalApp Web:** `g_durable_storage` exempt from the model worker after `RunApplicationModelSession`; on the next turn main -- — `g_host` teardown, release owned mount EM_VAL, `Stopped` + `MINIMAL_APP_SHUTDOWN_STOPPED` only after the cleanup.
 
-**Smoke:** capture `.apptraverse-list-row` + Apply button; после Stop — row click/dblclick + button click; `count_emval_handles` startup (post-initial-render) vs 0 после cleanup (pre-stop > 0); признак успеха только из console `MINIMAL_APP_SHUTDOWN_STOPPED`, не из DOM status.
+**Smoke:** capture `.apptraverse-list-row` + Apply button; after Stop - row click/dblclick + button click; `count_emval_handles` Startup (post-initial-render) vs 0 after cleanup (pre-stop > 0); sign of success only from console `MINIMAL_APP_SHUTDOWN_STOPPED`, Not from DOM status.
 
-**Regressions:** те же §Web5 (extended minimal smoke, presenter lifecycle browser, catalog initial, §Web2R1 Win/Headless, minimal Win builds).
+**Regressions:** §Web5 (extended minimal smoke, presenter lifecycle browser, catalog initial, §Web2R1 Win/Headless, minimal Win builds).
 
 ---
 
@@ -3115,20 +3115,20 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ## P3.T3.MinimalAppR1 — Win/Headless checks on Web5R1 baseline (2026-10-30) — PASS
 
-**Base (lease):** `82d2b2568a6a41d85e1eea2ad792754f277d3efd` (**P3.T3.Web5R1**; Web scope **PASS** без изменений).
+**Base (lease):** `82d2b2568a6a41d85e1eea2ad792754f277d3efd` (**P3.T3.Web5R1**; Web scope **PASS** unchanged).
 
-**Фактические FAIL на `82d2b25` (до правок тестов):**
+**Actual FAIL on `82d2b25` (until tests are corrected):**
 
-| Тест | Симптом | Причина |
+| Test | Symptom | Reason |
 |------|---------|---------|
-| `apptraverse_minimal_app_headless_test` (`TestMinimalAppAuxiliaryCloseOpenHeadless`, ~558) | `UiAuxiliaryRowList.selection_index == -1` после reopen | Сценарий не соответствовал продукту: после выбора строки 1 во **Detail** нажимался только **главный** Apply (`UiApplyButtonPresenter` → `MinimalApplyButtonPresenterId()`), затем close/reopen; ожидался результат **Detail Apply** (selection `-1`, title `Applied`) без клика `auxiliary.presenters.apply_button`. |
-| `apptraverse_minimal_app_win32_acceptance_test` (`RunAcceptance`, ~448 / ~467) | `WaitUntil` timeout: `CountChildWindows(main) == 2` | На main уже три named controls (`7101` Apply, `7102` List, `7103` Open Detail из `minimal_app_controls.h`); условие «ровно 2 дочерних HWND» никогда не выполнялось. |
+| `apptraverse_minimal_app_headless_test` (`TestMinimalAppAuxiliaryCloseOpenHeadless`, ~558) | `UiAuxiliaryRowList.selection_index == -1` reopen | The script did not match the product: after selecting line 1 in **Detail** pressed on **chief** Apply (`UiApplyButtonPresenter` → `MinimalApplyButtonPresenterId()`), then close/reopen; expected result **Detail Apply** (selection `-1`, title `Applied`) without clicking `auxiliary.presenters.apply_button`. |
+| `apptraverse_minimal_app_win32_acceptance_test` (`RunAcceptance`, ~448 / ~467) | `WaitUntil` timeout: `CountChildWindows(main) == 2` | There are three named controls on main (`7101` Apply, `7102` List, `7103` Open Detail from `minimal_app_controls.h`); the condition "exactly 2 HWND daughters" has never been met. |
 
-**Win32 (на repro до fix):** дочерние HWND main с `control_id` **7101**, **7102**, **7103** (классы native button/list/opener presenters), parent = main desktop window; отдельно одно видимое `AppTraverseUiDesktopWindow` на PID.
+**Win32 (on repro to fix):** subsidiaries HWND main with `control_id` **7101**, **7102**, **7103** (Native button/list/opener presenters, parent = main desktop window `AppTraverseUiDesktopWindow` pID.
 
-**Исправление (только tests):** headless — трёхшаговый сценарий (main Apply → aux Apply через `NotifyClickedFromUi` → closer/opener presenters + `PumpModelWorkAndApplyStructural`); win32 — ожидание ровно по одному HWND на каждый named ID + диагностический dump при timeout.
+**Correction (tests only):** headless – three-step scenario (main Apply → aux Apply `NotifyClickedFromUi` → closer/opener presenters + `PumpModelWorkAndApplyStructural`); Win32 - waiting for exactly one HWND for each named ID + diagnostic dump at timeout.
 
-**Проверки (win64-ninja-msvc-debug, `apptraverse-wt-web5`):** `apptraverse_minimal_app_headless_test` **PASS**; `apptraverse_minimal_app_win32_acceptance_test` **PASS** (save + `load_only` + graph negatives). Библиотечный код не менялся → дополнительный Web/Win regression объём не требовался.
+**Inspections (win64-ninja-msvc-debug, `apptraverse-wt-web5`):** `apptraverse_minimal_app_headless_test` **PASS**; `apptraverse_minimal_app_win32_acceptance_test` **PASS** (save + `load_only` + graph negatives. Library code did not change → additional Web/Win regression volume was not required.
 
 ---
 
@@ -3138,25 +3138,25 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base (lease):** `ad95a149a99053e77ad65c4a4270149bebf905df` (**P3.T3.MinimalAppR1**).
 
-**Примечание (A1R1):** PASS получен с app-level обходами (`Declare` opener label id, `resolve_push_button_label_utf8` для **7103**). Это **не** канонический путь `presenter → button → label` из distilled графа; см. §P3.T3.A1R1.
+**Note (A1R1):** PASS received with app-level bypasses (Pass (`Declare` opener label id, `resolve_push_button_label_utf8` for **7103**). That **not** canonical `presenter → button → label` from the distilled graph; see §P3.T3.A1R1.
 
-**Scope (PASS):** Debug APK на эмуляторе; после initial publication — одна страница «Minimal App», кнопки **Apply** / **Open Detail**, список **Row A** / **Row B** без выбора; Detail закрыт. Команды, Close/Open Detail, recreate Activity, save/cold reload — **вне** PASS.
+**Scope (PASS):** Debug APK on the emulator; after initial publication - one page "Minimal App", buttons **Apply** / **Open Detail**, list **Row A** / **Row B** commands, Close/Open Detail, recreate Activity, save/cold reload — **outside** PASS.
 
 **Targets:** `apptraverse_ui_android` (library); APK `examples/minimal_app/android` → `apptraverse_minimal_app` + `minimal_app_android` + `minimal_app_common`.
 
-**Publication path:** model worker `RunApplicationModelSession` → `AndroidUiBridge` → main `TakePublishedCopy` → `ApplicationUiSession` / `InitializePresenters`; контейнер `content_root` до `StartModelThread`.
+**Publication path:** model worker `RunApplicationModelSession` → `AndroidUiBridge` → main `TakePublishedCopy` → `ApplicationUiSession` / `InitializePresenters`; container `content_root` before `StartModelThread`.
 
 **Runtime:** AVD **`Aether_NDK_Smoke_x86_64`**, API **34**, **x86_64**; logcat `MINIMAL_APP_INITIAL_RENDER_OK`; UiAutomator dump + `InitialUiInstrumentedTest` **PASS**.
 
-**Controls (UiAutomator):** Apply (7101), Open Detail (7103), Row A / Row B (7102 list); selection `-1`; нет «Detail Panel».
+**Controls (UiAutomator):** Apply (7101), Open Detail (7103), Row A / Row B (7102 list); selection `-1`; there is no "Detail Panel."
 
-**Артефакты:** `docs/smoke_artifacts/minimal_app_android_ui_dump.xml`, `minimal_app_android_a1.png`.
+**Artifacts:** `docs/smoke_artifacts/minimal_app_android_ui_dump.xml`, `minimal_app_android_a1.png`.
 
-**Regressions:** `apptraverse_minimal_app_headless_test` **PASS**; `apptraverse_minimal_app_win32_acceptance_test` **PASS** (`GetDlgCtrlID` в `HwndControlId`); Win32 headless auxiliary сценарий сохранён. Web5R1 полный набор **не перезапускался** (без clean/full CTest).
+**Regressions:** `apptraverse_minimal_app_headless_test` **PASS**; `apptraverse_minimal_app_win32_acceptance_test` **PASS** (`GetDlgCtrlID` into `HwndControlId`); Win32 headless auxiliary script saved. Web5R1 full set **never restarted** (without clean/full CTest).
 
-**Known gap (снят в A1R1 WIP):** A1 workarounds для **7103** — удалены в ветке A1R1; см. §P3.T3.A1R1.
+**Known gap (taken in A1R1 WIP):** A1 workarounds for **7103** — removed in branch A1R1; see §P3.T3.A1R1.
 
-**NEXT (после A1R1 PASS):** **P3.T3.A2** — Android input через presenter → proxy → Event (не начинать).
+**NEXT (after A1R1 PASS):** **P3.T3.A2** — Android input via presenter → proxy → event
 
 ---
 
@@ -3166,19 +3166,19 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base (lease):** `2342029eaf9d8a11eb1fa87f71877bfb56bbd378`.
 
-**Продукт:** без A1 workarounds; label opener **«Open Detail»** из distilled графа → cold load до Prepare → `SerializeInitialPublication` → UI RamDomain → `presenter->button->label` (Android instrumented + Win headless probes).
+**Product:** without A1 workarounds; label opener **«Open Detail»** from the distilled graph → cold load to Prepare `SerializeInitialPublication` → UI RamDomain → `presenter->button->label` (Android instrumented + Win headless probes).
 
-**Исправленный дефект (shipping, Æther pin `79283b6`):** additive **`aether-objects-reset-object-load-state-v6r1.patch`** поверх **`aether-objects-cold-load-root-flush-v6.patch`** — `DomainGraph::ResetObjectLoadState` сбрасывает `pending_stored_layers` и `cycle_detector.visited_nodes` при rematerialize / `TryLoadStoredLayer::IsErr` / pending без `Find`, чтобы повторный `LoadRoot` не пропускал обязательные stored-слои (в т.ч. **UiPushButton** `1491514641` для opener **127991825**). Алгоритм v6 **не менялся**; diag-патч и trace **не** в shipping chain.
+**Corrected defect (shipping, Æther pin `79283b6`):** additive **`aether-objects-reset-object-load-state-v6r1.patch`** top-up **`aether-objects-cold-load-root-flush-v6.patch`** — `DomainGraph::ResetObjectLoadState` drop off `pending_stored_layers` and `cycle_detector.visited_nodes` when rematerialized `TryLoadStoredLayer::IsErr` / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / / `Find`, so as to repeat `LoadRoot` no mandatory storage layers (incl. **UiPushButton** `1491514641` opener **127991825**). The v6 algorithm **unchanged**; diag patch and trace **not** in the shipping chain.
 
-**ClassId (исправленная интерпретация):** `MinimalAuxiliaryOpenerButton` **1145469484**, `MinimalApplyButton` **209895325**, `UiPushButton` **1491514641**; после UI hydrate opener **127991825** → `GetClassId()==1145469484`. **209895325** на том же ObjId в **disk profile** ≠ UI **RamDomainStorage** publication.
+**ClassId (corrected interpretation):** `MinimalAuxiliaryOpenerButton` **1145469484**, `MinimalApplyButton` **209895325**, `UiPushButton` **1491514641**; after UI hydrate opener **127991825** → `GetClassId()==1145469484`. **209895325** same ObjId in the same **disk profile** ≠ UI **RamDomainStorage** publication.
 
-**Pre-fix причина первого снятия opener #1 с registry — не доказана на финальном кандидате:** LLDB/WIP указывали второй `ConstructObj` при `Find==null`; на v6+v6r1 **без diag** `Domain::RemoveObject` для opener **0**, `TryLoadStoredLayer is_err` **0**, были `Obj::~Obj` без предшествующего `RemoveObject` (артефакты: `tools/a1r1_diagnostics/`, `tools/a1r1_*.txt`).
+**The pre-fix reason for first removing opener #1 from the registry is not proven on the final candidate:** LLDB/WIP indicates the second `ConstructObj` upon `Find==null`; on v6+v6r1 **diag** `Domain::RemoveObject` opener **0**, `TryLoadStoredLayer is_err` **0**, were `Obj::~Obj` priori `RemoveObject` (artifacts: `tools/a1r1_diagnostics/`, `tools/a1r1_*.txt`).
 
-**Æther patches (15, без diag):** 14 baseline + **v6** + **v6r1**; `cmake/scripts/verify-aether-patch-chain.sh` **OK**.
+**Æther patches (15, no diag):** 14 baseline + **v6** + **v6r1**; `cmake/scripts/verify-aether-patch-chain.sh` **OK**.
 
-**Проверки (incremental Debug, `apptraverse-wt-web5`):** Android **ColdLoadLabel**, **InitialPublicationLabel**, **InitialUi** instrumented **PASS**; §Web5 Win — §W2 восемь + `apptraverse_presenter_load_order_test`, `apptraverse_application_ui_session_test`, `apptraverse_application_model_runtime_test`, `apptraverse_application_contract_headless_test`, `apptraverse_minimal_app_headless_test` **PASS**; Object Core — `apptraverse_checkpoint_load_cycle_persistence_test`, `apptraverse_checkpoint_load_rehydration_test` (+ cached `Find` identity/unsaved locale), `apptraverse_model_persistence_test`, `apptraverse_object_clone_test`, `apptraverse_object_origin_facet_test`, CTest **`apptraverse_object_origin_disk_roundtrip_test`** **PASS**; `win32_minimal_app` / `win32_minimal_app_load_only` **build PASS**; WASM — `wasm_minimal_app_browser_smoke.py`, `wasm_web_presenter_lifecycle_test.py`, `wasm_window_catalog_browser_smoke.py` **PASS** (serve `8766` / `8770` / `8785`).
+**Inspections (incremental Debug, `apptraverse-wt-web5`):** Android **ColdLoadLabel**, **InitialPublicationLabel**, **InitialUi** instrumented **PASS**; §Web5 Win - §W2 eight + `apptraverse_presenter_load_order_test`, `apptraverse_application_ui_session_test`, `apptraverse_application_model_runtime_test`, `apptraverse_application_contract_headless_test`, `apptraverse_minimal_app_headless_test` **PASS**; Object Core — `apptraverse_checkpoint_load_cycle_persistence_test`, `apptraverse_checkpoint_load_rehydration_test` (+ cached `Find` identity/unsaved locale), `apptraverse_model_persistence_test`, `apptraverse_object_clone_test`, `apptraverse_object_origin_facet_test`, CTest **`apptraverse_object_origin_disk_roundtrip_test`** **PASS**; `win32_minimal_app` / `win32_minimal_app_load_only` **build PASS**; WASM — `wasm_minimal_app_browser_smoke.py`, `wasm_web_presenter_lifecycle_test.py`, `wasm_window_catalog_browser_smoke.py` **PASS** (serve `8766` / `8770` / `8785`).
 
-**NEXT:** **P3.T3.A2** — Android input (не начинать).
+**NEXT:** **P3.T3.A2** — Android input (do not start)
 
 ---
 
@@ -3186,71 +3186,71 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ## P3.T3.A — Android checkpoint save + resume + cold reload (2026-10-31) — PASS
 
-**Base (lease):** `fc0f89f87afa9f2260101b3bbec0e7b5211fcf62` (исправление поверх первого среза **fc0f89f**).
+**Base (lease):** `fc0f89f87afa9f2260101b3bbec0e7b5211fcf62` (correction over the first cut **fc0f89f**).
 
-**Исторический прогон (fc0f89f, superseded):** checkpoint через `RequestStop` + shutdown persist; model session не переживал Home; E2E cold reload опирался на kill без same-process resume. Сохранён в истории коммита **fc0f89f**; не является целевой архитектурой.
+**Historical run (fc0f89f, superseded):** checkpoint `RequestStop` + shutdown persist; model session didn't survive Home; E2E cold reload relied on kill without same-process resume **fc0f89f**; It is not a target architecture.
 
-**Scope (fix):** `onStop` — **запрос checkpoint**, model session **продолжает работать**; `PersistMinimalApplicationFromDomain` через `ApplicationModelRuntime::Post` (FIFO после UI work); подтверждение на main looper; `model_thread_live_` + `pthread_create` синхронизированы через worker entry + `condition_variable` (без фиктивного live до старта worker).
+**Scope (fix):** `onStop` — **checkpoint**, model session **keeps working**; `PersistMinimalApplicationFromDomain` through `ApplicationModelRuntime::Post` (FIFO after UI work); confirmation on main looper; `model_thread_live_` + `pthread_create` synchronized through worker entry + `condition_variable` (No fake live until worker starts)
 
-**Маршрут Save:** `MainActivity.onStop` → `requestBackgroundSave` → `AndroidApplicationHost::RequestBackgroundSave` → `runtime_.Post` → `persist_model` / `PersistMinimalApplicationFromDomain` → `NativeUiBridge.onNativeBackgroundSaveFinished` (main Handler) → latch/observer.
+**Save route:** `MainActivity.onStop` → `requestBackgroundSave` → `AndroidApplicationHost::RequestBackgroundSave` → `runtime_.Post` → `persist_model` / `PersistMinimalApplicationFromDomain` → `NativeUiBridge.onNativeBackgroundSaveFinished` (main Handler) → latch/observer.
 
-**Same-process resume:** Home → save confirmed → foreground без kill → Row A tap → selection + **Applied** (model/proxy живы).
+**Same-process resume:** Home >> save confirmed >> foreground >> kill >> Row A tap >> selection >> **Applied** (model/proxy alive).
 
-**Cold reload evidence:** out-of-process `:demo` (debug manifest) — `am kill` + подтверждение смерти PID + новый PID; in-process instrumentation — `clearRuntimeForColdReloadTest` (main thread) + relaunch; disk probe `nativeRunColdReloadApplyStateProbe` + UI **Applied** + log `MINIMAL_APP_LOADED_FROM_PROFILE` (best-effort); post-reload Row A selection change.
+**Cold reload evidence:** out-of-process `:demo` (debug manifest) — `am kill` Proof of death PID + new PID; in-process instrumentation — `clearRuntimeForColdReloadTest` (main thread) + relaunch; disk probe `nativeRunColdReloadApplyStateProbe` + UI **Applied** + log `MINIMAL_APP_LOADED_FROM_PROFILE` (best-effort); post-reload Row A selection change.
 
-**Тесты (Aether_NDK_Smoke_x86_64, Debug, 2026-10-31):** 7/7 instrumented (**SaveColdReloadInstrumentedTest** ×3: same-process, save-in-flight, cold reload) — **PASS** (historical на **fc0f89f**).
+**Tests (Aether_NDK_Smoke_x86_64, Debug, 2026-10-31):** 7/7 instrumented (**SaveColdReloadInstrumentedTest** ×3: same-process, save-in-flight, cold reload) — **PASS** (historical on **fc0f89f**).
 
-**Корректирующий срез (2026-11-01, lease `fae9c1ae…`, superseded частично `cf61692`):**
+**Corrective slice (2026-11-01, lease `fae9c1ae…`, superseded partially `cf61692`):**
 
-- **Model thread start:** ожидание на UI — `model_worker_entered_` (+ `model_start_cv_`), не `model_thread_live_`; joinable worker при быстром exit (`model_thread_joinable_`); `JoinModelThreadForRelease` join даже если worker уже не live. Probe `nativeRunModelThreadStartSyncProbe` + `ModelThreadStartSyncInstrumentedTest` (cv, без Sleep).
-- **Повторный checkpoint:** `pending_background_save_` при `kSaving`; второй persist через повторный `EnqueueBackgroundSaveWork` (FIFO после UI), не inline-loop в одном `Post`. Persist test gate (`nativeEnable/Open/DisableCheckpointPersistTestGate`) для удержания первого save.
-- **E2E overlap:** `overlappingBackgroundSavePersistsLastChangeAfterColdLoad` — Row A через presenter при закрытом gate; disk `nativeRunColdReloadProfileStateProbe(..., sel=0)` до/после cold reload; **ColdReloadPath:** на smoke AVD выполнен только **`IN_PROCESS_RUNTIME_RESET`** (`clearRuntimeForColdReloadTest`, demo PID = instrumentation PID); **NEW_PID_DEMO_PROCESS** в этом прогоне не доказан.
-- **Logcat:** `logcat -c` не используется; `resumeWhileSaveInProgress` доказывает пересечение (save не завершён 2s при закрытом gate, ввод Row A, затем gate open + confirmation).
+- **Model thread start:** wait-in — `model_worker_entered_` (+ `model_start_cv_` `model_thread_live_`; joinable worker in rapid exit (`model_thread_joinable_`); `JoinModelThreadForRelease` join even if the worker is no longer live `nativeRunModelThreadStartSyncProbe` + `ModelThreadStartSyncInstrumentedTest` (cv, no Sleep).
+- **Repeated checkpoint:** `pending_background_save_` upon `kSaving`; the second persists through repeated `EnqueueBackgroundSaveWork` (FIFO after UI), not an inline-loop in one `Post`. Persist test gate (`nativeEnable/Open/DisableCheckpointPersistTestGate`) to retain the first save.
+- **E2E overlap:** `overlappingBackgroundSavePersistsLastChangeAfterColdLoad` — Row A via presenter with closed gate; disk `nativeRunColdReloadProfileStateProbe(..., sel=0)` before/after cold reload; **ColdReloadPath:** smoke AVD is performed only on **`IN_PROCESS_RUNTIME_RESET`** (`clearRuntimeForColdReloadTest`, demo PID = instrumentation PID); **NEW_PID_DEMO_PROCESS** it's not proven in this run.
+- **Logcat:** `logcat -c` not used; `resumeWhileSaveInProgress` proof of intersection (save not completed 2s at closed gate, enter Row A, then gate open + confirmation).
 
-**Проверки (incremental Debug, `apptraverse-wt-web5`, 2026-11-01):** Android **9/9** `connectedDebugAndroidTest` — **PASS**. Headless **`apptraverse_minimal_app_headless_test`**, **`apptraverse_window_catalog_headless_test`**, §W2 кроме catalog acceptance — **PASS**. **`apptraverse_window_catalog_win32_acceptance_test`** — **FAIL** @ `window_catalog_win32_acceptance_test.cpp:1418` (`main != nullptr`, iconic/minimize; исторически flaky, не Android checkpoint). WASM **`wasm_minimal_app_browser_smoke.py`**, **`wasm_web_presenter_lifecycle_test.py`**, **`wasm_window_catalog_browser_smoke.py`** (serve **8785**) — **PASS**.
+**Inspections (incremental Debug, `apptraverse-wt-web5`, 2026-11-01):** Android **9/9** `connectedDebugAndroidTest` — **PASS**. Headless **`apptraverse_minimal_app_headless_test`**, **`apptraverse_window_catalog_headless_test`**, §W2 other than catalog acceptance — **PASS**. **`apptraverse_window_catalog_win32_acceptance_test`** — **FAIL** @ `window_catalog_win32_acceptance_test.cpp:1418` (`main != nullptr`, iconic/minimize; historically flaky, not Android checkpoint. WASM **`wasm_minimal_app_browser_smoke.py`**, **`wasm_web_presenter_lifecycle_test.py`**, **`wasm_window_catalog_browser_smoke.py`** (serve **8785**) — **PASS**.
 
-**Android lifecycle (общий):** **IN_PROGRESS** — checkpoint/resume/cold + race/overlap slice; полная матрица lifecycle/shutdown не закрыта.
+**Android lifecycle (general):** **IN_PROGRESS** — Checkpoint/resume/cold + race/overlap slice; full lifecycle/shutdown matrix not closed
 
-**NEXT:** при необходимости cold reload E2E с **NEW_PID_DEMO_PROCESS** на конфигурации `:demo` ≠ instrumentation; иначе расширение lifecycle beyond slice (не начинать полную matrix).
+**NEXT:** if necessary, cold reload E2E with **NEW_PID_DEMO_PROCESS** configuration `:demo` ⁇  instrumentation; otherwise, lifecycle extension beyond slice (do not start full matrix).
 
-**Доработка checkpoint-среза (2026-11-01, lease `cf61692…`):**
+**Refining the checkpoint-slice (2026-11-01, lease `cf61692…`):**
 
-- **`RequestBackgroundSave`:** `pending_background_save_=true` до CAS; при успешном старте save pending сбрасывается; устраняет окно «persist завершился до pending». Подтверждение **последнего** checkpoint — финальный **`NativeUiBridge.onNativeBackgroundSaveFinished` → `MinimalAppApplication.onBackgroundSaveFinished`** (в overlap: latch **2** + `result==0` после второго callback).
-- **`StartModelThread`:** без ожидания worker на UI thread; probe + **`ModelThreadStartSyncInstrumentedTest`** (non-blocking start + fast exit join).
-- **Overlap E2E:** `nativeWaitForCheckpointPersistGateEntries(1)` после первого home; disk probe и UI selection **раздельно**; после cold reload **Row A selected до кликов**; путь **`IN_PROCESS_RUNTIME_RESET`** только.
-- **Win acceptance `main==nullptr` @1418:** не iconic — demo **exit 3** (`LoadApplication failed`): `focus_apply_count.txt` создавался **внутри** `--state-dir`, профиль не empty → bootstrap пропускался. Исправление: sidecar в `%TEMP%/apptraverse_test/…`; **`apptraverse_window_catalog_win32_acceptance_test` PASS**.
+- **`RequestBackgroundSave`:** `pending_background_save_=true` before CAS; on successful start, save pending resets; eliminates the "persist completed before pending" window **last** checkpoint - the final checkpoint **`NativeUiBridge.onNativeBackgroundSaveFinished` → `MinimalAppApplication.onBackgroundSaveFinished`** (in overlap: latch **2** + `result==0` after the second callback.
+- **`StartModelThread`:** without waiting for worker on UI thread; probe + **`ModelThreadStartSyncInstrumentedTest`** (non-blocking start + fast exit join).
+- **Overlap E2E:** `nativeWaitForCheckpointPersistGateEntries(1)` after the first home; disk probe and UI selection **separately**; after cold reload **Row A selected before clicks**; path **`IN_PROCESS_RUNTIME_RESET`** that's it.
+- **Win acceptance `main==nullptr` @1418:** not iconic - demo **exit 3** (`LoadApplication failed`): `focus_apply_count.txt` created **inside** `--state-dir`, profile not empty → bootstrap skipped. Correction: sidecar in `%TEMP%/apptraverse_test/…`; **`apptraverse_window_catalog_win32_acceptance_test` PASS**.
 
-**Проверки (incremental Debug, 2026-11-01):** Android **10/10** instrumented; Headless + §W2 (incl. catalog acceptance); WASM minimal + presenter lifecycle + catalog (**8785** serve) — **PASS**.
+**Inspections (incremental Debug, 2026-11-01):** Android **10/10** instrumented; Headless + §W2 (incl. catalog acceptance); WASM minimal + presenter lifecycle + catalog (**8785** serve) — **PASS**.
 
-**NEXT:** NEW_PID cold reload E2E при отдельном задании; не начинать полную lifecycle matrix.
+**NEXT:** NEW_PID cold reload E2E on a separate task; do not start a full lifecycle matrix.
 
 **Checkpoint join / early onStop (2026-11-01, lease `d6917ca…`):**
 
-- **`JoinModelThreadForRelease`:** `model_teardown_requested_` + всегда `RequestStop` + `model_start_cv_` notify; worker может выйти до `run_model` / до `model_thread_live_`; hook `before_model_thread_join` для gate-probe. **`StartModelThread`** по-прежнему без блокировки UI.
-- **Ранний `onStop`:** `RequestBackgroundSave` ставит `pending` даже до `model_thread_live_`; **`TryStartBackgroundSaveFromPending`** при входе worker — **`EarlyBackgroundSaveInstrumentedTest`**.
-- **`PendingSaveRace` probe:** один первый save после `run_model` ready (cv), второй запрос **после** gate entry=1, без retry/polling loop — **`PendingSaveRaceInstrumentedTest`**.
-- **Model thread probes:** gate join до long `RunMinimalApplicationModel` + immediate join stop — в **`ModelThreadStartSyncInstrumentedTest`**.
+- **`JoinModelThreadForRelease`:** `model_teardown_requested_` + always `RequestStop` + `model_start_cv_` Notify; the worker can get out before `run_model` before `model_thread_live_`; hook `before_model_thread_join` for gate-probe. **`StartModelThread`** it's still unblocked.
+- **early `onStop`:** `RequestBackgroundSave` pitcher `pending` before `model_thread_live_`; **`TryStartBackgroundSaveFromPending`** at the entrance of the worker — **`EarlyBackgroundSaveInstrumentedTest`**.
+- **`PendingSaveRace` probe:** one first save after `run_model` ready (cv), second request **afterward** gate entry=1 without retry/polling loop — **`PendingSaveRaceInstrumentedTest`**.
+- **Model thread probes:** gate join to long `RunMinimalApplicationModel` + immediate join stop - in **`ModelThreadStartSyncInstrumentedTest`**.
 
-**Проверки:** Android **11/11** instrumented; Headless + §W2; WASM ×3 (**8785** catalog) — **PASS**.
+**Checks:** Android **11/11** instrumented; Headless + §W2; WASM ×3 (**8785** catalog) — **PASS**.
 
-**NEXT:** NEW_PID cold reload E2E (отдельное задание); полная lifecycle matrix не начинать.
+**NEXT:** NEW_PID cold reload E2E (separate task); complete lifecycle matrix not to start.
 
-**Teardown flag sync (2026-11-01, HEAD `af42cc4`, base lease `d88b38f…`):** все чтения/записи `model_teardown_requested_` под `model_start_mu_` (в т.ч. post-save проверка в worker и сброс в `JoinModelThreadForRelease`); **`RunConcurrentStartJoinProbe`** в `ModelThreadStartSyncInstrumentedTest`. Android **11/11**, Headless + §W2, WASM ×3 — **PASS**.
+**Teardown flag sync (2026-11-01, HEAD `af42cc4`, base lease `d88b38f…`):** read-out `model_teardown_requested_` beneath `model_start_mu_` (Including post-save checks in the worker and resetting in the `JoinModelThreadForRelease`); **`RunConcurrentStartJoinProbe`** into `ModelThreadStartSyncInstrumentedTest`. Android **11/11**, Headless + §W2, WASM ×3 — **PASS**.
 
 **NEW_PID cold reload E2E (2026-11-01, base lease `5302ab5…`, follow-up `fd2a0d8…` → `67c52ed…`):**
 
-- **Процессы:** debug — только `MainActivity` в `:demo`; test APK — `:instrumentedtests`; JNI в instrumentation через **`InstrumentedTestNative`**.
-- **`NewPidColdReloadInstrumentedTest`:** UI → profile-scoped save log + disk checkpoint → **debug `EXIT_DEMO_PROCESS` broadcast** (без `am kill` пакета) → relaunch → cold load probe + UI.
-- **Evidence (разные утверждения):** (1) **Перезапуск процесса `:demo`** — после exit broadcast (+ optional `kill -9`) `:demo` отсутствует в `/proc` в окне ожидания теста; relaunch доказывает cold load E2E. (2) **Числовой PID** — `pidBefore`/`pidAfter` в instrumentation status только для диагностики; **`pidAfter ≠ pidBefore` не требуется** (reuse возможен после verified death gap). Исторические PASS-блоки (9/12, более ранние срезы) **не** переписываются этим уточнением.
-- **Корневые причины suite FAIL (исправлено):** (1) **приложение** — `ensureNativeRuntime` не пересоздавал runtime при смене `stateSubdir` в живом `:demo`; (2) **тест** — save log без `subdir=` принимал чужой `background save finished` из logcat; `logcat -c` и `am kill`/`dumpsys` давали ложные сигналы; (3) **тест/AVD** — liveness `:demo` через `/proc`, не `dumpsys`; остановка только `:demo`, не instrumentation host `com.apptraverse.minimal`.
-- **Инфра:** cross-process checkpoint gate (файл); log baseline по `background save finished subdir=<profile> result=0`; `DemoProcessExitReceiver` (debug); `waitForProfileStateOnDisk` для overlap.
-- **Проверки (`apptraverse-wt-web5`, incremental Debug, 2026-11-01 ~21:18–21:35 UTC):**
+- **Processes:** debug only `MainActivity` into `:demo`; test APK — `:instrumentedtests`; JNI in instrumentation through **`InstrumentedTestNative`**.
+- **`NewPidColdReloadInstrumentedTest`:** UI → profile-scoped save log + disk checkpoint → **debug `EXIT_DEMO_PROCESS` broadcast** (without `am kill` relaunch → cold load probe + UI.
+- **Evidence (various claims):** (1) **Restarting the process `:demo`** — - after exit broadcast (+ optional `kill -9`) `:demo` absent `/proc` in the waiting window of the test; relaunch proves cold load E2E. (2) **Numerical PID** — `pidBefore`/`pidAfter` c) instrumentation status for diagnosis only; **`pidAfter ≠ pidBefore` required** (reuse possible after verified death gap) Historical PASS blocks (9/12, earlier slices) **not** rewrite this clarification.
+- **Root causes of suite FAIL (corrected):** (1) **attachment** — `ensureNativeRuntime` I didn't re-create runtime when I changed `stateSubdir` lively `:demo`; (2) **test** — - Save log without `subdir=` foreigner `background save finished` logcat; `logcat -c` and `am kill`/`dumpsys` gave false signals; (3) **test/AVD** — liveness `:demo` through `/proc`, no `dumpsys`; stop only `:demo`, Not an instrumentation host `com.apptraverse.minimal`.
+- **Infra:** cross-process checkpoint gate (file); log baseline `background save finished subdir=<profile> result=0`; `DemoProcessExitReceiver` (debug); `waitForProfileStateOnDisk` for overlap.
+- **Checks (`apptraverse-wt-web5`, incremental Debug, 2026-11-01 ~21:18–21:35 UTC):**
   - **Headless + §W2 (12 exe):** **PASS**
-  - **WASM (8766 / 8770 / 8785):** **PASS** — три browser smokes
-  - **Android (`connectedDebugAndroidTest` 12/12):** **PASS** — ColdLoadLabel, EarlyBackgroundSave, InitialPublicationLabel, InitialUi, ListApplyInput, ModelThreadStartSync, **NewPidColdReload**, PendingSaveRace, backgroundSaveSurvivesColdReload, overlappingBackgroundSave, resumeWhileSave, sameProcessResume (два подряд полных прогона **12/12** после fix stop-wait; один прогон под двойной нагрузкой AVD — **10/12**, ListApply/NewPid UI timeout — **причина:** эмулятор/очередь UI после back-to-back suite, не продукт).
+  - **WASM (8766 / 8770 / 8785):** **PASS** — - Three browser smokes
+  - **Android (`connectedDebugAndroidTest` 12/12):** **PASS** — ColdLoadLabel, EarlyBackgroundSave, InitialPublicationLabel, InitialUi, ListApplyInput, ModelThreadStartSync, **NewPidColdReload**, PendingSaveRace, backgroundSaveSurvivesColdReload, overlappingBackgroundSave, resumeWhileSave, sameProcessResume (two consecutive full runs **12/12** after fix stop-wait; one run under double load AVD - — **10/12**, ListApply/NewPid UI timeout — **reason:** uI emulator/queue after back-to-back suite, not product
 - **Linux/macOS/iOS:** **NOT RUN**
 
-**NEXT (historical):** **P3.T3.L3** — см. §P3.T3.L3.
+**NEXT (historical):** **P3.T3.L3** — - see §P3.T3.L3.
 
 ---
 
@@ -3260,20 +3260,20 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base (lease):** **`42ac43c4b70a0b51c37f00d94d44f598a98441bd`** (P3.T3.L1).
 
-**Scope:** GTK input → neutral presenter API → `ModelObjectProxy` → model Events → publication → UI mirror → GTK sync (**без** прямой мутации model/mirror из callbacks). Persistence — **L3**, не начиналась.
+**Scope:** GTK input → neutral presenter API → `ModelObjectProxy` → model Events → publication → UI mirror → GTK sync (**without** direct model/mirror mutation from callbacks — **L3**, It didn't start.
 
-**Маршрут команд:**
-- **List row:** `GtkListBox::row-selected` → `LinuxListContainerPresenter::SubmitListRowSelectionChangedFromUi` → `UiListContainerPresenter` / proxy → `SetUiListSelectionEvent` → incremental publication → `SyncFromMirror` (`notify_list_selection_change`, `gtk_list_box_select_row` под `applying_mirror_sync_`).
-- **Apply / Open Detail:** `GtkButton::clicked` → `LinuxPushButtonPresenter::NotifyClickedFromUi` → `UiPushButtonPresenter` / proxy → model `HandlePushButtonClicked` / Events (Apply → title **Applied**, disable Apply, clear selection; Open Detail → `MinimalOpenAuxiliaryWindowEvent` → auxiliary desktop window через structural publication).
+**Route of teams:**
+- **List row:** `GtkListBox::row-selected` → `LinuxListContainerPresenter::SubmitListRowSelectionChangedFromUi` → `UiListContainerPresenter` / proxy → `SetUiListSelectionEvent` → incremental publication → `SyncFromMirror` (`notify_list_selection_change`, `gtk_list_box_select_row` beneath `applying_mirror_sync_`).
+- **Apply / Open Detail:** `GtkButton::clicked` → `LinuxPushButtonPresenter::NotifyClickedFromUi` → `UiPushButtonPresenter` / proxy → model `HandlePushButtonClicked` / Events (Apply → title **Applied**, disable Apply, clear selection; Open Detail → `MinimalOpenAuxiliaryWindowEvent` Auxiliary desktop window through structural publication.
 
-**Runtime E2E (`wsl -d Ubuntu`, `linux_minimal_app`, WSLg, 2026-11-02):** Row B selection после publication; Apply → title **Applied** + disabled Apply + cleared selection; Open Detail → auxiliary **Detail Panel** window — пошагово после каждой publication.
+**Runtime E2E (`wsl -d Ubuntu`, `linux_minimal_app`, WSLg, 2026-11-02):** Row B selection after publication; Apply → title **Applied** + disabled Apply + cleared selection; Open Detail → auxiliary **Detail Panel** Windows - step by step after each publication.
 
-**Регрессии (`apptraverse-wt-web5`, incremental Debug, 2026-11-02):**
+**Regression (`apptraverse-wt-web5`, incremental Debug, 2026-11-02):**
 - **Headless + §W2 (12 exe):** **PASS**
 - **WASM ×3:** **PASS** (catalog serve **8785**)
-- **Android `connectedDebugAndroidTest` 12/12:** **PASS** (1-й прогон Gradle **FAIL** без детализации теста; повтор **12/12** **PASS**)
+- **Android `connectedDebugAndroidTest` 12/12:** **PASS** (1st Gradle run **FAIL** without detailing the test; repeat **12/12** **PASS**)
 
-**NEXT (historical):** **P3.T3.L3** — выполнено, см. §P3.T3.L3.
+**NEXT (historical):** **P3.T3.L3** — - completed, see §P3.T3.L3.
 
 ---
 
@@ -3283,29 +3283,29 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base (lease):** **`a1049d41522412f312203f3449258b1debc98b8c`** (P3.T3.L2).
 
-**Scope:** общий `RunApplicationModelSession` + `DirectoryDomainStorage` / `PersistMinimalApplication` (model thread); GTK publication и teardown на UI thread через `LinuxApplicationHost`; **без** отдельного persistence-формата или второй модели.
+**Scope:** general `RunApplicationModelSession` + `DirectoryDomainStorage` / `PersistMinimalApplication` (model thread); GTK publication and teardown via UI thread `LinuxApplicationHost`; **without** a separate persistence format or a second model.
 
-**Маршрут сохранения:**
-- **Shutdown persist:** `delete-event` → `RequestStop` → drain model queue → `hooks.persist` / `PersistMinimalApplication` на **model thread** (`SavePresentedWindow` + `SaveRoot` в profile `--state-dir`).
-- **Cold load:** `LoadApplication` + `BootstrapMinimalApplicationProfileIfAbsent` (no-op при непустом profile) → initial publication → GTK mirror; маркеры `MINIMAL_APP_PROFILE_BOOTSTRAP` / `MINIMAL_APP_LOADED_FROM_PROFILE`.
-- **UI после reload:** presenter → proxy → Event → publication → `SyncFromMirror` (тот же маршрут, что L2).
+**Conservation route:**
+- **Shutdown persist:** `delete-event` → `RequestStop` → drain model queue → `hooks.persist` / `PersistMinimalApplication` on **model thread** (`SavePresentedWindow` + `SaveRoot` profile `--state-dir`).
+- **Cold load:** `LoadApplication` + `BootstrapMinimalApplicationProfileIfAbsent` (no-op with a non-empty profile) → initial publication → GTK mirror `MINIMAL_APP_PROFILE_BOOTSTRAP` / `MINIMAL_APP_LOADED_FROM_PROFILE`.
+- **UI after reload:** presenter → proxy → Event → publication → `SyncFromMirror` (same route as L2).
 
-**E2E (`wsl -d Ubuntu`, отдельный temp profile, WSLg):** `tools/linux_minimal_app_l3_smoke.py` — фаза **l3_save** (Row B + Apply через presenter API, shutdown persist) → новый процесс **l3_cold_verify** (Applied mirror, Row A selection, `MINIMAL_APP_SHUTDOWN_STOPPED`).
+**E2E (`wsl -d Ubuntu`, Separate temp profile, WSLg):** `tools/linux_minimal_app_l3_smoke.py` — - phase **l3_save** (Row B + Apply via presenter API, shutdown persist **l3_cold_verify** (Applied mirror, Row A selection, `MINIMAL_APP_SHUTDOWN_STOPPED`).
 
-**Регрессии (`apptraverse-wt-web5`, incremental Debug, 2026-11-02):**
+**Regression (`apptraverse-wt-web5`, incremental Debug, 2026-11-02):**
 - **Headless + §W2 (12 exe):** **PASS**
 - **WASM ×3 (8766 / 8770 / 8785):** **PASS**
-- **Android `connectedDebugAndroidTest`:** прогоны 1–4 на нагруженном AVD — **11/12**, **11/12**, **9/12**, **7/12** (UI/logcat timeouts, см. историю §P3.T3.A); **cold boot AVD + 5-й прогон — 12/12 PASS**
+- **Android `connectedDebugAndroidTest`:** run 1-4 on a loaded AVD - — **11/12**, **11/12**, **9/12**, **7/12** (UI/logcat timeouts, see history §P3.T3.A); **cold boot AVD + 5th run - 12/12 PASS**
 
 **NEXT:** **P3.T3.M** — macOS MinimalApp backend.
 
-**Lifecycle fix (2026-11-02, follow-up на `4bcc34e…`):**
-- **GTK unload:** list/button presenters — disconnect signals, `gtk_widget_destroy` только при `GTK_IS_WIDGET`; window presenter отключает `delete-event` до destroy (без `gtk_container_remove` после возможного unref родителем).
-- **Shutdown hang:** `LinuxApplicationHost` — `g_main_context_wakeup` после exit model thread.
-- **Native close:** `HandleMinimalAppDesktopWindowClose` (common) — main → `RequestStop`; auxiliary → `MinimalCloseAuxiliaryWindowEvent` через proxy (Linux + Windows).
-- **L3 E2E:** automation через реальные GTK widgets (`gtk_list_box_select_row`, `gtk_button_clicked`, `gtk_window_close`); smoke добавляет **`l3_detail_close`** (native close Detail без остановки main до проверки mirror).
+**Lifecycle fix (2026-11-02), follow-up `4bcc34e…`):**
+- **GTK unload:** list/button presenters — disconnect signals, `gtk_widget_destroy` only `GTK_IS_WIDGET`; window presenter disables `delete-event` before destroying (without `gtk_container_remove` after the possible unref by the parent.
+- **Shutdown hang:** `LinuxApplicationHost` — `g_main_context_wakeup` after the exit model thread.
+- **Native close:** `HandleMinimalAppDesktopWindowClose` (common) — main → `RequestStop`; auxiliary → `MinimalCloseAuxiliaryWindowEvent` via proxy (Linux + Windows).
+- **L3 E2E:** Automation through real-world GTK widgets (`gtk_list_box_select_row`, `gtk_button_clicked`, `gtk_window_close`); smoke adds **`l3_detail_close`** (Native close Detail without stopping main until the mirror is checked)
 
-**Повторные проверки (2026-11-02):** Linux L3 smoke **PASS**; Headless + §W2 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1-й прогон).
+**Repeated checks (2026-11-02):** Linux L3 smoke **PASS**; Headless + §W2 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1st run).
 
 ---
 
@@ -3313,69 +3313,69 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ## WindowCatalog — required links fatal (2026-11-02)
 
-**Scope:** убраны silent `return` на обязательных связях после `PrepareWindowCatalogForRun`; **без** изменения модели/S0/команд.
+**Scope:** silently `return` after-consistency `PrepareWindowCatalogForRun`; **without** model/S0/command changes.
 
-**Prepare:** проверка `list→catalog` и `catalog` на chrome-кнопках (Add/Open/Delete/Language).
+**Prepare:** check-up `list→catalog` and `catalog` chrome buttons (Add/Open/Delete/Language)
 
-**Команды:** `CatalogOpenButton` / `CatalogLanguageButton` / `CatalogListContainer::HandleListRowActivated` — `WriteFatalStderr` + abort при отсутствии list/locale/catalog. **Сохранены** допустимые no-op: пустой selection (`OpenSelected`), закрытое окно, out-of-range row (`OpenRow`).
+**Teams:** `CatalogOpenButton` / `CatalogLanguageButton` / `CatalogListContainer::HandleListRowActivated` — `WriteFatalStderr` + abort without list/locale/catalog. **Save** acceptable No-Op: Empty selection (Empty selection (`OpenSelected`), closed window, out-of-range row (`OpenRow`).
 
-**Presenters:** Windows `CatalogListContainerPresenter` и Headless adapter — fatal при отсутствии `catalog` или `model_proxy` (не пустой selection).
+**Presenters:** Windows `CatalogListContainerPresenter` headless adapter - fatal without `catalog` or `model_proxy` (not an empty selection).
 
-**AddWindow:** `assert(false)+return` заменены на fatal; `LoadRoot` / `CloneCanonicalRoot` вне assert.
+**AddWindow:** `assert(false)+return` replaced by fatal; `LoadRoot` / `CloneCanonicalRoot` beyond assert.
 
-**Проверки:** `apptraverse_window_catalog_headless_test`, `apptraverse_window_catalog_win32_acceptance_test`, `apptraverse_window_catalog_model_test` **PASS**; §W2 **PASS**; Linux L3 smoke **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1-й прогон).
+**Checks:** `apptraverse_window_catalog_headless_test`, `apptraverse_window_catalog_win32_acceptance_test`, `apptraverse_window_catalog_model_test` **PASS**; §W2 **PASS**; Linux L3 smoke **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1st run).
 
-**Follow-up (2026-11-02):** граница инвариантов — **`PrepareWindowCatalogForRun`** (list/locale/chrome/catalog refs) + **`ApplicationUiSession::InitializePresenters`** (`model_proxy` до UI-команд). Удалены повторные fatal в command path (Open/Language buttons, `CatalogListContainer::HandleListRowActivated`, Win/Headless list presenter `Submit*`); lazy **`Load()`** на list/locale/catalog сохранён. Fatal **AddWindow** Load/Clone — без изменений.
+**Follow-up (2026-11-02):** boundary of invariants — **`PrepareWindowCatalogForRun`** (list/locale/chrome/catalog refs) + **`ApplicationUiSession::InitializePresenters`** (`model_proxy` removed fatal repeat in command path (Open/Language buttons, `CatalogListContainer::HandleListRowActivated`, Win/Headless list presenter `Submit*`); lazy **`Load()`** on list/locale/catalog saved **AddWindow** Load/Clone - unchanged.
 
-**Follow-up (2026-11-02, pass 2):** **`LoadedCatalog`** — убрана повторная проверка `catalog.is_valid()` (chrome `catalog` ref на prepare); **`Load()`** только при `!catalog.is_loaded()`. **`AddWindow`** — убран fatal «missing window_prefab» (ссылка задаётся в **`BuildWindowCatalogGraph`**); fatal **`LoadRoot`** / **`CloneCanonicalRoot`** сохранены.
+**Follow-up (2026-11-02, pass 2):** **`LoadedCatalog`** — - re-check removed `catalog.is_valid()` (chrome `catalog` ref to prepare); **`Load()`** only `!catalog.is_loaded()`. **`AddWindow`** — Removed from fatal "missing window_prefab" **`BuildWindowCatalogGraph`**); fatal **`LoadRoot`** / **`CloneCanonicalRoot`** preserved.
 
-**Проверки (pass 2, incremental Debug, `apptraverse-wt-web5`):** WindowCatalog headless + win32 acceptance + model **PASS**; §W2 **PASS**; Linux L3 smoke **PASS** (WSL, существующий `linux-x64-debug` exe); WASM ×3 **PASS** (`wasm-ninja-debug`, serve **8766** / **8770** / **8765**); Android **12/12 — BLOCKED** (1-й прогон `connectedDebugAndroidTest`: CMake `apptraverse_surfaces` duplicate target @ android `native/CMakeLists.txt:38`, APK не собран; повтор не запускался).
+**Checks (pass 2, incremental Debug, `apptraverse-wt-web5`):** WindowCatalog headless + win32 acceptance + model **PASS**; §W2 **PASS**; Linux L3 smoke **PASS** (WSL, existing `linux-x64-debug` exe); WASM ×3 **PASS** (`wasm-ninja-debug`, serve **8766** / **8770** / **8765**); Android **12/12 — BLOCKED** (1st run `connectedDebugAndroidTest`: CMake `apptraverse_surfaces` duplicate target @ android `native/CMakeLists.txt:38`, APK is not assembled; replay is not triggered.
 
-**Android surfaces CMake (2026-11-02):** **`add_subdirectory(${APPTRAVERSE_ROOT})`** поднимает статический **`apptraverse_surfaces`** (root `CMakeLists.txt`); JNI shared target в `examples/window_catalog/android/native/CMakeLists.txt` совпадал по имени → CMP0002. **Fix:** CMake target **`apptraverse_surfaces_jni`**, `OUTPUT_NAME` / `System.loadLibrary` без изменений; Gradle `targets "apptraverse_surfaces_jni"`. **12/12:** `examples/minimal_app/android` `connectedDebugAndroidTest` на **`Aether_NDK_Smoke_x86_64`** — **PASS** (1-й прогон, 0 failed). Surfaces demo APK **build PASS** (instrumented tests в модуле нет). §W2 / Headless / Linux / WASM — **NOT RUN** (только Android-native CMake + Gradle).
+**Android surfaces CMake (2026-11-02):** **`add_subdirectory(${APPTRAVERSE_ROOT})`** staticize **`apptraverse_surfaces`** (root `CMakeLists.txt`); JNI shared target in `examples/window_catalog/android/native/CMakeLists.txt` it was named after CMP0002. **Fix:** CMake target **`apptraverse_surfaces_jni`**, `OUTPUT_NAME` / `System.loadLibrary` unchanged; Gradle `targets "apptraverse_surfaces_jni"`. **12/12:** `examples/minimal_app/android` `connectedDebugAndroidTest` on **`Aether_NDK_Smoke_x86_64`** — **PASS** (1st run, 0 failed). Surfaces demo APK **build PASS** (instrumented tests not in the module) §W2 / Headless / Linux / WASM - — **NOT RUN** (Android-native CMake + Gradle only)
 
-**Follow-up (2026-11-02, pass 3):** **`Apply(SetWindowCatalogSelectionEvent)`** — убран `if (list)`; перед записью **`selection_index`**: **`list.Load()`** (replay/cold). **`RefreshChromeButtonEnabledState`** — убраны `if (open_button|delete_button)`; **`buttons.open_button.Load()`** / **`delete_button.Load()`** перед **`MaterializeEnabled`**. Пустой selection без изменений. **Prepare** по-прежнему грузит list и chrome buttons до UI.
+**Follow-up (2026-11-02, pass 3):** **`Apply(SetWindowCatalogSelectionEvent)`** — - cleaned up `if (list)`; before recording **`selection_index`**: **`list.Load()`** (replay/cold). **`RefreshChromeButtonEnabledState`** — - cleaned up `if (open_button|delete_button)`; **`buttons.open_button.Load()`** / **`delete_button.Load()`** beforehand **`MaterializeEnabled`**. Empty selection, unchanged. **Prepare** it still loads the list and chrome buttons to the UI.
 
-**Проверки (pass 3):** WindowCatalog headless + win32 acceptance + model **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1-й прогон).
+**Checks (pass 3):** WindowCatalog headless + win32 acceptance + model **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1st run).
 
-**Follow-up (2026-11-02, pass 4):** **`FindListHolderByIdentity`** — убраны `if (!catalog.list)` и `if (!row) continue`; **`catalog.list.Load()`**, для каждой строки **`row.Load()`** перед сравнением **`obj_id`** (not found → **`nullptr`**). **`FindHolderForWindow(ObjId)`** — **`list.Load()`**, **`row.Load()`** на итерации; match по **`window.id()`** без требования loaded (closed/lazy окно). CanApply / Open no-op без изменений.
+**Follow-up (2026-11-02, pass 4):** **`FindListHolderByIdentity`** — - cleaned up `if (!catalog.list)` and `if (!row) continue`; **`catalog.list.Load()`**, for each line **`row.Load()`** beforehand **`obj_id`** (not found → **`nullptr`**). **`FindHolderForWindow(ObjId)`** — **`list.Load()`**, **`row.Load()`** on iteration; match by **`window.id()`** no loaded (closed/lazy window) CanApply/Open no-op, unchanged.
 
-**Проверки (pass 4):** WindowCatalog headless + win32 + model **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1-й прогон).
+**Checks (pass 4):** WindowCatalog headless + win32 + model **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1st run).
 
-**Follow-up (2026-11-02, pass 5 — row index / open path):** аудит **`RowIndexForHolder`**, **`OpenRow`**, **`SubmitSelectionFromUi`**. **`row_index >= rows.size()`** — допустимый no-op / сброс selection (UI). **`!rows[i]`** / **`!rows[row_index]`** — убраны: при cold/replay строка может быть **valid-but-unloaded**; вместо skip — **`list.Load()`** + **`row.Load()`**. **`RowIndexForHolder`**: not-found → **`rows.size()`** (как раньше). **`OpenSelected`/`DeleteSelected` `!selected`** — без изменений (пустой selection).
+**Follow-up (2026-11-02, pass 5 — row index / open path):** audition **`RowIndexForHolder`**, **`OpenRow`**, **`SubmitSelectionFromUi`**. **`row_index >= rows.size()`** — Acceptable no-op/reset selection (UI). **`!rows[i]`** / **`!rows[row_index]`** — Removed: With cold/replay, the line can be **valid-but-unloaded**; instead of skip -- — **`list.Load()`** + **`row.Load()`**. **`RowIndexForHolder`**: not-found → **`rows.size()`** (as before). **`OpenSelected`/`DeleteSelected` `!selected`** — No changes (empty selection).
 
-**Проверки (pass 5):** WindowCatalog headless + win32 + model **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1-й прогон).
+**Checks (pass 5):** WindowCatalog headless + win32 + model **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1st run).
 
-**Follow-up (2026-11-02, pass 6):** **`ObjPtr::operator bool` = valid ∧ loaded** → **`if (!row)`** в **`CanApply(AddWindow…)`** пропускал valid-but-unloaded дубликат; заменено на **`row.is_valid() && row.id() == event.holder.id()`** без **`Load()`** (применимость Event не материализует модель). **`Apply(Remove…)`** — поиск/сброс selection по **`ObjId`**, **`list.Load()`**; адресное **`&*row`** не требуется. **`MaterializeCatalogStrings`** — **`list.Load()`**, **`row.Load()`** перед **`MaterializeHolderListText`** (locale после cold/replay).
+**Follow-up (2026-11-02, pass 6):** **`ObjPtr::operator bool` = valid ∧ loaded** → **`if (!row)`** into **`CanApply(AddWindow…)`** omitted valid-but-unloaded duplicate; replaced by **`row.is_valid() && row.id() == event.holder.id()`** without **`Load()`** (The applicability of the Event does not materialize the model). **`Apply(Remove…)`** — - search/reset selection by **`ObjId`**, **`list.Load()`**; addressed **`&*row`** it's not necessary. **`MaterializeCatalogStrings`** — **`list.Load()`**, **`row.Load()`** beforehand **`MaterializeHolderListText`** (locale after cold/replay).
 
-**Проверки (pass 6):** WindowCatalog headless + win32 + model **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1-й прогон).
+**Checks (pass 6):** WindowCatalog headless + win32 + model **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1st run).
 
-**Audit (2026-11-02, pass 7 — save/restore rows):** **`SaveWindowCatalogPersistentSnapshotImpl`** / **`RestoreLoadedCatalogWindows`** — **код без изменений**. Обход **`catalog.list->rows`** не использует **`if (!row)`**; **`list->`** / **`*row`** на **`ObjPtr`** вызывают **`Load()`** (aether **`operator->`/`operator*`**). **Restore:** **`if (!holder.window.is_loaded()) continue`** — только **закрытое** child-окно (lazy prefab link сохранён), не пропуск holder-строки. **Prepare:** **`list.Load()`** + **`MaterializeCatalogStrings`** (pass 6 **`row.Load()`**) до **`RestoreLoadedCatalogWindows`**. Прямые вызовы Restore/Save из тестов опираются на implicit Load при dereference.
+**Audit (2026-11-02, pass 7 — save/restore rows):** **`SaveWindowCatalogPersistentSnapshotImpl`** / **`RestoreLoadedCatalogWindows`** — **code**. Bypass **`catalog.list->rows`** don't **`if (!row)`**; **`list->`** / **`*row`** on **`ObjPtr`** trigger **`Load()`** (aether **`operator->`/`operator*`**). **Restore:** **`if (!holder.window.is_loaded()) continue`** — only **closed** child-window (lazy prefab link saved), no holder-line skip. **Prepare:** **`list.Load()`** + **`MaterializeCatalogStrings`** (pass 6 **`row.Load()`**) before **`RestoreLoadedCatalogWindows`**. Direct Restore/Save calls from tests rely on implicit Load at dereference.
 
-**Проверки (pass 7):** код не менялся — полная backend-регрессия **NOT RUN** (scope pass 7 = audit-only).
+**Checks (pass 7):** the code hasn't changed - full backend regression **NOT RUN** (scope pass 7 = audit-only).
 
-**Follow-up (2026-11-02, selected ObjPtr):** **`ObjPtr::operator bool` = valid ∧ loaded** ломал **`Apply(SetWindowCatalogSelectionEvent)`** (`event.holder ?` → **`selection_index == -1`** при valid-but-unloaded), **`OpenSelected`** / **`DeleteSelected`** (`if (!selected)` no-op). **Fix:** **`event.holder.is_valid()`** / **`selected.is_valid()`** + **`Load()`** перед dereference; пустой selection без изменений. **Тест:** **`TestCatalogUnloadedSelectedPtrOpenDeleteAndApplyIndex`** — штатный **`selected.Reset()`** после cold-path SelectHolder (RAM; тот же контракт ObjPtr после replay).
+**Follow-up (2026-11-02, selected ObjPtr):** **`ObjPtr::operator bool` = valid ∧ loaded** scraper **`Apply(SetWindowCatalogSelectionEvent)`** (`event.holder ?` → **`selection_index == -1`** at valid-but-unloaded), **`OpenSelected`** / **`DeleteSelected`** (`if (!selected)` no-op). **Fix:** **`event.holder.is_valid()`** / **`selected.is_valid()`** + **`Load()`** before dereference; empty selection unaltered. **Test:** **`TestCatalogUnloadedSelectedPtrOpenDeleteAndApplyIndex`** — - staffed **`selected.Reset()`** after cold-path SelectHolder (RAM; same ObjPtr contract after replay).
 
-**Проверки:** WindowCatalog model + headless + win32 + embedded overlay **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1-й прогон).
+**Checks:** WindowCatalog model + headless + win32 + embedded overlay **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1st run).
 
-**Cold/replay selection (2026-11-02):** **Headless E2E** — list presenter **`SubmitListRowSelectionChangedFromUi(1)`** → proxy → **`SubmitSelectionFromUi`** → save → **`LoadApplication` + Prepare**: **`selection_index == 1`**, **`selected.id()`** согласован с row[1], Open/Delete **enabled**; пустой selection после **`SelectHolder({})`** → **-1**, кнопки disabled. **Model** — disk cold + **`TryReplayFromBase`**: **`selection_index` / `selected.id()`** до dereference; **`OpenSelected`** если **`!selected.is_loaded()`** (ветка на прогоне **не срабатывала**). **Вывод:** после **`LoadApplication`** **`selected` уже loaded** (`cold_selected_unloaded_before_prepare=0`); valid-but-unloaded в этом cold path **не воспроизведён** — контракт **`Reset()`**-теста остаётся отдельным. **Код продукта:** без изменений (db8589a достаточен).
+**Cold/replay selection (2026-11-02):** **Headless E2E** — list presenter **`SubmitListRowSelectionChangedFromUi(1)`** → proxy → **`SubmitSelectionFromUi`** → save → **`LoadApplication` + Prepare**: **`selection_index == 1`**, **`selected.id()`** aligned[1], Open/Delete **enabled**; empty selection after **`SelectHolder({})`** → **-1**, disabled buttons. **Model** — disk cold + **`TryReplayFromBase`**: **`selection_index` / `selected.id()`** before dereference; **`OpenSelected`** if **`!selected.is_loaded()`** (branch running **didn't work**). **Conclusion:** afterward **`LoadApplication`** **`selected` loaded** (`cold_selected_unloaded_before_prepare=0`); valid-but-unloaded in this cold path **unreproduced** — contract **`Reset()`**- The test remains separate. **Product code:** unchanged (db8589a suffices).
 
-**Проверки (cold selection audit, 2026-11-02 повтор):** headless + model + overlay + win32 **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS** (8766/8770/8765); Android **12/12 PASS** (1-й прогон). **Lease push:** `db8589a509f73a1e2d7128172929c8253f456a61`.
+**Checks (cold selection audit, 2026-11-02 repeat):** headless + model + overlay + win32 **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS** (8766/8770/8765); Android **12/12 PASS** (1st run). **Lease push:** `db8589a509f73a1e2d7128172929c8253f456a61`.
 
-**Cold/replay selection probe (2026-11-02, pass 2):** сразу после **`LoadApplication` / `LoadPersistedWindowCatalog`** (до **`list.Load()`** в headless) — **`selected.is_valid()`**, **`selected.id()`** совпадает с persisted holder; **`!selected.is_loaded()`** **не наблюдался**; **`RefreshChromeButtonEnabledState`** → Open/Delete **enabled** в модели до Prepare. **Replay RAM** после **`TryReplayFromBase`** — то же. **Valid-but-unloaded `selected` естественно не возникает** на disk cold / replay; **`TestCatalogUnloadedSelectedPtrOpenDeleteAndApplyIndex`** (`Reset()`) — только контракт ObjPtr. **Продукт:** без изменений (**base `db8589a`**).
+**Cold/replay selection probe (2026-11-02, pass 2):** immediately **`LoadApplication` / `LoadPersistedWindowCatalog`** (before **`list.Load()`** in headless --) — **`selected.is_valid()`**, **`selected.id()`** coincides with the persisted holder; **`!selected.is_loaded()`** **unobserved**; **`RefreshChromeButtonEnabledState`** → Open/Delete **enabled** in a pre-Prepare model. **Replay RAM** afterward **`TryReplayFromBase`** — - Same thing. **Valid-but-unloaded `selected` does not naturally occur** on disk cold/replay; **`TestCatalogUnloadedSelectedPtrOpenDeleteAndApplyIndex`** (`Reset()`) — ObjPtr contract only. **Product:** unchanged (**base `db8589a`**).
 
-**Проверки (probe pass 2):** headless + model **PASS**; overlay / win32 / §W2 / Linux / WASM / Android — **NOT RUN** (только тесты).
+**Checks (probe pass 2):** headless + model **PASS**; overlay / win32 / §W2 / Linux / WASM / Android — **NOT RUN** (tests only)
 
-**Lifecycle / prepare audit (2026-11-02):** **`RunApplicationModelSession`**: **`LoadApplication`** → **`PrepareWindowCatalogForRun`** → **`runtime.Run`** (initial + incremental publication) → shutdown **`SaveWindowCatalogPersistentSnapshot`**. **Prepare:** `LoadPresentedWindow(main)` → chrome **`Load()`** (cache no-op if loaded) → **`MaterializeCatalogStrings`** (chrome + все holder list text через **`row.Load()`**) → **`RefreshChromeButtonEnabledState`** → **`RestoreLoadedCatalogWindows`** (только **`holder.window.is_loaded()`**: `LoadPresentedWindow` + title materialize + notifiers; **закрытые** окна **skip** — lazy prefab link сохранён). **Save:** primary_text Save/Reset per row; **`SavePresentedWindow`** только для loaded child; catalog **`Save()`**. **Fix:** убран второй обход **`list->rows`** с повторным **`MaterializeHolderListText`** после **`MaterializeCatalogStrings`** (дублирование работы, не повторный Load). **Restore**-второй проход по **открытым** окнам — нужен (presentation после cold).
+**Lifecycle / prepare audit (2026-11-02):** **`RunApplicationModelSession`**: **`LoadApplication`** → **`PrepareWindowCatalogForRun`** → **`runtime.Run`** (initial + incremental publication) → shutdown **`SaveWindowCatalogPersistentSnapshot`**. **Prepare:** `LoadPresentedWindow(main)` → chrome **`Load()`** (cache no-op if loaded) → **`MaterializeCatalogStrings`** (chrome + all holder list text via **`row.Load()`**) → **`RefreshChromeButtonEnabledState`** → **`RestoreLoadedCatalogWindows`** (only **`holder.window.is_loaded()`**: `LoadPresentedWindow` + title materialize + notifiers; **closed** window **skip** — - lazy prefab link saved). **Save:** primary_text Save/Reset per row; **`SavePresentedWindow`** only for loaded child; catalog **`Save()`**. **Fix:** round-trip **`list->rows`** repeatable **`MaterializeHolderListText`** afterward **`MaterializeCatalogStrings`** (Duplicate work, not repeat Load). **Restore**-second passage **open-ended** the windows need a presentation after the cold.
 
-**Проверки (lifecycle):** headless + model + overlay + win32 **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1-й прогон). **Lease push:** `dd755544a8c761a457bef3ffbd10d13d4fa4f35a`.
+**Lifecycle checks):** headless + model + overlay + win32 **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1st run). **Lease push:** `dd755544a8c761a457bef3ffbd10d13d4fa4f35a`.
 
-**MinimalApp embedded BACKING/USER (2026-11-02):** **Bootstrap prod** — `BootstrapMinimalApplicationProfileIfAbsent` пишет distill в **USER** (`RunApplicationModelSession` + `DirectoryDomainStorage`). **Embedded slice** — `TestMinimalAppEmbeddedBackingUserHeadlessE2e` в **`apptraverse_minimal_app_headless_test`**: runtime distill **`BuildHeadlessMinimalApplicationGraph`** → **`EmbeddedDistilledGraph`** (тот же SaveRoot/bases pipeline, что build-time exporter) → **`RunEmbeddedApplicationModelSession`**: session 1 — presenter **`SubmitFrameFromNative`** → proxy → publication → **`PersistMinimalApplication`** в **USER-only** dir; **BACKING** snapshot неизменен; session 2 — тот же USER, fresh embedded BACKING, **без** bootstrap distill — geometry **140/90/800/600** в prepare. **USER** = динамика; **BACKING** = константные слои. Продукт/backends не менялись.
+**MinimalApp embedded BACKING/USER (2026-11-02):** **Bootstrap prod** — `BootstrapMinimalApplicationProfileIfAbsent` distills **USER** (`RunApplicationModelSession` + `DirectoryDomainStorage`). **Embedded slice** — `TestMinimalAppEmbeddedBackingUserHeadlessE2e` into **`apptraverse_minimal_app_headless_test`**: runtime distill **`BuildHeadlessMinimalApplicationGraph`** → **`EmbeddedDistilledGraph`** (SaveRoot/bases pipeline as build-time exporter **`RunEmbeddedApplicationModelSession`**: session 1 — presenter **`SubmitFrameFromNative`** → proxy → publication → **`PersistMinimalApplication`** into **USER-only** dir; **BACKING** snapshot unchanged; session 2 is the same as USER, fresh embedded backing, **without** bootstrap distill — geometry **140/90/800/600** c prepare. **USER** = dynamics; **BACKING** = constant layers. Product/backends did not change.
 
-**Проверки (MinimalApp embedded E2E):** `apptraverse_minimal_app_headless_test` **PASS**; WindowCatalog headless/model/overlay/win32 **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1-й прогон). **`apptraverse_minimal_app_embedded_export_test`** — **NOT RUN** (Win CTest; compile-time header exporter). **Lease push:** `a7534415875f18ef6f3ab9eb5a8a8650c6908d3c`.
+**MinimalApp embedded E2E):** `apptraverse_minimal_app_headless_test` **PASS**; WindowCatalog headless/model/overlay/win32 **PASS**; §W2 **PASS**; Linux L3 **PASS**; WASM ×3 **PASS**; Android **12/12 PASS** (1st run). **`apptraverse_minimal_app_embedded_export_test`** — **NOT RUN** (Win CTest; compile-time header exporter). **Lease push:** `a7534415875f18ef6f3ab9eb5a8a8650c6908d3c`.
 
-**MinimalApp build-time embedded supply (2026-11-02):** **Первый отказ:** `apptraverse_export_minimal_distilled_graph` **exit -1073741819** (access violation) при **`StabilizeDistilledPersistentSnapshot` → `SaveDistilledRoot`** на **`BuildMinimalApplicationGraph`** (воспроизводится и с RAM-only, и с directory roundtrip); **без Stabilize** export **exit 0**. **Не** подтверждено, что Stabilize сам по себе «ломает» surfaces (surfaces export **PASS**); для MinimalApp export граница как у **`export_window_catalog_distilled_graph`**: **`FinalizeDistilledGraph` + `SaveDistilledRoot`**, temp **`DirectoryDomainStorage` → `LoadDirectoryDomainStorageIntoRam` → `WriteEmbeddedDistilledSupplyHeader`**. **Header:** CMake `embedded_distilled_minimal_app_supply.h` (~38 KB) из **`BuildMinimalApplicationGraph`**; consumer **`apptraverse_minimal_app_embedded_export_test`** — cold load **`embedded_distilled::minimal::kEmbeddedGraph`**, title/locale refs, USER overlay persist. **Тест:** ожидания cold load + noop USER при load-only.
+**MinimalApp build-time embedded supply (2026-11-02):** **First refusal:** `apptraverse_export_minimal_distilled_graph` **exit -1073741819** (access violation) with **`StabilizeDistilledPersistentSnapshot` → `SaveDistilledRoot`** on **`BuildMinimalApplicationGraph`** (Reproduced with both RAM-only and directory roundtrip); **no-stabilize** export **exit 0**. **Not** stabilize, by itself, “breaks” surfaces (surfaces export **PASS**); for MinimalApp export, the boundary as **`export_window_catalog_distilled_graph`**: **`FinalizeDistilledGraph` + `SaveDistilledRoot`**, temp **`DirectoryDomainStorage` → `LoadDirectoryDomainStorageIntoRam` → `WriteEmbeddedDistilledSupplyHeader`**. **Header:** CMake `embedded_distilled_minimal_app_supply.h` (~38 KB) of **`BuildMinimalApplicationGraph`**; consumer **`apptraverse_minimal_app_embedded_export_test`** — cold load **`embedded_distilled::minimal::kEmbeddedGraph`**, title/locale refs, USER overlay persist. **Test:** expect cold load + noop USER when load-only.
 
-**Проверки (build-time supply):** exporter + **`apptraverse_minimal_app_embedded_export_test`** **PASS**; headless + WindowCatalog + §W2 + Linux L3 + WASM ×3 + Android **12/12 PASS** (1-й прогон). **Lease push:** `4ab24722396b83ab1f090d17916f179900f65e8b`.
+**Checks (build-time supply):** exporter + **`apptraverse_minimal_app_embedded_export_test`** **PASS**; headless + WindowCatalog + §W2 + Linux L3 + WASM ×3 + Android **12/12 PASS** (1st run). **Lease push:** `4ab24722396b83ab1f090d17916f179900f65e8b`.
 
 ---
 
@@ -3385,20 +3385,20 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base (lease):** **`7c89f3e5bacb36e1862eb19b250e3259285d91ff`** (P3.T3.L0 planning).
 
-**Scope:** initial publication → `ApplicationUiSession` → GTK3 chrome (**без** UI-команд и **без** persistence slice). Единая модель `minimal_app_common` + `minimal_app_graph_builder`; **не** вторая прикладная модель.
+**Scope:** initial publication → `ApplicationUiSession` → GTK3 chrome (**without** UI teams and **without** Persistence slice). Single model `minimal_app_common` + `minimal_app_graph_builder`; **not** the second application model.
 
-**Библиотека:** `apptraverse_ui_linux` — `LinuxApplicationHost` (model thread + `g_idle_add` publication на UI thread), `LinuxDesktopWindowPresenter` / `LinuxListContainerPresenter` / `LinuxPushButtonPresenter`, `LinuxPresentationHost`.
+**Library:** `apptraverse_ui_linux` — `LinuxApplicationHost` (model thread + `g_idle_add` publication on UI thread), `LinuxDesktopWindowPresenter` / `LinuxListContainerPresenter` / `LinuxPushButtonPresenter`, `LinuxPresentationHost`.
 
-**Потребитель:** `examples/minimal_app/linux/` — `minimal_app_main.cpp`, `minimal_app_graph_linux.cpp`, `minimal_app_lifecycle.cpp` → target **`linux_minimal_app`**.
+**Consumer:** `examples/minimal_app/linux/` — `minimal_app_main.cpp`, `minimal_app_graph_linux.cpp`, `minimal_app_lifecycle.cpp` → target **`linux_minimal_app`**.
 
-**Runtime (WSL `Ubuntu`, `build/linux-x64-debug`, 2026-11-02):** **`linux_minimal_app`** — WSLg/GTK окно **«Minimal App»**, list rows **Row A** / **Row B**, кнопки **Apply** / **Open Detail** (labels из mirror; clicks **не** маршрутизируются — L2).
+**Runtime (WSL `Ubuntu`, `build/linux-x64-debug`, 2026-11-02):** **`linux_minimal_app`** — WSLg/GTK window **«Minimal App»**, list rows **Row A** / **Row B**, buttons **Apply** / **Open Detail** (labels from mirror; clicks **not** they're routed, L2.
 
-**Регрессии (`apptraverse-wt-web5`, incremental Debug, 2026-11-02):**
+**Regression (`apptraverse-wt-web5`, incremental Debug, 2026-11-02):**
 - **Headless + §W2 (12 exe):** **PASS**
 - **WASM:** `wasm_minimal_app_browser_smoke.py`, `wasm_web_presenter_lifecycle_test.py`, `wasm_window_catalog_browser_smoke.py` (serve **8785**) — **PASS**
 - **Android `connectedDebugAndroidTest` 12/12** (`Aether_NDK_Smoke_x86_64`, Android 14) — **PASS**
 
-**NEXT (historical):** **P3.T3.L2** — выполнено, см. §P3.T3.L2.
+**NEXT (historical):** **P3.T3.L2** — - completed, see §P3.T3.L2.
 
 ---
 
@@ -3406,9 +3406,9 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ## P3.T3.L0 — Linux/GTK toolchain probe (2026-11-02) — planning only
 
-**Worktree:** `apptraverse-wt-web5`. **Base lease:** **`6f5298e62f8311ea6a593ad8830102df4bcad0c4`** (Android **12/12** + Headless/§W2/WASM×3 **PASS** на том SHA; Linux-код **не** начинался).
+**Worktree:** `apptraverse-wt-web5`. **Base lease:** **`6f5298e62f8311ea6a593ad8830102df4bcad0c4`** (Android **12/12** + Headless/§W2/WASM×3 **PASS** on that SHA; Linux code **not** started.
 
-**Probe:** read-only; без установки пакетов и без изменения окружения.
+**Probe:** read-only; no packet installation and no environment change.
 
 | Check | Result |
 | --- | --- |
@@ -3421,12 +3421,12 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 | PyGObject `Gtk.Window()` create/destroy | **OK** — `gtk_init_ok` |
 | `xvfb-run` | **NOT RUN** — not on PATH (`which` → missing) |
 | `gtk3-demo` | **NOT RUN** — binary not installed |
-| Configure/build MinimalApp Linux target | **NOT RUN** — нет target/исходников в репозитории |
+| Configure/build MinimalApp Linux target | **NOT RUN** — No target/sources in the repository |
 | Re-run Headless / §W2 / WASM / Android this task | **NOT RUN** — prior **PASS** at `6f5298e` unchanged |
 
-**Документация:** scope **P3.T3.L1–L3** — [PLAN §P3.T3.L](./PLAN.md#p3t3l--linuxgtk-minimalapp).
+**Documentation:** scope **P3.T3.L1–L3** — [PLAN §P3.T3.L](./PLAN.md#p3t3l--linuxgtk-minimalapp).
 
-**NEXT (historical):** **P3.T3.L1** — выполнено, см. §P3.T3.L1.
+**NEXT (historical):** **P3.T3.L1** — - completed, see §P3.T3.L1.
 
 ---
 
@@ -3436,21 +3436,21 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base (lease):** `82006f4b3afb850464bd22e48d62477bf9c9440e` (**P3.T3.A2 PASS**).
 
-**Граница materialization:** для **presented visible list** (`SyncFromMirror` / native row bind) каждая запись `container->rows` обязана иметь `primary_text`, доступный через `Load()` на UI mirror (`ResolvePresentedListRowPrimaryText` / `ResolvePresentedListRowPrimaryTexts` в `ui_list_container`). Valid-but-unloaded `ObjPtr` не ошибка до `Load()`; `Declare`/recovery по ObjId убраны. Lazy/closed окна вне этой границы (headless auxiliary lazy — без изменений).
+**The materialization boundary:** for **presented visible list** (`SyncFromMirror` /native row bind each entry `container->rows` must have `primary_text`, accessible through `Load()` on the UI mirror (`ResolvePresentedListRowPrimaryText` / `ResolvePresentedListRowPrimaryTexts` into `ui_list_container`). Valid-but-unloaded `ObjPtr` no mistake `Load()`; `Declare`Lazy/closed windows outside this boundary (headless auxiliary lazy - unchanged).
 
-**Изменено:** Android/Win/Web list presenters вызывают общий resolver; удалены Android `Declare`+`continue` и Win silent `continue`. Тесты: `ui_control_materialization_test` — две строки сохраняют текст и индекс; precondition для missing link.
+**Modified:** Android/Win/Web list presenters call common resolver; Android removed `Declare`+`continue` win silently `continue`. Tests: `ui_control_materialization_test` — Two lines save text and index; precondition for missing link.
 
-**Проверки (incremental Debug, 2026-10-31):** **PASS** — Headless (`minimal_app_headless`, `window_catalog_headless`, Object Core subset incl. `ui_control_materialization`), Android 4 instrumented, WASM (incremental build `web_minimal_app` + lifecycle + catalog smokes на HEAD). **Windows — не полный PASS:** `apptraverse_window_catalog_win32_acceptance_test` — **FAIL** @ iconic wait после `SW_MINIMIZE` (диагностика: `IsWindow=1`, `IsIconic=0`, `IsVisible=1`, `showCmd=1`; PID/HWND в stderr); один прогон §W2 batch дал **PASS** для того же exe — **наблюдение**, не объяснение FAIL. Остальные §W2 + `minimal_app_win32_acceptance` — **PASS**.
+**Inspections (incremental Debug, 2026-10-31):** **PASS** — Headless (`minimal_app_headless`, `window_catalog_headless`, Object Core subset incl. `ui_control_materialization`), Android 4 instrumented, WASM (incremental build `web_minimal_app` + lifecycle + catalog smokes on HEAD). **Windows is not a complete PASS:** `apptraverse_window_catalog_win32_acceptance_test` — **FAIL** @ iconic wait after `SW_MINIMIZE` (diagnosis: `IsWindow=1`, `IsIconic=0`, `IsVisible=1`, `showCmd=1`; PID/HWND in stderr; one run §W2 batch gave **PASS** for the same exe — **observation**, not an explanation of FAIL. the rest §W2+ `minimal_app_win32_acceptance` — **PASS**.
 
-**Iconic FAIL (исходный):** гипотеза — гонка второго Open `after_incremental` (`SW_RESTORE`) с тестовым `SW_MINIMIZE`; **подтверждена только** при stderr `iconic_wait_failed` (`IsIconic=0`, `showCmd=1`). Повторные PASS (в т.ч. ×3 на `8fb0cf5`) — не доказательство причины.
+**Iconic FAIL (reference):** hypothesis - the race of the second Open `after_incremental` (`SW_RESTORE`) with a test `SW_MINIMIZE`; **confirmed** stderr `iconic_wait_failed` (`IsIconic=0`, `showCmd=1`). Repeated PASS (including × 3 by `8fb0cf5`) — is not proof of cause.
 
-**Синхронизация второго Open:** foreground `== child2` **не** годится (после первого Open child2 уже foreground). Test-only счётчик `APPTRAVERSE_WC_FOCUS_APPLY_COUNT_FILE` в demo `after_incremental` (без env — no-op); acceptance ждёт count `1` → второй Open → count `2`, затем minimize / третий Open / restore.
+**Synchronization of the second Open:** foreground `== child2` **not** test-only counter (after the first Open child2 is already foreground `APPTRAVERSE_WC_FOCUS_APPLY_COUNT_FILE` demo `after_incremental` (without env - no-op); acceptance awaits count `1` Second Open → Count `2`, then minimize / third open / restore.
 
 **Negative test:** subprocess `missing_primary_text_fatal`.
 
-**Проверки (2026-10-31):** acceptance ×5 + `ui_control_materialization` после counter-sync; Android/Web не перезапускались (demo env-hook only).
+**Checks (2026-10-31):** acceptance ×5 + `ui_control_materialization` after counter-sync, Android/Web did not restart (demo env-hook only).
 
-**NEXT:** **P3.T3.A** — Android lifecycle/save (не начинать).
+**NEXT:** **P3.T3.A** — Android Lifecycle/Save (Do Not Start)
 
 ---
 
@@ -3460,19 +3460,19 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base (lease):** `9db1fcdc6a6bc2a24cbaefef626c9ac6754951d3` (**P3.T3.A1R3 PASS**).
 
-**Scope:** один E2E на `Aether_NDK_Smoke_x86_64` (Android 14): после initial publication — UiAutomator tap **Row B** → mirror selection; tap **Apply** → activity title **Applied**, Apply disabled, selection сброшен. Без прямой мутации model/mirror из Java/JNI и без второй publication-очереди.
+**Scope:** one E2E at a time `Aether_NDK_Smoke_x86_64` (Android 14): After initial publication - UiAutomator tap **Row B** → mirror selection; tap **Apply** → activity title **Applied**, No direct model/mirror mutation from Java/JNI and no second publication queue.
 
-**Маршрут команды:** `View.OnClickListener` (UI thread) → JNI `nativeOnListSelection` / `nativeOnPushButtonClick` → `AndroidListContainerPresenter::HandleRowClickFromJava` / `AndroidPushButtonPresenter` → `UiListContainerPresenter::SubmitListRowSelectionChangedFromUi` / `UiPushButtonPresenter::NotifyClickedFromUi` → `ModelObjectProxy::Invoke` → model thread Event → incremental publication → `NativeUiBridge.onNativePublication` (main looper) → `ApplicationUiSession::ApplyStructural` → `OnModelChanged` → `SyncFromMirror` / `SyncTitleFromMirror`.
+**Team routing:** `View.OnClickListener` (UI thread) → JNI `nativeOnListSelection` / `nativeOnPushButtonClick` → `AndroidListContainerPresenter::HandleRowClickFromJava` / `AndroidPushButtonPresenter` → `UiListContainerPresenter::SubmitListRowSelectionChangedFromUi` / `UiPushButtonPresenter::NotifyClickedFromUi` → `ModelObjectProxy::Invoke` → model thread Event → incremental publication → `NativeUiBridge.onNativePublication` (main looper) → `ApplicationUiSession::ApplyStructural` → `OnModelChanged` → `SyncFromMirror` / `SyncTitleFromMirror`.
 
-**Исправление (library):** при повторном `SetPresentationRoot` (новый Activity/content root в том же процессе) presenters держали global refs на снятые views — `AndroidApplicationHost::SetPresentationRoot` вызывает `ApplicationUiSession::RemountPresentation()` (`UnloadPresenters` + `InitializePresenters`, те же presenter identities). Shell: `Theme.Material.Light` (action bar), чтобы `setActivityTitle` от window presenter был виден в UiAutomator.
+**Correction (library):** repeated `SetPresentationRoot` (new Activity/content root in the same process) presenters kept global refs on filmed views — `AndroidApplicationHost::SetPresentationRoot` trigger `ApplicationUiSession::RemountPresentation()` (`UnloadPresenters` + `InitializePresenters`, same presenter identities. Shell: `Theme.Material.Light` (action bar) in order to `setActivityTitle` the window presenter was visible in the UiAutomator.
 
-**Тест:** `ListApplyInputInstrumentedTest` + прежние ColdLoadLabel / InitialPublicationLabel / InitialUi — **4/4 PASS**.
+**Test:** `ListApplyInputInstrumentedTest` ColdLoadLabel / InitialPublicationLabel / InitialUi — **4/4 PASS**.
 
-**Регрессии (incremental Debug, 2026-10-31):** §W2 восемь + presenter_load_order, application_ui_session, application_model_runtime, application_contract_headless, checkpoint cycle/rehydration, model_persistence, object_clone, object_origin_facet, origin disk roundtrip/matrix; WASM MinimalApp Web5R1 + presenter lifecycle + WindowCatalog smoke — **PASS**.
+**Regression (incremental Debug, 2026-10-31):** §W2 eight + presenter_load_order, application_ui_session, application_model_runtime, application_contract_headless, checkpoint cycle/rehydration, model_persistence, object_clone, object_origin_facet, origin disk roundtrip/matrix; WASM MinimalApp Web5R1 + presenter life + WindowCatalog smoke - — **PASS**.
 
-**Не начиналось:** полный Android lifecycle/save, Linux/macOS/iOS.
+**It didn't start:** full Android lifecycle/save, Linux/macOS/iOS.
 
-**NEXT:** **P3.T3.A** — Android lifecycle/save slice (не начинать).
+**NEXT:** **P3.T3.A** — Android Lifecycle/Save Slice (Do Not Start)
 
 ---
 
@@ -3480,25 +3480,25 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ## P3.T3.A1R3 — Graph load architecture (2026-10-31) — PASS
 
-**Base (lease):** `23b6e8e66dc9a7c2da95fe065089e153868c8ac4` (**P3.T3.A1R2 IN_PROGRESS**). Контроль: `ad95a14`, `2342029`.
+**Base (lease):** `23b6e8e66dc9a7c2da95fe065089e153868c8ac4` (**P3.T3.A1R2 IN_PROGRESS**). Control: `ad95a14`, `2342029`.
 
-**Старая проблема:** v6/v6r1/v6r2 добавляли в `Domain` очередь `pending_stored_layers` / `loading_root_ids`, завершение в деструкторе `LoadRootScope` после вычисления результата и 8-проходный `HydrateInjectedPublicationGraph`. Метки `cycle_detector` переживали освобождённый экземпляр с тем же ObjId (новый объект пропускал слои), а `Serializer<ObjPtr>` сбрасывал `cached_` до `LoadRoot`, поэтому повторное чтение ссылки пересоздавало живой объект. Под cdb подтверждён UB в v6 `CompletePendingStoredLayersFor` (итератор `unordered_map` через reentrant `LoadRoot`) — ~30% `0xC0000005` headless. v6r2 CPM фактически не применялся (patch cache по именам), поэтому FAIL @561 на v6r2 **не** атрибутирован.
+**The old problem:** v6/v6r1/v6r2 was added to `Domain` line `pending_stored_layers` / `loading_root_ids`, completion in the destructor `LoadRootScope` after calculating the result and the 8-pass `HydrateInjectedPublicationGraph`. Marks `cycle_detector` experienced a released instance with the same ObjId (the new object skipped layers), and `Serializer<ObjPtr>` drop off `cached_` before `LoadRoot`, so re-reading the link recreated a living object. Cdb confirmed UB in v6 `CompletePendingStoredLayersFor` (literator `unordered_map` reentrant `LoadRoot`) — ~30% `0xC0000005` headless. v6r2 CPM wasn't actually applied (patch cache by name), so FAIL @561 on v6r2 **not** attributed.
 
-**Новый контракт:** один `DomainGraph::LoadRoot` строит весь eager граф (циклы разрешаются через `Find` на частично построенный экземпляр); корневой `ae::Ptr` владеет графом, `Domain` — только weak. Метки загрузки принадлежат экземпляру: `LoadRoot` перед `ConstructObj` снимает метки ObjId. Ошибка обязательного слоя — `LoadRoot` error → `InitialPublicationLoadStage::LoadRoot`, `root` пуст, presenters не создаются. Structural apply перечитывает слои в живые mirror-экземпляры (`LoadExistingObject` с проверкой каждого), identity presenters/controls сохраняется. Обычный Load держит `cached_` живого экземпляра → unsaved changes и identity сохраняются. Lazy prefab/closed окна не загружаются.
+**New contract:** single `DomainGraph::LoadRoot` builds the entire eager graph (cycles are allowed through `Find` on a partially constructed specimen; the root `ae::Ptr` he owns the count, `Domain` — The download tags belong to the copy: `LoadRoot` beforehand `ConstructObj` it removes ObjId tags. Compulsory layer error — `LoadRoot` error → `InitialPublicationLoadStage::LoadRoot`, `root` empty, presenters are not created. Structural apply re-reads the layers into live mirror instances (`LoadExistingObject` with verification of each, the identity presenters/controls is saved `cached_` unsaved changes and identity are saved. Lazy prefab/closed windows do not load.
 
-**Заменено:** удалены `aether-objects-cold-load-root-flush-v6`, `-reset-object-load-state-v6r1`, `-deferred-load-completion-v6r2`; добавлен **`aether-objects-graph-load-instance-identity.patch`** (`DomainCycleDetector::Remove`, `cycle_detector.Remove(obj_id)` в `LoadRoot`, `cached_` reset только для lazy/invalid). Цепочка — **15 patches** списком `APPTRAVERSE_AETHER_OBJECTS_PATCH_NAMES` в `cmake/aether_version.cmake`; `verify-aether-patch-chain.sh` читает его же. App: удалены `HydrateInjectedPublicationGraph`, `FlushIncompleteStoredLayers` в `LoadApplication`, `MandatoryLayersPending` / `FinalFindRoot` / `LoadExistingObject` stages, `InitialPublicationPayloadRemoveLayer`, `FormatDomainStorageClasses`.
+**Replaced:** removed `aether-objects-cold-load-root-flush-v6`, `-reset-object-load-state-v6r1`, `-deferred-load-completion-v6r2`; added **`aether-objects-graph-load-instance-identity.patch`** (`DomainCycleDetector::Remove`, `cycle_detector.Remove(obj_id)` into `LoadRoot`, `cached_` reset only for lazy/invalid — **15 patches** list `APPTRAVERSE_AETHER_OBJECTS_PATCH_NAMES` into `cmake/aether_version.cmake`; `verify-aether-patch-chain.sh` it reads the same. App: deleted `HydrateInjectedPublicationGraph`, `FlushIncompleteStoredLayers` into `LoadApplication`, `MandatoryLayersPending` / `FinalFindRoot` / `LoadExistingObject` stages, `InitialPublicationPayloadRemoveLayer`, `FormatDomainStorageClasses`.
 
-**Тесты (в существующих):** `minimal_app_headless` — cold load: общие ссылки `row_list`, цикл window↔presenter, presenter→button identity, label; auxiliary lazy не загружен; auxiliary list selection presenter→proxy→Event→publication, mirror==model, identity presenter. `application_ui_session` — corrupt mandatory layer и отсутствующий обязательный объект отказывают до presenters. `checkpoint_load_rehydration` — saved → unsaved → повторный LoadRoot (identity + change).
+**Tests (in existing):** `minimal_app_headless` — Cold load: Common links `row_list`, window ⁇ presenter, presenter→button identity, label; auxiliary lazy not loaded; auxiliary list selection presenter→proxy→Event→publication, mirror==model, identity presenter. `application_ui_session` — Corrupt mandatory layer and missing mandatory object refuse to presenters. `checkpoint_load_rehydration` — Save → Unsaved → Repeated LoadRoot (identity + change)
 
-**Проверки (incremental Debug, `apptraverse-wt-web5`, 2026-10-31) — PASS:**
-- `verify-aether-patch-chain.sh` — 15 patches на pin `79283b6`; Win/WASM/Android CPM `aether-objects/2915` содержат `cycle_detector.Remove(obj_id)`, без `pending_stored_layers`.
-- Win (`win64-ninja-msvc-debug`): §W2 восемь (win_ui_command_routing, win_ui_native_push_button, win_application_host, minimal_app_win32_acceptance, window_catalog_win32_acceptance, minimal_app_headless, window_catalog_headless, ui_control_materialization), presenter_load_order, application_ui_session, application_model_runtime, application_contract_headless, checkpoint_load_cycle_persistence, checkpoint_load_rehydration, model_persistence, object_clone, object_origin_facet; CTest `apptraverse_object_origin_disk_roundtrip_test` + `apptraverse_object_origin_disk_matrix`. Повторы: minimal_app_headless 20/20, window_catalog_headless / checkpoint_load_rehydration / minimal_app_win32_acceptance 10/10. Сборки `win32_minimal_app`, `win32_minimal_app_load_only`.
+**Inspections (incremental Debug, `apptraverse-wt-web5`, 2026-10-31) — PASS:**
+- `verify-aether-patch-chain.sh` — - 15 patches on the pin `79283b6`; Win/WASM/Android CPM `aether-objects/2915` contain `cycle_detector.Remove(obj_id)`, without `pending_stored_layers`.
+- Win (`win64-ninja-msvc-debug`): §W2 eight (win_ui_command_routing, win_ui_native_push_button, win_application_host, minimal_app_win32_acceptance, window_catalog_win32_acceptance, minimal_app_headless, window_catalog_headless, ui_control_materialization), presenter_load_order, application_ui_session, application_model_runtime, application_contract_loadless, check_cycle_persence, minimal_acceptance_acceptance, minimal_app_app_control_headpoint, CT_conductor, presenter_cond_conduct_conductor, CT_conduct_conduct_conductor, CT_conduct_conduct_conductor, CT_computer_conduct_cond_conduct_conductor, CT_conduct_conduct_cond_conduct_conduct_cond_conduct_computer_cons_cons_conduct_computer_computer_computer_computer_computer_computer_computer_computer_computer_cond_computer_computer_computer_computer_computer_computer_cons_computer_objection_cond_cons_cond_cond_computer_computer_computer_computer_computer_computer_objection_computer_computer_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_objection_object `apptraverse_object_origin_disk_roundtrip_test` + `apptraverse_object_origin_disk_matrix`. Repeats: minimal_app_headless 20/20, window_catalog_headless / checkpoint_load_rehydration / minimal_app_win32_acceptance 10/10 `win32_minimal_app`, `win32_minimal_app_load_only`.
 - WASM (`wasm-ninja-debug`): `wasm_minimal_app_browser_smoke.py` (8766), `wasm_web_presenter_lifecycle_test.py` (8770), `wasm_window_catalog_browser_smoke.py` (8785).
-- Android (`Aether_NDK_Smoke_x86_64`, Android 14, `connectedDebugAndroidTest` без clean): `ColdLoadLabelInstrumentedTest`, `InitialPublicationLabelInstrumentedTest`, `InitialUiInstrumentedTest` — 3/3.
+- Android (`Aether_NDK_Smoke_x86_64`, Android 14, `connectedDebugAndroidTest` without clean): `ColdLoadLabelInstrumentedTest`, `InitialPublicationLabelInstrumentedTest`, `InitialUiInstrumentedTest` — 3/3.
 
-**Не прогонялось:** полный CTest, `win64-vs2022`.
+**It didn't go away:** full CTest, `win64-vs2022`.
 
-**NEXT:** **P3.T3.A2** — Android input (не начинать).
+**NEXT:** **P3.T3.A2** — Android input (do not start)
 
 ---
 
@@ -3508,26 +3508,26 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base (lease):** `751c14e5d8aa645feb47b38783a2a6ec646c1b4d` (**P3.T3.A1R1 PASS**).
 
-**Дефекты до исправления:**
-- `HydrateInjectedPublicationGraph` / `TryLoadInitialPublication` возвращали успех после 8 проходов при непустой `pending_stored_layers` (обязательная загрузка не завершена).
-- `CompleteAllPendingStoredLayers` делал `snapshot` + `layers.clear()` — при `TryLoadStoredLayer` ошибке mid-loop необработанный хвост pending терялся вместе с очередью.
-- `TryLoadStoredLayer` — `assert(layer && layer->load)` на повреждённых/неизвестных class id в corrupt publication tests (abort вместо controlled fail).
-- Catalog smoke (`tools/wasm_window_catalog_browser_smoke.py`) был приведён к polling/`data-apptraverse-control-id` и не совпадал с опубликованным shell adapter (`#catalog-title`, `data-control-id`, пустой список, 4 кнопки).
+**Defects before correction:**
+- `HydrateInjectedPublicationGraph` / `TryLoadInitialPublication` they returned to success after 8 passes `pending_stored_layers` (Mandatory loading has not been completed).
+- `CompleteAllPendingStoredLayers` did `snapshot` + `layers.clear()` — at `TryLoadStoredLayer` in the mid-loop error, the raw tail of pending was lost along with the queue.
+- `TryLoadStoredLayer` — `assert(layer && layer->load)` for damaged / unknown class id in corrupt publication tests (abort instead of controlled fail).
+- Catalog smoke (`tools/wasm_window_catalog_browser_smoke.py`) was brought to the polling/`data-apptraverse-control-id` and did not coincide with the published shell adapter (`#catalog-title`, `data-control-id`, blank list, 4 buttons.
 
 **Fix (shipping):**
-- **`aether-objects-deferred-load-completion-v6r2.patch`** (поверх v6+v6r1): reentrant-safe `CompleteAllPendingStoredLayers` (work snapshot без wipe pending); `TryLoadStoredLayer` fail-closed без assert для missing factory (defer, не abort).
-- **App:** `TryLoadInitialPublication` — после финального `FlushIncompleteStoredLayers` отказ при `HasIncompleteStoredLayers()` → `MandatoryLayersPending`; helpers `InitialPublicationPayloadReplaceLayerBytes` / `RemoveLayer` / `RemoveObjectLayers`; regression tests в `application_ui_session_test` (corrupt deferred layer + mandatory incomplete до presenters); cached-state rehydration через повторный `LoadRoot` same ObjId в `checkpoint_load_rehydration_test`.
-- **Catalog smoke:** восстановлен контракт P3.2a (`window_catalog_shell.html`), без `wait_for_timeout` polling.
+- **`aether-objects-deferred-load-completion-v6r2.patch`** (over v6+v6r1): reentrant-safe `CompleteAllPendingStoredLayers` (work snapshot without wipe pending); `TryLoadStoredLayer` Fail-closed without assert for missing factory (defer, not abort).
+- **App:** `TryLoadInitialPublication` — - after the final `FlushIncompleteStoredLayers` abandonment `HasIncompleteStoredLayers()` → `MandatoryLayersPending`; helpers `InitialPublicationPayloadReplaceLayerBytes` / `RemoveLayer` / `RemoveObjectLayers`; regression tests in `application_ui_session_test` (corrupt deferred layer + mandatory incomplete to presenters); cached-state rehydration `LoadRoot` the same ObjId in `checkpoint_load_rehydration_test`.
+- **Catalog smoke:** p3.2a contract reinstated (`window_catalog_shell.html`), without `wait_for_timeout` polling.
 
-**Æther patches (16, без diag):** 14 baseline + **v6** + **v6r1** + **v6r2**; `cmake/scripts/verify-aether-patch-chain.sh` — `work.emplace_back` + queue fix.
+**Æther patches (16, no diag):** 14 baseline + **v6** + **v6r1** + **v6r2**; `cmake/scripts/verify-aether-patch-chain.sh` — `work.emplace_back` + queue fix.
 
-**Проверки (incremental Debug, `apptraverse-wt-web5`, 2026-10-31):** **PASS** — `apptraverse_application_ui_session_test` (в т.ч. corrupt/mandatory publication до presenters), `apptraverse_checkpoint_load_rehydration_test`, subset §A1R1 Win/Headless/Object Core (ui_session, checkpoint rehydration, model_persistence, application_contract_headless, application_model_runtime, object_clone). **FAIL / не зелёный полный §A1R1:** `apptraverse_minimal_app_headless_test` — `TestMinimalAppAuxiliaryCloseOpenHeadless` @561 (`UiAuxiliaryRowList` selection sync после structural apply; **воспроизводится только с v6r2 queue fix**, на `751c14e` **PASS**); `apptraverse_object_origin_disk_matrix` (disk roundtrip matrix, отдельная диагностика). **Не прогонялись в этой итерации:** Android 3 instrumented, WASM catalog serve `8785`, полный §W2 восемь.
+**Inspections (incremental Debug, `apptraverse-wt-web5`, 2026-10-31):** **PASS** — `apptraverse_application_ui_session_test` (Including corrupt/mandatory publication to presenters), `apptraverse_checkpoint_load_rehydration_test`, subset §A1R1 Win/Headless/Object Core (ui_session, checkpoint rehydration, model_persistence, application_contract_headless, application_model_runtime, object_clone). **FAIL / not green complete §A1R1:** `apptraverse_minimal_app_headless_test` — `TestMinimalAppAuxiliaryCloseOpenHeadless` @561 (`UiAuxiliaryRowList` selection sync after structural application; **it only plays with v6r2 queue fix**, on `751c14e` **PASS**); `apptraverse_object_origin_disk_matrix` (Disk roundtrip matrix, separate diagnosis). **Didn't run in this iteration:** Android 3 instrumented, WASM catalog serve `8785`, full §W2 eight.
 
-**Отложено (не в shipping v6r2):** bool-API `Flush/Ensure/Complete*` и явный `LoadRoot` finalize до return — регрессия `minimal_app_headless_test` auxiliary structural sync; отдельный follow-up.
+**Delayed (not in shipping v6r2):** bool-API `Flush/Ensure/Complete*` explicit `LoadRoot` Finalize to Return - Regression `minimal_app_headless_test` auxiliary structural sync; separate follow-up.
 
-**PASS:** не выставлен — полный §A1R1 regression + Android/WASM smoke не зелёные.
+**PASS:** §A1R1 regression + Android/WASM smoke is not green.
 
-**NEXT:** завершить A1R2 (auxiliary sync + оставшиеся прогоны) → затем **P3.T3.A2** (не начинать).
+**NEXT:** complete A1R2 (auxiliary sync + remaining runs **P3.T3.A2** (don't start).
 
 ---
 
@@ -3537,19 +3537,19 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 **Base:** `de3c5a3a5f29eb22560952133cc82da9472d2cf2` (Web2R1).
 
-**Дефекты до исправления (воспроизводились lifecycle regression):**
-- `ReleaseOwnedEmvalHandle` → `Emval.decref` (нет в SDK **3.1.64**) — emval count не возвращался к baseline;
-- `replaceWith(cloneNode(false))` на unbind — пустая DOM-копия control + живые listeners на исходном элементе.
+**Defects before correction (lifecycle regression played):**
+- `ReleaseOwnedEmvalHandle` → `Emval.decref` (Not in SDK **3.1.64**) — emval count does not return to baseline;
+- `replaceWith(cloneNode(false))` unbind is an empty DOM copy of control + live listeners on the source element.
 
-**Fix:** `emscripten::val::take_ownership` в `web_ui_dom_em.cpp`; bind/unbind хранит функции на элементе (`__apptraversePushClick` / list click+dblclick), `OnUnload`: `removeEventListener` → `RemoveDomNode` → `ReleaseOwnedEmvalHandle`; window — shared `RemoveDomNode`.
+**Fix:** `emscripten::val::take_ownership` into `web_ui_dom_em.cpp`; bind/unbind stores functions on an element (`__apptraversePushClick` / list click+dblclick), `OnUnload`: `removeEventListener` → `RemoveDomNode` → `ReleaseOwnedEmvalHandle`; window — shared `RemoveDomNode`.
 
-**Teardown order:** multipass unload — children (button/list) до parent window; session dtor → `UnloadPresenters` descending.
+**Teardown order:** multipass unload - children (button/list) to parent window; session dtor `UnloadPresenters` descending.
 
-**Regression:** `apptraverse_web_presenter_lifecycle_test` (WASM) + `tools/wasm_web_presenter_lifecycle_test.py` — capture client/button/list, destroy `ApplicationUiSession`, DOM absent, detached client без control-копий, stale events без proxy work, второй цикл без дубликатов, `Module.count_emval_handles()` → baseline (mount borrow неизменен).
+**Regression:** `apptraverse_web_presenter_lifecycle_test` (WASM) + `tools/wasm_web_presenter_lifecycle_test.py` — capture client/button/list, destroy `ApplicationUiSession`, DOM absent, detached client without control copies, stale events without proxy work, second cycle without duplicates, `Module.count_emval_handles()` baseline (mount borrow unchanged)
 
-**Проверки (incremental Debug):** lifecycle browser **PASS** (`serve_wasm.py` `:8770`); `wasm_minimal_app_browser_smoke.py` **PASS**; catalog initial smoke **PASS** (`8785`); §Web2R1 Win/Headless восемь регрессий + load-order/ui_session — **PASS**.
+**Checks (incremental Debug):** lifecycle browser **PASS** (`serve_wasm.py` `:8770`); `wasm_minimal_app_browser_smoke.py` **PASS**; catalog initial smoke **PASS** (`8785`); §Web2R1 Win/Headless eight regressions + load-order/ui_session - — **PASS**.
 
-**Limits (unchanged):** full `WebApplicationHost` shutdown / browser persistence — не в scope R2.
+**Limits (unchanged):** full `WebApplicationHost` Shutdown/browser persistence is not in scope R2.
 
 **NEXT:** **P3.T3.Web3** — browser storage save + cold reload MinimalApp.
 
@@ -3559,17 +3559,17 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ## P3.T3.Web2R1 — mandatory graph contract (2026-10-30) — PASS
 
-**Base:** `d5ea6986ebaeed1714a9789ba1e1caeff50c557d` (исторический Web2 PASS сохранён).
+**Base:** `d5ea6986ebaeed1714a9789ba1e1caeff50c557d` (Historical Web2 PASS saved)
 
-**ReadyForPresentation:** `UiPushButtonPresenter` / `UiListContainerPresenter` — только `window_presenter->presentation_loaded`; Web child presenters без override; `WebDesktopWindowPresenter` без отдельного readiness (инварианты на `OnLoad` + `WebApplicationHost::HandlePublicationOnMainThread` mount).
+**ReadyForPresentation:** `UiPushButtonPresenter` / `UiListContainerPresenter` — only `window_presenter->presentation_loaded`; Web child presenters without override; `WebDesktopWindowPresenter` without separate readiness (invariants on the `OnLoad` + `WebApplicationHost::HandlePublicationOnMainThread` mount).
 
-**InitializeNewPresenters:** multipass сохранён; финальный `assert` заменён на `WriteFatalStderr` + `abort` для live presenter без `presentation_loaded`.
+**InitializeNewPresenters:** Multipass retained; final `assert` substituted `WriteFatalStderr` + `abort` live presenter without `presentation_loaded`.
 
-**Silent skips removed:** Web `SyncFromMirror` / geometry / title (обязательные links после load); `WireMinimalAppControlContext`, `MinimalApplyButton::HandlePushButtonClicked`, `MinimalAppList::HandleListRowActivated`; инварианты в `PrepareMinimalApplicationForRun`.
+**Silent skips removed:** Web `SyncFromMirror` / geometry / title (required links after load); `WireMinimalAppControlContext`, `MinimalApplyButton::HandlePushButtonClicked`, `MinimalAppList::HandleListRowActivated`; invariants in `PrepareMinimalApplicationForRun`.
 
-**E2E:** `wasm_minimal_app_browser_smoke.py` — после выбора строки `expect` `aria-selected` до Apply/activation.
+**E2E:** `wasm_minimal_app_browser_smoke.py` — - after selecting a line `expect` `aria-selected` before Apply/activation.
 
-**Проверки (incremental Debug):** `apptraverse_presenter_load_order_test`, `apptraverse_application_ui_session_test`; §W2 Win/Headless восемь регрессий — **PASS** (`window_catalog_win32_acceptance_test` — **PASS** на повторе); `win32_minimal_app` / `win32_minimal_app_load_only` — **build PASS**; WASM `web_minimal_app` + `wasm_minimal_app_browser_smoke.py` — **PASS**; `web_window_catalog_demo` + catalog initial smoke — **PASS** (`8785` serve).
+**Checks (incremental Debug):** `apptraverse_presenter_load_order_test`, `apptraverse_application_ui_session_test`; §W2 Win/Headless eight regressions — **PASS** (`window_catalog_win32_acceptance_test` — **PASS** on repetition); `win32_minimal_app` / `win32_minimal_app_load_only` — **build PASS**; WASM `web_minimal_app` + `wasm_minimal_app_browser_smoke.py` — **PASS**; `web_window_catalog_demo` + catalog initial smoke — **PASS** (`8785` serve).
 
 ---
 
@@ -3579,27 +3579,27 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 | --- | --- | --- |
 | Merge serialization-surfaces + application-versioning | **`4848402`** | **DONE** |
 | **U1** — `apptraverse_window_catalog_model_test` Release + CTest | **`8835d26`** | **PASS** |
-| **U2** — `win32_window_catalog_demo` ручной сценарий | incremental build, без кода | **manual PASS** (не full regression) |
+| **U2** — `win32_window_catalog_demo` hand-script | Incremental build, without code | **manual PASS** (not full regression) |
 | **U3** — PLAN/PROGRESS sync | doc-only | **PASS** (commit U3) |
-| **U4** — аудит объединённой архитектуры | [unified-architecture-audit.md](../integration/unified-architecture-audit.md) | **PASS** (audit-only) |
-| **U5.1** — shutdown-save → exit code | **`8c863bc`**, CTest 65–67 | **PASS** (история) |
-| **P0** — канон + sync docs/rules | doc-only | **DONE** |
-| **P1.1** — удаление сети/replication | см. §P1.1 ниже | **PASS** (Debug build + model test; см. evidence) |
-| **P2.a** — единая загрузка checkpoint | см. §P2.a ниже | **PASS** |
-| **P2.b** — MinimalApp без runtime Stabilize | см. §P2.b ниже | **PASS** |
-| **P2.d.1** — checkpoint `BinaryArchive` | **`6676f7d`**, §P2.d.1 | **PASS (исторически; superseded)** |
-| **P2.d.1R.1** — MinimalApp без sidecar | **`9f1d0a7`**, §P2.d.1R.1 | **PASS** |
-| **P2.d.1R.2a** — WindowCatalog без sidecar | **`93a18dc`**, §P2.d.1R.2a | **PASS** |
-| **P2.X1** — обязательный граф UI, assert side effects | **`51ecd2b`**, §P2.X1 | **PASS** |
-| **P2.d.1R.2b.1** — persistence tests без checkpoint | **`63d3b18`**, §P2.d.1R.2b.1 | **PASS** |
+| **U4** — Audit of the unified architecture | [unified-architecture-audit.md](../integration/unified-architecture-audit.md) | **PASS** (audit-only) |
+| **U5.1** — shutdown-save → exit code | **`8c863bc`**, CTest 65–67 | **PASS** (History) |
+| **P0** — Canon + sync docs/rules | doc-only | **DONE** |
+| **P1.1** — Removal of the network/replication | see §P1.1 below | **PASS** (Debug build + model test; see evidence) |
+| **P2.a** — - Single boot checkpoint | see §P2.a below | **PASS** |
+| **P2.b** — MinimalApp without runtime Stabilize | see §P2.b below | **PASS** |
+| **P2.d.1** — checkpoint `BinaryArchive` | **`6676f7d`**, §P2.d.1 | **PASS (historically; superseded)** |
+| **P2.d.1R.1** — MinimalApp without sidecar | **`9f1d0a7`**, §P2.d.1R.1 | **PASS** |
+| **P2.d.1R.2a** — WindowCatalog without sidecar | **`93a18dc`**, §P2.d.1R.2a | **PASS** |
+| **P2.X1** — Required graph UI, assert side effects | **`51ecd2b`**, §P2.X1 | **PASS** |
+| **P2.d.1R.2b.1** — Persistence tests without checkpoint | **`63d3b18`**, §P2.d.1R.2b.1 | **PASS** |
 | **P2.d.1R.2b.2** — cycle/rehydration DomainGraph | **`bc4d03f`**, §P2.d.1R.2b.2 | **PASS** |
 | **P2.d.1R.2b.3a** — PresenterGraph DomainGraph | **`8ca6a23`**, §P2.d.1R.2b.3a | **PASS** |
 | **P2.d.1R.2b.3b.1** — Win HWND DomainGraph | **`3d85a31`**, §P2.d.1R.2b.3b.1 | **PASS** |
 | **P2.d.1R.2b.3b.2** — cross-process presenter storage | **`e750166`**, §P2.d.1R.2b.3b.2 | **PASS** |
 | **P2.d.1R.2b.4** — runtime_observer DomainGraph | **`90908ce`**, §P2.d.1R.2b.4 | **PASS** |
-| **P2.d.1R.2b.5** — удаление checkpoint API | **`15f1879`**, §P2.d.1R.2b.5 | **PASS** |
-| **P2.d.1R** — без отдельного persistent checkpoint | §P2.d.1R.2b.5 | **PASS** |
-| **P2.d.1R.2b** — миграция + удаление API | §P2.d.1R.2b.5 | **PASS** |
+| **P2.d.1R.2b.5** — Remove the checkpoint API | **`15f1879`**, §P2.d.1R.2b.5 | **PASS** |
+| **P2.d.1R** — Without a separate persistent checkpoint | §P2.d.1R.2b.5 | **PASS** |
+| **P2.d.1R.2b** — Migration + Removal of the API | §P2.d.1R.2b.5 | **PASS** |
 | **P2.d.2.1** — structural envelope BinaryArchive | **`d8e0094`**, §P2.d.2.1 | **PASS** |
 | **P2.d.2.2** — graph payload BinaryArchive | **`bae3106`**, §P2.d.2.2 | **PASS** |
 | **P2.d.2.2R** — NDEBUG-safe graph decode/apply | **`a6fa412`**, §P2.d.2.2R | **PASS** |
@@ -3610,298 +3610,298 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 | **P2.d.2.5** — UiMirror BinaryArchive batch | **`bc247fe`**, §P2.d.2.5 | **PASS** |
 | **P2.d.2.6** — final UI publication audit | **`c3b709e`**, §P2.d.2.6 | **PASS** |
 | **P2.d.2** — UI publication wire | §P2.d.2.6 | **PASS** |
-| **P2.d** — штатная сериализация | §P2.d.2.6 | **PASS** |
+| **P2.d** — - Staff serialization | §P2.d.2.6 | **PASS** |
 | **P2.e.1R** — graph clone test: shared BACKING, cold + `Load(C)` | **`c23ec0a`**, §P2.e.1R | **PASS** (Debug: `apptraverse_object_clone_test`) |
-| **P2.e.1** — loaded graph Clone + const boundary; Save remap | **`a1a21f1`**, §P2.e.1 | **PASS** (remap; fixture до **P2.e.1R** не проверял lazy **C**) |
+| **P2.e.1** — loaded graph Clone + const boundary; Save remap | **`a1a21f1`**, §P2.e.1 | **PASS** (remap; fixture until **P2.e.1R** didn't check lazy **C**) |
 | **P2.e.2** — Node graph Clone + fresh history (`CanonicalClone`) | **`192a4b7`**, §P2.e.2 | **PASS** (Debug: `apptraverse_object_clone_test`, `apptraverse_model_persistence_test`, `apptraverse_application_contract_headless_test`) |
-| **P2.e.2R** — fresh history по remap-копиям (Obj→Node) | **`9bfbc9e`**, §P2.e.2R | **PASS** (Debug: `apptraverse_object_clone_test`, `apptraverse_model_persistence_test`) |
+| **P2.e.2R** — Fresh history on remap copies (Obj→Node) | **`9bfbc9e`**, §P2.e.2R | **PASS** (Debug: `apptraverse_object_clone_test`, `apptraverse_model_persistence_test`) |
 | **P2.e.3** — Clone unloaded dynamic Node child | **`cb4873c`**, §P2.e.3 | **PASS** (Debug: `apptraverse_object_clone_test`, `apptraverse_model_persistence_test`, `apptraverse_application_contract_headless_test`) |
 | **P2.e.4** — Presented window prefab clone + repeat origin | **`016c3a3`**, §P2.e.4 | **PASS** (Debug: `apptraverse_object_clone_test`, `apptraverse_application_contract_headless_test`) |
-| **P2.e.5** — WindowCatalog Add via prefab + S1 link | **`a5e4d6f`**, §P2.e.5 | **PASS** (model); MinSizeRel manual (без Z-order) **user confirmed** |
+| **P2.e.5** — WindowCatalog Add via prefab + S1 link | **`a5e4d6f`**, §P2.e.5 | **PASS** (MinSizeRel manual (without Z-order) **user confirmed** |
 | **P2.e.5R** — desktop Z-order S2 + Win32 restore | **`6c34008`**, §P2.e.5R | **PASS** (Debug/MinSizeRel: `apptraverse_window_catalog_model_test`); MinSizeRel manual Z-order **user confirmed PASS** |
-| **P2.f.1** — WindowCatalog BACKING+USER overlay (MinSizeRel) | §P2.f.1 | **PASS** (после **P2.f.1R**) |
-| **P2.f.1R** — W/V supply constants + MinSizeRel load_only embedded | §P2.f.1R | **PASS** — overlay test; MinSizeRel load_only два запуска **exit 0** |
+| **P2.f.1** — WindowCatalog BACKING+USER overlay (MinSizeRel) | §P2.f.1 | **PASS** (afterwards **P2.f.1R**) |
+| **P2.f.1R** — W/V supply constants + MinSizeRel load_only embedded | §P2.f.1R | **PASS** — - overlay test; MinSizeRel load_only two runs **exit 0** |
 | **P2.f.2** — `RunApplicationModelSession` (Load→Prepare→Run→Persist) | §P2.f.2 | **PASS** — `apptraverse_application_model_runtime_test`; demo targets build |
-| **P2.f.3** — embedded BACKING/USER через `RunEmbeddedApplicationModelSession` | §P2.f.3 | **PASS** — `TestEmbeddedModelSessionRoundTrip` |
-| **P2.f** — библиотечный lifecycle | §P2.f | **IN_PROGRESS** |
-| **P3.1a** — WindowCatalog common core/actions (без Win32 graph) | §P3.1a | **PASS** — `window_catalog_window_catalog_common`; model + overlay tests |
-| **P3.1b** — общая композиция graph builder; Windows/Headless adapters; Headless E2E | §P3.1b | **PASS** (win64-ninja-msvc-debug, локально) — `apptraverse_window_catalog_headless_test`; model + overlay tests; demos build. |
-| **P3.2a** — Web initial WindowCatalog chrome (mirror + DOM) | §P3.2a | **PASS (исторически `2c73b99`)** — smoke с ручным CPM cache `7295` (origin-facet append снят). **Актуально на `9d4edb2` + полная patch chain: smoke FAIL** (`LoadApplication id=1`) — см. **P3.T1**. |
-| **P3.2 (оставшееся)** — Web actions + persist | PLAN §P4 | **Перенесено в P4.C2/Web**; не DONE, не текущий NEXT |
-| **P3** — библиотечный template + controls, семь backend | PLAN §P3.T | **IN_PROGRESS**; прежние PASS не подтверждают новую цель |
-| **P3.T0** — границы и порядок template → catalog → admin | уточнение пользователя, 2026-10-28 | **DONE (doc-only)**; новых code PASS нет |
-| **P3.T1** — воспроизводимый Æther/WASM patch | §P3.T1 ниже | **PASS** — **14 baseline** + graph-load-instance-identity = **15 patches** (§P3.T3.A1R3; v6/v6r1/v6r2 удалены); nested Obj deseri no-op **только** `ae::Obj`; contract/ui_session + Win regressions + WASM smoke **PASS** (historical) |
-| **P3.T2a** — MinimalApp common builder + Headless session E2E | §P3.T2a ниже | **PASS** |
-| **P3.T2b** — нейтральные Window/List/Button contracts | §P3.T2b ниже | **PASS** — `SetUiListSelectionEvent`; `apptraverse_ui_control_materialization_test` |
-| **P3.T2** — минимальный template scope (T2a+T2b) | PLAN §P3.T | **PASS** |
-| **P3.T3.H** — Headless MinimalApp lifecycle/save/cold-load | §P3.T3.H ниже | **PASS** |
-| **P3.T3 / P3** — backend slices / библиотечный template | PLAN §P3.T | **IN_PROGRESS**; **NEXT P3.T3.W** |
-| **P4.C1 / P4.C2** — WindowCatalog как тонкий потребитель / семь E2E | PLAN §P4 | **TODO** |
-| **A1** — администрирование | PLAN §A1 | **TODO**, после P3 и P4 на всех семи backend |
-| **P2.e** — graph Clone prefab | §P2.e | **IN_PROGRESS** (полный lazy closure **TODO**; holder/title builder) |
-| **P2 (остальное)** | — | **IN_PROGRESS** |
+| **P2.f.3** — Embedded Backing/USER through `RunEmbeddedApplicationModelSession` | §P2.f.3 | **PASS** — `TestEmbeddedModelSessionRoundTrip` |
+| **P2.f** — - Library lifecycle | §P2.f | **IN_PROGRESS** |
+| **P3.1a** — WindowCatalog common core/actions (without Win32 graph) | §P3.1a | **PASS** — `window_catalog_window_catalog_common`; model + overlay tests |
+| **P3.1b** — graph builder; Windows/Headless adapters; Headless E2E | §P3.1b | **PASS** (win64-ninja-msvc-debug, locally) — `apptraverse_window_catalog_headless_test`; model + overlay tests; demos build. |
+| **P3.2a** — Web initial WindowCatalog chrome (mirror + DOM) | §P3.2a | **PASS (historically `2c73b99`)** — Smoke with hand-held CPM cache `7295` (origin-facet append removed). **Relevant on `9d4edb2` + full patch chain: smoke fail** (`LoadApplication id=1`) — - see. **P3.T1**. |
+| **P3.2 (remaining)** — Web actions + persist | PLAN §P4 | **Moved to P4.C2/Web**; not DONE, not the current NEXT |
+| **P3** — Library Template + Controls, Seven Backend | PLAN §P3.T | **IN_PROGRESS**; Previous PASS doesn't confirm new purpose |
+| **P3.T0** — Boundaries and order template → catalog → admin | user clarification, 2026-10-28 | **DONE (doc-only)**; There are no new PASS codes |
+| **P3.T1** — Reproduced Æther/WASM patch | §P3.T1 below | **PASS** — **14 baseline** + graph-load-instance-identity = **15 patches** (§P3.T3.A1R3; v6/v6r1/v6r2 deleted); nested Obj deseri no-op **only** `ae::Obj`; contract/ui_session + Win regressions + WASM smoke **PASS** (historical) |
+| **P3.T2a** — MinimalApp common builder + Headless session E2E | §P3.T2a below | **PASS** |
+| **P3.T2b** — Neutral Window/List/Button Contracts | §P3.T2b below | **PASS** — `SetUiListSelectionEvent`; `apptraverse_ui_control_materialization_test` |
+| **P3.T2** — Minimum template scope (T2a+T2b) | PLAN §P3.T | **PASS** |
+| **P3.T3.H** — Headless MinimalApp lifecycle/save/cold-load | §P3.T3.H below | **PASS** |
+| **P3.T3 / P3** — Backend Slices / Library Template | PLAN §P3.T | **IN_PROGRESS**; **NEXT P3.T3.W** |
+| **P4.C1 / P4.C2** — WindowCatalog as a thin consumer / seven E2E | PLAN §P4 | **TODO** |
+| **A1** — - administration | PLAN §A1 | **TODO**, After P3 and P4 on all seven backends |
+| **P2.e** — graph Clone prefab | §P2.e | **IN_PROGRESS** (full lazy closure **TODO**; holder/title builder) |
+| **P2 (rest)** | — | **IN_PROGRESS** |
 
-**Application scope:** Windows WindowCatalog **manual PASS** (U2, **`8835d26`** era); Headless и Web initial render — только в scope P3.1b/P3.2a. **Полный Web E2E, общий template на семи backend и cross-backend profile compatibility не заявляются**. Embedded **9D/9E** — перенесено в **P2** (template), не отдельная очередь.
+**Application scope:** Windows WindowCatalog **manual PASS** (U2, **`8835d26`** Headless and Web initial render in scope P3.1b/P3.2a only. **Full Web E2E, common template on seven backends and cross-backend profile compatibility are not claimed**. Embedded **9D/9E** — - moved to **P2** (Template, not a separate queue.
 
-**Открыто:** атомарность профиля и corrupt-checkpoint hardening **не** в scope прототипа; **U5.1** exit code — факт **`8c863bc`**, failure branch в CTest не инжектировался.
-
----
-
-## Перепланирование: сначала библиотечный template (2026-10-28)
-
-Основание — прямое уточнение пользователя после отчёта **`2c73b99`**. Новый порядок: **P3.T1 → P3.T2 → P3.T3.H/W/Web/A/L/M/I → P4.C1/C2 → A1**. Семь backend: Windows, Linux, macOS, Android, iOS/iPadOS (один), Web, Headless. Администрирование после первого non-Windows UI больше не является активным приоритетом: оно ждёт template и WindowCatalog на всех семи.
-
-В PLAN зафиксированы границы common/backend/application, независимый MinimalApp, переиспользование существующих runtime/session/proxy, platform lifecycle/storage hooks, критерии library controls и запрет копирования старого Surfaces runtime. Старые PASS сохранены как evidence отдельных сценариев; новый P3.T0 — только изменение плана.
-
-**WASM reproducibility (P3.T1):** pin `79283b6`, **14 patches** (без удалённого lazy #14). Lazy headless regression — **исправлено** в `d3b590d`. **WASM cold load (2026-10-29):** первый фатальный сбой — `Node::Load(v0)` аргумент **`base_`** (`ae::Obj&`, тот же ObjId): `Serializer<Obj>::Deseri` вызывал `DomainGraph::Load(Obj)` по storage при активном reader родительского Node S0, тогда как `Seri()` пишет только side-effect слои (inline bytes нет) → `Load(Obj)` version-walk оставался на **`missing_version (1000)`**. **Первый fix (577ae1f):** bypass при любом `reader != nullptr` для **всех** `T : ae::Obj` — **риск**: отсутствие inline bytes не отменяет загрузку базовых слоёв для производных типов (`LoadExistingObject`, `CaptureBaseStateInto` / `TryRebuildFromBaseAndReplay` → прямой `DomainGraph::Load`); **исполняемое воспроизведение регрессии не зафиксировано**, contract headless (**`TestPresentedWindowDistilledBaseReplay` первым**) **PASS** на `a3d056b`. **Уточнение patch:** no-op только для **`T == ae::Obj`** (`std::is_same_v`), иначе прежний `DomainGraph::Load`; hunk index **`dbeab19`** (post-13 chain). **Проверки (2026-10-29, incremental):** Win — `apptraverse_application_contract_headless_test` (в т.ч. **`TestNativeFrameReport`**: model 640×480 после pump, mirror sizes до publish), `apptraverse_application_ui_session_test`, catalog headless, clone, origin facet, model persistence, CTest disk roundtrip — **PASS**; WASM — `web_window_catalog_demo` + smoke **`WINDOW_CATALOG_INITIAL_RENDER_OK`** — **PASS** (исторический smoke PASS на broad fix сохранён отдельно; WASM **FAIL** при несовпадении patch hunk / неpatched CPM tree — не product regression).
+**Open:** atomic profile and corrupt-checkpoint hardening **not** in the scope of the prototype; **U5.1** exit code - a fact **`8c863bc`**, Failure branch in CTest was not injected.
 
 ---
 
-## P3.T1 — воспроизводимый Æther/WASM patch (2026-10-28, **PASS**)
+## Redevelopment: first library template (2026-10-28)
 
-**Pin (без изменений):** `79283b667cabf689da1059d618fe2a22abf51db4`.
+Basis - direct clarification of the user after the report **`2c73b99`**. The new order: **P3.T1 → P3.T2 → P3.T3.H/W/Web/A/L/M/I → P4.C1/C2 → A1**. Seven backends: Windows, Linux, macOS, Android, iOS/iPadOS (one), Web, Headless. Administration after the first non-Windows UI is no longer an active priority: it waits for template and WindowCatalog on all seven.
 
-**Patches (CMake `PATCHES`):** … → `emscripten-domain-include` → **`nested-obj-archive-deseri`** (**14** patches; lazy #14 **удалён** 2026-10-29).
+PLAN includes common/backend/application boundaries, independent MinimalApp, reuse of existing runtime/session/proxy, platform lifecycle/storage hooks, library controls criteria, and no copying of old Surfaces runtime. Old PASS is saved as evidence of individual scenarios; new P3.T0 is only a plan change.
 
-**Headless lazy fix (2026-10-29):** первый отказ — `ApplicationUiSession` initial mirror, `!window_prefab.is_loaded()`; prefab W/V materialized during bootstrap/distill save из-за #14 + eager `Node::Save` / LocalPersistent capture.
-
-**Проверки (2026-10-29, post-narrow):** `build/win64-ninja-msvc-debug` — `apptraverse_application_contract_headless_test`, `apptraverse_application_ui_session_test`, `apptraverse_window_catalog_headless_test`, `apptraverse_object_clone_test`, `apptraverse_object_origin_facet_test`, `apptraverse_model_persistence_test`, CTest **`apptraverse_object_origin_disk_roundtrip_test`** — **PASS**. `build/wasm-ninja-debug` — `web_window_catalog_demo` + `wasm_window_catalog_browser_smoke.py` — **PASS** (`WINDOW_CATALOG_INITIAL_RENDER_OK`, screenshot `docs/smoke_artifacts/window_catalog_web_initial.png`).
-
-**Root cause (catalog `id=1`):** `Node::Load(v0)` → **`dnv(base_)`** первым; `Serializer<ae::Obj>::Deseri` вызывал **`DomainGraph::Load(Obj)`** из storage при чтении Node S0 blob (reader активен), хотя **`Seri()`** для embedded `base_` не пишет inline bytes — только side-effect `Save`. Version-walk **`Load(Obj)`** без материализованных facet-слоёv → **`missing_version (1000)`** → фатальный `LoadStoredLayers` на Node S0. **`base`/`journal`** не достигались. Origin **`ae::Obj`/v1** missing в factory — отдельно, Ok.
-
-**Fix:** patch **`cmake/patches/aether-objects-nested-obj-archive-deseri.patch`** — при `reader != nullptr` no-op **только** для embedded **`ae::Obj`** (`Node::base_`); производные типы по-прежнему **`DomainGraph::Load`**. Contract test: **`TestNativeFrameReport`** — client width/height в model и mirror (lag до structural publish).
-
-**NEXT (исторически):** P3.T2 — закрыт срезом **P3.T2a** ниже.
+**WASM reproducibility (P3.T1):** pin `79283b6`, **14 patches** (Lazy headless regression (without lazy #14 — **corrected** into `d3b590d`. **WASM cold load (2026-10-29):** the first fatal failure — `Node::Load(v0)` argument **`base_`** (`ae::Obj&`, Same ObjId): `Serializer<Obj>::Deseri` trigger `DomainGraph::Load(Obj)` with active reader Node S0, while `Seri()` writes only side-effect layers (inline bytes no `Load(Obj)` version-walk stays on **`missing_version (1000)`**. **First fix (577ae1f):** bypass at any time `reader != nullptr` for **everyone** `T : ae::Obj` — **risk**: the absence of inline bytes does not cancel the loading of base layers for derivative types (`LoadExistingObject`, `CaptureBaseStateInto` / `TryRebuildFromBaseAndReplay` straight `DomainGraph::Load`); **executable reproduction of regression is not recorded**, contract headless (**`TestPresentedWindowDistilledBaseReplay` first**) **PASS** on `a3d056b`. **Clarification of patch:** no-op only for **`T == ae::Obj`** (`std::is_same_v`), otherwise the former `DomainGraph::Load`; hunk index **`dbeab19`** (post-13 chain). **Checks (2026-10-29, incremental):** Win — `apptraverse_application_contract_headless_test` (including. **`TestNativeFrameReport`**: Model 640×480 after pump, mirror sizes before publish), `apptraverse_application_ui_session_test`, catalog headless, clone, origin facet, model persistence, CTest disk roundtrip — **PASS**; WASM — `web_window_catalog_demo` + smoke **`WINDOW_CATALOG_INITIAL_RENDER_OK`** — **PASS** (Historic smoke PASS on wide fix saved separately; WASM **FAIL** the patch hunk/nonpatched CPM tree is not product regression.
 
 ---
 
-## P3.T2a — MinimalApp на application sessions (2026-10-29, **PASS**)
+## P3.T1 is a reproducible Æther/WASM patch (2026-10-28, **PASS**)
 
-**Scope:** `examples/minimal_app/common/minimal_app_graph_builder.*` (ComposePresentedWindow + frame 120/80/640/480); Windows overload → `WinDesktopWindowPresenter`; Headless `BuildHeadlessMinimalApplicationGraph` → stock `UiDesktopWindowPresenter`; Windows-only `minimal_app_lifecycle` в `examples/minimal_app/windows/`; CMake: `minimal_app_common` (только `apptraverse`), `minimal_app_headless`, MinimalApp при `APPTRAVERSE_BUILD_EXAMPLES OR BUILD_TESTING`.
+**Pin (unchanged):** `79283b667cabf689da1059d618fe2a22abf51db4`.
 
-**E2E:** `apptraverse_minimal_app_headless_test` — RAM distill bootstrap, `RunApplicationModelSession<MinimalApplication>`, `ApplicationModelRuntime`, `ApplicationUiSession`, `ModelObjectProxy`; model callback только сигналит kind (mutex/cv); **UI/main thread** — `TakePublishedCopy` → `ApplicationUiSession` / `ApplyStructural` → `NotifyPublicationConsumed`; `SubmitFrameFromNative` после initial apply → `ReportUiDesktopWindowFrameFromNativeEvent` на model thread; mirror lag до apply incremental; `RequestStop`/persist через `LoadPresentedWindow`/`SavePresentedWindow` (cold reload — **P3.T3.H**).
+**Patches (CMake `PATCHES`):** … → `emscripten-domain-include` → **`nested-obj-archive-deseri`** (**14** patches; lazy #14 **remotely** 2026-10-29).
 
-**Проверки (win64-ninja-msvc-debug):** `apptraverse_minimal_app_headless_test`, `apptraverse_application_contract_headless_test`, `apptraverse_application_model_runtime_test`, `apptraverse_application_ui_session_test`, `apptraverse_window_catalog_headless_test` — **PASS**; `win32_minimal_app`, `win32_minimal_app_load_only` — **build PASS** (link headless test без `apptraverse_ui_windows`).
+**Headless lazy fix (2026-10-29):** first refusal — `ApplicationUiSession` initial mirror, `!window_prefab.is_loaded()`; prefab W/V materialized during bootstrap/distill save due to #14+ eager `Node::Save` / LocalPersistent capture.
 
-**NEXT (исторически):** P3.T3.H — см. §P3.T3.H ниже.
+**Checks (2026-10-29, post-narrow):** `build/win64-ninja-msvc-debug` — `apptraverse_application_contract_headless_test`, `apptraverse_application_ui_session_test`, `apptraverse_window_catalog_headless_test`, `apptraverse_object_clone_test`, `apptraverse_object_origin_facet_test`, `apptraverse_model_persistence_test`, CTest **`apptraverse_object_origin_disk_roundtrip_test`** — **PASS**. `build/wasm-ninja-debug` — `web_window_catalog_demo` + `wasm_window_catalog_browser_smoke.py` — **PASS** (`WINDOW_CATALOG_INITIAL_RENDER_OK`, screenshot `docs/smoke_artifacts/window_catalog_web_initial.png`).
+
+**Root cause (catalog `id=1`):** `Node::Load(v0)` → **`dnv(base_)`** first; `Serializer<ae::Obj>::Deseri` trigger **`DomainGraph::Load(Obj)`** from storage when reading Node S0 blob (reader active), although **`Seri()`** embedded `base_` inline bytes – only side-effect `Save`. Version-walk **`Load(Obj)`** without materialized facet layers **`missing_version (1000)`** fatal `LoadStoredLayers` node S0. **`base`/`journal`** they didn't get there **`ae::Obj`/v1** Missing at the factory - separately, Ok.
+
+**Fix:** patch **`cmake/patches/aether-objects-nested-obj-archive-deseri.patch`** — at `reader != nullptr` no-op **only** embedded **`ae::Obj`** (`Node::base_`); derivative types still **`DomainGraph::Load`**. Contract test: **`TestNativeFrameReport`** — Client width/height in model and mirror (lag to structural publish)
+
+**NEXT (historically):** P3.T2 - Closed with a slice **P3.T2a** below.
+
+---
+
+## P3.T2a – MinimalApp at application sessions (2026-10-29, **PASS**)
+
+**Scope:** `examples/minimal_app/common/minimal_app_graph_builder.*` (ComposePresentedWindow + frame 120/80/640/480); Windows overload → `WinDesktopWindowPresenter`; Headless `BuildHeadlessMinimalApplicationGraph` → stock `UiDesktopWindowPresenter`; Windows-only `minimal_app_lifecycle` into `examples/minimal_app/windows/`; CMake: `minimal_app_common` (only `apptraverse`), `minimal_app_headless`, MinimalApp at `APPTRAVERSE_BUILD_EXAMPLES OR BUILD_TESTING`.
+
+**E2E:** `apptraverse_minimal_app_headless_test` — RAM distill bootstrap, `RunApplicationModelSession<MinimalApplication>`, `ApplicationModelRuntime`, `ApplicationUiSession`, `ModelObjectProxy`; Model callback only signals kind (mutex/cv); **UI/main thread** — `TakePublishedCopy` → `ApplicationUiSession` / `ApplyStructural` → `NotifyPublicationConsumed`; `SubmitFrameFromNative` after initial application `ReportUiDesktopWindowFrameFromNativeEvent` on model thread; mirror lag to apply incremental; `RequestStop`/persist through `LoadPresentedWindow`/`SavePresentedWindow` (cold reload — **P3.T3.H**).
+
+**Checks (win64-ninja-msvc-debug):** `apptraverse_minimal_app_headless_test`, `apptraverse_application_contract_headless_test`, `apptraverse_application_model_runtime_test`, `apptraverse_application_ui_session_test`, `apptraverse_window_catalog_headless_test` — **PASS**; `win32_minimal_app`, `win32_minimal_app_load_only` — **build PASS** (link headless test `apptraverse_ui_windows`).
+
+**NEXT (historically):** P3.T3.H – see §P3.T3.H below.
 
 ---
 
 ## P3.T3.H — Headless MinimalApp lifecycle (2026-10-29, **PASS**)
 
-**T2b уточнение:** `TestListSelectionViaPresenterProxy` — UI-domain presenters + proxy queue; до `PumpModelWork` model/mirror без Event/notify; после pump — model Event, mirror lag до structural apply; duplicate selection после apply.
+**T2b clarification:** `TestListSelectionViaPresenterProxy` — UI-domain presenters + proxy queue `PumpModelWork` model/mirror without Event/notify; after pump - model Event, mirror lag to structural apply; duplicate selection after apply.
 
-**E2E:** `apptraverse_minimal_app_headless_test` — temp `DirectoryDomainStorage` profile; distilled bootstrap once; session 1: `RunApplicationModelSession`, frame via `SubmitFrameFromNative`, `BeginSaveSession` persist; teardown runtime/UI; session 2: **новый** storage/domain/runtime, **LoadApplication only**, cold mirror + presenter ids, второй frame + publication; UI `TakePublishedCopy`/`NotifyPublicationConsumed` на main thread.
+**E2E:** `apptraverse_minimal_app_headless_test` — temp `DirectoryDomainStorage` profile; distilled bootstrap once; session 1: `RunApplicationModelSession`, frame via `SubmitFrameFromNative`, `BeginSaveSession` persist; teardown runtime/UI; session 2: **new** storage/domain/runtime, **LoadApplication only**, cold mirror + presenter ids, second frame + publication; UI `TakePublishedCopy`/`NotifyPublicationConsumed` on the main thread.
 
-**Портирование:** правило в [AGENTS.md](../../AGENTS.md), [.cursor/rules/apptraverse-coding-agent.mdc](../../.cursor/rules/apptraverse-coding-agent.mdc), [PLAN §активный план](./PLAN.md#активный-план-мультиплатформенный-windowcatalog-p0p6).
+**Portation:** rule [AGENTS.md](../../AGENTS.md), [.cursor/rules/apptraverse-coding-agent.mdc](../../.cursor/rules/apptraverse-coding-agent.mdc), [PLAN Active Plan](./PLAN.md#active-multiplatform-windowcatalog-plan-p0p6).
 
-**Проверки (win64-ninja-msvc-debug):** ui_control_materialization, minimal_app_headless, contract, model_runtime, ui_session, model_persistence, catalog headless, **minimal_app_win32_acceptance_test** — **PASS**; `win32_minimal_app*`, `win32_window_catalog_demo` — **build PASS**. **WASM:** `web_window_catalog_demo` + smoke `:8767` — **PASS** (initial render scope).
+**Checks (win64-ninja-msvc-debug):** ui_control_materialization, minimal_app_headless, contract, model_runtime, ui_session, model_persistence, catalog headless, **minimal_app_win32_acceptance_test** — **PASS**; `win32_minimal_app*`, `win32_window_catalog_demo` — **build PASS**. **WASM:** `web_window_catalog_demo` + smoke `:8767` — **PASS** (initial render scope).
 
-**Архитектурные дефекты библиотеки:** не выявлены в этом сценарии.
+**Architectural defects of the library:** not identified in this scenario.
 
-**NEXT:** **P3.T3.W** — Windows backend шаблона и библиотечные Window/List/Button.
+**NEXT:** **P3.T3.W** — Windows backend templates and library Window/List/Button.
 
 ---
 
-## P3.T2b — нейтральные component contracts (2026-10-29, **PASS**)
+## P3.T2b - Neutral Component Contracts (2026-10-29, **PASS**)
 
-**List selection (library):** `UiListContainer::SubmitListRowSelectionChangedFromUi` → `HandleListRowSelectionChanged` → `SetUiListSelectionEvent` → `selection_index` + `NoteMaterializedChange` (no-op при том же индексе). `UiListContainerPresenter::SubmitListRowSelectionChangedFromUi` → `ModelObjectProxy::Invoke` (как activation). WindowCatalog adapters по-прежнему override Submit → catalog model (**P4**).
+**List selection (library):** `UiListContainer::SubmitListRowSelectionChangedFromUi` → `HandleListRowSelectionChanged` → `SetUiListSelectionEvent` → `selection_index` + `NoteMaterializedChange` (no-op in the same index). `UiListContainerPresenter::SubmitListRowSelectionChangedFromUi` → `ModelObjectProxy::Invoke` (WindowCatalog adapters are still override Submit → catalog model (**P4**).
 
 **Input contracts (neutral):** Window — `UiDesktopWindowPresenter::SubmitFrameFromNative` → proxy → `ReportUiDesktopWindowFrameFromNativeEvent`; Button — `UiPushButtonPresenter::NotifyClickedFromUi` → proxy → `HandlePushButtonClicked`; List — selection/activation Submit* → proxy → model `Submit*` / handlers; backend — native presentation only.
 
-**Проверки (win64-ninja-msvc-debug):** `apptraverse_ui_control_materialization_test` (`TestListSelectionViaPresenterProxy`: proxy queue, journal Event, mirror lag, structural apply), `apptraverse_minimal_app_headless_test`, `apptraverse_application_contract_headless_test`, `apptraverse_window_catalog_headless_test` — **PASS**; `win32_window_catalog_demo` — **build PASS**.
+**Checks (win64-ninja-msvc-debug):** `apptraverse_ui_control_materialization_test` (`TestListSelectionViaPresenterProxy`: proxy queue, journal Event, mirror lag, structural apply), `apptraverse_minimal_app_headless_test`, `apptraverse_application_contract_headless_test`, `apptraverse_window_catalog_headless_test` — **PASS**; `win32_window_catalog_demo` — **build PASS**.
 
 **NEXT:** **P3.T3.H**.
 
 ---
 
-## P1.1 — удаление сетевой синхронизации (2026-10-27, **`51ef0ce`**)
+## P1.1 - Removal of network synchronization (2026-10-27, **`51ef0ce`**)
 
-**Удалено:** SharedNode, SharedSyncRuntime, SharedNetworkGraph (transport/replication), `Link` (replication), SyncFrame/ACK/presence path, ByteTransport/MemoryTransport, `runtime_lifecycle` (NetworkState/Aether registration), `aether-client-cpp` из CMake, chat/shared/aether demos и связанные CTest targets.
+**Deleted:** SharedNode, SharedSyncRuntime, SharedNetworkGraph (transport/replication), `Link` (replication), SyncFrame/ACK/presence path, ByteTransport/MemoryTransport, `runtime_lifecycle` (NetworkState/Aether registration), `aether-client-cpp` from CMake, chat/shared/aether demos and related CTest targets.
 
-**Локальный журнал:** `EventRecord` = `event` + `EventOrder` (`timestamp_us`) + `retained_since_us`; поле `SharedEventId identity` убрано. Отражённая сериализация journal меняет on-disk layout Node — **старые профили не совместимы**; dev: новый `--state-dir` (например `%TEMP%\apptraverse_p11_catalog_dev`).
+**Local Log:** `EventRecord` = `event` + `EventOrder` (`timestamp_us`) + `retained_since_us`; field `SharedEventId identity` reflected serialization journal changes the on-disk layout Node — **older profiles are not compatible**; dev: new `--state-dir` (for example `%TEMP%\apptraverse_p11_catalog_dev`).
 
-**Сохранено:** `Node::Commit`, mid-journal insert/replay, retention/compaction block, closed Event graph helpers → `closed_event_graph.{h,cpp}` (без SharedNode export).
+**Retained:** `Node::Commit`, mid-journal insert/replay, retention/compaction block, closed Event graph helpers → `closed_event_graph.{h,cpp}` (without SharedNode export).
 
-**Debug evidence (`build/win64-ninja-msvc-debug`):** `apptraverse_window_catalog_model_test` **PASS**; `win32_window_catalog_demo` запуск с новым профилем **OK** (краткий smoke, без полного GUI-сценария).
-
----
-
-## P2.a — единая загрузка persistent checkpoint (2026-10-27, **`6c4a77c`**)
-
-**API:** `TryLoadPersistedModelFromStorageSidecar(ae::Domain&, DirectoryDomainStorage&, ae::Obj&)`; общее чтение `persistent_model_checkpoint.bin` через внутренние `TryReadPersistentModelCheckpointSidecarBytes` / `TryLoadPersistedModelFromSidecarRoot` (sidecar root = `storage.root()`).
-
-**Удалены дубли:** ручное чтение sidecar в `window_catalog_lifecycle.cpp`, `minimal_app_lifecycle.cpp`, `LoadPersistentCheckpointIntoCatalog` в `window_catalog_model_test.cpp`, `ProbePersistedGraph` в `minimal_app_win32_acceptance_test.cpp`.
-
-**Debug:** сборка catalog/minimal targets **OK**; `apptraverse_window_catalog_model_test` **PASS**; MinimalApp `%TEMP%\apptraverse_p2a_minimal_dev3` bootstrap → WM_CLOSE → load-only **exit 0/0**.
+**Debug evidence (`build/win64-ninja-msvc-debug`):** `apptraverse_window_catalog_model_test` **PASS**; `win32_window_catalog_demo` launch **OK** (Smoking without a full GUI script)
 
 ---
 
-## P2.b — MinimalApp shutdown без distillation normalize (2026-10-27, **`efe653e`**)
+## P2.a is a single download of persistent checkpoint (2026-10-27, **`6c4a77c`**)
 
-**Изменение:** из `RunMinimalApplicationModel` убран вызов `StabilizeDistilledPersistentSnapshot` перед shutdown-save; `StabilizeDistilledPersistentSnapshot` в `distill.h` без изменений (build-time export).
+**API:** `TryLoadPersistedModelFromStorageSidecar(ae::Domain&, DirectoryDomainStorage&, ae::Obj&)`; general reading `persistent_model_checkpoint.bin` internal `TryReadPersistentModelCheckpointSidecarBytes` / `TryLoadPersistedModelFromSidecarRoot` (sidecar root = `storage.root()`).
 
-**Debug evidence (`build/win64-ninja-msvc-debug`):** инкрементальная сборка `win32_minimal_app`, `win32_minimal_app_load_only` **OK**; профиль `%TEMP%\apptraverse_p2b_minimal_dev`: первый запуск → WM_CLOSE → exit **0**, checkpoint создан → `win32_minimal_app_load_only` с тем же `--state-dir` → exit **0** (без проверки пользовательских Events / Commit после reload).
+**Takes deleted:** hand-reading sidecar in `window_catalog_lifecycle.cpp`, `minimal_app_lifecycle.cpp`, `LoadPersistentCheckpointIntoCatalog` into `window_catalog_model_test.cpp`, `ProbePersistedGraph` into `minimal_app_win32_acceptance_test.cpp`.
 
----
-
-## P2.d.1 — checkpoint через Æther BinaryArchive (2026-10-27, **`6676f7d`**)
-
-**Формат `persistent_model_checkpoint.bin`:** один blob `ae::seri::BinaryArchive` для `PersistentModelCheckpointPayload` (`root_id`, `layers[]` с `object_id/class_id/version/bytes`, `node_generations[]`, `node_base_bindings[]`; `AE_REFLECT_MEMBERS`). Старый ручной envelope (root + layer_count + …) **не** читается — новый dev `--state-dir`.
-
-**Удалено:** `WritePersistentCheckpointScratchLayers`, `WritePersistentCheckpointNodeBaseBindings`, `RestorePersistedNodeBaseBindings(ByteSource&)`, `SkipPersistentCheckpointNodeBaseBindings`. Подготовка scratch/export filter и hydrate/load_keepalive без изменений по смыслу.
-
-**Debug evidence (`build/win64-ninja-msvc-debug`):** targets `apptraverse_model_persistence_test`, `apptraverse_window_catalog_model_test`, `win32_minimal_app`, `win32_minimal_app_load_only`, `win32_window_catalog_demo` — сборка **OK**; оба model-теста **exit 0**; MinimalApp `docs/smoke_artifacts/p2d1_minimal_checkpoint_verify`: первый запуск → WM_CLOSE → **exit 0**, sidecar есть → `win32_minimal_app_load_only` → **exit 0**.
-
-**Статус:** typed checkpoint **`6676f7d`** выполнен, но **не** конечная архитектура; заменяется штатным объектным storage (P2.d.1R).
+**Debug:** catalog/minimal targets **OK**; `apptraverse_window_catalog_model_test` **PASS**; MinimalApp `%TEMP%\apptraverse_p2a_minimal_dev3` bootstrap → WM_CLOSE → load-only **exit 0/0**.
 
 ---
 
-## P2.d.1R.1 — MinimalApp: штатный Save без sidecar (2026-10-27, **`9f1d0a7`**)
+## P2.b - MinimalApp shutdown without distillation normalize (2026-10-27, **`efe653e`**)
 
-**MinimalApp:** убраны `TryLoadPersistedModelFromStorageSidecar` и `SavePersistentModelSnapshotToStorage`; cold load через `LoadApplication`, shutdown — `BeginSaveSession` + `SavePresentedWindow` + `MinimalApplication::Save`.
+**Modification:** from `RunMinimalApplicationModel` drop-off `StabilizeDistilledPersistentSnapshot` before shutdown-save; `StabilizeDistilledPersistentSnapshot` into `distill.h` unchanged (build-time export)
 
-**Headless:** `RunStandardDirectoryStorageNodeJournalRoundTripTest` — два Commit, `DomainGraph::SaveRoot` в `DirectoryDomainStorage`, cold `LoadRoot`, проверка label/base/journal, третий Commit и повторная загрузка (без checkpoint API).
-
-**Sidecar-потребители (на момент P2.d.1R.1):** Host/Admin session, shell tests, library checkpoint API (WindowCatalog переведён в P2.d.1R.2a).
-
-**Debug evidence (`build/win64-ninja-msvc-debug`):** `apptraverse_model_persistence_test` **exit 0** (`RunStandardDirectoryStorageNodeJournalRoundTripTest`); MinimalApp `%TEMP%` profile: WM_CLOSE **0**, sidecar **нет** → `load_only` **0**.
+**Debug evidence (`build/win64-ninja-msvc-debug`):** assemblage `win32_minimal_app`, `win32_minimal_app_load_only` **OK**; profile `%TEMP%\apptraverse_p2b_minimal_dev`: the first launch → WM_CLOSE → exit **0**, checkpoint created by `win32_minimal_app_load_only` equally `--state-dir` → exit **0** (Without checking custom Events/Committs after reload).
 
 ---
 
-## P2.d.1R.2a — WindowCatalog: штатный Save без sidecar (2026-10-27, **`93a18dc`**)
+## P2.d.1 – checkpoint via Æther BinaryArchive (2026-10-27, **`6676f7d`**)
 
-**Lifecycle:** убраны `TryLoadPersistedModelFromStorageSidecar` и `SavePersistentModelSnapshotToStorage`; cold load — `LoadApplication<WindowCatalog>`; shutdown — `SaveWindowCatalogPersistentSnapshot` + `SaveSessionHadFailure()`.
+**Format `persistent_model_checkpoint.bin`:** blob `ae::seri::BinaryArchive` for `PersistentModelCheckpointPayload` (`root_id`, `layers[]` on `object_id/class_id/version/bytes`, `node_generations[]`, `node_base_bindings[]`; `AE_REFLECT_MEMBERS`). Old hand envelope (root + layer_count +) **not** this is the new dev `--state-dir`.
 
-**Tests:** `ShutdownSaveCatalog` / `LoadPersistedWindowCatalog` без sidecar; `TestWindowCatalogOpenCloseEventJournalPersistence` (бывш. …Checkpoint) — Add/Open/Close, cold reload, Open после load, replay/base/journal; `ShutdownSaveCatalog` проверяет отсутствие `persistent_model_checkpoint.bin`.
+**Deleted:** `WritePersistentCheckpointScratchLayers`, `WritePersistentCheckpointNodeBaseBindings`, `RestorePersistedNodeBaseBindings(ByteSource&)`, `SkipPersistentCheckpointNodeBaseBindings`. Preparation of scratch/export filter and hydrate/load_keepalive unchanged in meaning.
 
-**Sidecar-потребители (остались):** Host/Admin session, shell tests, `model_persistence_test` checkpoint paths, distill tools.
+**Debug evidence (`build/win64-ninja-msvc-debug`):** targets `apptraverse_model_persistence_test`, `apptraverse_window_catalog_model_test`, `win32_minimal_app`, `win32_minimal_app_load_only`, `win32_window_catalog_demo` — - assembly **OK**; both model tests **exit 0**; MinimalApp `docs/smoke_artifacts/p2d1_minimal_checkpoint_verify`: the first launch of WM_CLOSE **exit 0**, There's a sidecar `win32_minimal_app_load_only` → **exit 0**.
 
-**Debug evidence:** `apptraverse_window_catalog_model_test` **exit 0**; `%TEMP%\apptraverse_p2d1r2a_catalog`: demo → WM_CLOSE **0**, sidecar **нет** → `load_only` **0**.
-
-**NEXT (не начато):** **P2.d.1R.2b** — оставшиеся потребители и удаление общего checkpoint API.
+**Status:** typed checkpoint **`6676f7d`** done, but **not** finite architecture; replaced by standard object storage (P2.d.1R).
 
 ---
 
-## P2.X1 — обязательный граф UI и assert без побочных эффектов (2026-10-27, **`51ecd2b`**)
+## P2.d.1R.1 – MinimalApp: a full-time Save without sidecar (2026-10-27, **`9f1d0a7`**)
 
-**Runtime:** `WinPushButtonPresenter` / `CreateChildPushButton` — без повторной проверки обязательных связей, пустой подписи при отсутствии label/locale, fallback layout и ранних return в `SyncFromMirror`/`ApplyLayout` (кроме «геометрия не изменилась»).
+**MinimalApp:** cleaned `TryLoadPersistedModelFromStorageSidecar` and `SavePersistentModelSnapshotToStorage`; cold load through `LoadApplication`, shutdown — `BeginSaveSession` + `SavePresentedWindow` + `MinimalApplication::Save`.
 
-**Presenters:** удалены `PresentationCreateSucceeded` и ветка «OnLoad без native» в `InitializeNewPresenters`; после нормального `OnLoad` — `presentation_loaded` и load order.
+**Headless:** `RunStandardDirectoryStorageNodeJournalRoundTripTest` — - Two Commit, `DomainGraph::SaveRoot` into `DirectoryDomainStorage`, cold `LoadRoot`, check label/base/journal, third Commit and reboot (no checkpoint API).
 
-**Checkpoint (ещё для Host/Admin):** `SerializePersistentModelSnapshot` / `LoadPersistentModelSnapshot` — Save/Load/Inject вынесены из `assert`.
+**Sidecar-consumers (at the time of P2.d.1R.1):** Host/Admin session, shell tests, library checkpoint API (WindowCatalog translated into P2.d.1R.2a).
 
-**Debug evidence (`build/win64-ninja-msvc-debug`):** `apptraverse_window_catalog_model_test`, `apptraverse_model_persistence_test` **exit 0**; `win32_window_catalog_demo` старт с dev-профилем **OK**.
-
-**NEXT:** **P2.d.1R.2b** (без изменений очереди).
+**Debug evidence (`build/win64-ninja-msvc-debug`):** `apptraverse_model_persistence_test` **exit 0** (`RunStandardDirectoryStorageNodeJournalRoundTripTest`); MinimalApp `%TEMP%` profile: WM_CLOSE **0**, sidecar **no** → `load_only` **0**.
 
 ---
 
-## P2.d.1R.2b.1 — persistence tests без checkpoint API (2026-10-27, **`63d3b18`**)
+## P2.d.1R.2a - WindowCatalog: a full-time Save without sidecar (2026-10-27, **`93a18dc`**)
 
-**`model_persistence_test`:** `RunModelPersistenceTest`, `RunSaveToStorageDoesNotMutateLiveGraphTest`, `RunSaveToStorageColdDirectoryRoundTripTest` — `DirectoryDomainStorage` + `DomainGraph::SaveRoot` / `LoadRoot`; удалены `RunPersistentJournalCheckpointRoundTripTest` (дубль `RunStandardDirectoryStorageNodeJournalRoundTripTest`) и `RunCheckpointSidecarStorageEquivalenceTest`.
+**Lifecycle:** cleaned `TryLoadPersistedModelFromStorageSidecar` and `SavePersistentModelSnapshotToStorage`; cold load — `LoadApplication<WindowCatalog>`; shutdown — `SaveWindowCatalogPersistentSnapshot` + `SaveSessionHadFailure()`.
 
-**`minimal_app_win32_acceptance_test`:** `ProbePersistedGraph` — только `LoadApplication`; удалены `RemoveCheckpointSidecar` и sidecar hydrate.
+**Tests:** `ShutdownSaveCatalog` / `LoadPersistedWindowCatalog` without sidecar; `TestWindowCatalogOpenCloseEventJournalPersistence` (formerly ...Checkpoint) - Add/Open/Close, cold reload, Open after load, replay/base/journal; `ShutdownSaveCatalog` check out `persistent_model_checkpoint.bin`.
 
-**Debug:** `apptraverse_model_persistence_test` **exit 0**; acceptance target собран (GUI/negative suite не прогонялся по scope).
+**Sidecar-consumers (remaining):** Host/Admin session, shell tests, `model_persistence_test` checkpoint paths, distill tools.
 
-**NEXT:** оставшиеся presenter persistence tests → удаление библиотечного checkpoint API.
+**Debug evidence:** `apptraverse_window_catalog_model_test` **exit 0**; `%TEMP%\apptraverse_p2d1r2a_catalog`: demo → WM_CLOSE **0**, sidecar **no** → `load_only` **0**.
+
+**NEXT (not started):** **P2.d.1R.2b** — Remaining customers and removing the common checkpoint API.
 
 ---
 
-## P2.d.1R.2b.2 — cycle/rehydration через SaveRoot/LoadRoot (2026-10-27, **`bc4d03f`**)
+## P2.X1 is a mandatory graph of UI and affirm without side effects (2026-10-27, **`51ecd2b`**)
 
-**Tests:** `RunCycleGraphStorageRoundTripTest`, `RunCycleGraphLocaleRehydrationTest` — один `ae::RamDomainStorage`, save scope `DomainGraph::SaveRoot`, destroy domain, cold `LoadRoot(kAppId)` без pre-created shells; циклы App↔Window↔Presenter, locale aliases, journal/base, language Commit после load.
+**Runtime:** `WinPushButtonPresenter` / `CreateChildPushButton` — No re-checking of mandatory links, blank signatures in the absence of label/locale, fallback layout, and early returns to `SyncFromMirror`/`ApplyLayout` (Except that the geometry has not changed.)
+
+**Presenters:** removed `PresentationCreateSucceeded` and the "OnLoad without native" branch in `InitializeNewPresenters`; after normal `OnLoad` — `presentation_loaded` and load order.
+
+**Checkpoint (also for Host/Admin):** `SerializePersistentModelSnapshot` / `LoadPersistentModelSnapshot` — - Save/Load/Inject is taken out of `assert`.
+
+**Debug evidence (`build/win64-ninja-msvc-debug`):** `apptraverse_window_catalog_model_test`, `apptraverse_model_persistence_test` **exit 0**; `win32_window_catalog_demo` start-up **OK**.
+
+**NEXT:** **P2.d.1R.2b** (no change of queue).
+
+---
+
+## P2.d.1R.2b.1 - Persistence tests without checkpoint API (2026-10-27, **`63d3b18`**)
+
+**`model_persistence_test`:** `RunModelPersistenceTest`, `RunSaveToStorageDoesNotMutateLiveGraphTest`, `RunSaveToStorageColdDirectoryRoundTripTest` — `DirectoryDomainStorage` + `DomainGraph::SaveRoot` / `LoadRoot`; removed `RunPersistentJournalCheckpointRoundTripTest` (double `RunStandardDirectoryStorageNodeJournalRoundTripTest`) and `RunCheckpointSidecarStorageEquivalenceTest`.
+
+**`minimal_app_win32_acceptance_test`:** `ProbePersistedGraph` — only `LoadApplication`; removed `RemoveCheckpointSidecar` and sidecar hydrate.
+
+**Debug:** `apptraverse_model_persistence_test` **exit 0**; acceptance target collected (GUI/negative suite not run by scope).
+
+**NEXT:** remaining presenter persistence tests → removing the library checkpoint API.
+
+---
+
+## P2.d.1R.2b.2 — cycle/rehydration via SaveRoot/LoadRoot (2026-10-27, **`bc4d03f`**)
+
+**Tests:** `RunCycleGraphStorageRoundTripTest`, `RunCycleGraphLocaleRehydrationTest` — one `ae::RamDomainStorage`, save scope `DomainGraph::SaveRoot`, destroy domain, cold `LoadRoot(kAppId)` without pre-created shells; cycles App ⁇ Window ⁇ Presenter, locale aliases, journal/base, language Commit after load.
 
 **Debug:** `apptraverse_checkpoint_load_cycle_persistence_test`, `apptraverse_checkpoint_load_rehydration_test` **exit 0**.
 
-**NEXT:** presenter persistence tests (2b продолжается).
+**NEXT:** The presenter persistence tests (2b) continue.
 
 ---
 
-## P2.d.1R.2b.3a — PresenterGraph через SaveRoot/LoadRoot (2026-10-27, **`8ca6a23`**)
+## P2.d.1R.2b.3a - PresenterGraph via SaveRoot/LoadRoot (2026-10-27, **`8ca6a23`**)
 
-**Test:** `RunPresenterGraphPersistenceTest` — один `RamDomainStorage`, `SaveRoot(kRootId)` / cold `LoadRoot` без checkpoint blob или pre-created root shell.
+**Test:** `RunPresenterGraphPersistenceTest` — one `RamDomainStorage`, `SaveRoot(kRootId)` / cold `LoadRoot` without checkpoint blob or pre-created root shell.
 
-**Проверки после load:** aliases window/presenters/edit/locale/bitmap/list, localization, bitmap bytes, `presentation_loaded == false`, layer ClassId/S v0 на storage.
+**Checks after load:** aliases window/presenters/edit/locale/bitmap/list, localization, bitmap bytes, `presentation_loaded == false`, ClassId/S v0 layer on storage.
 
 **Debug:** `apptraverse_presenter_graph_persistence_test` **exit 0**.
 
-**NEXT:** **P2.d.1R.2b.3b.2** — cross-process presenter persistence (см. § ниже).
+**NEXT:** **P2.d.1R.2b.3b.2** — Cross-process presenter persistence (see paragraph below).
 
 ---
 
-## P2.d.1R.2b.3b.2 — cross-process presenter через DirectoryDomainStorage (2026-10-27, **`e750166`**)
+## P2.d.1R.2b.3b.2 Cross-process presenter via DirectoryDomainStorage (2026-10-27, **`e750166`**)
 
-**Test:** `apptraverse_presenter_platform_persist_roundtrip` — Save EXE / Load EXE делят `DirectoryDomainStorage` (`presenter_platform_persist_state`); `SaveRoot(kRootId)` / cold `LoadRoot` без checkpoint blob, sidecar `.bin` или pre-created root shell.
+**Test:** `apptraverse_presenter_platform_persist_roundtrip` — - Save EXE / Load EXE shared `DirectoryDomainStorage` (`presenter_platform_persist_state`); `SaveRoot(kRootId)` / cold `LoadRoot` without checkpoint blob, sidecar `.bin` or a pre-created root shell.
 
-**Проверки после load:** root/window/presenter ObjId, window↔presenter, `LoadBackendDesktopWindowPresenter` (тот же serialized ClassId, другой C++ backend), `backend_tag_on_load == 2` (runtime-only; save tag 9 не persisted).
+**Checks after load:** root/window/presenter ObjId, window↔presenter, `LoadBackendDesktopWindowPresenter` (Same serialized ClassId, other C++ backend), `backend_tag_on_load == 2` (runtime-only; save tag 9 not persisted)
 
 **Debug:** `apptraverse_presenter_platform_persist_roundtrip` **exit 0**; save/load EXE **exit 0**.
 
-**NEXT:** **P2.d.1R.2b.4** — `model_persistence_runtime_ref_test` (см. § ниже).
+**NEXT:** **P2.d.1R.2b.4** — `model_persistence_runtime_ref_test` (see paragraph below).
 
 ---
 
-## P2.d.1R.2b.4 — runtime_observer ref через SaveRoot/LoadRoot (2026-10-27, **`90908ce`**)
+## P2.d.1R.2b.4 — runtime_observer ref via SaveRoot/LoadRoot (2026-10-27, **`90908ce`**)
 
-**Test:** `RunModelPersistenceRuntimeRefTest` — один `RamDomainStorage`, save scope → `SaveRoot(kDocId)` → destroy Domain → cold `LoadRoot` без pre-created doc; отражённый `runtime_observer` ObjPtr и historical `base` root Node сохраняются.
+**Test:** `RunModelPersistenceRuntimeRefTest` — one `RamDomainStorage`, save scope → `SaveRoot(kDocId)` → destroy Domain → cold `LoadRoot` without pre-created doc; reflected `runtime_observer` ObjPtr and historical `base` root node is saved.
 
 **Debug:** `apptraverse_model_persistence_runtime_ref_test` **exit 0**.
 
-**NEXT:** **P2.d.1R.2b.5** — удаление checkpoint API (см. § ниже).
+**NEXT:** **P2.d.1R.2b.5** — Delete the checkpoint API (see paragraph below).
 
 ---
 
-## P2.d.1R.2b.5 — удаление persistent checkpoint API (2026-10-27, **`15f1879`**)
+## P2.d.1R.2b.5 – Removing the persistent checkpoint API (2026-10-27, **`15f1879`**)
 
-**Удалено из библиотеки:** `SerializePersistentModelSnapshot` / `LoadPersistentModelSnapshot`, sidecar `persistent_model_checkpoint.bin`, inject/hydrate helpers, `model_persistence.h` / `model_persistence.cpp`, `Node::AdoptMaterializedPersistentCheckpointJournal`, `PartitionedModelDomainStorage::checkpoint_sidecar_directory`.
+**Removed from the library:** `SerializePersistentModelSnapshot` / `LoadPersistentModelSnapshot`, sidecar `persistent_model_checkpoint.bin`, inject/hydrate helpers, `model_persistence.h` / `model_persistence.cpp`, `Node::AdoptMaterializedPersistentCheckpointJournal`, `PartitionedModelDomainStorage::checkpoint_sidecar_directory`.
 
-**Сохранено:** штатная object serialization, UI publication, `StructuralPublicationSidecar`, `ClearReachableNodeHistoryForPublicationSave` / `RestoreReachableNodeHistory`, `PartitionedModelDomainStorage` как forwarder.
+**Retained:** object serialization, UI publication, `StructuralPublicationSidecar`, `ClearReachableNodeHistoryForPublicationSave` / `RestoreReachableNodeHistory`, `PartitionedModelDomainStorage` as a forwarder.
 
 **Debug regression:** `apptraverse_model_persistence_test`, `apptraverse_model_persistence_runtime_ref_test`, `apptraverse_checkpoint_load_cycle_persistence_test`, `apptraverse_checkpoint_load_rehydration_test`, `apptraverse_presenter_graph_persistence_test`, `apptraverse_presenter_win_hwnd_persistence_test`, `apptraverse_presenter_platform_persist_roundtrip`, `apptraverse_partitioned_model_domain_storage_test`, `apptraverse_window_catalog_model_test`; link **PASS** `win32_window_catalog_demo`, `win32_minimal_app`.
 
-**NEXT:** **P2.d.2** — штатная сериализация UI publication (см. §P2.d.2.1).
+**NEXT:** **P2.d.2** — - full-time serialization of UI publication (see §P2.d.2.1).
 
 ---
 
-## P2.d.2.1 — structural envelope через BinaryArchive (2026-10-27, **`d8e0094`**)
+## P2.d.2.1 - structural envelope via BinaryArchive (2026-10-27, **`d8e0094`**)
 
-**Изменение:** `SerializeStructuralNodePublication` / `ApplyStructuralPublication` — `StructuralPublicationEnvelope` (`object_id`, `generation`, `graph_bytes`, `sidecar`) через `ae::seri::BinaryArchive`; внутренний payload по-прежнему `SerializeObjectGraphToBuffer` / `DeserializeObjectGraphFromBuffer`. Sidecar frame request без изменений.
+**Modification:** `SerializeStructuralNodePublication` / `ApplyStructuralPublication` — `StructuralPublicationEnvelope` (`object_id`, `generation`, `graph_bytes`, `sidecar`) through `ae::seri::BinaryArchive`; the internal payload is still `SerializeObjectGraphToBuffer` / `DeserializeObjectGraphFromBuffer`. Sidecar frame request unchanged.
 
 **Debug PASS:** `apptraverse_ui_bitmap_structural_publication_test`, `apptraverse_application_contract_headless_test`, `apptraverse_application_model_runtime_test`, `apptraverse_presenter_win_desktop_frame_publication_e2e_test`.
 
-**Примечание:** `apptraverse_application_ui_session_test` — `TestPresenterLifecycleCloseOpen` (341) **FAIL** на **`f286dc8`** до envelope; не регрессия P2.d.2.1.
+**Note:** `apptraverse_application_ui_session_test` — `TestPresenterLifecycleCloseOpen` (341) **FAIL** on **`f286dc8`** to envelope; not P2.d.2.1 regression.
 
-**NEXT:** **P2.d.2.2** — BinaryArchive для object layers + Node generations в graph payload.
+**NEXT:** **P2.d.2.2** — BinaryArchive for object layers + Node generations in graph payload.
 
 ---
 
-## P2.d.2.2 — graph payload через BinaryArchive (2026-10-27, **`bae3106`**)
+## P2.d.2.2 – graph payload via BinaryArchive (2026-10-27, **`bae3106`**)
 
-**Изменение:** `SerializeObjectGraphToBuffer` / `DeserializeObjectGraphFromBuffer` / `TryLoadInitialPublication` — `GraphPublicationPayload` (`ae::RamDomainStorage::ObjClassData layers`, `generations`) через `BinaryArchive`; общий decode/inject helper; удалены ручные `layer_count`, per-layer headers и отдельная generation table в wire format. Внешний initial envelope (`root ObjId`) без изменений.
+**Modification:** `SerializeObjectGraphToBuffer` / `DeserializeObjectGraphFromBuffer` / `TryLoadInitialPublication` — `GraphPublicationPayload` (`ae::RamDomainStorage::ObjClassData layers`, `generations`) through `BinaryArchive`; general decode/inject helper; removed manual `layer_count`, per-layer headers and a separate generation table in wire format (`root ObjId`) unchanged.
 
 **Debug PASS:** `apptraverse_ui_bitmap_structural_publication_test`, `apptraverse_application_contract_headless_test`, `apptraverse_application_model_runtime_test`, `apptraverse_window_catalog_model_test`, `apptraverse_presenter_win_desktop_frame_publication_e2e_test`.
 
-**Примечание:** `apptraverse_application_ui_session_test` — `TestPresenterLifecycleCloseOpen` (341) **FAIL** (pre-existing на **`f286dc8`**); не регрессия P2.d.2.2.
+**Note:** `apptraverse_application_ui_session_test` — `TestPresenterLifecycleCloseOpen` (341) **FAIL** (pre-existing on **`f286dc8`**); not regression P2.d.2.2.
 
-**NEXT:** **P2.d.2.3** — оставшиеся initial/incremental envelopes и single-object serialization.
+**NEXT:** **P2.d.2.3** — initial/incremental envelopes and single-object serialization.
 
 ---
 
 ## P2.d.2.2R — NDEBUG-safe graph publication decode (2026-10-27, **`a6fa412`**)
 
-**Изменение:** `DeserializeObjectGraphFromBuffer` — `LoadGraphPublicationPayload` и `ApplyGraphPublicationPayloadToUiDomain` выполняются вне `assert`; при ошибке `WriteFatalStderr` + `std::abort()` (как у structural envelope).
+**Modification:** `DeserializeObjectGraphFromBuffer` — `LoadGraphPublicationPayload` and `ApplyGraphPublicationPayloadToUiDomain` run off `assert`; in error `WriteFatalStderr` + `std::abort()` (like a structural envelope).
 
-**Debug PASS:** те же пять regression, что P2.d.2.2 (bitmap structural, contract headless, model runtime, window catalog model, frame E2E).
+**Debug PASS:** the same five regressions as P2.d.2.2 (bitmap structural, contract headless, model runtime, window catalog model, frame E2E).
 
 **NEXT:** **P2.d.2.3**.
 
 ---
 
-## P2.d.2.3a — initial envelope через BinaryArchive (2026-10-27, **`5d420c9`**)
+## P2.d.2.3a - initial envelope via BinaryArchive (2026-10-27, **`5d420c9`**)
 
-**Изменение:** `SerializeInitialPublication` / `TryLoadInitialPublication` — `InitialPublicationEnvelope` (`root_id`, `graph_bytes`) через `BinaryArchive`; внутренний `GraphPublicationPayload` без изменений. Удалена ручная запись/чтение root ObjId. Диагностика: `ReadEnvelope`.
+**Modification:** `SerializeInitialPublication` / `TryLoadInitialPublication` — `InitialPublicationEnvelope` (`root_id`, `graph_bytes`) through `BinaryArchive`; internal `GraphPublicationPayload` manual writing/reading of root ObjId removed: `ReadEnvelope`.
 
 **Debug PASS:** `apptraverse_ui_bitmap_publication_test`, `apptraverse_ui_bitmap_structural_publication_test`, `apptraverse_application_contract_headless_test`, `apptraverse_application_model_runtime_test`, `apptraverse_window_catalog_model_test`.
 
@@ -3909,19 +3909,19 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ---
 
-## P2.d.2.3b — incremental envelope через BinaryArchive (2026-10-27, **`4e8ba30`**)
+## P2.d.2.3b - Incremental envelope via BinaryArchive (2026-10-27, **`4e8ba30`**)
 
-**Изменение:** `SerializeIncrementalNodePublication` / `ApplyIncrementalPublication` — `IncrementalPublicationEnvelope` (`object_id`, `generation`, `object_bytes`) через `BinaryArchive`; append в конец `out.bytes` (префикс `processed_sequence` сохранён); чтение с `in.pos`, advance по `archive.buffer().read_position()`. Single-object слои внутри envelope без изменений.
+**Modification:** `SerializeIncrementalNodePublication` / `ApplyIncrementalPublication` — `IncrementalPublicationEnvelope` (`object_id`, `generation`, `object_bytes`) through `BinaryArchive`; append at the end `out.bytes` (prefix `processed_sequence` retained); reading with `in.pos`, advance by `archive.buffer().read_position()`. Single-object layers inside the envelope unchanged.
 
-**Debug PASS:** `apptraverse_application_model_runtime_test` (прямой incremental-сценарий `TestDirectIncrementalPublicationApply`), `apptraverse_application_contract_headless_test`, `apptraverse_window_catalog_model_test`.
+**Debug PASS:** `apptraverse_application_model_runtime_test` (direct incremental script `TestDirectIncrementalPublicationApply`), `apptraverse_application_contract_headless_test`, `apptraverse_window_catalog_model_test`.
 
-**NEXT:** **P2.d.2.3c** — штатная single-object serialization.
+**NEXT:** **P2.d.2.3c** — Single-object serialization.
 
 ---
 
-## P2.d.2.3c — single-object ClassData через BinaryArchive (2026-10-27, **`9afad2f`**)
+## P2.d.2.3c – single-object ClassData via BinaryArchive (2026-10-27, **`9afad2f`**)
 
-**Изменение:** `SerializeObjectToBuffer` / `DeserializeObjectFromBuffer` — один `ae::RamDomainStorage::ClassData` через `BinaryArchive` (append в `out.bytes`; decode с `in.pos`, advance по `read_position`); удалены `AppendSavedObjectLayers` / `InjectSavedObjectLayers` и ручные class_id/version/size/layer bytes.
+**Modification:** `SerializeObjectToBuffer` / `DeserializeObjectFromBuffer` — one `ae::RamDomainStorage::ClassData` through `BinaryArchive` (append in `out.bytes`; decode with `in.pos`, advance by `read_position`); removed `AppendSavedObjectLayers` / `InjectSavedObjectLayers` and manual class_id/version/size/layer bytes.
 
 **Debug PASS:** `apptraverse_application_model_runtime_test` (`TestDirectIncrementalPublicationApply`), `apptraverse_application_contract_headless_test`, `apptraverse_window_catalog_model_test`.
 
@@ -3929,83 +3929,83 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ## P2.d.2.4 — Close/Open presenter lifecycle (2026-10-28, **`1669eb8`**)
 
-**История:** `apptraverse_application_ui_session_test` / `TestPresenterLifecycleCloseOpen` — **FAIL** на **`f286dc8`** и до P2.d.2.4 на **`f5757f9`**: чтение `presenter.on_unload_count` после structural Close при уже освобождённом keepalive (`ApplyStructuralPublicationAndUpdatePresenters`).
+**History:** `apptraverse_application_ui_session_test` / `TestPresenterLifecycleCloseOpen` — **FAIL** on **`f286dc8`** and up to P2.d.2.4 by **`f5757f9`**: read `presenter.on_unload_count` structural Close with an already released keepalive (`ApplyStructuralPublicationAndUpdatePresenters`).
 
-**Причина (подтверждено):** ошибка наблюдения в тесте (use-after-free ссылки на presenter), не ошибка live-топологии в `object_serialization.cpp`. Production-код не менялся.
+**Reason (confirmed):** error of observation in the test (use-after-free links to the presenter), not an error of live-topology `object_serialization.cpp`. The production code hasn't changed.
 
-**Исправление:** `TestPresenterLifecycleCloseOpen` — `g_session_presenter_load_total` / `g_session_presenter_unload_total`, проверки model/UI `presented_open` и lazy `presented_window` без разыменования unloaded окна; nested scope для финальной выгрузки session (2× OnUnload суммарно).
+**Correction:** `TestPresenterLifecycleCloseOpen` — `g_session_presenter_load_total` / `g_session_presenter_unload_total`, Model/UI inspections `presented_open` lazy `presented_window` no unloaded windows; nested scope for final session unloading (2x OnUnload total).
 
-**Счётчики по этапам:** после initial OnLoad=1/OnUnload=0; после Close OnLoad=1/OnUnload=1; после Open OnLoad=2/OnUnload=1; после уничтожения session OnLoad=2/OnUnload=2.
+**Stage meters:** after initial OnLoad=1/OnUnload=0; after Close OnLoad=1/OnUnload=1; after Open OnLoad=2/OnUnload=1; after deleting session OnLoad=2/OnUnload=2.
 
 **Debug PASS:** `apptraverse_application_ui_session_test`, `apptraverse_application_contract_headless_test`, `apptraverse_window_catalog_model_test`.
 
 ---
 
-## P2.d.2.5 — UiMirror publication через BinaryArchive (2026-10-28, **`bc247fe`**)
+## P2.d.2.5 — UiMirror publication via BinaryArchive (2026-10-28, **`bc247fe`**)
 
-**Изменение:** `UiMirror::Publish` / `ApplyPublished` — `std::vector<UiMirrorPublicationRecord>` (`object_id`, `class_id`, `generation`, `graph_bytes` из `SerializeObjectGraphToBuffer`) через `BinaryArchive`. Удалены `WriteU32`/`ReadU32`/`ReadU64`, `PreferredClassIdFor`, ручные `record_count`/`payload_size`/memcpy backfill; class id берётся из записи публикации.
+**Modification:** `UiMirror::Publish` / `ApplyPublished` — `std::vector<UiMirrorPublicationRecord>` (`object_id`, `class_id`, `generation`, `graph_bytes` from `SerializeObjectGraphToBuffer`) through `BinaryArchive`. Deleted `WriteU32`/`ReadU32`/`ReadU64`, `PreferredClassIdFor`, hand-held `record_count`/`payload_size`/memcpy backfill; class id is taken from the publication record.
 
 **Debug PASS:** `apptraverse_application_model_runtime_test` (`TestUiMirrorBatchPublication`), `apptraverse_application_ui_session_test`, `apptraverse_application_contract_headless_test`.
 
-**NEXT (отдельно):** финальный аудит P2.d.2 на оставшиеся ручные форматы в действующих путях.
+**NEXT (separately):** final audit of P2.d.2 for remaining manual formats in current tracks.
 
 ---
 
 ## P2.d.2.6 — final UI publication audit (2026-10-28, **`c3b709e`**, audit base **`8829659`**)
 
-**Scope (read-only):** `object_serialization.*`, `ui_mirror.*`, `graph_mirror.cpp`, `application_model_runtime.cpp`, `application_ui_session.cpp`, `publication_channel.h`. Production-код **не менялся**.
+**Scope (read-only):** `object_serialization.*`, `ui_mirror.*`, `graph_mirror.cpp`, `application_model_runtime.cpp`, `application_ui_session.cpp`, `publication_channel.h`. Production code **unchanged**.
 
-### Матрица путей (wire + тест)
+### Path Matrix (wire + test)
 
-| Путь | Wire-формат | Проверяющий тест (Debug) | Статус |
+| Pathway | Wire format | Checking Test (Debug) | Status |
 | --- | --- | --- | --- |
 | A Initial | `InitialPublicationEnvelope` → `GraphPublicationPayload` | `apptraverse_ui_bitmap_publication_test`, `application_ui_session_test` (`TestInitialMirror`) | **PASS** |
 | B Structural | `StructuralPublicationEnvelope` (+ sidecar byte) → `GraphPublicationPayload` | `apptraverse_ui_bitmap_structural_publication_test`, `application_contract_headless_test`, `application_ui_session_test`, `presenter_win_desktop_frame_publication_e2e_test` | **PASS** |
 | C Incremental | `IncrementalPublicationEnvelope` → `ClassData` in `object_bytes` | `application_model_runtime_test` (`TestDirectIncrementalPublicationApply`) | **PASS** |
-| D UiMirror batch | `vector<UiMirrorPublicationRecord>` → per-record `GraphPublicationPayload` | `application_model_runtime_test` (`TestUiMirrorBatchPublication`, один existing root) | **PASS** (узкий) |
+| D UiMirror batch | `vector<UiMirrorPublicationRecord>` → per-record `GraphPublicationPayload` | `application_model_runtime_test` (`TestUiMirrorBatchPublication`, one existing root) | **PASS** (narrow) |
 | E Graph copy | `ClassData` via `SerializeObjectToBuffer` / `DeserializeObjectFromBuffer` | `application_contract_headless_test` (indirect via harness), persistence/graph tests | **PASS** |
 
 ### Debug acceptance (`build/win64-ninja-msvc-debug`, exit 0)
 
 `apptraverse_ui_bitmap_publication_test`, `apptraverse_ui_bitmap_structural_publication_test`, `apptraverse_application_model_runtime_test`, `apptraverse_application_ui_session_test`, `apptraverse_application_contract_headless_test`, `apptraverse_window_catalog_model_test`, `apptraverse_model_persistence_test`, `apptraverse_presenter_graph_persistence_test`, `apptraverse_presenter_win_desktop_frame_publication_e2e_test`.
 
-### Критерии (подтверждено по коду)
+### Criteria (confirmed by code)
 
-- DomainGraph scratch Save для слоёв; graph payload — `BinaryArchive` + `RamDomainStorage::ObjClassData`; single-object — `ClassData`; envelopes — `AE_REFLECT_MEMBERS`.
-- В перечисленных файлах **нет** ручного UI wire parse ClassId/S/size (единственный `memcpy` — `ByteSource::read` infra в `publication_channel.h`).
+- DomainGraph scratch Save for layers; graph payload — `BinaryArchive` + `RamDomainStorage::ObjClassData`; single-object — `ClassData`; envelopes — `AE_REFLECT_MEMBERS`.
+- In the files listed **no** manual UI wire parse ClassId/S/size `memcpy` — `ByteSource::read` infra `publication_channel.h`).
 - Append/in.pos: incremental envelope, single-object, UiMirror channel buffer; initial/structural consume whole buffer by design.
-- Save/Load/Inject publication paths вне `assert` (P2.d.2.2R); structural keepalive без изменений; Close/Open lifecycle — test observation fix (P2.d.2.4).
-- Persistent checkpoint API в библиотеке **отсутствует** (P2.d.1R.2b.5).
+- Save/Load/Inject publication paths `assert` (P2.d.2.2R); structural keepalive unchanged; Close/Open lifecycle — test observation fix (P2.d.2.4).
+- Persistent checkpoint API in the library **missing** (P2.d.1R.2b.5).
 
-### Ручные форматы вне P2.d.2 UI wire
+### Manual formats outside of P2.d.2 UI wire
 
-- Embedded/distilled export, `DistilledSupplyPackage`, demo wire, legacy shell test helpers (`DumpPublicationLayersForObj` / old layer_count scan) — **не** UI publication channel.
-- Application-specific префиксы (e.g. `processed_sequence` перед incremental в `main_window_lifecycle.cpp`) — **вне** envelope; covered косвенно `TestDirectIncrementalPublicationApply`.
+- Embedded/distilled export, `DistilledSupplyPackage`, demo wire, legacy shell test helpers (`DumpPublicationLayersForObj` / old layer_count scan) — **not** UI publication channel.
+- Application-specific prefixes (e.g. `processed_sequence` before incremental `main_window_lifecycle.cpp`) — **outside** envelope covered indirectly `TestDirectIncrementalPublicationApply`.
 
-### Непроверенные ветки (не блокируют P2.d.2 PASS)
+### Untested branches (does not block P2.d.2 PASS)
 
-- `UiMirror::ApplyPublished`: **несколько** records в одном batch; **CreateUiShell** для отсутствующего UI shell (chat-style new Node) — нет dedicated headless test.
-- `ApplicationModelRuntime` end-to-end incremental с app-specific prefix — не отдельный target (runtime covered structural/incremental косвенно).
+- `UiMirror::ApplyPublished`: **few** records in one batch; **CreateUiShell** for a missing UI shell (chat-style new Node), there is no dedicated headless test.
+- `ApplicationModelRuntime` End-to-end incremental with app-specific prefix is not a separate target (runtime covered structural/incremental indirectly).
 
-**Итог:** **P2.d.2 PASS**, **P2.d PASS** (P2.d.1R persistent + P2.d.2 UI). **NEXT:** **P2.e** — graph Clone prefab.
+**Outcome:** **P2.d.2 PASS**, **P2.d PASS** (P2.d.1R persistent + P2.d.2 UI). **NEXT:** **P2.e** — graph Clone prefab.
 
 ---
 
-## P2.e.5 — WindowCatalog Add через presented-window prefab (2026-10-28)
+## P2.e.5 - WindowCatalog Add via presented-window prefab (2026-10-28)
 
-**Модель:** `WindowCatalog` class version **1**; **`WindowCatalog/S1`** — только `window_prefab` (`CatalogWindow::ptr`, lazy unloaded). S0 и ClassId без изменений. Prefab ID **15** (W), presenter **16** (V) в [`window_catalog_ids.h`](../../examples/window_catalog/common/window_catalog_ids.h).
+**Model:** `WindowCatalog` class version **1**; **`WindowCatalog/S1`** — only `window_prefab` (`CatalogWindow::ptr`, S0 and ClassId unchanged. Prefab ID **15** (W), presenter **16** (in [`window_catalog_ids.h`](../../examples/window_catalog/common/window_catalog_ids.h).
 
-**Дистилляция:** [`BuildWindowCatalogGraph`](../../examples/window_catalog/windows/window_catalog_graph.cpp) — `ComposePresentedWindow` (title prefix + locale), frame 160×120 / 480×320 via FrameEvent/Apply, `SaveRoot` W+V, `catalog.window_prefab` = Declare (`kUnloadedByDefault|kUnloaded`); W/V evicted from domain RAM before `InitializeRuntimeNode(*catalog)`.
+**Distillation:** [`BuildWindowCatalogGraph`](../../examples/window_catalog/windows/window_catalog_graph.cpp) — `ComposePresentedWindow` (title prefix + locale), frame 160×120 / 480×320 via FrameEvent/Apply, `SaveRoot` W+V, `catalog.window_prefab` = Declare (`kUnloadedByDefault|kUnloaded`); W/V evicted from domain RAM before `InitializeRuntimeNode(*catalog)`.
 
 **AddWindow:** [`window_catalog_model.cpp`](../../examples/window_catalog/common/window_catalog_model.cpp) — `CloneCanonicalRoot` from prefab (stable origin W, `stable_prefab_ids` {W,V}, boundary title prefix + locale); per-instance presenter `title` → holder `primary_text`; no Win32 / no platform presenter create in common code; prefab link restored unloaded after Add.
 
-**Storage:** по-прежнему один `DirectoryDomainStorage` для catalog demo (не production embedded BACKING/USER split).
+**Storage:** still-one `DirectoryDomainStorage` for catalog demo (not production embedded BACKING/USER split).
 
 **Debug PASS:** `apptraverse_window_catalog_model_test` (`TestCatalogAddWindowViaPresentedWindowPrefab` — two Adds, Open/Close, save, cold load, third Add; prefab layers unchanged); `apptraverse_object_clone_test` **exit 0**.
 
-**Demo:** `win32_window_catalog_demo` — **LAUNCHED** with `--state-dir` `manual-test-state/window-catalog-prefab` (не manual PASS).
+**Demo:** `win32_window_catalog_demo` — **LAUNCHED** with `--state-dir` `manual-test-state/window-catalog-prefab` (not manual PASS).
 
-**Остаётся вне P2.e.5:** holder/title builder в common; полный lazy closure (**13**); embedded lifecycle для catalog.
+**Remains outside P2.e.5:** holder/title builder in common; full lazy closure (**13**); embedded lifecycle for catalog.
 
 **Push SHA:** **`a5e4d6f`**.
 
@@ -4013,426 +4013,426 @@ Embedded USER save вызывал **`FinalizeUiNodeState`** (UI publication): с
 
 ## P2.e.5R — desktop Z-order persistence (2026-10-28)
 
-**Модель:** `WindowCatalog` class version **2**; **`WindowCatalog/S2`** — только `desktop_z_order` (lazy `CatalogWindow::ptr`, top→bottom). S0/S1 без изменений.
+**Model:** `WindowCatalog` class version **2**; **`WindowCatalog/S2`** — only `desktop_z_order` (lazy `CatalogWindow::ptr`, top→bottom). S0/S1 unchanged.
 
-**Event:** `SetWindowCatalogDesktopZOrderEvent`; **`SetDesktopZOrderFromObjIds`** на model thread (open windows + `main_window` only).
+**Event:** `SetWindowCatalogDesktopZOrderEvent`; **`SetDesktopZOrderFromObjIds`** on model thread (open windows + `main_window` only).
 
-**Win32:** перед `RequestStop` при закрытии main — `EnumWindows` + HWND→ObjId через UI mirror presenters; **`after_initial`** в `WinApplicationHost` — `SetWindowPos` restore (см. `window_catalog_main.cpp`).
+**Win32:** beforehand `RequestStop` when the main closes — `EnumWindows` + HWND→ObjId via UI mirror presenters; **`after_initial`** into `WinApplicationHost` — `SetWindowPos` restore (see para. `window_catalog_main.cpp`).
 
 **Debug PASS:** `apptraverse_window_catalog_model_test` (`TestCatalogDesktopZOrderPersistence`), `apptraverse_object_clone_test` exit 0.
 
-**MinSizeRel PASS:** `apptraverse_window_catalog_model_test` exit 0; demo **LAUNCHED** — `manual-test-state/window-catalog-zorder-manual` (Z-order manual **не PASS** до подтверждения пользователя).
+**MinSizeRel PASS:** `apptraverse_window_catalog_model_test` exit 0; demo **LAUNCHED** — `manual-test-state/window-catalog-zorder-manual` (Z-order manual **pASS** prior to user confirmation).
 
 **Push SHA:** **`6c34008`**.
 
 ---
 
-## P2.d.1R.2b.3b.1 — Win HWND persistence через DomainGraph (2026-10-27, **`3d85a31`**)
+## P2.d.1R.2b.3b.1 – Win HWND persistence via DomainGraph (2026-10-27, **`3d85a31`**)
 
-**Test:** `RunWinHwndPersistenceTest` — `RamDomainStorage`, `SaveRoot` / cold `LoadRoot`; snapshot `storage.state` до `InitializePresenters`; после OnLoad повторный `SaveRoot` — слои идентичны; повторный `InitializePresenters` — тот же HWND; `UnloadPresenters` — `hwnd() == nullptr`.
+**Test:** `RunWinHwndPersistenceTest` — `RamDomainStorage`, `SaveRoot` / cold `LoadRoot`; snapshot `storage.state` before `InitializePresenters`; after OnLoad repeat `SaveRoot` — - the layers are identical; repeated `InitializePresenters` — - same HWND; `UnloadPresenters` — `hwnd() == nullptr`.
 
-**Минимальный сопутствующий fix:** `UiDesktopWindowPresenter::SubmitFrameFromNative` — no-op при `model_proxy == nullptr` (тест вызывает `InitializePresenters(..., nullptr, nullptr)`; native frame sync не требует model thread в headless persistence).
+**Minimum associated fix:** `UiDesktopWindowPresenter::SubmitFrameFromNative` — - no-op at `model_proxy == nullptr` (test-in `InitializePresenters(..., nullptr, nullptr)`; native frame sync does not require model thread in headless persistence.
 
 **Debug:** `apptraverse_presenter_win_hwnd_persistence_test` **exit 0**.
 
 ---
 
-## Уже подтверждённые механизмы (fixtures / подсистемы)
+## Approved mechanisms (fixtures/subsystems)
 
-Это **не** PASS T01–T18 и **не** заявление о готовности Release R.
+It's **not** PASS T01-T18 and **not** statement of Readiness Release R.
 
-| Область | Где проверено | Примечание |
+| The Domain | Where tested | Note |
 | --- | --- | --- |
-| Window schema A/B/C, rollback, embedded/backing | `apptraverse_window_schema_layers_matrix`, [window_schema_layers.md](../../tests/window_schema_layers.md) | 12 сценариев PASS (отчёты в Progress.md) |
-| `OverlayDomainStorage` + lazy graph | `model_persistence` A–E, overlay tests | USER vs BACKING, без копирования v1 в USER |
-| Дистилляция + `Node::base` / journal + замена BACKING | `RunDistilledLazyOverlayTest` | Stage F, `force_materialize` |
-| Сохранение истории после полной компактации | `model_persistence` F, post-compact `Save(Node)` | До первого SaveRoot |
+| Window schema A/B/C, rollback, embedded/backing | `apptraverse_window_schema_layers_matrix`, [window_schema_layers.md](../../tests/window_schema_layers.md) | 12 PASS scripts (reports in Progress.md) |
+| `OverlayDomainStorage` + lazy graph | `model_persistence` A–E, overlay tests | USER vs. BACKING, without copying v1 to USER |
+| Distillation + `Node::base` / journal + BACKING replacement | `RunDistilledLazyOverlayTest` | Stage F, `force_materialize` |
+| Preserving History After Complete Compacting | `model_persistence` F, post-compact `Save(Node)` | Before the first SaveRoot |
 | Event A/B rollback / replay | `apptraverse_event_version_matrix` | v0/v1 same ClassId |
-| Барьер компактации на неизвестном v1 событии | `CanCompactStoredState`, matrix overlay | A оставляет journal=2 |
-| Частичная компактация известного префикса | `known-prefix-newer-event` в matrix | Фрагмент **T17**; base_tally=10, journal=2 |
-| Холодная загрузка после компактации | `journal_retention_test` `TestZeroRetentionFiveHundred` | Фрагмент **T17**; два Domain, replay |
+| Barrier of compaction on an unknown v1 event | `CanCompactStoredState`, matrix overlay | A leaves journal=2 |
+| Partial compaction of a known prefix | `known-prefix-newer-event` matrix | Fragment **T17**; base_tally=10, journal=2 |
+| Cold booting after compaction | `journal_retention_test` `TestZeroRetentionFiveHundred` | Fragment **T17**; two Domain, replay |
 
-SHA последних связанных коммитов на baseline: `19d7da6` (partial compact test), `1676efa` (compaction invariants), `d3bbe2e` (CanCompactStoredState), `d80223f` (overlay roundtrip), `57838c2` / `4454340` (distilled lazy / force_materialize).
-
----
-
-## Ещё не реализовано (целевая архитектура)
-
-- Единый **Release R** и `active-release` *(имена layout — **02 PASS** doc; resolver — **08**)*
-- Реализация на диске **`state/user`**, **`state/<R>/`**, **`state/active-release`** *(решение **02**; миграция Surfaces `--state-dir` — **06**+)*
-- Официальные **бинарные дельты** констант (offline → `state/R`)
-- **04 PASS:** storage `supply_constant_ids` + dev-time Event review [PLAN §04](./PLAN.md#решение-итерации-04--контракт-const-vs-dynamic); без runtime const checks; факты — [01C](#итерация-01c--константность-и-ссылки)
-- **Метаданные** R в production Surfaces EXE и полный embedded graph *(probe + CMake generate — **03 PASS**; Surfaces wiring — **05+**)*
-- Полный **lifecycle** R0→R5→R0→R5 в одном matrix (**T01–T08**, **T15** и связанные)
-- Пошаговый **откат** и повторное обновление (**T07**, **T08**)
-- Изменения пользователя после отката (**T09**, **T10**)
-- **T11–T15:** чистые установки, эквивалентность EXE/пакетов, правила активной поставки, цикл констант A→B→A
-- **T16:** новый динамический S у исторического пользовательского `Node::base` (ObjId от старой поставки)
-- **T17:** полная матрица компактации журнала через откаты (fixtures покрывают только фрагменты)
-- **T18:** несовместимый EXE/пакет или отсутствие обязательного слоя — явный отказ без порчи USER
+SHA last associated commits on baseline: `19d7da6` (partial compact test), `1676efa` (compaction invariants), `d3bbe2e` (CanCompactStoredState), `d80223f` (overlay roundtrip), `57838c2` / `4454340` (distilled lazy / force_materialize).
 
 ---
 
-## Итерация 01A — аудит Surfaces startup/distillation
+## Not yet implemented (targeted architecture)
 
-**Область:** [`surfaces_lifecycle.cpp`](../../examples/window_catalog/common/surfaces_lifecycle.cpp), [`surfaces_distill.*`](../../examples/window_catalog/common/surfaces_distill.cpp), [`surfaces_v1_package.*`](../../examples/window_catalog/common/surfaces_v1_package.cpp), [`surfaces_evolution_ops.cpp`](../../examples/window_catalog/common/surfaces_evolution_ops.cpp), [`distill.h`](../../include/apptraverse/distill.h), Win32 targets в [`examples/window_catalog/windows/CMakeLists.txt`](../../examples/window_catalog/windows/CMakeLists.txt). **HEAD аудита:** `d782666`. **T01–T18:** не PASS.
+- One **Release R** and `active-release` * (names layout - — **02 PASS** doc; resolver — **08**)*
+- Disk implementation **`state/user`**, **`state/<R>/`**, **`state/active-release`** * (decision **02**; Surface migration `--state-dir` — **06**+)*
+- Official **binary deltas** constant (offline `state/R`)
+- **04 PASS:** storage `supply_constant_ids` + dev-time Event review [PLAN §04](./PLAN.md#iteration-solution-04--contract-const-vs-dynamic); without runtime const checks; facts — [01C](#iteration-01c--constantity-and-references)
+- **Metadata** R in production Surfaces EXE and full embedded graph *(probe + CMake generate - — **03 PASS**; Surfaces wiring — **05+**)*
+- Complete **lifecycle** R0→R5→R0→R5 in one matrix (**T01–T08**, **T15** and related
+- Step-by-step **rollback** and re-update (art (**T07**, **T08**)
+- Changes to the user after rollback (**T09**, **T10**)
+- **T11–T15:** net installations, EXE/packet equivalence, active delivery rules, constant cycle A→B→A
+- **T16:** new dynamic S with historical user experience `Node::base` (ObjId from old delivery)
+- **T17:** full journal compaction matrix through rollbacks (fixtures cover only fragments)
+- **T18:** incompatible EXE/package or absence of mandatory layer – clear failure without USER spoilage
 
-**Факт (кратко):** начальный граф создаётся в USER через runtime `BuildSurfacesGraph` + `SaveDistilledRoot` при `state_missing` (если включена `APPTRAVERSE_ENABLE_DISTILLATION`); каталог — `--state-dir` / `session_.state_dir`. При уже существующем USER (revision B) перед `LoadApplication` в USER дописывают Surface v1 (`InstallBundledV1Layers`, затем `EnsureMissingSurfaceV1Layers`). Основной цикл и evolution ops используют только `DirectoryDomainStorage`; `OverlayDomainStorage` в Surfaces Demo **не** подключается. `win32_window_catalog_load_only` собран **без** `APPTRAVERSE_ENABLE_DISTILLATION` — bootstrap в lifecycle отсутствует.
+---
 
-| Файл / функция | Текущее поведение | Соответствие PLAN | Что делать позже | Защищающий тест |
+## Iteration 01A – Surfaces startup/distillation audit
+
+**Area:** [`surfaces_lifecycle.cpp`](../../examples/window_catalog/common/surfaces_lifecycle.cpp), [`surfaces_distill.*`](../../examples/window_catalog/common/surfaces_distill.cpp), [`surfaces_v1_package.*`](../../examples/window_catalog/common/surfaces_v1_package.cpp), [`surfaces_evolution_ops.cpp`](../../examples/window_catalog/common/surfaces_evolution_ops.cpp), [`distill.h`](../../include/apptraverse/distill.h), Win32 targets in [`examples/window_catalog/windows/CMakeLists.txt`](../../examples/window_catalog/windows/CMakeLists.txt). **HEAD audit:** `d782666`. **T01–T18:** not PASS.
+
+**Fact (briefly):** the initial graph is created in USER via runtime `BuildSurfacesGraph` + `SaveDistilledRoot` upon `state_missing` (if included `APPTRAVERSE_ENABLE_DISTILLATION`); catalogue - — `--state-dir` / `session_.state_dir`. The existing USER (revision B) before `LoadApplication` in the USER, add Surface v1 (`InstallBundledV1Layers`, then `EnsureMissingSurfaceV1Layers`). The main cycle and evolution ops use only `DirectoryDomainStorage`; `OverlayDomainStorage` at Surface Demo **not** it's connected. `win32_window_catalog_load_only` assembled **without** `APPTRAVERSE_ENABLE_DISTILLATION` — There is no bootstrap in lifecycle.
+
+| File/function | Current behaviour | PLAN compliance | What to do later | Defensive test |
 | --- | --- | --- | --- | --- |
-| `SurfacesModelSession::Run` — `state_missing` | `true`, если каталога нет или в нём нет перечисления классов у Application | INVESTIGATE | Согласовать с «пустой USER + embedded EXE» (ит. **06**); не путать отсутствие каталога с отсутствием поставки | — |
-| `Run` — блок `APPTRAVERSE_ENABLE_DISTILLATION` | При `state_missing`: `BuildSurfacesGraph` → `FinalizeDistilledGraph` → `SaveDistilledRoot` в `state_dir` | REPLACE | Целевой старт: дистиллированный граф из EXE/backing, USER пуст или только пользовательские слои; dev-distill оставить за флагом/отдельной целью (ит. **05–06**) | `apptraverse_window_catalog_version_matrix` (`create` через EXE A — тот же distill-путь) |
-| `FinalizeDistilledGraph` / `SaveDistilledRoot` ([`distill.h`](../../include/apptraverse/distill.h)) | **KEEP** (библиотека): `FinalizeDistilledGraph` инициализирует runtime `Node::base` без журнала; `SaveDistilledRoot` вызывает `Save()` через storage **Domain** объекта (диск только если Domain на `DirectoryDomainStorage`). **REPLACE** — bootstrap в Surfaces, который пишет начальное состояние прямо в пользовательский `state_dir`; полнота исходного графа — отдельная проверка, не гарантия `SaveDistilledRoot` | Offline/embedded distill + lazy load; не equate runtime bootstrap save с поставкой EXE | matrix `create`; GUI bootstrap с `APPTRAVERSE_ENABLE_DISTILLATION` |
-| `BuildSurfacesGraph` ([`surfaces_distill.cpp`](../../examples/window_catalog/common/surfaces_distill.cpp)) | In-memory граф Application/Surface v0, presenters, localization | KEEP (dev) | Источник для embedded/backing; комментарий «production load never calls» уже верен | matrix `create` |
-| `Run` — v1 при `!state_missing` (rev B) | После bootstrap **не** вызывается; при повторном запуске: install + ensure, затем load | REPLACE | Начальный S1 не должен материализоваться в USER из EXE-adjunct; см. PLAN «динамика из EXE» (ит. **10**) | matrix не покрывает auto second-start; `install-bundled` / lifecycle B — отдельно |
-| `SurfacesDemoInstallBundledV1Layers` | Копирует файл слоя `Surface/1` из `surface_v1_package` (рядом с EXE или `APPTRAVERSE_SURFACE_V1_PACKAGE`) в `state_dir`, только если есть v0 и нет v1 | REPLACE | Пакет рядом с EXE — зачаток offline-поставки; не копировать начальные динамические слои в USER (ит. **07–08**) | matrix `prepare` (ручное копирование после `package` — эквивалент проверки v1 bytes); до удаления нужен embedded lifecycle |
-| `SurfacesDemoEnsureMissingSurfaceV1Layers` | `LoadRoot` v0, задаёт `window_title_suffix` из runtime (` [demo-v1]` / ` [sN]`), `SaveVersion<1>` в USER | REPLACE | Противоречит правилу «начальные динамические слои в EXE, не synthesize в USER»; заменить embedded/backing + overlay skip (ит. **10**) | matrix `supplied-v1-layer`, `rollback` (suffix через реальный v1 на диске); evolution `set-suffix` / B load path |
-| `RunSurfacesEvolutionOp` — `create` / `bootstrap` | Пустой каталог → тот же distill + save, JSON inspect | REPLACE (prod) / KEEP (fixture) | Matrix опирается на EXE A `create`; позже — empty USER + load from EXE | `apptraverse_window_catalog_version_matrix` |
-| `RunSurfacesEvolutionOp` — `package` (EXE B) | Пишет только synthetic v1 layer в каталог (без v0) | KEEP | Аналог offline-генерации слоя до `state/R`; не путать с USER seed | matrix `prepare` (`package` + digest v1) |
-| `RunSurfacesEvolutionOp` — `install-bundled` | Install + ensure без load session | REMOVE LATER | Дублирует lifecycle v1 seeding; удалить после embedded path | Нет в matrix; заменить сценарием embedded/T11 до удаления |
-| `RunSurfacesEvolutionOp` — load path (B, не `inspect`) | Перед `LoadApplication`: install + ensure | REMOVE LATER | То же, что lifecycle B; убрать когда v1 только из backing | matrix `rollback` / `move` / `set-suffix` (ожидают v1 в USER после prepare) |
-| `Run` — `DirectoryDomainStorage` + `LoadApplication` + shutdown `application.Save()` | Единственный storage в GUI lifecycle; save session на exit | KEEP | Позже overlay/backing для констант и lazy (PLAN fixtures; ит. **04**, **08**) | matrix + ручные demo runs |
-| `OverlayDomainStorage` | Не используется в Surfaces Demo | KEEP (библиотека) | Подключить по PLAN для EXE/backing vs USER (не в scope 01A) | `model_persistence`, window/event matrices (не Surfaces) |
-| `win32_window_catalog` vs `win32_window_catalog_load_only` | Полный demo: distill включён; load-only: v0 libs, **без** distill define | KEEP | Load-only — эталон «только load» до embedded bootstrap | INVESTIGATE — отдельный CTest при необходимости |
-| POST_BUILD `surface_v1_package` → output dir | Копирует bundled v1 рядом с EXE B (если каталог есть в tree) | REMOVE LATER | Заменить embedded ресурсом EXE; в tree каталог может отсутствовать → install no-op, срабатывает ensure | Lifecycle B second start; `install-bundled` |
+| `SurfacesModelSession::Run` — `state_missing` | `true`, If there is no directory or there is no listing of classes in the Application | INVESTIGATE | It’s called “empty USER + embedded EXE.”. **06**); not to confuse the absence of a catalogue with the absence of delivery | — |
+| `Run` — block `APPTRAVERSE_ENABLE_DISTILLATION` | Primary `state_missing`: `BuildSurfacesGraph` → `FinalizeDistilledGraph` → `SaveDistilledRoot` into `state_dir` | REPLACE | Target start: distilled graph from EXE/backing, USER is empty or only user layers; dev-distill leave behind the flag/separate target. **05–06**) | `apptraverse_window_catalog_version_matrix` (`create` eXE A is the same distill path) |
+| `FinalizeDistilledGraph` / `SaveDistilledRoot` ([`distill.h`](../../include/apptraverse/distill.h)) | **KEEP** (library): `FinalizeDistilledGraph` initializes runtime `Node::base` without a magazine; `SaveDistilledRoot` trigger `Save()` storage **Domain** object (disc only if Domain is on `DirectoryDomainStorage`). **REPLACE** — bootstrap in Surfaces, which writes the initial state directly into the user’s `state_dir`; completeness of the original graph - a separate check, no guarantee `SaveDistilledRoot` | Offline/embedded distill + lazy load; no equate runtime bootstrap save with EXE delivery | matrix `create`; GUI bootstrap with `APPTRAVERSE_ENABLE_DISTILLATION` |
+| `BuildSurfacesGraph` ([`surfaces_distill.cpp`](../../examples/window_catalog/common/surfaces_distill.cpp)) | In-memory graph Application/Surface v0, presenters, localization | KEEP (dev) | Source for embedded/backing: “production load never calls” | matrix `create` |
+| `Run` — v1 at `!state_missing` (rev B) | After bootstrap **not** re-start: install + ensure, then load | REPLACE | The initial S1 should not materialize in USER from EXE-adjunct; see PLAN Dynamics from EXE. **10**) | The matrix does not cover auto second-start; `install-bundled` / lifecycle B - separately |
+| `SurfacesDemoInstallBundledV1Layers` | Copying a layer file `Surface/1` from `surface_v1_package` (near EXE or `APPTRAVERSE_SURFACE_V1_PACKAGE`) in `state_dir`, Only if there is v0 and there is no v1 | REPLACE | The package next to the EXE is the germ of offline delivery; do not copy the initial dynamic layers to the USER. **07–08**) | matrix `prepare` (manual copying after `package` — Equivalent to v1 bytes; embedded lifecycle is required before removal |
+| `SurfacesDemoEnsureMissingSurfaceV1Layers` | `LoadRoot` v0, asks `window_title_suffix` from runtime (` [demo-v1]` / ` [sN]`), `SaveVersion<1>` uSER | REPLACE | Contradicts the rule "Initial dynamic layers in EXE, not synthesize in USER"; replace embedded/backing + overlay skip (it. **10**) | matrix `supplied-v1-layer`, `rollback` (suffix via real v1 on disk); evolution `set-suffix` / B load path |
+| `RunSurfacesEvolutionOp` — `create` / `bootstrap` | Distill + Save, JSON inspects | REPLACE (prod) / KEEP (fixture) | Matrix builds on EXE A `create`; Empty USER + Load from EXE | `apptraverse_window_catalog_version_matrix` |
+| `RunSurfacesEvolutionOp` — `package` (EXE B) | Write only synthetic v1 layer in the catalog (without v0) | KEEP | Analogue of offline generation of the layer to `state/R`; Not to be confused with USER seed | matrix `prepare` (`package` + digest v1) |
+| `RunSurfacesEvolutionOp` — `install-bundled` | Install + ensure without load session | REMOVE LATER | Duplicate lifecycle v1 seeding; delete after embedded path | No in matrix; replace with embedded/T11 script before deletion |
+| `RunSurfacesEvolutionOp` — - load path (B, no `inspect`) | Before `LoadApplication`: install + ensure | REMOVE LATER | Same as lifecycle B; remove when v1 only from backing | matrix `rollback` / `move` / `set-suffix` (Expect v1 in USER after preparing) |
+| `Run` — `DirectoryDomainStorage` + `LoadApplication` + shutdown `application.Save()` | Only storage in GUI lifecycle; save session on exit | KEEP | Later overlay/backing for constants and lazy (PLAN fixtures. **04**, **08**) | matrix + manual demo runs |
+| `OverlayDomainStorage` | Not used in Surface Demo | KEEP (library) | Connect to PLAN for EXE/backing vs USER (not in scope 01A) | `model_persistence`, window/event matrices (not Surfaces) |
+| `win32_window_catalog` vs `win32_window_catalog_load_only` | Full demo: distill enabled; load-only: v0 libs, **without** distill define | KEEP | Load-only: Load-only to embedded bootstrap | INVESTIGATE - a separate CTest, if necessary |
+| POST_BUILD `surface_v1_package` → output dir | Copy bundled v1 next to EXE B (if the directory is in the tree) | REMOVE LATER | Replace embedded with EXE resource; tree directory may be missing → install no-op, works ensure | Lifecycle B second start; `install-bundled` |
 
-**Тесты vs старый v1-механизм ([`window_catalog_version_matrix.py`](../../tests/window_catalog_version_matrix.py)):** `prepare` создаёт v0 через EXE A `create` (distill), v1 — через EXE B `package` и **явное** `shutil.copyfile` в USER (не `install-bundled`). Проверяются отказ B без v1 (`MISSING_STATE_LAYER`), неизменность v0 при установке v1, rollback с раздельными v0/v1. **Нельзя** снять matrix без эквивалента: cross-process A/B, сохранение suffix в v1, move только в v0, отказ B без слоя. Операции `install-bundled` и auto install+ensure в lifecycle **не** покрыты matrix напрямую — при REPLACE нужны новые checks embedded/overlay.
+**Tests vs old v1-mechanism ([`window_catalog_version_matrix.py`](../../tests/window_catalog_version_matrix.py)):** `prepare` creates v0 via EXE A `create` (distill), v1 - via EXE B `package` and **glaring** `shutil.copyfile` in USER (not `install-bundled`). Check the failure B without v1 (`MISSING_STATE_LAYER`), immutability v0 when v1 is installed, rollback with separate v0/v1. **You can't** remove matrix without equivalent: cross-process A/B, save suffix to v1, move only to v0, fail B without layer `install-bundled` auto install+ensure in lifecycle **not** replace requires new checks embedded/overlay.
 
 ---
 
-## Итерация 01B — storage и каталоги
+## Iteration 01B - Storage and directories
 
-**Область (просмотрено на `0f46dec`):** [`directory_domain_storage.h`](../../include/apptraverse/directory_domain_storage.h), [`directory_domain_storage.cpp`](../../src/directory_domain_storage.cpp), [`overlay_domain_storage.h`](../../include/apptraverse/overlay_domain_storage.h), [`overlay_domain_storage.cpp`](../../src/overlay_domain_storage.cpp), [`directory_domain_storage_test.cpp`](../../tests/directory_domain_storage_test.cpp), [`overlay_domain_storage_test.cpp`](../../tests/overlay_domain_storage_test.cpp). **Не входило:** `PartitionedModelDomainStorage`, checkpoint pipeline, SharedNode, delivery, Surfaces lifecycle (01A). Сопоставление с [window_schema_layers.md](../../tests/window_schema_layers.md) — только по уже описанному там overlay/backing-покрытию (новый прогон не выполнялся).
+**Area (viewed at `0f46dec`):** [`directory_domain_storage.h`](../../include/apptraverse/directory_domain_storage.h), [`directory_domain_storage.cpp`](../../src/directory_domain_storage.cpp), [`overlay_domain_storage.h`](../../include/apptraverse/overlay_domain_storage.h), [`overlay_domain_storage.cpp`](../../src/overlay_domain_storage.cpp), [`directory_domain_storage_test.cpp`](../../tests/directory_domain_storage_test.cpp), [`overlay_domain_storage_test.cpp`](../../tests/overlay_domain_storage_test.cpp). **It didn't go in:** `PartitionedModelDomainStorage`, checkpoint pipeline, SharedNode, delivery, Surfaces lifecycle (01A [window_schema_layers.md](../../tests/window_schema_layers.md) — - only according to the overlay/backing coverage already described there (the new run was not performed).
 
-**Файловый ключ:** [`DirectoryDomainStorageLayerPath`](../../src/directory_domain_storage.cpp) → `root / ObjId / ClassId / S` (имя файла — строка **S**, версия сериализации класса, **не** Release R; расширение не требуется). **`root`** задаёт вызывающий код (USER, temp, backing-каталог); один и тот же класс storage можно направить на разные корни. **`DirectoryDomainStorage` не выбирает активную поставку** и не обходит `state/0…5` — это будущий release-resolver (ит. **08**), не повод удалять низкоуровневый storage.
+**File key:** [`DirectoryDomainStorageLayerPath`](../../src/directory_domain_storage.cpp) → `root / ObjId / ClassId / S` (file name - string **S**, A version of class serialization, **not** Release R; no extension required). **`root`** it specifies a caller code (USER, temp, backing directory); the same storage class can be directed to different roots. **`DirectoryDomainStorage` not opting for active delivery** and bypass `state/0…5` — This is a future release-resolver. **08**), no reason to remove low-level storage.
 
-| Файл / метод | Фактическое поведение | KEEP / REPLACE / INVESTIGATE | Расхождение или недостающий механизм | Существующий тест |
+| File / method | Actual conduct | KEEP / REPLACE / INVESTIGATE | Divergence or missing mechanism | Existing test |
 | --- | --- | --- | --- | --- |
-| `DirectoryDomainStorageLayerPath` | Ключ слоя: `root/ObjId/ClassId/S` | KEEP | Верхний `state/R` в PLAN — отдельные **root**-каталоги, не другой формат пути | Косвенно: все directory-тесты через `DirectoryDomainStorageLayerPath` |
-| `DirectoryDomainStorage::Load` | Нет каталога объекта → `kEmpty`; **пустой** каталог объекта → `kRemoved`; нет/не открывается файл слоя → `kEmpty`; открытый файл (в т.ч. **нулевой размер**) → `kLoaded` | KEEP | Пустой **файл** слоя ≠ пустой **каталог** объекта (`kRemoved`) | Прямого теста `kRemoved` / пустого obj-dir в просмотренном наборе **нет** |
-| `DirectoryDomainStorage::Enumerate` | ClassId под `root/ObjId/` (имена подкаталогов) | KEEP | Не Release R, не merge поставок | Косвенно roundtrip; overlay-тесты union |
-| `CompareOnCloseDirectoryStorageWriter` | При закрытии writer сравнивает буфер с файлом по тому же ключу; при равенстве — skip write | KEEP | Не знает embedded/backing; только свой `root` | `TestUnchangedNonEmptyLayerSkipped` |
-| `OverlayDomainStorage::Load` | Сначала writable; при `kLoaded` или **`kRemoved`** — stop (**без** fallback на backing); иначе backing | KEEP | `kRemoved` в overlay = tombstone пользователя | `TestOverlayPrefersOverlayAndFallsBackToBacking`; precedence — `TestSameClassVersionPrecedence` |
-| `OverlayDomainStorage::Enumerate` | Union ClassId writable + backing | KEEP | Не выбор версии поставки R | `TestOverlayPrefersOverlayAndFallsBackToBacking` |
-| `OverlayDomainStorage::Store` — нет USER-слоя | `BackingComparedStorageWriter`: если сериализованные байты = backing, **writable не создаётся** | KEEP | Не «в USER только diff от EXE» для уже материализованного override | `TestUnchangedBackingLayerIsNotMaterialized` |
-| `OverlayDomainStorage::Store` — USER-слой уже есть | `Load` writable ≠ `kEmpty` → запись только в writable; совпадение с backing **не удаляет** USER-файл | KEEP | Возврат значения к backing: USER-слой **остаётся** (контракт теста, не Reset to Default) | `TestUnchangedBackingLayerIsNotMaterialized` (override остаётся после `{10,20}`) |
-| `OverlayDomainStorage::Store` + `query.force_materialize` | Пропуск сравнения с backing; прямой `writable_overlay_.Store` | KEEP | Обязательная материализация (journal/base); в просмотренных `*_test.cpp` **нет** | [window_schema_layers.md](../../tests/window_schema_layers.md) / `model_persistence` (вне 01B) |
-| `OverlayDomainStorage` (конструкторы) | Один **writable** + один **backing** (`RamDomainStorage` или `DirectoryDomainStorage` + backing) | KEEP | Нет цепочки `state/R`, active-release, фильтра «будущих» пакетов | `TestDurableVersionedOverlay`, `TestLazyGraphPreservesUnloadedChildren` |
-| `DirectoryDomainStorage::Remove` / `CleanUp` | `Remove`: очистить содержимое obj-dir (или создать пустой → `kRemoved`); `CleanUp`: `remove_all(root)` + recreate | KEEP | Writable overlay; Directory **не** read-only — есть Store/Remove/CleanUp | Прямого теста Remove/CleanUp в просмотренном наборе **нет** |
-| `OverlayDomainStorage::Remove` / `CleanUp` | Только **writable**; backing не мутируется | KEEP | «Overlay не пишет в backing» — да; backing может быть mutable `DirectoryDomainStorage` у вызывающего | `TestOverlayPrefersOverlayAndFallsBackToBacking` (`CleanUp` → fallback на backing) |
+| `DirectoryDomainStorageLayerPath` | Layer key: `root/ObjId/ClassId/S` | KEEP | Upper `state/R` in the PLAN - individual **root**-Catalogues, not another format of the path | Indirectly: all directory tests `DirectoryDomainStorageLayerPath` |
+| `DirectoryDomainStorage::Load` | There is no catalog of the object `kEmpty`; **hollow** catalogue `kRemoved`; no/no layer file opens `kEmpty`; open file (incl. **zero-size**) → `kLoaded` | KEEP | Empty **file** layer **catalogue** facility (`kRemoved`) | Direct dough `kRemoved` / empty obj-dir in the set viewed **no** |
+| `DirectoryDomainStorage::Enumerate` | ClassId under `root/ObjId/` (names of subdirectories) | KEEP | Not Release R, not Merge Deliveries | Indirectly roundtrip; overlay tests union |
+| `CompareOnCloseDirectoryStorageWriter` | When closed, the writer compares the buffer to the file using the same key; when equal, skip write | KEEP | Does not know embedded/backing; only your own `root` | `TestUnchangedNonEmptyLayerSkipped` |
+| `OverlayDomainStorage::Load` | At first writable; at `kLoaded` or **`kRemoved`** — stop (**without** fallback on backing; otherwise backing | KEEP | `kRemoved` overlay = user's tombstone | `TestOverlayPrefersOverlayAndFallsBackToBacking`; precedence — `TestSameClassVersionPrecedence` |
+| `OverlayDomainStorage::Enumerate` | Union ClassId writable + backing | KEEP | No choice of delivery version R | `TestOverlayPrefersOverlayAndFallsBackToBacking` |
+| `OverlayDomainStorage::Store` — - No USER layer | `BackingComparedStorageWriter`: if serialized bytes = backing, **writable is not created** | KEEP | Not "in USER only diff from EXE" for already materialized override | `TestUnchangedBackingLayerIsNotMaterialized` |
+| `OverlayDomainStorage::Store` — - The USER layer is already in place | `Load` writable ≠ `kEmpty` Write only in writable; matching backing **non-removal** USER file | KEEP | Return value to backing: USER-layer **remains** (Test contract, not Reset to Default) | `TestUnchangedBackingLayerIsNotMaterialized` (The override remains after `{10,20}`) |
+| `OverlayDomainStorage::Store` + `query.force_materialize` | Skipping comparison with backing; direct `writable_overlay_.Store` | KEEP | Compulsory materialization (journal/base); in viewed `*_test.cpp` **no** | [window_schema_layers.md](../../tests/window_schema_layers.md) / `model_persistence` (outside 01B) |
+| `OverlayDomainStorage` (designers) | One **writable** plus one **backing** (`RamDomainStorage` or `DirectoryDomainStorage` + backing) | KEEP | No chain `state/R`, Active-release filters for future packages | `TestDurableVersionedOverlay`, `TestLazyGraphPreservesUnloadedChildren` |
+| `DirectoryDomainStorage::Remove` / `CleanUp` | `Remove`: Clean the contents of the obj-dir (or create an empty one `kRemoved`); `CleanUp`: `remove_all(root)` + recreate | KEEP | Writable overlay; Directory **not** Read-only - Store/Remove/CleanUp | Direct test Remove/CleanUp in the viewed set **no** |
+| `OverlayDomainStorage::Remove` / `CleanUp` | Only **writable**; backing is not mutated | KEEP | "Overlay doesn't write in backing" - yes; backing can be mutable `DirectoryDomainStorage` provocatively | `TestOverlayPrefersOverlayAndFallsBackToBacking` (`CleanUp` → fallback on backing) |
 
-**Вывод:** **KEEP** — `DirectoryDomainStorage` + `OverlayDomainStorage` как пара «диск/RAM USER + backing», skip unchanged (directory compare-on-close; overlay backing-compare), приоритет load, `force_materialize`. **Ещё нет** для PLAN `state/R`: resolver активного R, `active-release`, граница EXE-embedded vs `state/R`, игнорирование неактивных/будущих пакетов (**T13–T14**). **Открыто (01C+):** const/dynamic политика в Store (методы не принимают отдельную политику). **Fixtures:** перечисленные C++ tests — проверки в исходнике; PASS в CI по [Progress.md](../../Progress.md) / window matrix — **новый прогон в 01B не выполнялся**.
+**Conclusion:** **KEEP** — `DirectoryDomainStorage` + `OverlayDomainStorage` as a disc/RAM USER + backing pair, skip unchanged (directory compare-on-close; overlay backing-compare), load priority, `force_materialize`. **Not yet** forplan `state/R`: resolver of active R, `active-release`, EXE-embedded vs `state/R`, Ignoring inactive/future packets (**T13–T14**). **Open (01C+):** Const/dynamic policy in the Store (the methods do not take a separate policy). **Fixtures:** c++ tests - checks in the source; PASS in CI [Progress.md](../../Progress.md) / window matrix — **the new run in 01B was not performed**.
 
 ---
 
-## Итерация 01C — константность и ссылки
+## Iteration 01C – Constantity and References
 
-**Область (код просмотрен на `1b0e9cb`):** [`object_link.h`](../../include/apptraverse/object_link.h), [`ui_string.h`](../../include/apptraverse/ui/ui_string.h), [`ui_localization_string.h`](../../include/apptraverse/ui/ui_localization_string.h) / [`.cpp`](../../src/ui/ui_localization_string.cpp), [`ui_locale_settings.h`](../../include/apptraverse/ui/ui_locale_settings.h) / [`.cpp`](../../src/ui/ui_locale_settings.cpp), [`surfaces_localization.*`](../../src/surfaces/surfaces_localization.cpp), поля [`Application`](../../include/apptraverse/surfaces/surfaces_model.h); **aether-objects** pin [`79283b6`](../../cmake/aether_version.cmake) — `obj/obj_id.h`, `obj/obj_ptr.h`, `obj/obj_ptr_base.cpp` (с project patches, без обновления deps). **Не входило:** SharedNode, publication/checkpoint, PartitionedModelDomainStorage. **Storage (01B):** overlay skip ≠ запрет записи констант — см. [01B](#итерация-01b--storage-и-каталоги). **T01–T18:** не PASS.
+**Area (code viewed on `1b0e9cb`):** [`object_link.h`](../../include/apptraverse/object_link.h), [`ui_string.h`](../../include/apptraverse/ui/ui_string.h), [`ui_localization_string.h`](../../include/apptraverse/ui/ui_localization_string.h) / [`.cpp`](../../src/ui/ui_localization_string.cpp), [`ui_locale_settings.h`](../../include/apptraverse/ui/ui_locale_settings.h) / [`.cpp`](../../src/ui/ui_locale_settings.cpp), [`surfaces_localization.*`](../../src/surfaces/surfaces_localization.cpp), field [`Application`](../../include/apptraverse/surfaces/surfaces_model.h); **aether-objects** pin [`79283b6`](../../cmake/aether_version.cmake) — `obj/obj_id.h`, `obj/obj_ptr.h`, `obj/obj_ptr_base.cpp` (with project patches, no deps update). **It didn't go in:** SharedNode, publication/checkpoint, PartitionedModelDomainStorage. **Storage (01B):** overlay skip  ⁇  prohibition of recording constants - see. [01B](#iteration-01b---storage-and-directories). **T01–T18:** not PASS.
 
-**Цепочка локализации:** [`InstallSurfacesDemoLocalization`](../../src/surfaces/surfaces_localization.cpp) создаёт `UiLocaleSettings` и четыре `UiLocalizationString` (`label_add`, `label_close`, `window_title_prefix`, `language_switch_label`) как **`ae::ObjPtr<…>`** на `Application` (Load/Save через `dnv`). `MakeLocalizedString` — `UiLocalizationString::Create` + `InitializeRuntimeNode(*localized, surfaces)`; два `UiString::Create` **без** `with_id()` → **`ObjId::GenerateUnique()`** на каждый объект; `utf8` задаётся в runtime. `Resolve` читает `strings[i]->utf8`. [`SetUiLocalizationSlotUtf8Event`](../../src/ui/ui_localization_string.cpp) меняет `strings[index]->utf8` и `NoteMaterializedChange()` — **изменяемая** модель текстов, не immutable-поставка. **`UiLocaleSettings`:** поле `language_index_` + `SetUiLanguageIndexEvent` / `SubmitLanguageIndexFromUi` — **динамика пользователя** (язык UI), отдельно от текстов перевода.
+**Localization chain:** [`InstallSurfacesDemoLocalization`](../../src/surfaces/surfaces_localization.cpp) maker `UiLocaleSettings` four `UiLocalizationString` (`label_add`, `label_close`, `window_title_prefix`, `language_switch_label`) as **`ae::ObjPtr<…>`** on `Application` (Load/Save through `dnv`). `MakeLocalizedString` — `UiLocalizationString::Create` + `InitializeRuntimeNode(*localized, surfaces)`; two `UiString::Create` **without** `with_id()` → **`ObjId::GenerateUnique()`** for each object; `utf8` it's set in runtime. `Resolve` reading `strings[i]->utf8`. [`SetUiLocalizationSlotUtf8Event`](../../src/ui/ui_localization_string.cpp) changer `strings[index]->utf8` and `NoteMaterializedChange()` — **variable** text model, not immutable delivery. **`UiLocaleSettings`:** field `language_index_` + `SetUiLanguageIndexEvent` / `SubmitLanguageIndexFromUi` — **user dynamics** (UI language), separate from translation texts.
 
-| Тип / функция | Фактическое поведение | KEEP / REPLACE / INVESTIGATE | Расхождение с целью «константа поставки» | Существующий тест |
+| Type/function | Actual conduct | KEEP / REPLACE / INVESTIGATE | Discrepancy for the purpose of the “constant of supply” | Existing test |
 | --- | --- | --- | --- | --- |
-| `ae::ObjPtr<T>::operator->() const&` (aether-objects) | Возвращает **`T*`**, не `T const*`; const на ObjPtr не делает referent read-only | INVESTIGATE | Const на handle ≠ immutable объекта поставки | Прямого теста const-semantics **нет** |
-| `ObjectLink::operator->() const` ([`object_link.h`](../../include/apptraverse/object_link.h)) | Делегирует в `ObjPtr`; **`T*`** | INVESTIGATE | То же; `SharedPtr`/`LocalPtr` — только **scope** сериализации (local vs network shared), не const/dynamic | Прямого теста **нет** |
-| `ObjFlags::kUnloadedByDefault` (aether-objects `obj/obj_id.h`, pin [`79283b6`](../../cmake/aether_version.cmake)) | Lazy load; не блокирует Save/изменение после Load | KEEP | Не признак константности (PLAN **D**) | `TestLazyGraphPreservesUnloadedChildren` (overlay, 01B) |
-| `Application` → `UiLocalizationString` / `UiString` | Обычные изменяемые узлы графа; SaveRoot сохраняет **загруженные** referent'ы через `Serializer<ObjectPtrBase>` | REPLACE (роль) | Тексты в demo — «поставка приложения», но технически те же mutable объекты в USER при Save | `surfaces_model_test` `TestInitialGraph`; distill save — косвенно |
-| `MakeLocalizedString` / `ObjId` | Без `with_id()` — новые ID при каждой дистилляции | INVESTIGATE | Идентичность «одной и той же» константы между независимыми EXE/distill **не** зафиксирована | Прямого cross-distill ID теста **нет** |
-| `SetUiLocalizationSlotUtf8Event` / `Apply` | Пишет в `UiString::utf8` | KEEP (как есть) | Доказывает **изменяемость** строк; не immutable contract | Прямого теста события **нет** |
-| `UiLocaleSettings` + `SetUiLanguageIndexEvent` | Меняет `language_index_`, persist через Save | KEEP | Пользовательский выбор языка — dynamic state (PLAN) | `TestLocaleCommitAndPersistence`, `TestLanguageSwitchPublication` в [`surfaces_model_test.cpp`](../../tests/surfaces_model_test.cpp) |
-| `Serializer<ObjectPtrBase>` / `ObjectPtrBase::Save` | Wire: **ObjId + flags**; если `cached_` — **`SaveRoot` referent**; unloaded без cache — referent не сериализуется; **нет** проверки immutable | KEEP (механизм) | Нет запрета записи «константного» referent в USER; mutable alias на тот же ObjId не рассматривается | [`presenter_graph_persistence_test.cpp`](../../tests/presenter_graph_persistence_test.cpp) (граф с locale/title); не тест «запрет USER» |
-| `ObjectLink` Serializer (local persistent) | Как `ObjPtr`, кроме `kLocal` + `NetworkShared` → пустая ссылка на wire | KEEP | Не const/dynamic policy | Прямого ObjectLink persistence теста **нет** |
-| Признак «константа поставки» в просмотренном пути | **Не найдено** (нет flag/API «не писать в USER», «только backing» на уровне Obj/UiString) | INVESTIGATE | Цель PLAN: объект не меняется пользователем, не в USER, обновляется поставкой — **контракт отсутствует** | Теста «запрет записи констант в USER» **нет** |
+| `ae::ObjPtr<T>::operator->() const&` (aether-objects) | Returns **`T*`**, no `T const*`; const on ObjPtr does not make referent read-only | INVESTIGATE | Const on handle  ⁇  immutable delivery facility | Direct test of const-semantics **no** |
+| `ObjectLink::operator->() const` ([`object_link.h`](../../include/apptraverse/object_link.h)) | Delegates to `ObjPtr`; **`T*`** | INVESTIGATE | Same thing; `SharedPtr`/`LocalPtr` — only **scope** serialization (local vs network shared), not const/dynamic | Direct dough **no** |
+| `ObjFlags::kUnloadedByDefault` (aether-objects `obj/obj_id.h`, pin [`79283b6`](../../cmake/aether_version.cmake)) | Lazy load; does not block Save/change after Load | KEEP | Not a sign of consistency (PLAN **D**) | `TestLazyGraphPreservesUnloadedChildren` (overlay, 01B) |
+| `Application` → `UiLocalizationString` / `UiString` | Normal variable graph nodes; SaveRoot retains **loaded** referential `Serializer<ObjectPtrBase>` | REPLACE (role) | Texts in demo - "app delivery", but technically the same mutable objects in USER under Save | `surfaces_model_test` `TestInitialGraph`; distill save - indirectly |
+| `MakeLocalizedString` / `ObjId` | No `with_id()` — New IDs for each distillation | INVESTIGATE | Identity of the same constant between independent EXE/distill **not** fixed | Direct cross-distill ID test **no** |
+| `SetUiLocalizationSlotUtf8Event` / `Apply` | Writes in `UiString::utf8` | KEEP (as is) | Proves **changeability** no strings; no immutable contract | Direct test of the event **no** |
+| `UiLocaleSettings` + `SetUiLanguageIndexEvent` | Changes `language_index_`, persist through Save | KEEP | Language Selection – Dynamic State (PLAN) | `TestLocaleCommitAndPersistence`, `TestLanguageSwitchPublication` into [`surfaces_model_test.cpp`](../../tests/surfaces_model_test.cpp) |
+| `Serializer<ObjectPtrBase>` / `ObjectPtrBase::Save` | Wire: **ObjId + flags**; if `cached_` — **`SaveRoot` referent**; unloaded without cache - referent is not serialized; **no** testable | KEEP (mechanism) | No ban on recording "constant" referent in USER; mutable alias on the same ObjId is not considered | [`presenter_graph_persistence_test.cpp`](../../tests/presenter_graph_persistence_test.cpp) (graph with locale/title); not the USER ban test |
+| `ObjectLink` Serializer (local persistent) | How `ObjPtr`, except `kLocal` + `NetworkShared` Empty reference to wire | KEEP | Not const/dynamic policy | Direct ObjectLink persistence test **no** |
+| A sign of a “delivery constant” in the track viewed | **Not found** (No flag/API "do not write in USER", "backing only" at Obj/UiString level) | INVESTIGATE | Purpose of PLAN: the object is not changed by the user, not in USER, updated by delivery — **contract** | Test "prohibition of recording constants in USER" **no** |
 
-**Открытые решения (итерация 04, без выбора сейчас):** как помечать константный объект; поведение при mutable-алиасе на тот же `ObjId`; сохраняется ли ссылка в графе, если referent запрещено писать в USER; разделение текстов поставки vs `UiLocaleSettings`; стабильные `ObjId` / байтовая идентичность констант между поставками и EXE+`state/R`.
+**Open Solutions (iteration 04, no choice now):** how to mark a constant object; behavior in mutable-alias on the same `ObjId`; whether a link is retained in the graph if referent is forbidden to write in USER; separation of delivery texts vs `UiLocaleSettings`; stable `ObjId` Byte identity constants between deliveries and EXE+`state/R`.
 
-**Вывод:** **KEEP** — `ObjPtr`/serialization, scope `SharedPtr`/`LocalPtr`, изменяемые `UiString` там, где нужна runtime-локализация; **REPLACE/INVESTIGATE** — **роль** полей Application как «константы поставки» при текущем persist в USER. Immutable не выводить из overlay skip (01B).
+**Conclusion:** **KEEP** — `ObjPtr`/serialization, scope `SharedPtr`/`LocalPtr`, variable `UiString` where runtime localization is needed; **REPLACE/INVESTIGATE** — **role** application fields as "delivery constants" at current persist in USER. Immutable is not output from overlay skip (01B).
 
 ---
 
-## Итерация 01D — избыточность и порядок очистки
+## Iteration 01D – redundancy and cleaning order
 
-**Область (срез аудита `7dd187f`, опирается на [01A](#итерация-01a--аудит-surfaces-startupdistillation)–[01C](#итерация-01c--константность-и-ссылки)):** [`apptraverse.cpp`](../../src/apptraverse.cpp), [`surfaces_registration.*`](../../src/surfaces/surfaces_registration.cpp), [`surfaces_lifecycle.cpp`](../../examples/window_catalog/common/surfaces_lifecycle.cpp), [`surfaces_evolution_ops.cpp`](../../examples/window_catalog/common/surfaces_evolution_ops.cpp), [`surfaces_v1_package.cpp`](../../examples/window_catalog/common/surfaces_v1_package.cpp), [`overlay_domain_storage.cpp`](../../src/overlay_domain_storage.cpp). **T01–T18:** не PASS.
+**Area (slice audit `7dd187f`, based on [01A](#iteration-01a--surfaces-startupdistillation-audit)–[01C](#iteration-01c--constantity-and-references)):** [`apptraverse.cpp`](../../src/apptraverse.cpp), [`surfaces_registration.*`](../../src/surfaces/surfaces_registration.cpp), [`surfaces_lifecycle.cpp`](../../examples/window_catalog/common/surfaces_lifecycle.cpp), [`surfaces_evolution_ops.cpp`](../../examples/window_catalog/common/surfaces_evolution_ops.cpp), [`surfaces_v1_package.cpp`](../../examples/window_catalog/common/surfaces_v1_package.cpp), [`overlay_domain_storage.cpp`](../../src/overlay_domain_storage.cpp). **T01–T18:** not PASS.
 
-**Параллельные пути подготовки USER (Surfaces):** (1) runtime bootstrap — `BuildSurfacesGraph` + `SaveDistilledRoot` при `state_missing` ([01A](#итерация-01a--аудит-surfaces-startupdistillation)); (2) копирование bundled v1 — `SurfacesDemoInstallBundledV1Layers`; (3) синтез v1 — `SurfacesDemoEnsureMissingSurfaceV1Layers`; (4) evolution `install-bundled`; (5) fixtures — evolution `create` / `package` + matrix `prepare`. Dev-distill и fixture `package` **KEEP** как dev/offline; **REPLACE** использование (2–4) для начальных динамических слоёв в USER — после embedded/backing (**ит. 06**, **10**, **14**).
+**Parallel ways of preparing USER (Surfaces):** (1) runtime bootstrap — `BuildSurfacesGraph` + `SaveDistilledRoot` upon `state_missing` ([01A](#iteration-01a--surfaces-startupdistillation-audit)); (2) copying bundled v1 - — `SurfacesDemoInstallBundledV1Layers`; (3) synthesis v1 -- — `SurfacesDemoEnsureMissingSurfaceV1Layers`; (4) evolution `install-bundled`; (5) fixtures — evolution `create` / `package` + matrix `prepare`. Dev-distill and fixture `package` **KEEP** as dev/offline; **REPLACE** use (2-4) for the initial dynamic layers in the USER - after embedded/backing (**06**, **10**, **14**).
 
-| Файл / символ | Доказательство | KEEP / REMOVE LATER / REPLACE / INVESTIGATE | Условие изменения | Защищающий тест |
+| File/symbol | Evidence | KEEP / REMOVE LATER / REPLACE / INVESTIGATE | Condition of modification | Defensive test |
 | --- | --- | --- | --- | --- |
-| `EnsureObjectRegistration` ([`apptraverse.cpp`](../../src/apptraverse.cpp)) | Линковка core/UI registrars | **KEEP** | Не удалять по имени | Много CTest entrypoints; `journal_retention_test` и др. |
-| `EnsureSurfacesRegistration` | `RegisterLiveGraphEdgeAppender` + touch surfaces registrars + presenter regs | **KEEP** | Нужен для live-graph edges и surfaces classes | `surfaces_model_test`, smoke tests |
-| `EnsureSurfacesModelRegistration` | Alias в header; **вызовов в repo не найдено** (кроме inline) | **INVESTIGATE** | Удалить alias после grep=0 и согласования demo/tests | Прямой проверки alias **нет** |
-| `EnsureSurfacesRegistration` в `SurfacesDemoEnsureMissingSurfaceV1Layers` | Повтор после `RunSurfacesEvolutionOp` (стр. 101–102) или после `SurfacesModelSession::Run` (стр. 66) | **INVESTIGATE** | Убрать только если доказано, что appender/registrars уже инициализированы в **той же** цепочке; иначе риск отдельного entry | `apptraverse_window_catalog_version_matrix`; evolution ops |
-| `EnsureSurfacesRegistration` в demo `main` + в `Run` / evolution | Независимые entry: `main` → Object+Surfaces, session только Surfaces | **KEEP** | Разные точки входа, не дубль в одном стеке | Platform smoke tests |
-| `SurfacesDemoInstallBundledV1Layers` + lifecycle/evolution auto-call | Дублирует смысл offline v1 в USER ([01A](#итерация-01a--аудит-surfaces-startupdistillation)) | **REMOVE LATER** | После embedded v1/backing (**10**, **06**); matrix эквивалент | `window_catalog_version_matrix` `prepare` / `rollback` |
-| `SurfacesDemoEnsureMissingSurfaceV1Layers` | Runtime `SaveVersion<1>` defaults в USER | **REMOVE LATER** | То же; замена embedded + overlay | matrix + B lifecycle second-start |
-| `RunSurfacesEvolutionOp` — `install-bundled` | Обёртка install+ensure без session | **REMOVE LATER** | После embedded path (**14**) | Прямой CTest **нет**; matrix не вызывает |
-| `BackingComparedStorageWriter::failed_` | Инициал `false`; проверки в `Write`/dtor; **присваивания `true` нет** | **INVESTIGATE** | Локально убрать поле/ветки после подтверждения в коде; не трогать compare logic | `TestUnchangedBackingLayerIsNotMaterialized` (overlay) |
-| `FailIfWriteError` ([`overlay_domain_storage.cpp`](../../src/overlay_domain_storage.cpp)) | Один вызов из dtor `BackingComparedStorageWriter` | **INVESTIGATE** | Inline `abort` в dtor — косметика | Тот же overlay test |
-| `ReadLoadedLayerBytes` | Вызывается только после `backing_load.result == kLoaded`; read error → `abort`; пустой vector = legit empty layer | **KEEP** | Не путать с ошибкой; Store не вызывает при non-kLoaded | `TestUnchangedBackingLayerIsNotMaterialized`, `TestDurableVersionedOverlay` |
-| `BackingComparedStorageWriter` / overlay compare | Отдельно от Directory compare-on-close ([01B](#итерация-01b--storage-и-каталоги)) | **KEEP** | `force_materialize`, post-compact `Save(Node)` — **KEEP** ([01B](#итерация-01b--storage-и-каталоги), `model_persistence` F) | overlay + window/event matrices |
+| `EnsureObjectRegistration` ([`apptraverse.cpp`](../../src/apptraverse.cpp)) | Link to core/UI registrars | **KEEP** | Don't delete by name | Lots of CTest entrypoints; `journal_retention_test` et al. |
+| `EnsureSurfacesRegistration` | `RegisterLiveGraphEdgeAppender` + touch surfaces registrars + presenter regs | **KEEP** | Live-graph edges and surfaces classes | `surfaces_model_test`, smoke tests |
+| `EnsureSurfacesModelRegistration` | Alias in header; **no repo calls found** (except inline) | **INVESTIGATE** | Remove alias after grep=0 and agree demo/tests | Direct inspection of alias **no** |
+| `EnsureSurfacesRegistration` into `SurfacesDemoEnsureMissingSurfaceV1Layers` | Repeat after `RunSurfacesEvolutionOp` (pp. 101–102) or after `SurfacesModelSession::Run` (page 66) | **INVESTIGATE** | Remove only if it is proven that appender/registrars have already been initialized in **similar** chain; otherwise the risk of individual entry | `apptraverse_window_catalog_version_matrix`; evolution ops |
+| `EnsureSurfacesRegistration` demo `main` + `Run` / evolution | Independent entry: `main` Object+Surfaces, session Surfaces only | **KEEP** | Different entry points, not double in the same stack | Platform smoke tests |
+| `SurfacesDemoInstallBundledV1Layers` + lifecycle/evolution auto-call | Duplicates the meaning of offline v1 in USER ([01A](#iteration-01a--surfaces-startupdistillation-audit)) | **REMOVE LATER** | After embedded v1/backing (**10**, **06**); matrix equivalent | `window_catalog_version_matrix` `prepare` / `rollback` |
+| `SurfacesDemoEnsureMissingSurfaceV1Layers` | Runtime `SaveVersion<1>` defaults in USER | **REMOVE LATER** | Same; Replace embedded + overlay | matrix + B lifecycle second-start |
+| `RunSurfacesEvolutionOp` — `install-bundled` | Install+ensure without session | **REMOVE LATER** | After the embedded path (**14**) | Straight CTest **no**; matrix does not cause |
+| `BackingComparedStorageWriter::failed_` | Initial `false`; checks in `Write`/dtor; **appropriation `true` no** | **INVESTIGATE** | Locally remove the field / branches after confirmation in the code; do not touch compare logic | `TestUnchangedBackingLayerIsNotMaterialized` (overlay) |
+| `FailIfWriteError` ([`overlay_domain_storage.cpp`](../../src/overlay_domain_storage.cpp)) | One call from dtor `BackingComparedStorageWriter` | **INVESTIGATE** | Inline `abort` in dtor - makeup | Same overlay test |
+| `ReadLoadedLayerBytes` | Called only after `backing_load.result == kLoaded`; read error → `abort`; empty vector = legit empty layer | **KEEP** | Not to be confused with an error; Store does not cause when non-kLoaded | `TestUnchangedBackingLayerIsNotMaterialized`, `TestDurableVersionedOverlay` |
+| `BackingComparedStorageWriter` / overlay compare | Separately from Directory compare-on-close ([01B](#iteration-01b---storage-and-directories)) | **KEEP** | `force_materialize`, post-compact `Save(Node)` — **KEEP** ([01B](#iteration-01b---storage-and-directories), `model_persistence` F) | overlay + window/event matrices |
 
-**Порядок очистки:** локально — `failed_` / `FailIfWriteError` (**INVESTIGATE**, без изменения контракта overlay). Архитектурно — v1 USER seeding (**REMOVE LATER** после **06/10/14**). Открыто в **02–04:** layout `state/R`, const/dynamic policy, stable ObjId (см. [01C](#итерация-01c--константность-и-ссылки)).
-
----
-
-## Прототип-first (v0.3, кратко)
-
-Happy path и семантические инварианты — сейчас; CRC/signatures/defensive parsing/malformed tests/recovery/managers — **не** в scope до **22**. Подробности: [PLAN §принцип v0.3](./PLAN.md#принцип-разработки-v03).
+**Cleaning procedure:** locally — `failed_` / `FailIfWriteError` (**INVESTIGATE**, Architectural v1 USER seeding (without changing the overlay contract (**REMOVE LATER** afterward **06/10/14**). Open in **02–04:** layout `state/R`, const/dynamic policy, stable ObjId. [01C](#iteration-01c--constantity-and-references)).
 
 ---
 
-## C0.1 — аудит избыточности Object Core
+## Prototype-first (v0.3, briefly)
 
-**Срез кода:** **`b6dcdae`** (код **`66515d8`**). Doc-only; CTest не запускались. Источник требований: [PLAN §C0](./PLAN.md#c0--очистка-архитектуры-до-новой-функциональности), **`01_Object_Core_Versioning_PLAN.md` (25.10.2026)**.
+Happy path and semantic invariants now; CRC/signatures/defensive parsing/malformed tests/recovery/managers — **not** scope to **22**. Details: [PLAN § Principle v0.3](./PLAN.md#principle-of-development-v03).
 
-**Итог по классам:** **KEEP 18** · **REMOVE 1** · **SIMPLIFY 2** · **DEFER 6** (см. таблицу).
+---
 
-| Файл / функция | Что сейчас делает | Почему избыточно или необходимо | Решение | Защищающий тест |
+## C0.1 – Object Core redundancy audit
+
+**Code slice:** **`b6dcdae`** (code **`66515d8`**). Doc-only; CTest did not start. Source of requirements: [PLAN §C0](./PLAN.md#c0--cleaning-the-architecture-up-to-new-functionality), **`01_Object_Core_Versioning_PLAN.md` (25.10.2026)**.
+
+**Outcome by grade:** **KEEP 18** · **REMOVE 1** · **SIMPLIFY 2** · **DEFER 6** (see table).
+
+| File/function | What's he doing now | Why is it excessive or necessary | Decision | Defensive test |
 | --- | --- | --- | --- | --- |
-| `tests/prefab_ptr.h` — `PrefabPtr<T>` + `Serializer` | Test-only wire: `prefab_id` + instance `ObjPtr`; origin fixture | Замена — системный origin (**12R–14**); в production **запрещён** | **DEFER** (удаление после библиотечной замены) | `apptraverse_prefab_release_matrix`, `prefab_dynamic_layer_roundtrip_matrix`, `prefab_late_instance_matrix` |
-| `prefab_release_model.cpp` — `CloneWorkspaceFromPrefabs` | Ручная сборка `WorkspaceRoot`, фиксированные ObjId, `PrefabPtr::FromInstance`, дублирует defaults prefab | Не универсальный Clone; **нужен** до **13** | **DEFER** (замена **13**); до тогда **KEEP** | `apptraverse_prefab_release_matrix` (`CloneWorkspaceFromPrefabs(domain, false)`) |
-| ~~`PlanCloneFromPrefabGraph` / `ClonePlan`~~ | *(удалено **C0.2.1**)* | — | **DONE (C0.2.1)** | prefab matrices 8/8 Debug+Release |
-| `MaterializePrefabBackedWindow` | Load instance; при R≥2 и отсутствии USER S1 подставляет `posx` из BACKING | Явная **fixture**-семантика const prefab, не системный S (**14**); не маскирует required graph | **KEEP** (fixture); миграция **DEFER** → **14** | `prefab_dynamic_layer_roundtrip_matrix`, lifecycle matrix |
-| `EnsurePrefabVersionInHistoricalBase` | Пишет S1 в historical `Node::base` из backing prefab | Дублирует будущий historical-base/**T16**; **нужен** для 06B/10E fixture | **DEFER** (системный уровень **14**); **KEEP** сейчас | `apptraverse_prefab_release_matrix`, compaction matrices |
-| `CreateToolWindowInstanceFromBacking` | Ручной clone tool window + `PrefabPtr` + `Node::base` | Аналог **13** для late WindowC | **DEFER**; **KEEP** | `apptraverse_prefab_late_instance_matrix` |
-| `ValidateWorkspaceCanonicalPrefabPtrs` | Проверка согласованности instance↔prefab на workspace | Контракт fixture origin без production registry | **KEEP** | `apptraverse_prefab_release_matrix` (internal check) |
-| `EnsurePrefabReleaseRegistration` | `EnsureObjectRegistration` + touch prefab registrars | Реальные entrypoints без registrars падают | **KEEP** ([PLAN §C0.3](./PLAN.md#c0--очистка-архитектуры-до-новой-функциональности)) | Все `apptraverse_prefab_release_*` CTest |
-| `PrefabWindow::ShouldSaveVersion(V1)` | Пропуск пустого USER S1 (**10E**) | Основание release fixture | **KEEP** | `prefab_dynamic_layer_roundtrip_matrix`, overlay 0-byte Event |
-| `PrefabWindow` — `user_owned_s0/s1` default `false` | Явные persisted flags в S0/S1 | Не скрывают обязательные поля; runtime `width/posx` инициализируются в clone path | **KEEP** | Dynamic layer / rollback matrices |
-| `include/apptraverse/object_link.h` — `ObjectLink`, `LocalPtr`, `SharedPtr` | Scope на рёбрах; Serializer: Local → empty при `NetworkShared`; visitor skip Local | Не дубль без семантики: **Node::base**, SharedNode sync, network exclusion | **KEEP** | `apptraverse_closed_event_graph_test`, `apptraverse_shared_node_foundation_test` |
-| `object_link.h` — `HandlePointerSeri` path | OperationStorage remap/validate для publication | Отдельный от «просто ObjPtr» путь clone/remap | **KEEP** | `closed_event_graph_test`, presenter persistence |
-| `distilled_supply_package.cpp` — wire + diff | `BinaryArchive`: `(ObjId, ClassId, S, bytes)` + `target_supply_constant_ids`; diff по storage map | Допустимый **индекс слоёв**, не семантические межобъектные ссылки; APSP удалён | **KEEP** | `apptraverse_prefab_release_lifecycle_matrix`, supply split / equivalence |
-| `distilled_domain_export.cpp` — `WriteEmbeddedDistilledSupplyHeader` | Экспорт тех же ключей слоёв в embedded header | Параллельный `LayerKey` с package — косметический DRY, не второй wire | **KEEP**; опциональный DRY — **DEFER** (низкий приоритет) | `apptraverse_*_distilled_embedded_matrix` |
-| `overlay_domain_storage.cpp` — `BackingComparedStorageWriter` | Skip USER write если байты = backing; `force_materialize` → прямой USER | USER-over-backing (**04**); легитимные 0-byte Event | **KEEP** | `apptraverse_overlay_domain_storage_test` |
-| ~~`overlay_domain_storage.cpp` — `failed_`~~ | *(удалено **C0.2.2**)* | — | **DONE (C0.2.2)** | `apptraverse_overlay_domain_storage_test` + persistence + prefab regressions |
-| `overlay_domain_storage.cpp` — `SupplyConstantDiscardWriter` | Discard Store для `supply_constant_ids` | Const не в USER | **KEEP** | `overlay_domain_storage_test` supply-constant cases |
-| `node.h` — `CanCompactStoredObjectVersions` | Блок компактации при unknown newer S на объекте/base chain | Guard **11B.2** | **KEEP** | `apptraverse_prefab_old_exe_compaction_guard_matrix` |
-| `node.h` — `Save(V0)` + `force_materialize` для historical `base` | Материализует base при LocalPersistent + непустой journal | Journal/base replay (**10E**, compaction) | **KEEP** | `model_persistence`, compaction matrices |
-| `node.h` — `CompactJournalInto` guard + `force_materialize` | Компактация с проверкой stored S | **11B.2** | **KEEP** | guard + compaction roundtrip matrices |
-| `event_for.h` — `CanCompactStoredState` | Делегирует в `CanCompactStoredObjectVersions<ConcreteEvent>` | Единый guard для Event-слоёв | **KEEP** | `apptraverse_prefab_old_exe_compaction_guard_matrix` |
-| `cmake/patches/aether-objects-should-save-version.patch` | `ShouldSaveVersion` в `DomainGraph::Save` | **10E** root-save | **KEEP** | prefab + overlay tests (**10E**) |
+| `tests/prefab_ptr.h` — `PrefabPtr<T>` + `Serializer` | Test-only wire: `prefab_id` + instance `ObjPtr`; origin fixture | Replacement - System origin (System origin (**12R–14**); in production **forbidden** | **DEFER** (Removal after library replacement) | `apptraverse_prefab_release_matrix`, `prefab_dynamic_layer_roundtrip_matrix`, `prefab_late_instance_matrix` |
+| `prefab_release_model.cpp` — `CloneWorkspaceFromPrefabs` | Manual assembly `WorkspaceRoot`, fixed ObjId, `PrefabPtr::FromInstance`, Duplicates defaults prefab | Not universal Clone; **needle** before **13** | **DEFER** (replacement **13**); before then **KEEP** | `apptraverse_prefab_release_matrix` (`CloneWorkspaceFromPrefabs(domain, false)`) |
+| ~~`PlanCloneFromPrefabGraph` / `ClonePlan`~~ | * (deleted **C0.2.1**)* | — | **DONE (C0.2.1)** | prefab matrices 8/8 Debug+Release |
+| `MaterializePrefabBackedWindow` | Load instance; with R≥2 and no USER, S1 substitutes `posx` bAKING | Clear **fixture**Const prefab semantics, not system S (**14**); does not mask the required graph | **KEEP** (fixture); migration **DEFER** → **14** | `prefab_dynamic_layer_roundtrip_matrix`, lifecycle matrix |
+| `EnsurePrefabVersionInHistoricalBase` | Writes S1 in historical `Node::base` from backing prefab | Duplicate future historical-base/**T16**; **needle** for 06B/10E fixture | **DEFER** (systemic level **14**); **KEEP** now | `apptraverse_prefab_release_matrix`, compaction matrices |
+| `CreateToolWindowInstanceFromBacking` | Manual clone tool window + `PrefabPtr` + `Node::base` | Analogue **13** for late WindowC | **DEFER**; **KEEP** | `apptraverse_prefab_late_instance_matrix` |
+| `ValidateWorkspaceCanonicalPrefabPtrs` | Consistency check example ⁇ prefab on workspace | Contract Fixture Origin without Production Registry | **KEEP** | `apptraverse_prefab_release_matrix` (internal check) |
+| `EnsurePrefabReleaseRegistration` | `EnsureObjectRegistration` + touch prefab registrars | Real entrypoints without registrars fall | **KEEP** ([PLAN §C0.3](./PLAN.md#c0--cleaning-the-architecture-up-to-new-functionality)) | Everyone `apptraverse_prefab_release_*` CTest |
+| `PrefabWindow::ShouldSaveVersion(V1)` | Empty USER S1 pass (Empty USER S1 (**10E**) | Basis of release fixture | **KEEP** | `prefab_dynamic_layer_roundtrip_matrix`, overlay 0-byte Event |
+| `PrefabWindow` — `user_owned_s0/s1` default `false` | Explicit persistent flags in S0/S1 | Do not hide the mandatory fields; runtime `width/posx` initialized in the clone path | **KEEP** | Dynamic layer / rollback matrices |
+| `include/apptraverse/object_link.h` — `ObjectLink`, `LocalPtr`, `SharedPtr` | Scope on ribs; Serializer: Local → Empty `NetworkShared`; visitor skip Local | Not a take without semantics: **Node::base**, SharedNode sync, network exclusion | **KEEP** | `apptraverse_closed_event_graph_test`, `apptraverse_shared_node_foundation_test` |
+| `object_link.h` — `HandlePointerSeri` path | OperationStorage remap/validate for publication | Separate from "just ObjPtr" clone/remap path | **KEEP** | `closed_event_graph_test`, presenter persistence |
+| `distilled_supply_package.cpp` — wire + diff | `BinaryArchive`: `(ObjId, ClassId, S, bytes)` + `target_supply_constant_ids`; diff by storage map | Allowable **layer index**, not semantic interobject links; APSP removed | **KEEP** | `apptraverse_prefab_release_lifecycle_matrix`, supply split / equivalence |
+| `distilled_domain_export.cpp` — `WriteEmbeddedDistilledSupplyHeader` | Exporting the same layer keys to embedded header | parallel `LayerKey` cosmetic DRY, not the second wire | **KEEP**; optional DRY -- — **DEFER** (low priority) | `apptraverse_*_distilled_embedded_matrix` |
+| `overlay_domain_storage.cpp` — `BackingComparedStorageWriter` | Skip USER write if bytes = backing; `force_materialize` direct USER | USER-over-backing (**04**); legitimate 0-byte Event | **KEEP** | `apptraverse_overlay_domain_storage_test` |
+| ~~`overlay_domain_storage.cpp` — `failed_`~~ | * (deleted **C0.2.2**)* | — | **DONE (C0.2.2)** | `apptraverse_overlay_domain_storage_test` + persistence + prefab regressions |
+| `overlay_domain_storage.cpp` — `SupplyConstantDiscardWriter` | Discard Store for Discard `supply_constant_ids` | Const's not in USER | **KEEP** | `overlay_domain_storage_test` supply-constant cases |
+| `node.h` — `CanCompactStoredObjectVersions` | Block compaction at unknown newer S on the object / base chain | Guard **11B.2** | **KEEP** | `apptraverse_prefab_old_exe_compaction_guard_matrix` |
+| `node.h` — `Save(V0)` + `force_materialize` historical `base` | Materializes base with LocalPersistent + non-empty journal | Journal/base replay (**10E**, compaction) | **KEEP** | `model_persistence`, compaction matrices |
+| `node.h` — `CompactJournalInto` guard + `force_materialize` | Compact with verification of stored S | **11B.2** | **KEEP** | guard + compaction roundtrip matrices |
+| `event_for.h` — `CanCompactStoredState` | Delegates to `CanCompactStoredObjectVersions<ConcreteEvent>` | Single Guard for Event Layers | **KEEP** | `apptraverse_prefab_old_exe_compaction_guard_matrix` |
+| `cmake/patches/aether-objects-should-save-version.patch` | `ShouldSaveVersion` into `DomainGraph::Save` | **10E** root-save | **KEEP** | prefab + overlay tests (**10E**) |
 | `cmake/patches/aether-objects-force-materialize.patch` | `DomainQuery::force_materialize`, graph flag | Overlay historical base / post-compact | **KEEP** | `model_persistence`, overlay tests |
-| `cmake/patches/aether-objects-local-persistent-load.patch` | `LoadStoredLayers` per facet | Многослойный USER/BACKING | **KEEP** | window schema + prefab matrices |
-| `cmake/patches/aether-objects-reject-unknown-stored-class.patch` | Fail-closed factory при unknown stored class | T18 fixture semantics | **KEEP** | `apptraverse_prefab_unknown_*`, journal unknown paths |
-| `cmake/patches/aether-objects-domain-storage-access.patch` | `Domain::domain_storage()` | `EventFor` / compaction guard читает storage | **KEEP** | compaction guard matrix |
+| `cmake/patches/aether-objects-local-persistent-load.patch` | `LoadStoredLayers` per facet | Multi-layer USER/BACKING | **KEEP** | window schema + prefab matrices |
+| `cmake/patches/aether-objects-reject-unknown-stored-class.patch` | Fail-closed factory with unknown stored class | T18 fixture semantics | **KEEP** | `apptraverse_prefab_unknown_*`, journal unknown paths |
+| `cmake/patches/aether-objects-domain-storage-access.patch` | `Domain::domain_storage()` | `EventFor` Compaction guard reads storage | **KEEP** | compaction guard matrix |
 
-**Не найдено** доказанных безопасных **REMOVE** в production `src/`/`include/` (кроме test-only dead API выше). Массовая очистка fixture origin/clone **не** планируется до **12R–14**.
+**Not found** proven safe **REMOVE** production `src/`/`include/` (except for the test-only dead API above).Mass cleaning fixture origin/clone **not** scheduled **12R–14**.
 
-### C0.2 — упорядоченные минимальные изменения (**PASS**)
+### C0.2 — Ordered minimum changes (**PASS**)
 
-1. ~~**C0.2.1 PASS** — dead `ClonePlan` API~~ ([история](#iteration-history)).
-2. ~~**C0.2.2 PASS** — `BackingComparedStorageWriter::failed_`~~ ([история](#iteration-history)).
-3. **STOP:** дальнейшие C0.2 пункты **не** планировать без нового аудита после **12R**/**13** (origin/Clone заменят fixture API).
+1. ~~**C0.2.1 PASS** — dead `ClonePlan` API~~ ([history](#iteration-history)).
+2. ~~**C0.2.2 PASS** — `BackingComparedStorageWriter::failed_`~~ ([history](#iteration-history)).
+3. **STOP:** further C0.2 paragraphs **not** planning without a new audit after **12R**/**13** (Origin/Clone will replace the fixture API.
 
-**Следующий шаг:** **13.3** (graph closure + remap) — [PLAN §13](./PLAN.md#13--универсальный-clone-in_progress).
+**Next step:** **13.3** (graph closure + remap) — [PLAN §13](./PLAN.md#13--universal-clone-in_progress).
 
 ---
 
-## C0.3 — верификация сохранённых механизмов (**PASS**)
+## C0.3—Verification of stored machinery (**PASS**)
 
-**Срез кода:** **`df536e6`**. Doc-only; **src/tests/CMake не менялись.**
+**Code slice:** **`df536e6`**. Doc-only; **src/tests/CMake has not changed.**
 
-**Регрессии (CTest, фактический прогон):**
+**Regression (CTest, actual run):**
 
-| Конфигурация | Результат |
+| The configuration | The result |
 | --- | --- |
 | **Debug** (`win64-ninja-msvc-debug`) | **17/17 PASS** — overlay, model_persistence×2, prefab×9, closed_event_graph, shared_node_foundation, lazy/surfaces distilled embedded |
 | **Release** (`win64-ninja-msvc-release`) | **14/14 PASS** — prefab×9, model_persistence×2, lazy/surfaces distilled embedded, active-release |
 
-**Примечание Release:** в дереве `win64-ninja-msvc-release` **не зарегистрированы** CTest `apptraverse_overlay_domain_storage_test`, `apptraverse_closed_event_graph_test`, `apptraverse_shared_node_foundation_test` (инвентарь сборки, не падение тестов). Инварианты overlay / ObjectLink / SharedNode для Release подтверждены тем же кодом **`df536e6`** через **Debug** CTest выше.
+**Note Release:** woody `win64-ninja-msvc-release` **unregistered** CTest `apptraverse_overlay_domain_storage_test`, `apptraverse_closed_event_graph_test`, `apptraverse_shared_node_foundation_test` (The overlay / ObjectLink / SharedNode variants for Release are confirmed by the same code **`df536e6`** through **Debug** CTest higher.
 
-| Invariant | Implementation (библиотека / fixture) | Regression (CTest) | KEEP / DEFER |
+| Invariant | Implementation (library/fixture) | Regression (CTest) | KEEP / DEFER |
 | --- | --- | --- | --- |
-| Регистрация классов | `EnsureObjectRegistration` ([`apptraverse.cpp`](../../src/apptraverse.cpp)); fixture `EnsurePrefabReleaseRegistration` ([`prefab_release_model.cpp`](../../tests/prefab_release_model.cpp)) | prefab release/lifecycle matrices | **KEEP** (lib + fixture) |
+| Class registration | `EnsureObjectRegistration` ([`apptraverse.cpp`](../../src/apptraverse.cpp)); fixture `EnsurePrefabReleaseRegistration` ([`prefab_release_model.cpp`](../../tests/prefab_release_model.cpp)) | prefab release/lifecycle matrices | **KEEP** (lib + fixture) |
 | Scoped links Local vs NetworkShared | [`object_link.h`](../../include/apptraverse/object_link.h) Serializer + `NodeVisitor<LocalPtr>` | `apptraverse_closed_event_graph_test`, `apptraverse_shared_node_foundation_test` (Debug) | **KEEP** |
 | USER-over-BACKING, const discard, 0-byte Event | [`overlay_domain_storage.cpp`](../../src/overlay_domain_storage.cpp) `BackingComparedStorageWriter`, `SupplyConstantDiscardWriter` | `apptraverse_overlay_domain_storage_test` (Debug) | **KEEP** |
-| `force_materialize` для historical base | [`node.h`](../../include/apptraverse/node.h) `Save(V0)`; patch `force-materialize`; overlay `Store` | `apptraverse_model_persistence_test`, compaction matrices | **KEEP** |
-| `ShouldSaveVersion` до writer | CPM [`aether-objects-should-save-version.patch`](https://github.com/apptraverse/apptraverse/blob/ce4f1a3618d0c911f63ef6e91a1a6582462e1f62/cmake/patches/aether-objects-should-save-version.patch); fixture `PrefabWindow::ShouldSaveVersion` | dynamic layer roundtrip, overlay (Debug) | **KEEP** (lib patch + fixture hook) |
+| `force_materialize` historical base | [`node.h`](../../include/apptraverse/node.h) `Save(V0)`; patch `force-materialize`; overlay `Store` | `apptraverse_model_persistence_test`, compaction matrices | **KEEP** |
+| `ShouldSaveVersion` writer | CPM [`aether-objects-should-save-version.patch`](https://github.com/apptraverse/apptraverse/blob/ce4f1a3618d0c911f63ef6e91a1a6582462e1f62/cmake/patches/aether-objects-should-save-version.patch); fixture `PrefabWindow::ShouldSaveVersion` | dynamic layer roundtrip, overlay (Debug) | **KEEP** (lib patch + fixture hook) |
 | `Node::base`, journal, replay | [`node.h`](../../include/apptraverse/node.h) `ReplayFromBase` / `CompactJournalInto` | `apptraverse_model_persistence_test`, compaction roundtrip | **KEEP** |
 | Compaction guard **11B.2** | `CanCompactStoredObjectVersions`, `EventFor::CanCompactStoredState` | `apptraverse_prefab_old_exe_compaction_guard_matrix` | **KEEP** |
-| Штатный wire слоёв supply | [`distilled_supply_package.cpp`](../../src/distilled_supply_package.cpp), [`distilled_domain_export.cpp`](../../src/distilled_domain_export.cpp) | lifecycle matrix, supply split/equivalence, lazy/surfaces embedded matrices | **KEEP** |
+| Staff wire supply layers | [`distilled_supply_package.cpp`](../../src/distilled_supply_package.cpp), [`distilled_domain_export.cpp`](../../src/distilled_domain_export.cpp) | lifecycle matrix, supply split/equivalence, lazy/surfaces embedded matrices | **KEEP** |
 | CPM patches Æther (5) | `cmake/patches/aether-objects-*.patch` | prefab + overlay + persistence suite | **KEEP** |
-| Published ClassId / S0 / S1 / Events | Fixture `PrefabWindow` S0/S1, prefab Event classes (**без изменений в C0**) | prefab matrices Debug+Release | **KEEP** |
+| Published ClassId / S0 / S1 / Events | Fixture `PrefabWindow` S0/S1, prefab Event classes (**unchanged in C0**) | prefab matrices Debug+Release | **KEEP** |
 | Test-only origin / manual clone | `PrefabPtr`, `CloneWorkspaceFromPrefabs` | prefab matrices | **DEFER** → **12R–13** |
 
-**C0.3 PASS** · **C0 PASS** · следующий этап **12R.2** (реализация).
+**C0.3 PASS** · **C0 PASS** • The next stage **12R.2** (implementation).
 
 ---
 
-## 12R.1 — техническая проверка origin (**PASS**, doc-only)
+## 12R.1 - Technical verification of origin (**PASS**, doc-only)
 
-**Срез:** Æther Objects **`79283b6`**, AppTraverse **`df536e6`**, docs **`c00aafe`**. Код/tests **не** менялись. CTest **не** требовались.
+**Slice:** Æther Objects **`79283b6`**, AppTraverse **`df536e6`**, docs **`c00aafe`**. Code/tests **not** change. CTest **not** needed.
 
-**Решение:** persisted **`Obj::kClassId / S1`** + поле **`ae::ObjPtr<ae::Obj>`** (`origin_`), wire = штатный **`ObjectPtrBase`** (`obj_ptr_base.cpp`: `ObjId`+`flags`, conditional `SaveRoot`); assign **`ObjPtr<Obj>::Declare(..., kUnloadedByDefault|kUnloaded)`** без `cached_`.
+**Decision:** persisted **`Obj::kClassId / S1`** + field **`ae::ObjPtr<ae::Obj>`** (`origin_`), wire = staff **`ObjectPtrBase`** (`obj_ptr_base.cpp`: `ObjId`+`flags`, conditional `SaveRoot`); assign **`ObjPtr<Obj>::Declare(..., kUnloadedByDefault|kUnloaded)`** without `cached_`.
 
-**Доказательства по коду (pin):**
+**Proof by code (pin):**
 
-| Тема | Файл (Æther / AppTraverse) | Вывод |
+| Theme | File (Æther/AppTraverse) | Conclusion |
 | --- | --- | --- |
-| Save без load P | `obj_ptr_base.cpp` `Seri` L133–136 | `SaveRoot` только при `cached_` |
+| Save without load P | `obj_ptr_base.cpp` `Seri` L133–136 | `SaveRoot` only `cached_` |
 | Deseri lazy | `obj_ptr_base.cpp` `Deseri` L146–151 | `LoadRoot` blocked by `kUnloaded*` |
-| Visitor | `obj_ptr.h` `NodeVisitor<ObjPtr>` | deep walk только `cached()` |
-| Отдельный ClassId S1 | `domain.h` `Save<T>` + `SaveVersion` | hook **`Obj::kClassId/1`** отдельно от **`T::kClassId`** |
-| Load multi-facet | `domain.cpp` `LoadStoredLayers` | нужен **`IsExisting(Obj::kClassId)`** → patch registrar |
+| Visitor | `obj_ptr.h` `NodeVisitor<ObjPtr>` | Deep walk only `cached()` |
+| Separate ClassId S1 | `domain.h` `Save<T>` + `SaveVersion` | hook **`Obj::kClassId/1`** separately **`T::kClassId`** |
+| Load multi-facet | `domain.cpp` `LoadStoredLayers` | needle **`IsExisting(Obj::kClassId)`** → patch registrar |
 | Unknown layer guard | `reject-unknown-stored-class.patch` | **`Obj::kClassId`** whitelisted |
 | Scoped links | `object_link.h` | **`SharedPtr`≈`ObjPtr`**; **`LocalPtr`** excluded NetworkShared |
 
-**Blockers для автоматической safety:** materialized origin → USER write of **P** (discipline); **не** blocker для выбора типа.
+**Blockers for Automatic Safety:** materialized origin → USER write of **P** (discipline); **not** Blocker for type selection.
 
-**12R** / **12B:** **TODO** (implementation). **12R.2a PASS** — [§12R.2a](#12r2a--базовый-objs1-origin-facet-pass-code). Детали: [PLAN §12R.1](./PLAN.md#12r1--техническая-проверка-pass-doc-only).
+**12R** / **12B:** **TODO** (implementation). **12R.2a PASS** — [§12R.2a](#12r2a-is-the-basic-objs1-origin-facet-pass-code). Details: [PLAN §12R.1](./PLAN.md#12r1---technical-inspection-pass-doc-only).
 
 ---
 
-## 12R.2a — базовый Obj/S1 origin facet (**PASS**, code)
+## 12R.2a is the basic Obj/S1 origin facet (**PASS**, code)
 
-**Patch:** [`aether-objects-origin-facet.patch`](https://github.com/apptraverse/apptraverse/blob/ead8e61d8265be722887ab0e4779bd80fb74e017/cmake/patches/aether-objects-origin-facet.patch) (`obj.h` / `obj.cpp` / `domain.h`), подключён в `cmake/aether_version.cmake` + root `CMakeLists.txt`.
+**Patch:** [`aether-objects-origin-facet.patch`](https://github.com/apptraverse/apptraverse/blob/ead8e61d8265be722887ab0e4779bd80fb74e017/cmake/patches/aether-objects-origin-facet.patch) (`obj.h` / `obj.cpp` / `domain.h`), connected to `cmake/aether_version.cmake` + root `CMakeLists.txt`.
 
-**Семантика API:**
+**API semantics:**
 
-| API | Поведение |
+| API | Behavior |
 | --- | --- |
-| `SetOriginId(P)` | `ObjPtr<Obj>::Declare` с **`kUnloadedByDefault \| kUnloaded`**, без `cached_`; invalid/`domain==nullptr` → `origin_.Reset()` |
+| `SetOriginId(P)` | `ObjPtr<Obj>::Declare` on **`kUnloadedByDefault \| kUnloaded`**, without `cached_`; invalid/`domain==nullptr` → `origin_.Reset()` |
 | `origin_id()` | `origin_.id()` |
-| `ShouldSaveOriginFacet(V1)` | `origin_.is_valid()` (materialized → **`Save(V1)`** **`abort()`**, не silent skip) |
-| `Save(V1)` | `dnv(origin_)`; **`std::abort()`** если `origin_.is_loaded()` (fail-closed) |
-| `Load(V1)` | `dnv(origin_)` — после load ссылка lazy |
-| Ручной facet | `SaveVersion(V1, static_cast<Obj const&>(obj), id)` → ключ **`Obj::kClassId/1`**; **не** участвует в `Save<Derived>` без hook |
+| `ShouldSaveOriginFacet(V1)` | `origin_.is_valid()` (materialized → **`Save(V1)`** **`abort()`**, not silent skip) |
+| `Save(V1)` | `dnv(origin_)`; **`std::abort()`** if `origin_.is_loaded()` (fail-closed) |
+| `Load(V1)` | `dnv(origin_)` — After the load, the link lazy |
+| Manual facet | `SaveVersion(V1, static_cast<Obj const&>(obj), id)` key **`Obj::kClassId/1`**; **not** participate `Save<Derived>` hooked |
 
-**Versioning:** protected `Obj::Load/Save(V1)` **не** попадают в `VersionSaveTrait<Derived,1>`; `domain.h` — явный путь **`T==Obj && V==1`**; **`ShouldSaveOriginFacet`** для **`Obj/S1`**; **`ShouldSaveVersion`** — для Derived (**10E**).
+**Versioning:** protected `Obj::Load/Save(V1)` **not** fall in `VersionSaveTrait<Derived,1>`; `domain.h` — - clear-cut **`T==Obj && V==1`**; **`ShouldSaveOriginFacet`** for **`Obj/S1`**; **`ShouldSaveVersion`** — - for Derived (**10E**).
 
-**12R.2b.1 PASS:** patches **`obj-facet-factory`**, **`domain-registered-objects`** (minimal lifecycle); **`origin-facet`** — **`ShouldSaveOriginFacet`** (fix регрессии **10E**); цепочка patches 1–8 на pin **79283b6** — **`git apply` OK**; **`apptraverse_object_origin_facet_test`** расширен.
+**12R.2b.1 PASS:** patches **`obj-facet-factory`**, **`domain-registered-objects`** (minimal lifecycle); **`origin-facet`** — **`ShouldSaveOriginFacet`** (fix regression **10E**); patches chain 1-8 on pin **79283b6** — **`git apply` OK**; **`apptraverse_object_origin_facet_test`** expanded.
 
-**12R.2b.2 PASS:** **`origin-facet.patch`** — post-**`Save<T>`** hook: **`SaveVersion(V1, Obj, id)`** при **`LocalPersistent`**, **`T::kClassId == obj.GetClassId()`**, valid **`origin_id()`**; **`ShouldSaveOriginFacet`** = **`origin_.is_valid()`** only; тесты auto facet, Derived+Obj S1, repeat Save, cold load без ручного **`SaveVersion`**.
+**12R.2b.2 PASS:** **`origin-facet.patch`** — post-**`Save<T>`** hook: **`SaveVersion(V1, Obj, id)`** upon **`LocalPersistent`**, **`T::kClassId == obj.GetClassId()`**, valid **`origin_id()`**; **`ShouldSaveOriginFacet`** = **`origin_.is_valid()`** only; tests auto facet, Derived+Obj S1, repeat Save, cold load without manual **`SaveVersion`**.
 
-**12R.3 / 12R PASS:** cold-load helpers держат **`Domain`** живым; **`TestFinalOriginRoundtripV0/V1`** — два **`Domain`** на **`RamDomainStorage`**, **`SaveRoot`/`LoadRoot`**, тело **P** absent, **`ShouldSaveVersion`** ( **`OriginFacetTargetV1Gated`** ) + auto **Obj/S1**.
+**12R.3 / 12R PASS:** Cold-load helpers hold on **`Domain`** alive; **`TestFinalOriginRoundtripV0/V1`** — two **`Domain`** on **`RamDomainStorage`**, **`SaveRoot`/`LoadRoot`**, body **P** absent, **`ShouldSaveVersion`** ( **`OriginFacetTargetV1Gated`** ) + auto **Obj/S1**.
 
-**Release SEGFAULT fix (12R.2b.1):** **`DomainRegisteredObjects`** на heap, unregister в **`~Obj`** через **`registered_objects_`**.
+**Release SEGFAULT fix (12R.2b.1):** **`DomainRegisteredObjects`** on heap, unregister in **`~Obj`** through **`registered_objects_`**.
 
-**Тесты (2026-10-26, incremental `out/release` / `out/debug`):** origin facet Debug/Release **PASS**; persistence Debug/Release **PASS**; prefab release/lifecycle/dynamic layer/compaction roundtrip/old-exe guard Release **PASS**; **`posx_a=10`**, лишний **`WindowA/S1`** **нет**.
+**Tests (2026-10-26, incremental `out/release` / `out/debug`):** origin facet Debug/Release **PASS**; persistence Debug/Release **PASS**; prefab release/lifecycle/dynamic layer/compaction roundtrip/old-exe guard Release **PASS**; **`posx_a=10`**, superfluous **`WindowA/S1`** **no**.
 
 ---
 
-## Итерации 01–22
+## Iterations 01-22
 
 | ID | Status | SHA | Tests | Notes |
 | --- | --- | --- | --- | --- |
-| 01 | PASS | — | — | Аудит **01A–01D** (doc only); код не менялся |
-| 02 | PASS | — | — | Layout `state/`, `user/`, `<R>/`, `active-release` ([PLAN §02](./PLAN.md#решение-итерации-02--каталоги-и-номера-поставок)); код не менялся |
-| 03 | PASS | — | `ctest -R release_metadata` Debug + Release (9/9 each) | `examples/window_catalog/release.json` + probe; не Surfaces GUI |
-| 04 | PASS | — | `apptraverse_overlay_domain_storage_test` + `apptraverse_model_persistence_test` Debug/Release | Storage discard-only; без runtime const checks |
+| 01 | PASS | — | — | Audit **01A–01D** (doc only); the code has not changed |
+| 02 | PASS | — | — | Layout `state/`, `user/`, `<R>/`, `active-release` ([PLAN §02](./PLAN.md#iteration-solution-02--catalogs-and-supply-numbers)); the code has not changed |
+| 03 | PASS | — | `ctest -R release_metadata` Debug + Release (9/9 each) | `examples/window_catalog/release.json` + probe; not Surface GUIs |
+| 04 | PASS | — | `apptraverse_overlay_domain_storage_test` + `apptraverse_model_persistence_test` Debug/Release | Storage discard-only; no runtime const checks |
 | 05 | PASS | `b3134f4` | `apptraverse_*_distilled_embedded_matrix`, overlay + model_persistence Debug/Release | Exporter→generated header→consumer |
-| 06 | PASS | `ce46b80` | `apptraverse_prefab_release_matrix` Debug/Release | Headless prefab R0→R2 + **06B** delta-first base S1, v30 BACKING replay, lazy B, journal unknown; Surfaces **не** менялись |
-| 07 | PASS | `ae495b6` | `apptraverse_prefab_release_lifecycle_matrix`, supply split, prefab matrix Debug/Release | Prototype `supply.bin` (BinaryArchive upsert delta); R0 `--supply-package`; semantic matrix; T02/T12 — фрагменты |
-| 08 | PASS | `95968bd` | `apptraverse_prefab_active_release_matrix`, prefab/lifecycle/supply split Debug/Release | `active-release` BinaryArchive; `state/<R>/supply.bin`; embedded wins when `active <= embedded`; T13/T14 фрагменты |
-| 09 | PASS | `1ce8901` | `prefab_release_r1_supply_equivalence_test`, `prefab_release_r1_user_equivalence_matrix` + prefab matrices Debug/Release | **09A:** R1 BIN ≡ R1 embed; один USER; не clean install; T12 фрагмент |
-| 10 | PASS | `ce4f1a3` | `prefab_late_instance_matrix`, `prefab_release_matrix`, `prefab_dynamic_layer_roundtrip_matrix`, `overlay_domain_storage_test`, R1 supply + user equivalence Debug/Release | **10A–10E:** dynamic S0/S1, late WindowC, root-save без лишнего USER S1 (`ShouldSaveVersion`), historical base S1, 0-byte Event; T03/T09 фрагменты; T07–T10 не PASS |
-| 11 | IN_PROGRESS | `5653a9b` | compaction + old-exe guard + prefab/journal matrices Debug/Release | **11A+11B.2 PASS**; **11B.1** исторически обнаружен и исправлен; T16/T17 фрагменты |
-| C0 | PASS | `df536e6` | C0.3 suite Debug **17/17**, Release **14/14** CTest | **C0.1–C0.3 PASS** — [§C0.3](#c03--верификация-сохранённых-механизмов-pass) |
-| C0.1 | PASS (doc) | `b6dcdae` | — | Аудит — [§C0.1](#c01--аудит-избыточности-object-core) |
+| 06 | PASS | `ce46b80` | `apptraverse_prefab_release_matrix` Debug/Release | Headless prefab R0→R2 + **06B** delta-first base S1, v30 BACKING replay, lazy B, journal unknown; Surfaces **not** changed |
+| 07 | PASS | `ae495b6` | `apptraverse_prefab_release_lifecycle_matrix`, supply split, prefab matrix Debug/Release | Prototype `supply.bin` (BinaryArchive upsert delta); R0 `--supply-package`; semantic matrix; T02/T12 - fragments |
+| 08 | PASS | `95968bd` | `apptraverse_prefab_active_release_matrix`, prefab/lifecycle/supply split Debug/Release | `active-release` BinaryArchive; `state/<R>/supply.bin`; embedded wins when `active <= embedded`; T13/T14 fragments |
+| 09 | PASS | `1ce8901` | `prefab_release_r1_supply_equivalence_test`, `prefab_release_r1_user_equivalence_matrix` + prefab matrices Debug/Release | **09A:** R1 BIN  ⁇  R1 embed; one USER; not clean install; T12 fragment |
+| 10 | PASS | `ce4f1a3` | `prefab_late_instance_matrix`, `prefab_release_matrix`, `prefab_dynamic_layer_roundtrip_matrix`, `overlay_domain_storage_test`, R1 supply + user equivalence Debug/Release | **10A–10E:** dynamic S0/S1, late WindowC, root-save without excess USER S1 (`ShouldSaveVersion`), historical base S1, 0-byte Event; T03/T09 fragments; T07–T10 not PASS |
+| 11 | IN_PROGRESS | `5653a9b` | compaction + old-exe guard + prefab/journal matrices Debug/Release | **11A+11B.2 PASS**; **11B.1** historically discovered and corrected; T16/T17 fragments |
+| C0 | PASS | `df536e6` | C0.3 suite Debug **17/17**, Release **14/14** CTest | **C0.1–C0.3 PASS** — [§C0.3](#c03verification-of-stored-machinery-pass) |
+| C0.1 | PASS (doc) | `b6dcdae` | — | Audit — [§C0.1](#c01--object-core-redundancy-audit) |
 | C0.2 | PASS | `f36fc1d`/`df536e6` | prefab + overlay regressions | **C0.2.1** ClonePlan; **C0.2.2** `failed_` |
-| C0.3 | PASS (doc) | `9e91f4d` | см. [§C0.3](#c03--верификация-сохранённых-механизмов-pass) | Верификация KEEP/DEFER; код не менялся |
-| 12A | PASS (doc) | `ed5eef9` / `4bda0ad` | — | Слой **`Obj/S1`** + отдельный `SaveVersion`; payload **`ObjId`** — **устаревший черновик** → **12R** |
+| C0.3 | PASS (doc) | `9e91f4d` | see. [§C0.3](#c03verification-of-stored-machinery-pass) | KEEP/DEFER verification; the code has not changed |
+| 12A | PASS (doc) | `ed5eef9` / `4bda0ad` | — | Layer **`Obj/S1`** + individual `SaveVersion`; payload **`ObjId`** — **paper-drawn** → **12R** |
 | 12R | PASS | `9981e0f` | origin facet + persistence + prefab/compaction Debug/Release (2026-10-26) | **12R.3** final roundtrip; **12B** next |
-| 12R.2b.2 | PASS | `4ced1fa` | см. **12R** | Auto **`Obj/S1`** hook |
+| 12R.2b.2 | PASS | `4ced1fa` | see. **12R** | Auto **`Obj/S1`** hook |
 | 12R.3 | PASS | — | **`object_origin_facet_test`** Debug/Release + prefab matrices Release | Domain lifetime fix; **`SaveRoot`** roundtrip |
-| 12R.1 | PASS (doc) | `c00aafe`+ | — | Техпроверка pin **`79283b6`** — [§12R.1](#12r1--техническая-проверка-origin-pass-doc-only) |
-| 12R.2a | PASS | `ead8e61` | origin facet Debug+Release; persistence/prefab split Debug | [§12R.2a](#12r2a--базовый-objs1-origin-facet-pass-code) |
+| 12R.1 | PASS (doc) | `c00aafe`+ | — | PIN tech check **`79283b6`** — [§12R.1](#12r1---technical-verification-of-origin-pass-doc-only) |
+| 12R.2a | PASS | `ead8e61` | origin facet Debug+Release; persistence/prefab split Debug | [§12R.2a](#12r2a-is-the-basic-objs1-origin-facet-pass-code) |
 | 12B | PASS | `02272ab` | **12B.1** + **12B.2**; facet + disk roundtrip + prefab/persistence/overlay Debug/Release **7/7** each | P→A origin; RAM overlay + cross-process disk USER/BACKING |
 | 12B.1 | PASS | `4e8662b` | `object_origin_facet_test`, `model_persistence_test`, `overlay_domain_storage_test` Debug+Release | **`TestConstPrefabDynamicInstanceRoundtrip`** (overlay RAM) |
 | 12B.2 | PASS | `02272ab` | `apptraverse_object_origin_disk_roundtrip_test` (`--write`/`--read` on facet EXE) + regressions Debug+Release | Process 1 save / Process 2 cold load; BACKING **P** frozen; no USER **P** |
-| 13 | IN_PROGRESS | `1b9ba5b` | **13.1** + **13.2 PASS**; **13.3–13.6** TODO | **`CloneCanonicalRoot`** — [PLAN §13](./PLAN.md#13--универсальный-clone-in_progress) |
+| 13 | IN_PROGRESS | `1b9ba5b` | **13.1** + **13.2 PASS**; **13.3–13.6** TODO | **`CloneCanonicalRoot`** — [PLAN §13](./PLAN.md#13--universal-clone-in_progress) |
 | 13.1 | PASS (doc) | `44bc222` | — | Native Clone audit; **`LoadCopy` rejected** |
 | 13.2 | PASS | `1b9ba5b` | `apptraverse_object_clone_test` + regressions Debug/Release; prefab compaction/guard Release | Memory **1601/252** vs disk **150/251**; **`CloneCanonicalRoot`** |
-| 14 | TODO | — | — | **S + historical base**; завершение основных **T16/T17** |
-| 15 | TODO | — | — | Единая модель поставок R/E/B/S; **T11–T15** |
+| 14 | TODO | — | — | **S + historical base**; completion of the main **T16/T17** |
+| 15 | TODO | — | — | Unified supply model R/E/B/S; **T11–T15** |
 | 16 | TODO | — | — | **R0–R5** lifecycle; **T01–T18** subset |
-| 17 | TODO | — | — | Application/UI integration; baseline в merge **`4848402`**; доведение — **U4–U6**, затем **9D+** |
+| 17 | TODO | — | — | Application/UI integration; baseline in merge **`4848402`**; bringing -- — **U4–U6**, then **9D+** |
 | 18 | TODO | — | — | Optional resources, locale, cache |
 | 19 | TODO | — | — | Æther updates (ArtifactSource) |
 | 20 | TODO | — | — | SharedNode |
-| 21 | TODO | — | — | Plugins + платформы (постепенно) |
-| 22 | TODO | — | — | **Production-hardening** (после функционального прототипа) |
+| 21 | TODO | — | — | Plugins + Platforms (increasingly) |
+| 22 | TODO | — | — | **Production-hardening** (after the functional prototype) |
 
-Статусы: **TODO** / **IN_PROGRESS** / **PASS** / **FAIL** / **BLOCKED**.
+Status: **TODO** / **IN_PROGRESS** / **PASS** / **FAIL** / **BLOCKED**.
 
-- **PASS** теста ≠ реализованная функциональность ≠ принятие пользователем.
-- Статус **ACCEPTED** здесь **не используется**.
+- **PASS** test  ⁇  implemented functionality  ⁇  user acceptance.
+- Status **ACCEPTED** here **unused**.
 
 ---
 
 ## Iteration history
 
-Записи добавляются только после **фактически выполненной** итерации кода/тестов (или документа с явным ID).
+Records are added only after **actually performed** iteration of a code/test (or document with an explicit ID).
 
-Формат:
+Format:
 
-- дата;
-- ID итерации;
-- что изменено;
+- date;
+- Iteration ID;
+- what's changed?
 - SHA;
 - Debug/Release;
 - PASS/FAIL;
-- известные ограничения;
+- known limitations;
 - push.
 
-- **2026-10-23** — doc-only: нумерация **T01–T18** в [PLAN.md](./PLAN.md) / PROGRESS синхронизирована с исходным архитектурным Doc; итерации 01–14 **TODO**; статус **PLANNED**; тесты не запускались (SHA — commit этого изменения).
-- **2026-10-23** — **01A:** аудит Surfaces startup/distillation → раздел в PROGRESS; итерация **01 IN_PROGRESS**; код не менялся; тесты не запускались (SHA — commit этого изменения).
-- **2026-10-23** — **01B:** аудит `DirectoryDomainStorage` / `OverlayDomainStorage`; код просмотрен на **`0f46dec`**; doc-only commit отдельно; тесты не запускались.
-- **2026-10-23** — **01C:** аудит const/dynamic и ссылок (Surfaces localization, aether-objects pin **`79283b6`**); код просмотрен на **`1b0e9cb`**; doc-only; тесты не запускались.
-- **2026-10-23** — **01D:** избыточность/очистка; **01 PASS** (аудит 01A–01D завершён, production не менялся); срез **`7dd187f`**; тесты не запускались (SHA — commit этого изменения).
-- **2026-10-23** — **02:** layout каталогов и различие R/S/EXE в [PLAN.md](./PLAN.md); **02 PASS** (doc only); срез документов **`f27617a`**; код/миграция/`--state-dir` не менялись; тесты не запускались (SHA — commit этого изменения).
-- **2026-10-23** — **03:** `release.json`, CMake generate → `surfaces_embedded_release.h`, `apptraverse_release_metadata_probe` (+ alt/dual/isolated + invalid-config WILL_FAIL); Surfaces startup не менялся; **03 PASS**; Debug + Release `ctest -R release_metadata` 9/9; push — **`c139267`**.
-- **2026-10-23** — **04 (doc):** нормативный контракт в [PLAN §04](./PLAN.md#решение-итерации-04--контракт-const-vs-dynamic); срез **`b5d6f5a`**; **`6969ad2`** link fix (SHA — отдельные commits).
+- **2026-10-23** — - doc-only: numbering **T01–T18** into [PLAN.md](./PLAN.md) / PROGRESS synchronized with the original architectural Doc; iterations 01–14 **TODO**; status **PLANNED**; Tests were not started (SHA - commit this change).
+- **2026-10-23** — **01A:** surfaces startup/distillation audit → section in PROGRESS; iteration **01 IN_PROGRESS**; The code was not changed; the tests were not started (SHA - commit this change).
+- **2026-10-23** — **01B:** audition `DirectoryDomainStorage` / `OverlayDomainStorage`; the code is viewed on **`0f46dec`**; doc-only commit separately; tests were not started.
+- **2026-10-23** — **01C:** const/dynamic audit and links (Surfaces localization, aether-objects pin **`79283b6`**); the code is viewed on **`1b0e9cb`**; doc-only; tests have not been started.
+- **2026-10-23** — **01D:** redundancy/cleaning; **01 PASS** (Audit 01A-01D completed, production unchanged **`7dd187f`**; Tests were not started (SHA - commit this change).
+- **2026-10-23** — **02:** directory layout and the difference in R/S/EXE [PLAN.md](./PLAN.md); **02 PASS** (doc only); section of documents **`f27617a`**; code/migration/`--state-dir` no changes were made; no tests were started (SHA - commit this change).
+- **2026-10-23** — **03:** `release.json`, CMake generate → `surfaces_embedded_release.h`, `apptraverse_release_metadata_probe` (+ alt/dual/isolated + invalid-config WILL_FAIL); Surfaces startup has not changed; **03 PASS**; Debug + Release `ctest -R release_metadata` 9/9; push — **`c139267`**.
+- **2026-10-23** — **04 (doc):** standard-contract [PLAN §04](./PLAN.md#iteration-solution-04--contract-const-vs-dynamic); cut **`b5d6f5a`**; **`6969ad2`** link fix (SHA, separate commits).
 - **2026-10-23** — **04 (storage):** `OverlayDomainStorage` supply constants + overlay tests; push — `3cf56cd`.
-- **2026-10-23** — **04 (policy):** runtime const-mutation checks **отменены**; storage discard-only для const USER; Cursor rule Events; **04 PASS**; Debug/Release overlay + model_persistence; push — SHA commit ниже.
-- **2026-10-24** — **05:** build-time `BuildSurfacesGraph`/lazy distill → `WriteEmbeddedDistilledSupplyHeader`; `InstallEmbeddedDistilledBacking` + `OverlayDomainStorage` supply ids; load-only consumers + Python matrix (пустой cwd); headless distill embed (`window_catalog_distill_embed`); **05 PASS**; Debug/Release 4/4 ctest; push — **`b3134f4`**.
-- **2026-10-24** — **07:** prototype `distilled_supply_package` (BinaryArchive: supply ids + upsert layers); split embed R0/R2; R1 delta `main-title-A→B`; R0 `--supply-package`; semantic lifecycle matrix (без corrupt-package tests); **07 PASS** (push SHA — commit упрощения).
-- **2026-10-24** — **07 (prototype wire):** убран APSP/CRC/corrupt validation; BinaryArchive-only package; правило в `.cursor/rules/apptraverse-coding-agent.mdc`; **07 PASS**; push — **`ad022fe`**.
-- **2026-10-24** — **08:** `active-release` + fixture backing chain `embedded → packages`; matrix A–E + R2/T13; `--supply-package` matrix сохранена; **08 PASS**; push — **`045761a`**.
+- **2026-10-23** — **04 (policy):** runtime const-mutation checks **cancelled**; Storage discard-only for const USER; Cursor rule events; **04 PASS**; Debug/Release overlay + model_persistence; push - SHA commit below.
+- **2026-10-24** — **05:** build-time `BuildSurfacesGraph`/lazy distill → `WriteEmbeddedDistilledSupplyHeader`; `InstallEmbeddedDistilledBacking` + `OverlayDomainStorage` supply ids; load-only consumers + Python matrix (empty cwd); headless distill embed (`window_catalog_distill_embed`); **05 PASS**; Debug/Release 4/4 ctest; push — **`b3134f4`**.
+- **2026-10-24** — **07:** prototype `distilled_supply_package` (BinaryArchive: supply ids + upsert layers); split embed R0/R2; R1 delta `main-title-A→B`; R0 `--supply-package`; semantic lifecycle matrix (without corrupt package tests); **07 PASS** (Push SHA - commit simplifications)
+- **2026-10-24** — **07 (prototype wire):** removed APSP/CRC/corrupt validation; BinaryArchive-only package `.cursor/rules/apptraverse-coding-agent.mdc`; **07 PASS**; push — **`ad022fe`**.
+- **2026-10-24** — **08:** `active-release` + fixture backing chain `embedded → packages`; matrix A–E + R2/T13; `--supply-package` matrix retained; **08 PASS**; push — **`045761a`**.
 - **2026-10-24** — **09A:** `apptraverse_prefab_release_r1`; layer oracle R0+BIN vs R1 embed; user equivalence matrix (existing USER); **09 PASS** (09A scope); push — **`1ce8901`**.
 - **2026-10-24** — **10A:** `SetWidthEvent` + `set-width-a`; `prefab_dynamic_layer_roundtrip_matrix` (R0→R1→R2→R1→R2); **10 IN_PROGRESS** (10A PASS); Debug/Release 7/7 prefab subset; push — **`02ca209`**.
 - **2026-10-24** — **10B:** `WindowCAddedEvent` + `create-tool-window`; `prefab_late_instance_matrix`; **10 IN_PROGRESS** (10A+10B PASS); push — **`60a0f4f`**.
 - **2026-10-24** — **10C:** `delta-posx-c`, `replay-window-c`; late WindowC USER S1 + R1 rollback + replay; **10 PASS** (10A–10C scope); push — **`2941722`**.
 - **2026-10-24** — **10D:** `delta-posx-c` → `SaveRoot(WindowC)` only; matrix: no USER S1 on WindowA/B; push — **`913b3ff`**.
 - **2026-10-24** — **10E:** Æther CPM `aether-objects-should-save-version.patch`; `PrefabWindow::ShouldSaveVersion(V1)`; overlay 0-byte Event; historical base via explicit `SaveVersion`; **10 PASS** (10A–10E); Debug/Release prefab + overlay + R1 equivalence; push — **`ce4f1a3`**.
-- **2026-10-24** — **11A:** `compact-window-c`; `prefab_compaction_roundtrip_matrix`; штатный `Node::CompactJournal`/`CaptureBaseStateInto`; **11A PASS**; Debug/Release; push — **`237a5bb`**.
-- **2026-10-25** — **11B.1:** `prefab_old_exe_compaction_guard_matrix.py`; R1 compact после R2 delta — journal=0, replay 27→20; регрессия; push — **`4f9389f`**.
-- **2026-10-25** — **11B.2:** `CanCompactStoredObjectVersions` + guard в `CompactJournalInto`; guard matrix CTest PASS; **11B.2 PASS**; Debug/Release; push — **`5653a9b`**.
-- **2026-10-25** — **doc v0.3:** roadmap **12–22**, контрольные точки A–F, prototype-first; история **01–11** сохранена; код baseline **`66515d8`**; тесты не запускались; push — **`3eb6f15`**.
-- **2026-10-25** — **12A (doc):** системный origin — persisted **`ae::Obj` S1** (`ObjId/Obj::kClassId/1`), отдельный `SaveVersion` в `DomainGraph::Save`; черновик payload **`ObjId`**; код не менялся; push — **`ed5eef9`**, roadmap tip **`4bda0ad`**.
-- **2026-10-25** — **doc sync (01 plan):** PLAN/PROGRESS ↔ **`01_Object_Core_Versioning_PLAN.md` (25.10.2026)**; **C0** перед **12R/12B**; **12R** lazy origin ref; координация с **application-versioning**; код baseline **`66515d8`**; тесты не запускались; push — **`b6dcdae`**.
-- **2026-10-25** — **C0.1 (doc):** аудит избыточности Object Core → [§C0.1](#c01--аудит-избыточности-object-core); **C0.1 PASS**; **C0 IN_PROGRESS**; код не менялся; тесты не запускались; push — **`4a51d5c`**.
-- **2026-10-25** — **C0.2.1:** удалены `ClonePlan`, `PlanCloneFromPrefabGraph`; `CloneWorkspaceFromPrefabs(ae::Domain&, bool)`; Debug + Release prefab CTest **8/8 PASS**; **C0.2.1 PASS**; push — **`f36fc1d`**.
+- **2026-10-24** — **11A:** `compact-window-c`; `prefab_compaction_roundtrip_matrix`; full-time `Node::CompactJournal`/`CaptureBaseStateInto`; **11A PASS**; Debug/Release; push — **`237a5bb`**.
+- **2026-10-25** — **11B.1:** `prefab_old_exe_compaction_guard_matrix.py`; R1 compact after R2 delta - journal=0, replay 27→20; regression; push - — **`4f9389f`**.
+- **2026-10-25** — **11B.2:** `CanCompactStoredObjectVersions` + guard in front of `CompactJournalInto`; guard matrix CTest PASS; **11B.2 PASS**; Debug/Release; push — **`5653a9b`**.
+- **2026-10-25** — **doc v0.3:** roadmap **12–22**, A–F control points, prototype-first; history **01–11** saved; baseline code **`66515d8`**; tests were not started; push - — **`3eb6f15`**.
+- **2026-10-25** — **12A (doc):** systemic Origin – Persistent **`ae::Obj` S1** (`ObjId/Obj::kClassId/1`), separate `SaveVersion` into `DomainGraph::Save`; draft payload **`ObjId`**; code hasn't changed; push - — **`ed5eef9`**, roadmap tip **`4bda0ad`**.
+- **2026-10-25** — **doc sync (01 plan):** PLAN/PROGRESS ↔ **`01_Object_Core_Versioning_PLAN.md` (25.10.2026)**; **C0** beforehand **12R/12B**; **12R** lazy origin ref; coordination with **application-versioning**; baseline code **`66515d8`**; tests were not started; push - — **`b6dcdae`**.
+- **2026-10-25** — **C0.1 (doc):** object Core Redundancy Audit [§C0.1](#c01--object-core-redundancy-audit); **C0.1 PASS**; **C0 IN_PROGRESS**; code has not changed; tests have not started; push — **`4a51d5c`**.
+- **2026-10-25** — **C0.2.1:** removed `ClonePlan`, `PlanCloneFromPrefabGraph`; `CloneWorkspaceFromPrefabs(ae::Domain&, bool)`; Debug + Release prefab CTest **8/8 PASS**; **C0.2.1 PASS**; push — **`f36fc1d`**.
 - **2026-10-25** — **C0.2.2:** `BackingComparedStorageWriter::failed_`; Debug **11/11**, Release prefab+persistence **10/10** CTest; **C0.2 PASS**; push — **`df536e6`**, docs **`7322b9c`**.
-- **2026-10-25** — **C0.3 (doc):** верификация оснований → [§C0.3](#c03--верификация-сохранённых-механизмов-pass); Debug **17/17**, Release **14/14** CTest; **C0 PASS**; push — **`c00aafe`**.
-- **2026-10-25** — **12R.1 (doc):** техпроверка origin — [§12R.1](#12r1--техническая-проверка-origin-pass-doc-only); **12R.1 PASS**; **12R/12B TODO**; push — SHA commit ниже.
-- **2026-10-25** — **12R.2a:** CPM origin facet + `apptraverse_object_origin_facet_test`; versioning fix в `domain.h`; Debug origin + model_persistence + prefab supply split; Release origin + model_persistence; **12R.2a PASS**; **12R TODO**; push — **`ead8e61`**.
-- **2026-10-24** — **06B:** fixture `EnsurePrefabVersionInHistoricalBase` (S1 в instance `Node::base` при первом delta-Event); embed BACKING v30 (`posx=30`) replay остаётся 15; delta-first eager/lazy; `FutureUnknownJournalEvent` fail-closed на old EXE; matrix runner (отдельные state dirs, exit=0, manifest); **06B PASS**; Debug/Release `apptraverse_prefab_release_matrix`; push — **`ce46b80`**.
+- **2026-10-25** — **C0.3 (doc):** base-verification [§C0.3](#c03verification-of-stored-machinery-pass); Debug **17/17**, Release **14/14** CTest; **C0 PASS**; push — **`c00aafe`**.
+- **2026-10-25** — **12R.1 (doc):** origin-testing — [§12R.1](#12r1---technical-verification-of-origin-pass-doc-only); **12R.1 PASS**; **12R/12B TODO**; push - SHA commit below.
+- **2026-10-25** — **12R.2a:** CPM origin facet + `apptraverse_object_origin_facet_test`; versioning fix in `domain.h`; Debug origin + model_persistence + prefab supply split; Release origin + model_persistence; **12R.2a PASS**; **12R TODO**; push — **`ead8e61`**.
+- **2026-10-24** — **06B:** fixture `EnsurePrefabVersionInHistoricalBase` (S1 in instance `Node::base` first delta-Event; embed backing v30 (`posx=30`) replay remains 15; delta-first eager/lazy; `FutureUnknownJournalEvent` Fail-closed on old EXE; matrix runner (separate state dirs, exit=0, manifest); **06B PASS**; Debug/Release `apptraverse_prefab_release_matrix`; push — **`ce46b80`**.
 
 - **2026-10-26** — **12B.1:** `TestConstPrefabDynamicInstanceRoundtrip` in `object_origin_facet_test.cpp` — const **P** in BACKING, dynamic **A** in USER with **`SetOriginId(P)`** via **`OverlayDomainStorage`**; cold **`LoadRoot(A)`** preserves fields/origin without materializing **P**; **12B.1 PASS**; **12B IN_PROGRESS**. Verify: `apptraverse_object_origin_facet_test`, `apptraverse_model_persistence_test`, `apptraverse_overlay_domain_storage_test` Debug+Release; prefab compaction/guard/dynamic-layer matrices Debug+Release. Baseline **`b5f050c`**. Push — **`c1c8a12`**.
 - **2026-10-26** — **12B.2 / 12B PASS:** **`apptraverse_object_origin_facet_test`** modes **`--write` / `--read`** + **`object_origin_disk_roundtrip_run.cmake`** — Process 1: **`SaveRoot(P)`** to BACKING, **`SaveRoot(A)`** with **`SetOriginId(P)`** via **`OverlayDomainStorage`** (no **`LoadRoot(P)`**); Process 2: cold **`LoadRoot(A)`**, repeat **`SaveRoot(A)`**. Disk: USER **A** — **Derived/S0+S1**, **Obj/S0+S1**; no USER **P**; BACKING **P** unchanged (Derived/S0+S1, **Obj/S0** only). CTest Debug+Release **7/7 PASS:** `apptraverse_object_origin_facet_test`, `apptraverse_object_origin_disk_roundtrip_test`, `apptraverse_model_persistence_test`, `apptraverse_overlay_domain_storage_test`, prefab compaction/guard/dynamic-layer matrices. **`object_origin.h` not added**. Push — **`02272ab`**.
-- **2026-10-26** — **13.1 (doc):** [PLAN §13.1](./PLAN.md#131--native-clone-audit-and-implementation-contract) — audit **`ObjPtr::Clone`/`LoadCopyImpl`** (storage-only, 0 call sites); gap table vs **P→A→B→C**; **`SaveObjectGraphToScratch`** + remap + **`SetOriginId(P)`**; fixtures **`CloneWorkspaceFromPrefabs`** / **`PrefabPtr`** не являются universal Clone. **13 IN_PROGRESS**; **NEXT 13.2**. Код не менялся; тесты не запускались. Push — **`44bc222`**.
+- **2026-10-26** — **13.1 (doc):** [PLAN §13.1](./PLAN.md#131--native-clone-audit-and-implementation-contract) — audit **`ObjPtr::Clone`/`LoadCopyImpl`** (storage-only, 0 call sites); gap table vs **P→A→B→C**; **`SaveObjectGraphToScratch`** + remap + **`SetOriginId(P)`**; fixtures **`CloneWorkspaceFromPrefabs`** / **`PrefabPtr`** they are not Universal Clone. **13 IN_PROGRESS**; **NEXT 13.2**. The code didn't change; the tests didn't start — **`44bc222`**.
 - **2026-10-26** — **13.2:** **`CloneCanonicalRoot`** (`object_clone.h/.cpp`) + **`apptraverse_object_clone_test`** — **`SavePersistedObjectGraphToRam`** snapshot, single-object closure, **`SetOriginId(P)`**, **`SaveRoot`**; memory **1601/252** vs BACKING **150/251**; **13.2 PASS**. CTest Debug **4/4**, Release **6/6** (incl. prefab compaction/guard). Push — **`1b9ba5b`**.
-- **2026-10-26** — **Merge unified:** **`4848402`** на **`integration/unified-application`** — Object Core + Windows Application + объединённые тесты/CMake; исходные ветки заморожены как baseline.
-- **2026-10-26** — **U1 PASS:** Release incremental **`apptraverse_window_catalog_model_test`** CTest **1/1**; тесты + Æther patch header fix; push — **`8835d26`**. Object Core matrix на unified **не** перепрогонялся.
-- **2026-10-26** — **U2 manual PASS:** пользователь — **`win32_window_catalog_demo`** (Add/Open/Delete, EN/RU, геометрия, restart с `--state-dir`); **не** заявление о полном CTest/regression PASS.
-- **2026-10-26** — **U3 PASS (doc):** синхронизация [PLAN.md](./PLAN.md), PROGRESS, [application-versioning.md](../integration/application-versioning.md), [window_catalog_demo.md](../window_catalog_demo.md); код не менялся; push — **`integration/unified-application`** (commit U3 doc sync).
-- **2026-10-26** — **U4 PASS (audit-only):** [unified-architecture-audit.md](../integration/unified-architecture-audit.md) — Critical 2 / Major 5 / Minor 6 / Deferred 4; план U5.1–U5.5; production-код, тесты и CMake не менялись, сборка не запускалась.
-- **2026-10-26** — **U5.1 PASS:** shutdown-save WindowCatalog/MinimalApp — `BeginSaveSession`, проверка checkpoint + layer commits, exit code через lifecycle → `main`; CTest **65–67** Release **3/3**; ветка ошибки не инжектировалась.
-- **2026-10-27** — **P0 DONE (doc):** импорт [AppTraverse_Architecture_RU.md](../architecture/AppTraverse_Architecture_RU.md); активный план **P0–P6** в PLAN; U5.2–U6 сняты; SharedNode → **полное удаление** в **P1**; следующий шаг **P1.1**.
+- **2026-10-26** — **Merge unified:** **`4848402`** on **`integration/unified-application`** — Object Core + Windows Application + Combined Tests / CMake; the original branches are frozen as baseline.
+- **2026-10-26** — **U1 PASS:** Release incremental **`apptraverse_window_catalog_model_test`** CTest **1/1**; tests + Æther patch header fix; push - — **`8835d26`**. Object Core matrix on unified **not** I ran away.
+- **2026-10-26** — **U2 manual PASS:** user — **`win32_window_catalog_demo`** (Add/Open/Delete, EN/RU, geometry, restart with `--state-dir`); **not** application for full CTest/regression PASS.
+- **2026-10-26** — **U3 PASS (doc):** synchronization [PLAN.md](./PLAN.md), PROGRESS, [application-versioning.md](../integration/application-versioning.md), [window_catalog_demo.md](../window_catalog_demo.md); code hasn't changed; push - — **`integration/unified-application`** (commit U3 doc sync).
+- **2026-10-26** — **U4 PASS (audit-only):** [unified-architecture-audit.md](../integration/unified-architecture-audit.md) — Critical 2 / Major 5 / Minor 6 / Deferred 4; plan U5.1 – U5.5; production code, tests and CMake did not change, build did not start.
+- **2026-10-26** — **U5.1 PASS:** shutdown-save WindowCatalog/MinimalApp — `BeginSaveSession`, Checkpoint + layer commits, exit code via lifecycle `main`; CTest **65–67** Release **3/3**; the error branch was not injected.
+- **2026-10-27** — **P0 DONE (doc):** importation [AppTraverse_Architecture.md](../architecture/AppTraverse_Architecture.md); active plan **P0–P6** in PLAN; U5.2–U6 removed; SharedNode **complete removal** into **P1**; next step **P1.1**.
 
-*(Baseline fixtures: `19d7da6`; **03** — build-time R; **04** — контракт; **05** — embedded graph; **06+** Surfaces GUI / USER на диске.)*
+*(Baseline fixtures: `19d7da6`; **03** — build-time R; **04** — - contract; **05** — embedded graph; **06+** Surfaces GUI/USER on Disc
 
 ---
 
-## Итерация 04 — контракт const/dynamic (doc)
+## Iteration 04 Const/Dynamic Contract (Doc)
 
-**Область:** только [PLAN.md](./PLAN.md) §04 и этот раздел. **Срез:** `c139267`. **Enforcement:** не реализован. **Не дублировать:** [01C](#итерация-01c--константность-и-ссылки) (аудит фактов).
+**Area:** only [PLAN.md](./PLAN.md) §04 and this section. **Slice:** `c139267`. **Enforcement:** it's not implemented. **Do not duplicate:** [01C](#iteration-01c--constantity-and-references) (Facts audit)
 
-**Итог (doc):** идентичность по `ObjId`, Load/Save, ссылки/lazy, `force_materialize` — [PLAN §04](./PLAN.md#решение-итерации-04--контракт-const-vs-dynamic).
+**Outcome (doc):** identity `ObjId`, Load/Save, links/lazy, `force_materialize` — [PLAN §04](./PLAN.md#iteration-solution-04--contract-const-vs-dynamic).
 
-**Итог (код):** [`OverlayDomainStorage`](../../include/apptraverse/overlay_domain_storage.h) — `supply_constant_ids`; const Load/Enumerate с BACKING; Store discard (USER не для тел const); тесты в [`overlay_domain_storage_test.cpp`](../../tests/overlay_domain_storage_test.cpp). **Runtime const-mutation checks:** не делаются (архитектурное решение); **Cursor** проверяет Events при изменении кода. **Не сделано:** Surfaces GUI startup из embedded (**06**). **T01–T18:** не PASS. **T16/T17:** не решены.
+**Outcome (code):** [`OverlayDomainStorage`](../../include/apptraverse/overlay_domain_storage.h) — `supply_constant_ids`; const Load/Enumerate with BACKING; Store discard (USER not for const bodies); tests in [`overlay_domain_storage_test.cpp`](../../tests/overlay_domain_storage_test.cpp). **Runtime const-mutation checks:** not made (architectural solution); **Cursor** check Events when changing the code. **Not done:** Surfaces GUI startup from embedded (**06**). **T01–T18:** not PASS. **T16/T17:** not solved.
 
 
 ## Windows/headless principles implementation — 2026-11-10

@@ -9,7 +9,7 @@ reasoning as assigned by the parent. Baseline:
 documentation write; no implementation was edited and no tests were executed by
 this auditor. Line references below identify that baseline, not subsequent fixes.
 
-Read: AGENTS.md; normative AppTraverse_Architecture_RU.md; the superseding
+Read: AGENTS.md; normative AppTraverse_Architecture.md; the superseding
 ClientLocalEnvironment.md contract; system-settings-accessibility-plan.md;
 Windows presenters/environment adapter, WindowCatalog model/composition/lifecycle,
 generic session and UI schemas, LOCAL routing and Events, and relevant tests.

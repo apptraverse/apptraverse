@@ -113,16 +113,16 @@ std::string HexEncode(std::string_view bytes) {
 }
 
 std::string ScenarioText(unsigned scenario) {
-  // Deterministic UTF-8: Cyrillic, emoji, newlines, quotes, angle brackets.
+  // Deterministic UTF-8: CJK characters, emoji, newlines, quotes, angle brackets.
   switch (scenario % 5) {
     case 0:
-      return "probe-" + std::to_string(scenario) + " привет <tag> \"q\"";
+      return "probe-" + std::to_string(scenario) + " hello <tag> \"q\"";
     case 1:
       return "probe-" + std::to_string(scenario) + " line1\nline2 😀";
     case 2:
       return "probe-" + std::to_string(scenario) + " <> & 'quotes'";
     case 3:
-      return "probe-" + std::to_string(scenario) + " мир/world";
+      return "probe-" + std::to_string(scenario) + " world/世界";
     default:
       return "probe-" + std::to_string(scenario) + " final";
   }

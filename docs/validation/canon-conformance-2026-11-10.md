@@ -2,7 +2,7 @@
 
 Source baseline: `06efdcbc2789df4ee84d53e24291d11c2319a866`.
 Scope: Windows WindowCatalog and MinimalApp, their shared library/model paths,
-and headless tests. The [updated canon](../architecture/AppTraverse_Architecture_RU.md)
+and headless tests. The [updated canon](../architecture/AppTraverse_Architecture.md)
 records accepted user decisions; findings below were not turned into exceptions
 merely because they exist in the code. No production or test source was changed
 by this audit. Guidance and documentation were updated.

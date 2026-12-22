@@ -97,7 +97,7 @@ async def main(args):
             assert states[n]['messages_width'] > 100 and states[n]['messages_height'] > 100
         sent=[]
         for name in ('Host','Alice','Bob'):
-            text=f'{token} {name}: Привет 🌍 你好'
+            text=f'{token} {name}: Hello 🌍 你好'
             sent.append(text); await command(name,'send',text=text)
             await wait(f'{name} Unicode presented exactly once on all peers', lambda t=text: received(t))
         await wait('direct TCP path verified', lambda: all(s['tcp'] for s in states.values()), diagnostics=True)

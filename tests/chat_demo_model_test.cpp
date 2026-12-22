@@ -172,7 +172,7 @@ void TestScenario6_SubmitUtf8MultilineDraft() {
   BindChat(*e, link, room, [] {});
 
   std::string const utf8_multiline =
-      "Hello world!\nLine 2 with UTF-8: Привет мир \xF0\x9F\x9A\x80\nLine 3!";
+      "Hello world!\nLine 2 with UTF-8: Hello, world! \xF0\x9F\x9A\x80\nLine 3!";
   SetDraft(*e, utf8_multiline);
 
   auto msg_id = SubmitDraft(*ws, *e, 100000);

@@ -1,27 +1,27 @@
-# Windows Lifecycle Demo и многоприложенческий сервис — 2026-11-23
+# Windows Lifecycle Demo and Multi-Application Service – 2026-11-23
 
-Сборки Windows x64 MSVC v143 Debug и Ubuntu x64/WSL Clang Debug. Один сервис `apptraverse-lifecycle` развёрнут на Google Cloud VM `aether-test-server`, зона `us-central1-a`. Его UID Æther `a1ea11f9-68b5-4524-adbb-34ff05e595cb`.
+Build Windows x64 MSVC v143 Debug and Ubuntu x64/WSL Clang Debug `apptraverse-lifecycle` deployed on Google Cloud VM `aether-test-server`, zone `us-central1-a`. His UID Æther `a1ea11f9-68b5-4524-adbb-34ff05e595cb`.
 
-| Проверка | Результат |
+| Verification | The result |
 | --- | --- |
-| Локальный проход через реальные Win32-контролы | PASS. Два языка. Прогрессбар изменился при английском тексте. Закрытие произошло после первого блока 65 536 Б из 399 280 Б. Повторный запуск продолжил с 65 536 Б, затем активировал русский. |
-| Только данные и EXE | PASS. Из R0 предложены R3/E0 только с данными и R3/E1 с EXE. Первый режим загрузил цепочку данных без EXE. Второй, запущенный после этого, запросил только E1 и сохранил русскую локализацию и ObjId. |
-| Переключение версии и обновление одним действием | PASS. Список версий вернул устройство с R3/E1 на R1/E0. Приложение снова предложило R3. Кнопка обновления с EXE запросила обе соседние дельты и E1 за одно действие. |
-| Совместимость | PASS. Состояние намерений в журнале сохраняет формат прежних режимов. Старый каталог LZMA1 v3 читается. Launcher отклонил образ другого приложения. |
-| Классический UpdateLab | PASS. 44 процессные проверки Windows/Linux, включая USER в обе стороны и сохранение LOCAL, нативные Win32 и GTK/X11 smoke, state test на обеих ОС, четыре сценария через реальный Æther на Windows и отдельная доставка на Linux. |
-| Облачная публикация | PASS. Скрипт загрузил `lifecycle-demo` и `lifecycle-demo-alt` через SSH. После загрузки R2–R3 Windows увидела основную R3 и альтернативную R1 через тот же UID. PID сервиса сохранился. На чистом R0 сервис оценил 556 Б для данных и 1 379 154 Б для данных с EXE. |
+| Local Pass through Real Win32 Controls | PASS.Two languages.Progressbar changed in English text.Closing occurred after the first block 65,536 B of 399,280 B.Rerun continued with 65,536 B, then activated Russian. |
+| Data only and EXE | PASS. R0 offered R3/E0 with data only and R3/E1 with EXE. The first mode downloaded the data chain without EXE. The second, launched after that, requested only E1 and kept Russian localization and ObjId. |
+| Switching Version and Updating with a Single Action | PASS.The version list returned the device from R3/E1 to R1/E0.The app again suggested R3.The update button with EXE requested both neighboring deltas and E1 in a single action. |
+| Compatibility | PASS. The state of intent in the journal keeps the format of the previous modes. The old LZMA1 v3 directory reads. Launcher rejected the image of another application. |
+| Classic UpdateLab | PASS. 44 Windows/Linux process checks, including USER both ways and saving LOCAL, native Win32 and GTK/X11 smoke, state test on both OSes, four scenarios via real Æther on Windows, and separate delivery on Linux. |
+| Cloud publication | PASS, the script uploaded `lifecycle-demo` and `lifecycle-demo-alt` after downloading R2–R3, Windows saw the main R3 and the alternative R1 via the same UID. The service's PID survived. On pure R0, the service estimated 556B for data and 1,379,154B for data with EXE. |
 
-Через GCE прошли прогресс и докачка русского, атомарная смена языка, R0→R3 без замены E0 и загрузка E1. Пробный E1 открыл R3 с русским состоянием. Передача EXE на тестовом маршруте заняла несколько минут и превысила исходный лимит проверочного скрипта 240 с. Перезапуск на том же устройстве продолжил с подтверждённого смещения. Лимит скрипта увеличен до 600 с. Затем выбор R1 переключил приложение на R1/E0 после загрузки обратных дельт и E0. Повторное обновление одним нажатием применило прямые дельты и уже полученный E1. Второе приложение по-прежнему получало R1. На VM подтверждено `active`, `enabled` и `NRestarts=0`.
+Through GCE progressed and pumped Russian, atomic language change, R0→R3 without replacing E0 and downloading E1. Trial E1 opened R3 with the Russian state. EXE transmission on the test route took a few minutes and exceeded the original limit of the verification script 240 s. Restart on the same device continued with a confirmed offset. the limit of the script increased to 600 s. then the selection of R1 switched the application to R1/E0 after downloading the reverse deltas and E0. Re-update with a single press of the verification script 240 s and the second received V1 direct application was already confirmed `active`, `enabled` and `NRestarts=0`.
 
-Обычный скрипт запуска открыл отдельное Windows-окно R0/E0 и показал обе доступные кнопки обновления после получения облачного каталога.
+A regular startup script opened a separate Windows R0/E0 window and showed both available update buttons after receiving the cloud directory.
 
-Результаты локальной Windows-проверки сохранены в `artifacts/update-lifecycle/acceptance-local-2/results.json`. Облачный прогон записан в `artifacts/update-lifecycle/acceptance-cloud.log` и `artifacts/update-lifecycle/acceptance-cloud/continued-results.json`. Регрессия классического приложения — в `artifacts/update-lifecycle/classic-process/results.json`. [Запуск и сценарии](../update_lab.md#простое-приложение-жизненного-цикла-для-windows).
+The results of the local Windows verification are saved in `artifacts/update-lifecycle/acceptance-local-2/results.json`. The cloud run recorded in `artifacts/update-lifecycle/acceptance-cloud.log` and `artifacts/update-lifecycle/acceptance-cloud/continued-results.json`. Regression of the classical application - in `artifacts/update-lifecycle/classic-process/results.json`. [Launch and scenarios](../update_lab.md#simple-lifecycle-application-for-windows-and-linux).
 
 
-## Пауза и работа с окном во время загрузки
+## Pause and work with the window during loading
 
-Исправленная сборка опубликована под ID `lifecycle-pause-demo` (R0–R3) на прежнем клиенте Æther. Локальный тест на реальных Win32-контролах проверил доступность обоих списков, проверки каталога и обеих кнопок обновления при активной загрузке. Проверка каталога завершается независимо от загрузки. Прогрессбар сохранил 65 536 Б из 399 285 Б на паузе. После закрытия и открытия состояние осталось на паузе. Нажатие «Продолжить» возобновило загрузку с 65 536 Б и активировало русский после получения пакета. Отдельный тест выбрал R1 при незаконченной загрузке русского R0. Версия переключилась, а уже принятые байты русского R0 остались в кеше. Оба режима обновления и переход между R1 и R3 прошли локально.
+Corrected assembly published under ID `lifecycle-pause-demo` (R0–R3) on a former Æther client. A local test on real Win32 controls checked the availability of both lists, directory checks and both update buttons during active download. A separate test selected R1 when the Russian R0 was not finished. Progressbar saved 65,536 B of 399,285 B on pause. After closing and opening, the state remained on pause. Pressing Continue resumed loading from 65,536 B and activated Russian after receiving the package. A separate test selected R1 when the Russian R0 was not finished downloading. The version switched locally to R3 mode, and both switched to R0.
 
-На GCE Windows получила R3 для `lifecycle-pause-demo` и R1 для `lifecycle-demo-alt`. Через Æther повторно проверены прогресс, доступность контролов, проверка каталога, пауза через рестарт и переключение локализации после явного продолжения. Результаты в `artifacts/update-lifecycle/acceptance-pause-local.log` и `artifacts/update-lifecycle/acceptance-pause-cloud.log`.
+On GCE, Windows received R3 for `lifecycle-pause-demo` and R1 for `lifecycle-demo-alt`. Through Æther, progress, availability of controls, catalog check, pause through restart and switch localization after explicit continuation are retested `artifacts/update-lifecycle/acceptance-pause-local.log` and `artifacts/update-lifecycle/acceptance-pause-cloud.log`.
 
-Классический UpdateLab прошёл smoke на Win32 и GTK/X11. Нативный state test прошёл на Windows и Linux.
+The classic UpdateLab passed the smoke on Win32 and GTK/X11, and the native state test took place on Windows and Linux.

@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit;
 /** Native widget and lifecycle acceptance using the selected APK's transport. */
 public final class GenericChatInstrumentation extends Instrumentation {
   private static final String LOCAL_PEER_UID = "00000000-0000-4000-8000-000000000002";
-  private static final String PEER_REPLY = "peer-reply \u041f\u0440\u0438\u0432\u0435\u0442 \ud83c\udf0d";
+  private static final String PEER_REPLY = "peer-reply Hello \ud83c\udf0d";
   private static final byte[] EXPERIMENTAL_LOCAL_SENTINEL =
       "earlier experimental LOCAL fixture".getBytes(StandardCharsets.UTF_8);
   private Bundle arguments;
@@ -57,7 +57,7 @@ public final class GenericChatInstrumentation extends Instrumentation {
     public void onActivitySaveInstanceState(Activity a, Bundle b) {}
     public void onActivityDestroyed(Activity a) {}
   }
-  private final String marker = "android-native \u041f\u0440\u0438\u0432\u0435\u0442 \ud83c\udf0d";
+  private final String marker = "android-native Hello \ud83c\udf0d";
   @Override
   public void onCreate(Bundle args) {
     arguments = args;

@@ -1,11 +1,11 @@
 Status: active
 Progress: Progress.md
 
-**Active (2026-11-05):** **P3.T — библиотечный template/controls на семи backend → P4.C — WindowCatalog → A1**. **P3.T3.M macOS MinimalApp PASS** (reusable Swift/AppKit/SwiftUI library backend, thin bridge, unload/row-identity checks, embedded BACKING + USER, native two-process E2E); **NEXT: P3.T3.I iOS/iPadOS**, отдельной итерацией. [PLAN](docs/versioning/PLAN.md), [PROGRESS](docs/versioning/PROGRESS.md).
+**Active (2026-11-05):** **P3.T is a library template/controls on seven backends → P4.C – WindowCatalog → A1**. **P3.T3.M macOS MinimalApp PASS** (reusable Swift/AppKit/SwiftUI library backend, thin bridge, unload/row-identity checks, embedded BACKING + USER, native two-process E2E); **NEXT: P3.T3.I iOS/iPadOS**, a separate iteration. [PLAN](docs/versioning/PLAN.md), [PROGRESS](docs/versioning/PROGRESS.md).
 
 **Release versioning (R0–R5):** fixture roadmap in [docs/versioning/PLAN.md](docs/versioning/PLAN.md) / [PROGRESS.md](docs/versioning/PROGRESS.md) — reference; **P0–P6** is the execution order on `integration/unified-application`. Coding-agent rules remain mandatory.
 
-**История/справка:** очереди и NEXT в разделах ниже относятся к прежним этапам; активное исполнение задаёт только шапка и docs/versioning/PLAN.md. Они не разрешают возвращать SharedNode/I0 или менять текущую ветку.
+**History/reference:** queues and NEXT in the sections below refer to the previous stages; active execution only specifies the cap and docs/version/PLAN.md. They do not allow returning SharedNode/I0 or changing the current branch.
 
 # App Traverse — next application
 

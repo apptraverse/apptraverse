@@ -1,214 +1,214 @@
-# WindowCatalog: единая раскладка и системные настройки Windows
+# WindowCatalog: unified layout and system settings of Windows
 
-Дата: 16 ноября 2026 года. План: [системные настройки и доступность](../system-settings-accessibility-plan.md).
+Date: November 16, 2026.Plan: [system settings and availability](../system-settings-accessibility-plan.md).
 
-## Реализованный объём
+## Volume realized
 
-Добавлена платформонезависимая библиотека структурированных constraints:
-`UiLayoutNode` и `ComputeUiConstraintLayout`. Она рассчитывает размещение локально
-в представлении. Windows-презентеры измеряют фактические шрифты/контролы, передают
-логические размеры расчётчику и применяют его прямоугольники к нативным HWND.
-Изменение viewport не требует публикации модели для перераскладки.
+A platform-independent library of structured constraints is added:
+`UiLayoutNode` and `ComputeUiConstraintLayout`. It calculates placement locally
+Windows presentations measure actual fonts/controls, transmit
+logical dimensions to the calculator and apply its rectangles to native HWNDs.
+Changing viewport does not require the publication of a model for recasting.
 
-Текущий набор: leaf, horizontal/vertical/adaptive flow, minimum/preferred/maximum,
-grow, padding, gap, alignment, измерение при ограниченной ширине и content extent
-для переполнения. Это не универсальный решатель произвольных anchor-уравнений;
-числовые приоритеты и произвольные зависимости не заявлены реализованными.
+Current set: leaf, horizontal/vertical/adaptive flow, minimum/preferred/maximum,
+grow, padding, gap, alignment, measurement at limited width and content extent
+it's not a universal solver of arbitrary anchor equations
+numerical priorities and arbitrary dependencies are not declared to have been implemented.
 
-`UiLayoutDefinition` — исходное дерево правил поставки со стабильной identity.
-`UiLayoutState` — сохраняемая ссылка на definition и явное runtime-переопределение.
-Set/Clear проходят через Events; некорректное дерево можно отклонить атомарно
-через `TrySetOverride` до изменения журнала. При замене совместимой поставки
-без override выбираются новые исходные правила; override сохраняется до Clear.
-Это проверка подстановки совместимого BACKING, не новая система доставки
-обновлений и не миграция старой схемы.
+`UiLayoutDefinition` — The original supply rule tree with a stable identity.
+`UiLayoutState` — A stored reference to definition and explicit runtime redefinition.
+Set/Clear pass through Events; incorrect tree can be rejected atomically
+through `TrySetOverride` before changing the log, when replacing the compatible delivery
+without override, new source rules are selected; override is saved to Clear.
+This is checking the substitution of compatible BACKING, not a new delivery system
+upgrades and not migrations of the old scheme.
 
-Windows WindowCatalog получает constraints из общего prefab. Контекстное меню
-главного окна позволяет выбрать автоматическую, горизонтальную или вертикальную
-раскладку через модель. Меняются правила и геометрия, а не HWND контролов.
-Нативные BUTTON/LISTBOX сохраняют стандартные роли и действия.
+Windows WindowCatalog Gets Constraints From Common Prefab Context Menu
+main window allows you to choose automatic, horizontal or vertical
+it changes the rules and geometry, not the HWND controls.
+Native BUTTON/LISTBOX retains standard roles and activities.
 
-Локальное Windows-окружение предоставляет системный DPI, message font, цвета,
-High Contrast и доступные предпочтения современных Windows. Подписки на
-изменения и WM_SETTINGCHANGE/WM_THEMECHANGED/WM_SYSCOLORCHANGE запускают refresh.
-Новые DPI/WinRT функции разрешаются динамически. Современная тёмная схема
-поддерживается owner-draw оформлением настоящих BUTTON; High Contrast использует
-системные цвета и нативное оформление. Добавлена клавиатурная навигация.
+Local Windows environment provides system DPI, message font, colors,
+High Contrast and Affordable Preferences of Modern Windows
+changes and WM_SETTINGCHANGE/WM_THEMECHANGED/WM_SYSCOLORCHANGE trigger refresh.
+New DPI/WinRT functions resolve dynamically. Modern dark circuit
+supported by owner-draw design of these BUTTON; High Contrast uses
+system colors and native design. Added keyboard navigation.
 
-NONCLIENTMETRICS message font уже отражает системное увеличение текста в
-используемом Windows-пути; дополнительное умножение на TextScaleFactor удалено,
-чтобы не увеличивать текст дважды. Сохраняется преобразование system DPI →
-window DPI. Само измерение при нестандартном значении системного слайдера
-в этой проверке пока не выполнено.
+NONCLIENTMETRICS message font already reflects the system magnification of text in
+using Windows paths; additional multiplication by TextScaleFactor removed,
+so you don't want to enlarge the text twice, you save the DPI system conversion
+window DPI - Measurement itself at a non-standard value of the system slider
+this inspection has not yet been carried out.
 
-## Схема, владение и профили
+## Scheme, ownership and profiles
 
-Приложение остаётся S0-only. Появились новые ссылки и поля текущей схемы,
-поэтому используются новые изолированные профили и заново дистиллированные
-supplies. Старые экспериментальные USER не мигрируются, не удаляются и не
-исправляются автоматически. Межплатформенные supplies новой версии должны
-содержать одну согласованную схему.
+The application remains S0-only. There are new links and fields of the current schema
+therefore, new isolated profiles and newly distilled ones are used
+Old experimental USERs are not migrated, removed or removed
+inter-platform supplies of the new version must be corrected automatically
+contain one agreed scheme.
 
-Определение раскладки остаётся ссылкой на поставку при historical capture,
-replay и compaction. Оно не должно замораживаться в частной копии historical base.
-Layout state дочернего окна входит в clone-owned граф prefab, а definition
-остаётся parent-owned ссылкой. Перед исторической гидратацией дочернего Domain
-parent-owned definition записывается в BACKING; скрытого восстановления ссылок
-в презентере нет.
+The layout definition remains a reference to historical capture delivery
+It should not be frozen in a private copy of the historical base.
+Layout state child window is included in the clone-owned graph prefab, and definition
+this is the parent-owned link before the historical hydration of the subsidiary Domain
+Parent-owned definition is recorded in BACKING; hidden link recovery
+not in the presenter.
 
-Нативные метрики, DPI, фокус и результирующие прямоугольники не добавляются
-в USER. Windows resize не переписывает model viewport/поля расположения
-презентеров ради локальной раскладки; существующее сохранение desktop frame
-остаётся отдельным поведением.
+Native metrics, DPI, focus and resulting rectangles are not added
+Windows resize does not rewrite model viewport/location field
+presenters for local layout; existing desktop frame preservation
+it remains a separate behavior.
 
-## Windows 7 и toolchain
+## Windows 7 and Toolchain
 
-Минимальная Windows — 7. Совместимая сборка использует **v143/MSVC 14.44**,
-целевые WINVER/_WIN32_WINNT/_STL_WIN32_WINNT 0x0601 и subsystem/OS 6.01.
-MSVC 14.50/Visual Studio 2026 не используется для этой цели: его готовая
-filesystem-библиотека добавляла hard imports CreateFile2/CopyFile2. Одни
-целевые макросы этот импорт не устраняли.
+Minimum Windows - 7. Compatible build uses **v143/MSVC 14.44**,
+wINVER/_WIN32_WINNT/_STL_WIN32_WINNT 0x0601 and subsystem/OS 6.01.
+MSVC 14.50/Visual Studio 2026 is not used for this purpose
+the filesystem library added hard imports CreateFile2/CopyFile2
+the target macros did not eliminate these imports.
 
-В прямой таблице импортов сборки v143 проверены CreateFileW/CopyFileW и отсутствие
-обязательных современных DPI/WinRT/WaitOnAddress-функций. Новые функции backend
-загружает по наличию. Локальное свидетельство: `C:/Users/nickc/Documents/Codex/build-window-layout-win7/window-catalog-imports.txt`.
+In the direct import table, v143 assemblies are verified by CreateFileW/CopyFileW and the absence of
+required modern DPI/WinRT/WaitOnAddress functions
+it's uploaded as available. Local certificate: `C:/Users/nickc/Documents/Codex/build-window-layout-win7/window-catalog-imports.txt`.
 
-Отдельная configure-проверка отклонения MSVC_VERSION >= 1950 прошла PASS:
-несовместимый toolset не принимается как Win7-сборка. Свидетельство:
+A separate configure test of MSVC_VERSION deviation >= 1950 passed PASS:
+incompatible toolset is not accepted as a Win7 build
 `C:/Users/nickc/Documents/Codex/build-window-layout-win7/toolchain-rejection.txt`.
 
-Эта проверка подтверждает прямой PE import boundary, а не полный транзитивный
-аудит всех DLL и не запуск на Win7. Debug-приложению нужен соответствующий
-совместимый Debug CRT. Реальный запуск на Windows 7 остаётся NOT RUN.
+This test confirms a direct PE import boundary, not a full transitive boundary
+audit all DLLs and not run on Win7. the Debug application needs the appropriate
+debug CRT is compatible. The actual launch on Windows 7 remains NOT RUN.
 
-## Выполненные проверки
+## Verifications carried out
 
-| Проверка | Результат и граница |
+| Verification | Outcome and boundary |
 | --- | --- |
-| Generic layout engine, GCC на Windows и Linux | PASS: переносимая реализация и unit-сценарии; не проверка native adapter Linux |
-| `apptraverse_ui_layout_state_test` | PASS: пять перечисленных ниже сценариев |
-| WindowCatalog headless, включая clone ownership/replay/cold load layout state | PASS в отдельном выполнении; окончательный набор повторных тестов ниже |
-| Debug Windows demo и независимый `--distill-only` | PASS: сформирован новый embedded supply header и native BACKING |
-| Прямая PE-таблица импортов v143 | PASS в описанном выше объёме |
-| Реальный Windows GUI на текущем host | PASS: текущая тёмная схема/системный шрифт, создание и закрытие окон, vertical через меню, cold restore закрытого Window 1 и vertical, Tab→Add→Return создаёт Window 2 |
-| Выбранная MSVC v143 Debug-сборка, 23 targets | PASS: `C:/Users/nickc/Documents/Codex/build-window-layout-win7` |
-| Первый выбранный CTest-набор | 21/22 PASS; chrome-тест обнаружил описанную ниже ошибку локальности |
-| Отдельная реальная native acceptance WindowCatalog | PASS, 15.28 s |
-| Исправление локальности settings refresh и итоговый затронутый пакет | PASS, 7/7, 21.74 s; native acceptance 15.41 s, chrome 3.97 s |
-| Итоговый выбранный объём | 23 различных теста PASS совокупно по описанным ниже исполнениям |
-| Финальный чистый повтор message host/native acceptance после исправления Return | PASS, 2/2, 16.12 s: native 15.65 s, host keyboard 0.42 s |
+| Generic layout engine, GCC on Windows and Linux | PASS: portable implementation and unit scripts; not checking native adapter Linux |
+| `apptraverse_ui_layout_state_test` | PASS: The five scenarios listed below |
+| WindowCatalog headless including clone ownership/replay/cold load layout state | PASS in a separate execution; final set of retests below |
+| Debug Windows demo and independent demo `--distill-only` | PASS: New Integrated Supply Header and Local Backing |
+| Direct PE import table v143 | PASS in the volume described above |
+| The real Windows GUI on the current host | PASS: current dark schema/system font, window creation and closing, vertical through menu, cold restore closed Window 1 and vertical, Tab→Add→Return creates Window 2 |
+| MSVC v143 Debug build selected, 23 targets | PASS: `C:/Users/nickc/Documents/Codex/build-window-layout-win7` |
+| First selected CTest set | 21/22 PASS; chrome test detects locality error |
+| Separate real native acceptance WindowCatalog | PASS, 15.28 s |
+| Settings refresh locality correction and final affected packet | PASS, 7/7, 21.74 s; native acceptance 15.41 s, chrome 3.97 s |
+| The final volume selected | 23 different PASS tests combined for the performances described below |
+| Final Clean Message Host/Native Acceptance Repeat After Return Fix | PASS, 2/2, 16.12 s: native 15.65 s, host keyboard 0.42 s |
 
-Пять сценариев `apptraverse_ui_layout_state_test`:
+Five scenarios `apptraverse_ui_layout_state_test`:
 
-1. Действительная native distillation и загрузка полного дерева с проверкой
-   всех полей, включая вложенные ограничения и enum-значения.
-2. SetOverride → журнал → replay → физический user.bin → новая RAM storage и
-   новый Domain; override и журнал воспроизводятся.
-3. Две независимо созданные supplies A/B с одной definition identity: без
-   override выбирается B; override переживает B; ClearOverride выбирает B,
-   включая replay и холодный Domain. BACKING обеих поставок не меняется;
-   definition не записывается в USER.
-4. ModelObjectProxy действительно ставит действие в очередь; UI mirror не
-   меняется до model execution и следующей publication. UI journal пуст.
-5. Некорректные gap/повторяющиеся control slots отклоняются до Commit:
-   текущие правила, override flag, generation и journal остаются прежними.
+1. Valid native distillation and loading a full tree with verification
+   all fields, including enumerated limits and enum values.
+2. SetOverride → magazine → replay → physical user.bin → new RAM storage and
+   new Domain; override and magazine are reproduced.
+3. Two Independently Created Supplies A/B with One Definition Identity
+   override is chosen by B; override survives B; ClearOverride selects B,
+   including replay and cold Domain.Backing of both deliveries is unchanged;
+   The definition is not written in the USER.
+4. ModelObjectProxy does put action in line; UI mirror doesn't
+   changes to model execution and next publication. UI journal is empty.
+5. Incorrect gaps/repeated control slots are deflected to Commit:
+   the current rules, override flag, generation and journal remain the same.
 
-Новый Windows chrome-тест проверяет реальную геометрию HWND и метрики
-действующего шрифта, отсутствие перекрытий, локальный resize до model pump,
-runtime override/Clear через proxy без пересоздания HWND и синтетические
-уведомления настроек без изменения модели. Синтетические уведомления не
-подменяют реальное переключение системных параметров.
+New Windows chrome test checks real-world HWND geometry and metrics
+current font, no overlaps, local resize to model pump,
+runtime override/clear via proxy without re-creating HWND and synthetic
+settings notifications without changing the model
+replace the actual switching of system parameters.
 
-Первый итоговый v143 CTest-пакет выполнил 22 теста: 21 PASS и один FAIL в новом
-`apptraverse_window_catalog_win32_chrome_adaptive_test`. Проверка уведомлений
-системных настроек обнаружила реальную ошибку backend: внутренний
-SetScrollInfo вызывал WM_WINDOWPOSCHANGED, который ошибочно ставил изменение
-desktop frame в очередь модели. Поэтому refresh не был полностью локальным.
-Внутреннее изменение scrollbars отделено от пользовательского изменения frame.
-После исправления выполнен затронутый пакет из семи Windows-тестов, все PASS.
-Первоначальный FAIL сохраняется как отдельный результат, а не переименовывается
-в PASS.
+The first v143 CTest pack completed 22 tests: 21 PASS and one FAIL
+`apptraverse_window_catalog_win32_chrome_adaptive_test`. Verification of notifications
+system settings revealed a real backend error: internal
+SetScrollInfo called WM_WINDOWPOSCHANGED, which mistakenly put the change
+The desktop frame was in the queue of the model. So refresh wasn't entirely local.
+The internal scrollbars change is separate from the custom frame change.
+After the fix, the affected package of seven Windows tests, all PASS, was executed.
+The initial FAIL is retained as a separate result, not renamed
+in PASS.
 
-В этом пакете прошли модельный набор WindowCatalog (153.38 s), headless
-(11.67 s), USER/supply/history и проверки controls/host/presenters. Реальная
-native acceptance выполнялась отдельно и прошла за 15.28 s. Сборка 23 targets,
-пакет 22 тестов и отдельная native acceptance — разные объёмы проверки.
+This package included WindowCatalog (153.38 s), headless
+(11.67s), USER/supply/history and controls/host/presenters checks
+native acceptance was performed separately and took place in 15.28 s. Build 23 targets,
+a set of 22 tests and a separate native acceptance are different validation volumes.
 
-Пакет после Windows-only scrollbar-исправления: native acceptance 15.41 s,
+Windows-only scrollbar patch: native acceptance 15.41s
 chrome adaptive 3.97 s, native button 0.21 s, frame sync 0.77 s, frame publication
-0.35 s, application message host 0.06 s, command route 0.74 s; итог 7/7 PASS,
-21.74 s. Модель и заголовки после первого успешного 21-тестового результата
-не менялись; кроме Windows backend изменён только комментарий builder.
-Поэтому итоговый выбранный объём — 23 различных теста PASS совокупно, а не
-заявление о едином последнем запуске всех 23 тестов.
+0.35s, application message host 0.06s, command route 0.74s; total 7/7 PASS,
+21.74s Model and headlines after first successful 21-Test score
+not changed; except for Windows backend, only the builder comment has been changed.
+Therefore, the total selected volume is 23 different PASS tests combined, rather than
+a statement of a single final launch of all 23 tests.
 
-Следующая ручная проверка GUI обнаружила отсутствие действия Return у
-сфокусированной owner-draw кнопки. Space действительно создал Window 1,
-Alt+F4 закрыл дочернее окно, а каталог показал Closed; вертикальная раскладка
-применилась через меню. После обнаружения добавлена узкая маршрутизация
-Enter → BM_CLICK только для push/default/owner-draw BUTTON. Отдельный регрессионный
-message-pump сценарий прошёл: три точных click, неизменное поведение checkbox/radio
-и сохранение CRLF в multiline EDIT. Финальный чистый повтор host/native
-acceptance после этого исправления прошёл 2/2 за 16.12 s: native 15.65 s,
+The next manual check of the GUI found the absence of action Return
+the owner-draw button was actually created by Space to create Window 1,
+Alt+F4 closed the child window, and the directory showed Closed; vertical layout
+it was applied through the menu, and after detection, narrow routing was added
+Enter → BM_CLICK for push/default/owner-draw BUTTON only
+Message-pump script passed: three accurate clicks, unchanged checkbox/radio behavior
+and save CRLF to multiline EDIT. Final clean repeat host/native
+acceptance after this correction passed 2/2 for 16.12 s: native 15.65 s,
 host keyboard 0.42 s.
 
-Финальная ручная GUI-проверка keyboard-сборки прошла: в свежем Debug Space
-создал Window 1; Alt+F4 закрыл дочернее окно, строка стала Closed; меню выбрало
-vertical. После корректного закрытия load-only с фактической папкой USER
-восстановил Window 1 Closed и vertical layout. Реальные Tab до Add и Return
-создали Window 2 после асинхронной публикации. Оба приложения закрыты.
-Чистые снимки: `<workspace>/outputs/WindowCatalog/vertical-layout.jpg` и
+Final manual GUI-check keyboard-assembly passed: fresh Debug Space
+created Window 1; Alt+F4 closed the child window, line became Closed; menu selected
+Vertical. After correctly closing the load-only with the actual USER folder
+restored Window 1 Closed and vertical layout Real Tab to Add and Return
+we created Window 2 after it was asynchronously published. Both applications are closed.
+Clean shots: `<workspace>/outputs/WindowCatalog/vertical-layout.jpg` and
 `<workspace>/outputs/WindowCatalog/restored-layout.jpg`.
 
-Первоначальные попытки повторной линковки и native foreground acceptance
-пересеклись с работающим ручным load-only окном: исполняемый файл был занят,
-а тест не получил foreground. После закрытия ручных окон сборка и keyboard
-host test повторены успешно. Эти попытки относятся к предусловиям harness,
-а не к регрессии продукта; итоговый чистый пакет проверяется отдельно.
+Initial re-linking attempts and native foreground acceptance
+intersected with the manual load-only window: the executable file was occupied,
+and the test didn't get the foreground, after the manual build windows and the keyboard were closed
+The host test has been successfully repeated. These attempts refer to the preconditions of harness
+not to regression of the product; the final pure package is checked separately.
 
-После этого чистого пакета исходники реализации заморожены; дальнейшие правки
-относятся только к отчёту. Все ручные приложения и тестовые процессы закрыты.
-Прямая PE-таблица финальных exe проверена повторно: новых обязательных
-несовместимых импортов нет. Финальные Debug exe скопированы в
+After this clean package, the source implementation is frozen; further edits
+all manual applications and test processes are closed.
+Direct PE table final exe checked again: new mandatory
+there are no incompatible imports. Final Debug exe copied in
 `<workspace>/outputs/WindowCatalog`:
 
-| Файл | SHA-256 |
+| File | SHA-256 |
 | --- | --- |
 | `win32_window_catalog_demo.exe` | `5D9F6F55037CEDCF7DF9395545CBB9122D0AFACC91CBB957F372A229774FA800` |
 | `win32_window_catalog_demo_load_only.exe` | `F991894D8DD0FA8EB2A2D8CC25AE7D2787464B1EE68459DBC4C00A04F5F2DAA9` |
 
-## Не выполнено и что не заявляется
+## Not executed and not claimed
 
-| Область | Статус |
+| The Domain | Status |
 | --- | --- |
-| Реальный Windows 7 host/VM | NOT RUN |
-| Реальный Narrator/NVDA и полный accessibility-сценарий | NOT RUN |
-| Переключение системного High Contrast | NOT RUN |
-| Нестандартный системный размер текста | NOT RUN |
-| Физические мониторы с разным DPI | NOT RUN |
-| Новые native адаптеры Linux/Android/Web/macOS/iOS | PLANNED; пока сохраняют прежнюю раскладку |
-| Повторная новая 52-process межплатформенная USER-матрица | NOT RUN |
+| The Real Windows 7 Host/VM | NOT RUN |
+| Real Narrator/NVDA and Full Accessibility Screenplay | NOT RUN |
+| Switching the High Contrast System | NOT RUN |
+| Non-standard system text size | NOT RUN |
+| Physical monitors with different DPIs | NOT RUN |
+| New native adapters Linux/Android/Web/macOS/iOS | PLANNED; while retaining the former layout |
+| New 52-process cross-platform USER-matrix | NOT RUN |
 
-Исторические PASS предыдущих платформенных работ не переносятся на эту новую
-схему. Дерево accessibility и нативные контролы дают основу для доступности,
-но не являются свидетельством полной совместимости со скринридером. Проверка
-актуальной тёмной схемы не заменяет матрицу light/dark/High Contrast и всех
-состояний контролов.
+Historical PASS of previous platform works are not carried over to this new
+the accessibility tree and native controls provide the basis for accessibility
+but they're not proof of full compatibility with the screen reader
+the current dark circuit does not replace the light/dark/high contrast matrix
+state of control.
 
-## Воспроизведение
+## Reproduction
 
-Собирать Debug совместимым v143 toolset, используя уже подготовленные локальные
-dependency sources. Не переиспользовать CMakeCache другого checkout и не
-подменять его source root. Новые профили задаются через `--state-dir`.
+Construct Debug with V143 compliant toolset using local tools already prepared
+Dependency sources: Do not reuse CMakeCache from another checkout
+replace it with source root. New profiles are set through `--state-dir`.
 
-Обычный Debug всегда создаёт свежую вложенную папку
-`<requested-state-root>/debug-run-N/user/user.bin`. Для ручного cold restore
-load-only binary получает `--state-dir <requested-state-root>/debug-run-N/user`,
-то есть фактическую папку с user.bin. Указание внешней wrapper-папки не загружает
-этот USER. Первоначальная ручная попытка с wrapper-путём была ошибкой команды,
-а не регрессией продукта; финальный повтор с правильным путём прошёл.
+A regular Debug always creates a fresh nested folder
+`<requested-state-root>/debug-run-N/user/user.bin`. For handheld cold restore
+Load-only binary receives load-only `--state-dir <requested-state-root>/debug-run-N/user`,
+that's the actual user.bin folder. The external wrapper folder doesn't load
+the initial manual attempt with the wrapper track was the team's fault
+it wasn't product regression; the final regression went the right way.
 
-После сборки соответствующих targets:
+After assembling the respective targets:
 
 ```text
 ctest --test-dir <build> --output-on-failure -R "ui_constraint_layout|ui_layout_state|window_catalog_headless|window_catalog_model|window_catalog_win32_chrome_adaptive|window_catalog_main_native_frame_coalesce"
@@ -216,6 +216,6 @@ ctest --test-dir <build> --output-on-failure -R "ui_constraint_layout|ui_layout_
 dumpbin /imports <build>/examples/window_catalog/windows/win32_window_catalog_demo.exe
 ```
 
-Native acceptance исполняется в интерактивном desktop с выполненным
-foreground-предусловием. Снимки экрана дополняют проверки геометрии и действий,
-а не заменяют их. Итоговый источник фиксируется коммитом текущего задания.
+Native acceptance is executed in an interactive desktop with
+foreground precondition: Screenshots complement the geometry and action checks
+they don't replace them. The final source is fixed by the current assignment's commit.

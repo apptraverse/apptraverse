@@ -6,7 +6,7 @@ S0 supplies. Other platforms, MinSizeRel and benchmarks were not executed.
 ## Result
 
 Only Theme and Language groups remain in the Windows application menu. Theme
-offers From system / Light / Dark / Soft dark; Language offers English / Русский.
+offers From system / Light / Dark / Soft dark; Language offers English / English
 All settings/demo windows and local font/size/bold/keyboard-cue overrides were
 removed, including their classes, Events, registration, builders and native
 presenter hooks. System-derived font/layout behavior remains automatic.

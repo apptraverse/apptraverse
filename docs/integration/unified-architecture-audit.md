@@ -1,12 +1,12 @@
-# U4 — Аудит объединённой архитектуры (`integration/unified-application`)
+# U4 – Audit of Unified Architecture (`integration/unified-application`)
 
-**Статус:** U4 PASS (audit-only). **База:** `53245f0` (после U3). Production-код, тесты, CMake и форматы не менялись; сборка не запускалась.
+**Status:** U4 PASS (audit-only). **Base:** `53245f0` (after U3). Production code, tests, CMake and formats did not change; assembly did not start.
 
-**Источники:** только исходники ветки (файлы/функции указаны в каждом пункте). Номера строк — на момент `53245f0`.
+**Sources:** only the source lines of the branch (files/functions are specified in each paragraph `53245f0`.
 
-**Связанные документы:** [PLAN §P0–P6](../versioning/PLAN.md#активный-план-мультиплатформенный-windowcatalog-p0p6), [архитектурный канон](../architecture/AppTraverse_Architecture_RU.md), [PROGRESS](../versioning/PROGRESS.md), [I0 ledger](./I0_cleanup_ledger.md).
+**Related documents:** [PLAN §P0–P6](../versioning/PLAN.md#active-multiplatform-windowcatalog-plan-p0p6), [architectural canon](../architecture/AppTraverse_Architecture.md), [PROGRESS](../versioning/PROGRESS.md), [I0 ledger](./I0_cleanup_ledger.md).
 
-> **Исполнение (P0, 2026-10-27):** U4 — **исторический** audit-only срез `53245f0`. **U5.2–U5.6**, **U6**, optional SharedNode (**U4-08**) **не** активная очередь. **U5.1** (`8c863bc`) — выполнен; код не откатывать. **SharedNode** — **полное удаление** (**P1.1**), не OFF. Активный порядок — PLAN **P0–P6**; смысл пунктов D/U5 перенесён в **P2** (см. таблицу соответствия в PLAN).
+> **Execution (P0, 2026-10-27):** U4 — **historical** audit-only slice `53245f0`. **U5.2–U5.6**, **U6**, optional SharedNode (**U4-08**) **not** active queue. **U5.1** (`8c863bc`) — completed; do not roll back the code. **SharedNode** — **complete removal** (**P1.1**), not OFF. Active order - PLAN **P0–P6**; the meaning of points D/U5 moved to **P2** (See the correspondence table in PLAN).
 
 ---
 
@@ -14,70 +14,70 @@
 
 ### A.1 Object Core
 
-| Компонент | Файлы | Роль |
+| Component | Files | Role |
 | --- | --- | --- |
-| Объектная модель Æther | `aether-objects` @ `79283b6` + 9 patches (`cmake/patches/`) | `Domain`, `DomainGraph`, `ObjPtr`, `IDomainStorage`, `Version<S>` Load/Save, `GraphSerializationScope::{LocalPersistent, MaterializedPublication}`, `force_materialize`, origin facet |
-| Макросы классов | `include/apptraverse/object_macros.h` | `APPTRAVERSE_NAMED_OBJECT` / `APPTRAVERSE_OBJECT` (ClassId = CRC32 имени), `APPTRAVERSE_REGISTER` в `.cpp`, `EnsureObjectRegistration()` |
-| Node | `include/apptraverse/node.h`, `node_for.h` | `base` (исторический snapshot, `SharedPtr<Node>`), `journal` (`EventRecord`), `Commit` → `CommitInto` → `InsertEvent` → `TryInsertEvent` (требует `base.is_valid() && base.is_loaded()`), `CaptureBaseStateInto`, `CompactJournalInto` с guard `CanCompactStoredObjectVersions` + `Event::CanCompactStoredState` (**11B.2**), `AdoptMaterializedPersistentCheckpointJournal` |
-| Runtime Node | `include/apptraverse/runtime_node.h`, `distill.h` | `InitializeRuntimeNode` (создаёт base), `FinalizeDistilledGraph`, `StabilizeDistilledPersistentSnapshot` (build-time нормализация) |
-| Сериализация | `src/object_serialization.cpp`, `src/publication_serialization_scope.cpp` | publication (initial/structural), persistent snapshot / checkpoint |
-| Clone (13.2) | `include/apptraverse/object_clone.h`, `src/object_clone.cpp` | `CloneCanonicalRoot`: один объект без `ObjPtr`, origin через `Obj::SetOriginId`; только совместимость **13.2** |
-| SharedNode | `src/shared_node.cpp`, `shared_sync_runtime.cpp`, `link.cpp`, `sync_frame.cpp`, `memory_transport.cpp`, `shared_network_graph.cpp`; `#if APPTRAVERSE_ENABLE_SHARED_NODE` в `node.h:216,552,606`, `node_for.h:24,60` | компилируется в core; тесты — только под `APPTRAVERSE_BUILD_LEGACY_EXAMPLES` (`tests/CMakeLists.txt:703+`) |
+| Object model Æther | `aether-objects` @ `79283b6` + 9 patches (`cmake/patches/`) | `Domain`, `DomainGraph`, `ObjPtr`, `IDomainStorage`, `Version<S>` Load/Save, `GraphSerializationScope::{LocalPersistent, MaterializedPublication}`, `force_materialize`, origin facet |
+| Class macros | `include/apptraverse/object_macros.h` | `APPTRAVERSE_NAMED_OBJECT` / `APPTRAVERSE_OBJECT` (ClassId = CRC32 name), `APPTRAVERSE_REGISTER` into `.cpp`, `EnsureObjectRegistration()` |
+| Node | `include/apptraverse/node.h`, `node_for.h` | `base` (Historical snapshot, `SharedPtr<Node>`), `journal` (`EventRecord`), `Commit` → `CommitInto` → `InsertEvent` → `TryInsertEvent` (demands `base.is_valid() && base.is_loaded()`), `CaptureBaseStateInto`, `CompactJournalInto` guard `CanCompactStoredObjectVersions` + `Event::CanCompactStoredState` (**11B.2**), `AdoptMaterializedPersistentCheckpointJournal` |
+| Runtime Node | `include/apptraverse/runtime_node.h`, `distill.h` | `InitializeRuntimeNode` (creating base), `FinalizeDistilledGraph`, `StabilizeDistilledPersistentSnapshot` (build-time normalization) |
+| Serialization | `src/object_serialization.cpp`, `src/publication_serialization_scope.cpp` | publication (initial/structural), persistent snapshot / checkpoint |
+| Clone (13.2) | `include/apptraverse/object_clone.h`, `src/object_clone.cpp` | `CloneCanonicalRoot`: one object without `ObjPtr`, originating through `Obj::SetOriginId`; only compatibility **13.2** |
+| SharedNode | `src/shared_node.cpp`, `shared_sync_runtime.cpp`, `link.cpp`, `sync_frame.cpp`, `memory_transport.cpp`, `shared_network_graph.cpp`; `#if APPTRAVERSE_ENABLE_SHARED_NODE` into `node.h:216,552,606`, `node_for.h:24,60` | compiled to the core; tests - only under `APPTRAVERSE_BUILD_LEGACY_EXAMPLES` (`tests/CMakeLists.txt:703+`) |
 
 ### A.2 Persistence
 
-| Механизм | Файлы / функции | Что хранит |
+| Mechanism | Files/functions | What you keep |
 | --- | --- | --- |
-| Domain layers | `src/directory_domain_storage.cpp` (`DirectoryDomainStorage`, `CompareOnCloseDirectoryStorageWriter::CommitIfNeeded`, `ReplaceLayerFile` tmp+rename) | по файлу на `(ObjId, ClassId, S)`; ошибки commit → `failed_` + `RecordLayerCommit(kFailed)`; видимы только через `BeginSaveSession` / `SaveSessionHadFailure` |
-| Overlay | `src/overlay_domain_storage.cpp` | USER поверх BACKING; запись только если байты отличаются от BACKING; supply-constant слои не пишутся; ошибки записи → `std::abort` |
-| Partitioned | `src/partitioned_model_domain_storage.cpp` | используется только тестами (`model_persistence_test`, `partitioned_model_domain_storage_test`) |
-| Checkpoint | `SerializePersistentModelSnapshot` (`object_serialization.cpp:1407`), `LoadPersistentModelSnapshot` (`:1467`), `SavePersistentModelSnapshotToStorage` (`:1676`), `TryLoadPersistedModelFromStorageSidecar` (`:1688`, только `PartitionedModelDomainStorage&`) | `persistent_model_checkpoint.bin`: root id, все достижимые слои, generations Node, привязки Node→base |
-| Lazy-ремонт ссылок | `SanitizeLoadedPersistentObjPtrs` (`src/model_persistence.cpp`) | очистка устаревших `ObjPtr` после загрузки |
+| Domain layers | `src/directory_domain_storage.cpp` (`DirectoryDomainStorage`, `CompareOnCloseDirectoryStorageWriter::CommitIfNeeded`, `ReplaceLayerFile` tmp+rename) | file-wise `(ObjId, ClassId, S)`; Errors commit `failed_` + `RecordLayerCommit(kFailed)`; visible only through `BeginSaveSession` / `SaveSessionHadFailure` |
+| Overlay | `src/overlay_domain_storage.cpp` | USER on top of BACKING; write only if bytes differ from BACKING; supply-constant layers are not written; write errors `std::abort` |
+| Partitioned | `src/partitioned_model_domain_storage.cpp` | it is used only for tests (`model_persistence_test`, `partitioned_model_domain_storage_test`) |
+| Checkpoint | `SerializePersistentModelSnapshot` (`object_serialization.cpp:1407`), `LoadPersistentModelSnapshot` (`:1467`), `SavePersistentModelSnapshotToStorage` (`:1676`), `TryLoadPersistedModelFromStorageSidecar` (`:1688`, only `PartitionedModelDomainStorage&`) | `persistent_model_checkpoint.bin`: root id, all achievable layers, generations Node, Node bindings → base |
+| Lazy link repair | `SanitizeLoadedPersistentObjPtrs` (`src/model_persistence.cpp`) | cleanup `ObjPtr` loading |
 
 ### A.3 Application Runtime (model thread)
 
-`ApplicationModelRuntime::Run` (`src/application_model_runtime.cpp:30`): `BindReachableNodesMaterializedChangeNotifier` → `SerializeInitialPublication` → цикл работ (`Post`) → `SerializeStructuralNodePublication` по `PendingDirtyNodes` → `ClearLiveReachableNodesMaterializedChangeNotifier` (`:107`). Приложения: `WindowCatalogModelSession::Run` (`examples/window_catalog/common/window_catalog_lifecycle.cpp`), `RunMinimalApplicationModel` (`examples/minimal_app/common/minimal_app_lifecycle.cpp`).
+`ApplicationModelRuntime::Run` (`src/application_model_runtime.cpp:30`): `BindReachableNodesMaterializedChangeNotifier` → `SerializeInitialPublication` The cycle of work (`Post`) → `SerializeStructuralNodePublication` posture `PendingDirtyNodes` → `ClearLiveReachableNodesMaterializedChangeNotifier` (`:107`). Annexes: `WindowCatalogModelSession::Run` (`examples/window_catalog/common/window_catalog_lifecycle.cpp`), `RunMinimalApplicationModel` (`examples/minimal_app/common/minimal_app_lifecycle.cpp`).
 
 ### A.4 UI Runtime
 
-`ApplicationUiSession` (`src/application_ui_session.cpp`): собственный UI-mirror Domain, `ApplyStructural` → `ApplyStructuralPublicationAndUpdatePresenters`. Команды GUI → `ModelObjectProxy::Invoke` → `ApplicationModelRuntime::Post` (model thread). UI-mirror не пишет persistent model.
+`ApplicationUiSession` (`src/application_ui_session.cpp`): own UI-mirror Domain, `ApplyStructural` → `ApplyStructuralPublicationAndUpdatePresenters`. GUI teams `ModelObjectProxy::Invoke` → `ApplicationModelRuntime::Post` (UI-mirror doesn't write a persistent model.
 
 ### A.5 Platform Host (Windows)
 
-`WinApplicationHost` (`src/platform/windows/win_application_host.cpp`): loading window, message host, model thread; `OnInitialPublished` / `OnIncrementalPublished`; `Run()` (`:60`) завершается `JoinModelThread()` (`:75`) — shutdown-save модели гарантированно завершён до возврата из `host.Run()`. Callbacks приложения: `window_catalog_main.cpp` (`run_model`, `request_stop`, `on_desktop_window_close`, `take_incremental_sidecar`, `after_incremental`), `minimal_app_main.cpp`.
+`WinApplicationHost` (`src/platform/windows/win_application_host.cpp`): loading window, message host, model thread; `OnInitialPublished` / `OnIncrementalPublished`; `Run()` (`:60`) is completed `JoinModelThread()` (`:75`) — Shutdown-save models guaranteed to be completed before returning from `host.Run()`. Appendice callbacks: `window_catalog_main.cpp` (`run_model`, `request_stop`, `on_desktop_window_close`, `take_incremental_sidecar`, `after_incremental`), `minimal_app_main.cpp`.
 
-### A.6 Build-time distillation (временный bootstrap до 9D/9E)
+### A.6 Build-time distillation (temporary bootstrap up to 9D/9E)
 
-Под `APPTRAVERSE_ENABLE_DISTILLATION` (задаётся в `examples/window_catalog/windows/CMakeLists.txt:10,74`, `examples/minimal_app/windows/CMakeLists.txt:28`): при отсутствии профиля — `Build*Graph` → `FinalizeDistilledGraph` → `SaveDistilledRoot` в `DirectoryDomainStorage`. Отдельно — export tools (`minimal_app_export.cpp:72`, `export_surfaces_distilled_graph.cpp:48`) с `StabilizeDistilledPersistentSnapshot`.
+Underneath `APPTRAVERSE_ENABLE_DISTILLATION` (stated in `examples/window_catalog/windows/CMakeLists.txt:10,74`, `examples/minimal_app/windows/CMakeLists.txt:28`): in the absence of a profile - — `Build*Graph` → `FinalizeDistilledGraph` → `SaveDistilledRoot` into `DirectoryDomainStorage`. Separately — export tools (`minimal_app_export.cpp:72`, `export_surfaces_distilled_graph.cpp:48`) c `StabilizeDistilledPersistentSnapshot`.
 
 ### A.7 Future Release R/E/B/S
 
-В приложениях не интегрировано. Механизмы есть в Object Core и fixtures: `OverlayDomainStorage` (USER/BACKING), embedded/supply (`embedded_distilled_domain.cpp`, `distilled_supply_package.cpp`, `distilled_domain_export.cpp`), `ShouldSaveVersion`, origin facet, compaction guard. Перевод Windows apps на embedded BACKING + USER — **9D/9E**.
+It's not integrated in applications. The mechanisms are in Object Core and fixtures: `OverlayDomainStorage` (USER/BACKING), embedded/supply (`embedded_distilled_domain.cpp`, `distilled_supply_package.cpp`, `distilled_domain_export.cpp`), `ShouldSaveVersion`, Translation of Windows apps to embedded BACKING + USER — **9D/9E**.
 
-### A.8 Цепочка Storage → … → Persistence (WindowCatalog; MinimalApp аналогично)
+### A.8 Storage Chain → ... → Persistence (WindowCatalog; MinimalApp similarly)
 
-1. **Storage:** `DirectoryDomainStorage durable_storage{state_dir}`; если профиля нет — distill bootstrap (A.6).
+1. **Storage:** `DirectoryDomainStorage durable_storage{state_dir}`; If there is no profile, distill bootstrap (A.6).
 2. **Domain:** `ae::Domain domain{durable_storage}`; `LoadApplication<WindowCatalog>(domain, CatalogRootId())`.
-3. **Checkpoint replay:** inline-чтение `persistent_model_checkpoint.bin` (`window_catalog_lifecycle.cpp:65-87`) → `LoadPersistentModelSnapshot`: inject слоёв в storage, hydrate, `AdoptPublishedGeneration`, `RestorePersistedNodeBaseBindings`, `SanitizeLoadedPersistentObjPtrs`, journal, `AdoptMaterializedPersistentCheckpointJournal`.
-4. **Model (обязательные ссылки):** `ui::LoadPresentedWindow(main_window)`, `list/locale/presenters/buttons/texts.Load()` с fail-fast (I0.3A–I0.3B2c2); `MaterializeCatalogStrings`, `MaterializeHolderListText`, `RefreshChromeButtonEnabledState`, `RestoreLoadedCatalogWindows`.
+3. **Checkpoint replay:** line-reading `persistent_model_checkpoint.bin` (`window_catalog_lifecycle.cpp:65-87`) → `LoadPersistentModelSnapshot`: inject layers into storage, hydrate, `AdoptPublishedGeneration`, `RestorePersistedNodeBaseBindings`, `SanitizeLoadedPersistentObjPtrs`, journal, `AdoptMaterializedPersistentCheckpointJournal`.
+4. **Model (required references):** `ui::LoadPresentedWindow(main_window)`, `list/locale/presenters/buttons/texts.Load()` fail-fast (I0.3A–I0.3B2c2); `MaterializeCatalogStrings`, `MaterializeHolderListText`, `RefreshChromeButtonEnabledState`, `RestoreLoadedCatalogWindows`.
 5. **Events:** GUI → `ModelObjectProxy` → `WindowCatalog::{AddWindow, DeleteSelected, OpenHolderWindow, CloseHolderWindow, UserCloseWindow}` → `Node::Commit` (`AddWindowCatalogEntryEvent`, selection, open events) → `Apply`.
-6. **Publication:** `ApplicationModelRuntime::Run` → structural publication по dirty Node.
+6. **Publication:** `ApplicationModelRuntime::Run` Structural publication on dirty node.
 7. **UI:** `ApplicationUiSession::ApplyStructural` → presenters → Win32.
-8. **Shutdown:** `RequestStop` → выход из `runtime.Run`; `SaveWindowCatalogPersistentSnapshot` (`window_catalog_model.cpp:90-106`: `SavePresentedWindow`, `primary_text.Save()/Reset()`, `catalog.Save()`).
-9. **Persistence:** `SavePersistentModelSnapshotToStorage(*catalog, durable_storage)` (`window_catalog_lifecycle.cpp:157`): serialize → sidecar (`WritePersistentModelCheckpointSidecar`, `ofstream trunc`) → inject тех же слоёв в storage. **Результат не проверяется.**
+8. **Shutdown:** `RequestStop` exit `runtime.Run`; `SaveWindowCatalogPersistentSnapshot` (`window_catalog_model.cpp:90-106`: `SavePresentedWindow`, `primary_text.Save()/Reset()`, `catalog.Save()`).
+9. **Persistence:** `SavePersistentModelSnapshotToStorage(*catalog, durable_storage)` (`window_catalog_lifecycle.cpp:157`): serialize → sidecar (`WritePersistentModelCheckpointSidecar`, `ofstream trunc`) → inject the same layers into storage. **The result is unverified.**
 
-MinimalApp отличается шагом 8: `StabilizeDistilledPersistentSnapshot(*application)` → `SavePresentedWindow` → `Save()` (`minimal_app_lifecycle.cpp:89-92`) — см. **U4-02**.
+MinimalApp differs in step 8: `StabilizeDistilledPersistentSnapshot(*application)` → `SavePresentedWindow` → `Save()` (`minimal_app_lifecycle.cpp:89-92`) — - see. **U4-02**.
 
-### A.9 Ответы на вопросы persistence/checkpoint
+### A.9 Replies to persistence/checkpoint
 
-1. **Зачем `persistent_model_checkpoint.bin`.** Node-слои пишутся в storage **без** `base`: `SerializePersistentModelSnapshot` вызывает `ClearReachableNodeBaseForCheckpointSave` перед `SaveObjectGraphToScratch` (введено в `9093467`). Привязка Node→base, generations и журнал с признаком материализации существуют только в envelope (`WritePersistentCheckpointNodeBaseBindings`, `WritePersistentCheckpointScratchLayers`). Checkpoint — единственный носитель этих runtime-инвариантов Node между запусками.
-2. **Что где.** Domain layers: состояние объектов по `(ObjId, ClassId, S)`; Node-слои после checkpoint-save — без base. Checkpoint: копия всех достижимых слоёв (loaded + `AppendUnloadedCheckpointTargets`), generations, base bindings. Base-объекты: `EnsurePersistentCheckpointBaseObjectsInScratch` + `CaptureBaseStateInto` (пишет base прямо в persistent storage через scratch).
-3. **Почему `LoadApplication` недостаточно перед `Commit`.** После `LoadApplication` у Node нет валидного `base` → `TryInsertEvent` возвращает false → `InsertEvent` assert (`node.h:519-523`); в NDEBUG Event молча теряется. Base восстанавливает только `RestorePersistedNodeBaseBindings` из checkpoint (подтверждено U1: assert `InsertEvent invariant broken` при reload без checkpoint).
-4. **Дублирование данных.** Да: все достижимые слои лежат и в storage, и в sidecar; при load sidecar-слои повторно inject-ятся в storage (`object_serialization.cpp:1490`). Перед checkpoint WindowCatalog делает `catalog.Save()` — те же слои пишутся дважды (второй раз — без base). Это не лишняя запись: `Save()`/`Reset()` нужен для unloaded целей (`primary_text`, presented windows), которые checkpoint читает из storage (см. C.2).
-5. **Дублирование кода загрузки.** Да, 4 копии inline-чтения sidecar: `window_catalog_lifecycle.cpp:65-87`, `minimal_app_lifecycle.cpp:61-83`, `tests/window_catalog_model_test.cpp` (`LoadPersistentCheckpointIntoCatalog`), `tests/minimal_app_win32_acceptance_test.cpp:397-415`. Библиотечный `TryLoadPersistedModelFromStorageSidecar` с проверками есть, но только для `PartitionedModelDomainStorage&` и используется только тестом (`model_persistence_test.cpp:412`) — **U4-05**.
-6. **Ошибки.** Запись слоёв: `DirectoryDomainStorage` фиксирует сбои commit в save session; WindowCatalog/MinimalApp session не открывают и не проверяют. Запись sidecar: bool, игнорируется. Чтение sidecar в apps: `exists` error игнорируется, `ifstream` не проверяется (`tellg()==-1` → гигантская аллокация). `LoadPersistentModelSnapshot`: формат проверяется только `assert` (`:1471-1557`); отсутствующие объекты и сбой `LoadExistingObject` — fatal + abort.
-7. **Несогласованность после неудачного save.** Возможна: `catalog.Save()` уже записал новые слои → запись sidecar не удалась → остаётся **старый** sidecar → при следующем старте `LoadPersistentModelSnapshot` inject-ит старые слои поверх новых и восстанавливает старые bindings/journal; последняя сессия молча откатывается (частично — объекты, которых нет в старом sidecar, остаются новыми). Частично записанный sidecar (`ofstream trunc`) → Debug assert / Release UB при следующем старте — **U4-01, U4-03, U4-04**.
-8. **Временное vs конечное.** Временно до 9D/9E: distill bootstrap в lifecycle, `DirectoryDomainStorage` как единственное хранилище приложения. Конечная судьба checkpoint — решение 9D (I0 ledger, строка «Persistent checkpoint»: «embedded startup (9D) must define whether checkpoint remains»). Конечное: Node base/journal-контракт, fail-fast обязательных ссылок, lazy-materialization строк/окон, publication pipeline.
+1. **Why `persistent_model_checkpoint.bin`.** Node layers are written in storage **without** `base`: `SerializePersistentModelSnapshot` trigger `ClearReachableNodeBaseForCheckpointSave` beforehand `SaveObjectGraphToScratch` (introduced `9093467`). Node→base bindings, generations and journals with a sign of materialization exist only in the envelope (`WritePersistentCheckpointNodeBaseBindings`, `WritePersistentCheckpointScratchLayers`). Checkpoint is the only carrier of these runtime Node invariants between launches.
+2. **Where is it.** Domain layers: state of objects `(ObjId, ClassId, S)`; Node layers after checkpoint-save - no base. Checkpoint: a copy of all achievable layers (loaded + `AppendUnloadedCheckpointTargets`), generations, base bindings. Base objects: `EnsurePersistentCheckpointBaseObjectsInScratch` + `CaptureBaseStateInto` (Writes base directly to persistent storage via scratch).
+3. **Why `LoadApplication` beforehand `Commit`.** After `LoadApplication` node doesn't have valid `base` → `TryInsertEvent` returns the false `InsertEvent` assert (`node.h:519-523`); in NDEBUG, the Event is silently lost. Base recovers only `RestorePersistedNodeBaseBindings` from checkpoint (confirmed by U1: assert `InsertEvent invariant broken` at reload without checkpoint.
+4. **Duplication of data.** Yes: all achievable layers lie in both storage and sidecar; when loaded, sidecar layers are re-injected into storage (`object_serialization.cpp:1490`). Before checkpoint WindowCatalog does `catalog.Save()` — The same layers are written twice (the second time without a base: `Save()`/`Reset()` required for unloaded purposes (`primary_text`, presented windows), which checkpoint reads from storage (see C.2).
+5. **Duplication of download code.** Yes, 4 copies of sidecar inline reading: `window_catalog_lifecycle.cpp:65-87`, `minimal_app_lifecycle.cpp:61-83`, `tests/window_catalog_model_test.cpp` (`LoadPersistentCheckpointIntoCatalog`), `tests/minimal_app_win32_acceptance_test.cpp:397-415`. The library `TryLoadPersistedModelFromStorageSidecar` there are checks, but only for `PartitionedModelDomainStorage&` and is used only by the test (`model_persistence_test.cpp:412`) — **U4-05**.
+6. **Mistakes.** Layer recording: `DirectoryDomainStorage` detects failures commit in save session; WindowCatalog/MinimalApp session does not open or check.Sidecar: bool, ignored.Sidecar reads in apps: `exists` Error is ignored, `ifstream` untested (unchecked (`tellg()==-1` It's a giant allocation). `LoadPersistentModelSnapshot`: the format is only checked `assert` (`:1471-1557`); missing objects and failure `LoadExistingObject` — fatal + abort.
+7. **Inconsistency after a failed save.** Possible: `catalog.Save()` have already recorded new layers → recording sidecar failed → **old-school** Sidecar at the next start `LoadPersistentModelSnapshot` inject-it old layers on top of new ones and restores old bindings/journal; the last session is silently rolled back (partially - objects that are not in the old sidecar remain new (`ofstream trunc`) → Debug assert/release UB at the next launch — **U4-01, U4-03, U4-04**.
+8. **Temporary vs finite.** Temporarily up to 9D/9E: distill bootstrap in lifecycle, `DirectoryDomainStorage` the final fate of checkpoint is the 9D solution (I0 ledger, "Persistent checkpoint": "embedded startup (9D) must define whether checkpoint remains"). The final: Node base/journal contract, fail-fast mandatory links, lazy-materialization of strings/windows, publication pipeline.
 
 ---
 
@@ -85,25 +85,25 @@ MinimalApp отличается шагом 8: `StabilizeDistilledPersistentSnaps
 
 | ID | Severity | File / Function | Problem | Evidence | Proposed Action |
 | --- | --- | --- | --- | --- | --- |
-| U4-01 | **Critical** | `window_catalog_lifecycle.cpp:156-157` `WindowCatalogModelSession::Run`; `minimal_app_lifecycle.cpp:89-92` `RunMinimalApplicationModel`; `tests/window_catalog_model_test.cpp:67` | Shutdown-save не проверяет ни результат `SavePersistentModelSnapshotToStorage`, ни сбои commit слоёв; при сбое состояние может молча откатиться к старому sidecar (A.9 п.7) | `SavePersistentModelSnapshotToStorageImpl` (`object_serialization.cpp:1657-1672`) возвращает false; commit-сбои `DirectoryDomainStorage` видны только через `SaveSessionHadFailure` (`directory_domain_storage.cpp:239-301, 417`), а `surfaces_lifecycle.cpp:255-263` этим уже пользуется | **FIX U5.1**: явная ошибка вызывающему коду (stderr + ненулевой exit code), без транзакций/recovery |
-| U4-02 | **Critical** | `minimal_app_lifecycle.cpp:89` → `StabilizeDistilledPersistentSnapshot` (`distill.h:34-44`) | Runtime-shutdown вызывает build-time нормализацию: `journal.clear()` + `CaptureBaseState()` + generation=1 в обход guard компактации **11B.2** (`CompactJournalInto`: `CanCompactStoredState` `node.h:401`, `CanCompactStoredObjectVersions` `node.h:417-422`) | Frame-события desktop window журналируются в runtime (`ui_desktop_window.cpp:53,69`); WindowCatalog так не делает; функция предназначена для export tools (`minimal_app_export.cpp:72`, `export_surfaces_distilled_graph.cpp:48`); введено в `09dd220` (шаблон MinimalApp) | **FIX U5.2** (после подтверждения пользователя): убрать вызов из runtime-shutdown |
-| U4-03 | Major | `LoadPersistentModelSnapshot` (`object_serialization.cpp:1467-1557`) | Валидация формата checkpoint только `assert`; в NDEBUG усечённый файл → чтение за границей буфера (`in.data + in.pos, size` на `:1490`); слои inject-ятся в storage до полной валидации | `assert(in.ok && in.pos + size <= in.size)` `:1489`; валидирующий вариант уже есть — `InjectPersistentModelSnapshotToStorage` (`:1585-1633`, bool) | **FIX U5.3**: заменить assert на fail-fast (`WriteFatalStderr` + `abort`, как `:1509-1514`); recovery — этап 22 |
-| U4-04 | Major | `WritePersistentModelCheckpointSidecar` (`object_serialization.cpp:1645-1655`) | Sidecar пишется `ofstream trunc` напрямую; слои — через tmp+rename (`ReplaceLayerFile`, `directory_domain_storage.cpp:103-165`). Сбой посередине → усечённый sidecar | код | **Вопрос пользователю**: per-file tmp+rename для sidecar в U5 или этап 22 (не транзакция между файлами) |
-| U4-05 | Major | 4 inline-копии чтения sidecar (A.9 п.5); `TryLoadPersistedModelFromStorageSidecar` (`:1688`) только для `PartitionedModelDomainStorage&` | Дублирование механизма загрузки; копии без проверок ошибок; библиотечная версия возвращает false и при «нет файла», и при «не читается» | grep | **FIX U5.4**: одна библиотечная функция чтения sidecar по каталогу (overload для `DirectoryDomainStorage&`, по образцу Save-overloads в `object_serialization.h`), замена 4 копий |
-| U4-06 | Major | `build/win64-ninja-msvc-release/CMakeCache.txt`; `cmake/apptraverse_compile_policy.cmake`; `node.h:519-523` | Release-каталог собран без `/O2 /DNDEBUG` (`CMAKE_CXX_FLAGS_RELEASE` пуст): U1/U2 фактически проверены с активными assert; в настоящем Release сбой `InsertEvent` молча теряет Event, а assert-only проверки (U4-03) исчезают | `CMAKE_BUILD_TYPE=Release`, `CMAKE_CXX_FLAGS_RELEASE:STRING=` (пусто); причина пустых флагов не установлена (вероятно, обход toolchain в ранней сессии) | **U6**: проверка в каталоге с корректными Release-флагами (нужно разрешение пользователя; без clean существующего) |
-| U4-07 | Major | `CMakeLists.txt:64-81` (CPM `PATCHES`), `cmake/patches/*.patch` | 9 патчей образуют упорядоченный стек: `domain.h` трогают 6, `domain.cpp` — 5; CPM применяет патчи только при populate. Fresh populate после правки заголовков (U1) не проверен; ранее патчи вручную накладывались в cache | `+++`-заголовки патчей; история U1 | **U6**: fresh configure в отдельном каталоге/`CPM_SOURCE_CACHE` (без удаления существующего); порядок в `CMakeLists.txt` не менять |
-| U4-08 | Minor | `CMakeLists.txt:98-99, 141-146, 161-162` | `APPTRAVERSE_ENABLE_SHARED_NODE ON` безусловно и SharedNode-исходники в core, хотя I0 ledger (B, строка SharedNode: «`.cpp` removed I0.2; `=0`») и `AGENTS.md` («SharedNode is out of scope») говорят обратное; комментарий «part of the object core and its tests» неточен — тесты только в legacy (`tests/CMakeLists.txt:703+`) | merge `4848402` | **Вопрос пользователю** (варианты в D.2); PUBLIC для этого define корректен — он меняет vtable `Node` |
-| U4-09 | Minor | `CMakeLists.txt:161-162` | `AE_DISTILLATION=1 AE_FILTRATION=1` PUBLIC на core `apptraverse`, но используются только aether-client демо | `aether_presence_monitor/main.cpp:245`, `chat_aether_runtime.cpp:86`, `chat_ui_runtime_demo/windows/aether_runtime.cpp:106`; в aether-objects не используются | DEFER (затрагивает только legacy/aether builds) |
-| U4-10 | Minor | `CMakeLists.txt:174` | `NOMINMAX WIN32_LEAN_AND_MEAN` PUBLIC на platform-neutral `apptraverse` вместо `apptraverse_ui_windows` | код | DEFER (безвредно; перенос может вскрыть неявные `windows.h` include) |
-| U4-11 | Minor | `src/model_persistence.cpp:106-143` `PersistentSnapshotPatchSession`; `include/apptraverse/model_persistence.h:49-66` `PersistentSnapshotPatchGuard` | Записи патчей в `SanitizeLoadedPersistentObjPtrs` не используются; `PersistentSnapshotPatchGuard` нигде не используется | grep | FIX U5.5 (опционально) или DEFER |
-| U4-12 | Minor | `CMakeLists.txt:268, 276`; `examples/window_catalog/CMakeLists.txt:114` | `BUILD_TESTING` читается до `include(CTest)`; на первом configure не определён (маскируется `APPTRAVERSE_BUILD_EXAMPLES=ON` по умолчанию) | код | DEFER |
-| U4-13 | Minor | `object_clone.cpp:14-34` `InjectLayerBytes`/`InjectClassData`; `object_serialization.cpp` `InjectObjectBytes`; `node.h:317` `CaptureBaseStateInto` | Несколько копий raw-inject слоёв (scratch save + `Store`/`Write`) | код | DEFER до **13.3** (Clone графов затронет этот путь) |
-| U4-14 | Deferred | `window_catalog_lifecycle.cpp:39-59`, `minimal_app_lifecycle.cpp:33-53` | Дублирующиеся distill bootstrap блоки | `#ifdef APPTRAVERSE_ENABLE_DISTILLATION` | DEFER **9D/9E** (заменяется embedded startup) |
-| U4-15 | Deferred | `AppendUnloadedCheckpointTargets` (`object_serialization.cpp:1377-1405`) | Checkpoint не самодостаточен: планируются только unloaded-рёбра root и их замыкание; unloaded-рёбра внутри loaded-подграфа (`holder->primary_text` после `Reset()`, `window_catalog_model.cpp:100`) берутся из storage; отсутствующие цели пропускаются молча (`:1399`). Сейчас корректно, т.к. storage тот же | код | DEFER **9D** (при BACKING+USER проверить тестом) |
-| U4-16 | Deferred | `WindowCatalogModelSession::Run` | Журналы Node растут между сессиями: `CompactJournal` в apps не вызывается (только `main_window_runtime_demo/common/main_window_lifecycle.cpp:161`) | grep | DEFER (retention/compaction policy — **11/14**) |
-| U4-17 | Deferred | `SerializePersistentModelSnapshot` / `LoadPersistentModelSnapshot` | Envelope без magic/версии формата (начинается с root id) | `:1469-1472` | DEFER (изменение формата запрещено в U4/U5; **9D**/этап 22) |
+| U4-01 | **Critical** | `window_catalog_lifecycle.cpp:156-157` `WindowCatalogModelSession::Run`; `minimal_app_lifecycle.cpp:89-92` `RunMinimalApplicationModel`; `tests/window_catalog_model_test.cpp:67` | Shutdown-save does not check the results `SavePersistentModelSnapshotToStorage`, no failures commit layers; if the condition fails, it can silently roll back to the old sidecar (A.9 p.7) | `SavePersistentModelSnapshotToStorageImpl` (`object_serialization.cpp:1657-1672`) returns false; commit failures `DirectoryDomainStorage` you can only see through `SaveSessionHadFailure` (`directory_domain_storage.cpp:239-301, 417` `surfaces_lifecycle.cpp:255-263` it's already in use | **FIX U5.1**: clear error to the calling code (stderr + non-zero exit code), no transaction/recovery |
+| U4-02 | **Critical** | `minimal_app_lifecycle.cpp:89` → `StabilizeDistilledPersistentSnapshot` (`distill.h:34-44`) | Runtime-shutdown causes build-time normalization: `journal.clear()` + `CaptureBaseState()` + generation=1 bypassing compact guard **11B.2** (`CompactJournalInto`: `CanCompactStoredState` `node.h:401`, `CanCompactStoredObjectVersions` `node.h:417-422`) | Frame-events of the desktop window are journaled in runtime (`ui_desktop_window.cpp:53,69`); WindowCatalog does not; the function is intended for export tools (`minimal_app_export.cpp:72`, `export_surfaces_distilled_graph.cpp:48`); introduced in `09dd220` (MinimalApp template) | **FIX U5.2** (after user confirmation): Remove the call from runtime-shutdown |
+| U4-03 | Major | `LoadPersistentModelSnapshot` (`object_serialization.cpp:1467-1557`) | Validation of the checkpoint format only `assert`; in NDEBUG truncated file → reading the buffer abroad (`in.data + in.pos, size` on `:1490`); Inject layers in storage until fully validated | `assert(in.ok && in.pos + size <= in.size)` `:1489`; the validation option already exists - — `InjectPersistentModelSnapshotToStorage` (`:1585-1633`, bool) | **FIX U5.3**: replace assert with fail-fast (`WriteFatalStderr` + `abort`, how `:1509-1514`); recovery — stage 22 |
+| U4-04 | Major | `WritePersistentModelCheckpointSidecar` (`object_serialization.cpp:1645-1655`) | Sidecar spelled `ofstream trunc` directly; layers via tmp+rename (`ReplaceLayerFile`, `directory_domain_storage.cpp:103-165`). Failure in the middle → truncated sidecar | code | **Question to the user**: per-file tmp+rename for sidecar in U5 or step 22 (not file-to-file transaction) |
+| U4-05 | Major | 4 inline copies of reading sidecar (A.9 p.5); `TryLoadPersistedModelFromStorageSidecar` (`:1688`) only for `PartitionedModelDomainStorage&` | Duplication of the download mechanism; copies without error checks; library version returns false and with "no file", and with "not read" | grep | **FIX U5.4**: one library function of reading sidecar by directory (overload for `DirectoryDomainStorage&`, modeled after Save-overloads in `object_serialization.h`), replacement of 4 copies |
+| U4-06 | Major | `build/win64-ninja-msvc-release/CMakeCache.txt`; `cmake/apptraverse_compile_policy.cmake`; `node.h:519-523` | Release directory assembled without `/O2 /DNDEBUG` (`CMAKE_CXX_FLAGS_RELEASE` empty: U1/U2 actually checked with active assert; this release crashes `InsertEvent` silently loses Event, and affirm-only checks (U4-03) disappear | `CMAKE_BUILD_TYPE=Release`, `CMAKE_CXX_FLAGS_RELEASE:STRING=` (empty); the cause of empty flags is not established (probably bypassing toolchain in an early session) | **U6**: Check in the directory with the correct Release flags (user permission is required; no existing ones are clean) |
+| U4-07 | Major | `CMakeLists.txt:64-81` (CPM `PATCHES`), `cmake/patches/*.patch` | 9 patches form an ordered stack: `domain.h` touch 6, `domain.cpp` — 5; CPM applies patches only on populate. Fresh populate after editing headers (U1) is not checked; previously patches were manually applied in cache | `+++`Patch titles; history of U1 | **U6**: fresh configure in a separate catalogue`CPM_SOURCE_CACHE` (without deleting the existing one `CMakeLists.txt` change |
+| U4-08 | Minor | `CMakeLists.txt:98-99, 141-146, 161-162` | `APPTRAVERSE_ENABLE_SHARED_NODE ON` sharedNode is the source in the core, although I0 ledger (B, string SharedNode: "`.cpp` removed I0.2; `=0`and `AGENTS.md` (“SharedNode is out of scope” says the opposite; the comment “part of the object core and its tests” is inaccurate (`tests/CMakeLists.txt:703+`) | merge `4848402` | **Question to the user** (options in D.2); PUBLIC for this define is correct - it changes the vtable `Node` |
+| U4-09 | Minor | `CMakeLists.txt:161-162` | `AE_DISTILLATION=1 AE_FILTRATION=1` PUBLIC on core `apptraverse`, Only aether-client demos are used | `aether_presence_monitor/main.cpp:245`, `chat_aether_runtime.cpp:86`, `chat_ui_runtime_demo/windows/aether_runtime.cpp:106`; Aether-objects are not used | DEFER (only affects legacy/aether builds) |
+| U4-10 | Minor | `CMakeLists.txt:174` | `NOMINMAX WIN32_LEAN_AND_MEAN` PUBLIC on platform-neutral `apptraverse` instead `apptraverse_ui_windows` | code | DEFER (harmless; transfer can reveal implicit ones `windows.h` include) |
+| U4-11 | Minor | `src/model_persistence.cpp:106-143` `PersistentSnapshotPatchSession`; `include/apptraverse/model_persistence.h:49-66` `PersistentSnapshotPatchGuard` | Patch records in `SanitizeLoadedPersistentObjPtrs` not used; `PersistentSnapshotPatchGuard` not used anywhere | grep | FIX U5.5 (optional) or Defer |
+| U4-12 | Minor | `CMakeLists.txt:268, 276`; `examples/window_catalog/CMakeLists.txt:114` | `BUILD_TESTING` pre-read `include(CTest)`; in the first configure is not defined (masked `APPTRAVERSE_BUILD_EXAMPLES=ON` by default) | code | DEFER |
+| U4-13 | Minor | `object_clone.cpp:14-34` `InjectLayerBytes`/`InjectClassData`; `object_serialization.cpp` `InjectObjectBytes`; `node.h:317` `CaptureBaseStateInto` | Multiple copies of raw-inject layers (scratch save + `Store`/`Write`) | code | DEFER to **13.3** (Clone Counts will touch this path) |
+| U4-14 | Deferred | `window_catalog_lifecycle.cpp:39-59`, `minimal_app_lifecycle.cpp:33-53` | Duplicate distill bootstrap blocks | `#ifdef APPTRAVERSE_ENABLE_DISTILLATION` | DEFER **9D/9E** (replaced by embedded startup) |
+| U4-15 | Deferred | `AppendUnloadedCheckpointTargets` (`object_serialization.cpp:1377-1405`) | Checkpoint is not self-sufficient: only unloaded root edges and their closure are planned; unloaded edges inside the loaded subgraph (see below (`holder->primary_text` afterward `Reset()`, `window_catalog_model.cpp:100`) are taken from storage; missing targets are passed silently (`:1399`). Right now, because the storage is the same | code | DEFER **9D** (Backing+USER check the test) |
+| U4-16 | Deferred | `WindowCatalogModelSession::Run` | Node magazines grow between sessions: `CompactJournal` applications are not called (only `main_window_runtime_demo/common/main_window_lifecycle.cpp:161`) | grep | DEFER (retention/compaction policy — **11/14**) |
+| U4-17 | Deferred | `SerializePersistentModelSnapshot` / `LoadPersistentModelSnapshot` | Envelope without magic/format version (starts with root id) | `:1469-1472` | DEFER (format change is prohibited in U4/U5; **9D**/stage 22) |
 
-**Итого:** Critical — 2, Major — 5, Minor — 6, Deferred — 4.
+**Total:** Critical — 2, Major — 5, Minor — 6, Deferred — 4.
 
 ---
 
@@ -111,119 +111,119 @@ MinimalApp отличается шагом 8: `StabilizeDistilledPersistentSnaps
 
 ### C.1 KEEP
 
-- **Node base/journal-контракт** и `TryInsertEvent`-инвариант (`node.h`); guard компактации **11B.2**.
-- **Fail-fast обязательных ссылок** в lifecycle (I0.3A–I0.3B3b) — сознательное решение, не дублирование.
-- **Publication pipeline**: `ApplicationModelRuntime` → `ApplicationUiSession` → presenters; `ModelObjectProxy` как единственный путь GUI → model.
-- **`DirectoryDomainStorage`** (per-layer tmp+rename, compare-on-close, save session stats) — политика ошибок не меняется до отдельного задания.
-- **`OverlayDomainStorage`** (12B, versioning tests) — не дублируется, используется fixtures/embedded.
-- **`CloneCanonicalRoot`** — только 13.2-совместимость.
-- **Разделение CMake**: core / `apptraverse_ui_windows` / `*_extended` (EXCLUDE_FROM_ALL) / legacy и aether опции; порядок 9 патчей.
-- **Различия MinimalApp vs WindowCatalog** в составе графа, обязательных ссылках и callbacks host — по делу; объединять классы не требуется.
+- **Node base/journal contract** and `TryInsertEvent`-invariant (`node.h`); compact guard **11B.2**.
+- **Fail-fast mandatory links** in lifecycle (I0.3A–I0.3B3b) – conscious decision, not duplication.
+- **Publication pipeline**: `ApplicationModelRuntime` → `ApplicationUiSession` → presenters; `ModelObjectProxy` it is the only way to GUI → model.
+- **`DirectoryDomainStorage`** (per-layer tmp+rename, compare-on-close, save session stats) - the error policy does not change to a single task.
+- **`OverlayDomainStorage`** (12B, versioning tests) - not duplicated, fixtures/embedded are used.
+- **`CloneCanonicalRoot`** — - only 13.2 compatibility.
+- **CMake separation**: core / `apptraverse_ui_windows` / `*_extended` (EXCLUDE_FROM_ALL) / legacy and aether options; order 9 patches.
+- **Differences between MinimalApp vs WindowCatalog** as part of the graph, mandatory links and callbacks host - on the case; it is not necessary to combine classes.
 
-### C.2 Выглядит избыточным, но необходимо
+### C.2 appears redundant, but is necessary
 
-| Механизм | Почему нужен |
+| Mechanism | Why should I |
 | --- | --- |
-| `catalog.Save()` перед checkpoint (`window_catalog_model.cpp:105`) | пишет unloaded/Reset цели (`primary_text`, presented windows) в storage, откуда их читает `AppendUnloadedCheckpointTargets` |
-| `primary_text.Save()` + `Reset()` (`:99-100`) | lazy loading строк: в памяти держится только активный язык |
-| `MaterializeLanguage` с Save+Reset других слотов (`src/ui/ui_localization_string.cpp`), вызов до `SubmitLanguageIndexFromUi` (`window_catalog_graph.cpp`, `CatalogLanguageButton::HandlePushButtonClicked`) | lazy-materialization кэша строк, не изменение модели в обход Events; язык меняется Event-ом |
-| `MakeHolderTitleString` / `PersistUiStringUtf8` runtime `Save()` | новые строки должны существовать в storage до Reset |
-| `LoadPresentedWindow` / `UnloadPresentedWindow` в `OpenHolderWindow` / `CloseHolderWindow` | lazy loading окон; состояние открытия — Event |
-| Повторный inject sidecar-слоёв при load | восстанавливает слои, перезаписанные без base, до hydrate |
-| `SanitizeLoadedPersistentObjPtrs` (сама очистка) | lazy-ссылки на удалённые объекты |
-| `AdoptMaterializedPersistentCheckpointJournal` (`1ad2a30`) | следующий `Commit` не должен повторно применять загруженный журнал |
+| `catalog.Save()` before checkpoint (`window_catalog_model.cpp:105`) | writes unloaded/reset targets (`primary_text`, presented windows) in storage from where they are read `AppendUnloadedCheckpointTargets` |
+| `primary_text.Save()` + `Reset()` (`:99-100`) | Lazy Loading: Only active language is stored in memory |
+| `MaterializeLanguage` with Save+Reset of other slots (`src/ui/ui_localization_string.cpp`), call to `SubmitLanguageIndexFromUi` (`window_catalog_graph.cpp`, `CatalogLanguageButton::HandlePushButtonClicked`) | lazy-materialization of the string cache, not changing the model to bypass Events; language changes Event |
+| `MakeHolderTitleString` / `PersistUiStringUtf8` runtime `Save()` | new strings must exist in storage prior to reset |
+| `LoadPresentedWindow` / `UnloadPresentedWindow` into `OpenHolderWindow` / `CloseHolderWindow` | lazy loading of windows; state of opening - Event |
+| Re-inject sidecar layers when loading | restores layers overwritten without base to hydrate |
+| `SanitizeLoadedPersistentObjPtrs` (cleaning itself) | lazy links to remote objects |
+| `AdoptMaterializedPersistentCheckpointJournal` (`1ad2a30`) | next `Commit` should not re-use the downloaded log |
 
 ### C.3 FIX U5
 
-U4-01, U4-02 (после подтверждения), U4-03, U4-05; опционально U4-11; U4-04 — по решению пользователя.
+U4-01, U4-02 (after confirmation), U4-03, U4-05; optionally U4-11; U4-04 - by user decision.
 
 ### C.4 DEFER
 
-U4-06, U4-07 → **U6**; U4-14, U4-15, U4-17 → **9D/9E**; U4-16 → **11/14**; U4-09, U4-10, U4-12 → CMake-гигиена вне U5; U4-13 → **13.3**; U4-04 (если не U5) → этап **22**; U4-08 → по решению пользователя.
+U4-06, U4-07 → **U6**; U4-14, U4-15, U4-17 → **9D/9E**; U4-16 → **11/14**; U4-09, U4-10, U4-12 → CMake hygiene outside of U5; U4-13 → **13.3**; U4-04 (if not U5) → step **22**; U4-08 by the user's decision.
 
 ---
 
 ## D. U5 Implementation Plan
 
-Каждый шаг — отдельный commit, инкрементальная сборка, без изменения ClassId/ObjId/S/wire format.
+Each step is a separate commit, incremental build, without changing the ClassId/ObjId/S/wire format.
 
-### U5.1 — Явная ошибка shutdown-save (U4-01)
+### U5.1 - Clear Shutdown-Save Error (U4-01)
 
-- **Файлы:** `examples/window_catalog/common/window_catalog_lifecycle.{h,cpp}`, `examples/window_catalog/windows/window_catalog_main.cpp`, `examples/minimal_app/common/minimal_app_lifecycle.{h,cpp}`, `examples/minimal_app/windows/minimal_app_main.cpp`, `tests/window_catalog_model_test.cpp` (`ShutdownSaveCatalog`).
-- **Изменение:** `durable_storage.BeginSaveSession()` перед shutdown-save; успех = `SavePersistentModelSnapshotToStorage(...) && !durable_storage.SaveSessionHadFailure()`; при неуспехе — сообщение в stderr (`WriteFatalStderr`) и признак ошибки в session/результате `Run…`; `main` возвращает ненулевой код после `host.Run()` (model thread уже присоединён, `win_application_host.cpp:75`). Паттерн — существующий `surfaces_lifecycle.cpp:255-263`. Без abort, без отката, без удаления sidecar (удаление сделало бы следующий старт хуже — см. A.9 п.3). В тесте — `CHECK` результата.
-- **Инвариант:** ошибка persistence явно доходит до вызывающего кода (политика пользователя).
-- **Тесты:** `apptraverse_window_catalog_model_test`; `apptraverse_minimal_app_win32_acceptance_test` (ожидает `exit_code == 0`, строка 380).
-- **Новый тест:** не обязателен; failure-injection (неписуемый каталог) — кандидат на этап 22.
-- **Остаётся:** откат к старому sidecar после сбоя (A.9 п.7) документируется как известный риск этапа 22.
+- **Files:** `examples/window_catalog/common/window_catalog_lifecycle.{h,cpp}`, `examples/window_catalog/windows/window_catalog_main.cpp`, `examples/minimal_app/common/minimal_app_lifecycle.{h,cpp}`, `examples/minimal_app/windows/minimal_app_main.cpp`, `tests/window_catalog_model_test.cpp` (`ShutdownSaveCatalog`).
+- **Modification:** `durable_storage.BeginSaveSession()` before shutdown-save; success = `SavePersistentModelSnapshotToStorage(...) && !durable_storage.SaveSessionHadFailure()`; in case of failure - a message in the stderr (`WriteFatalStderr`) and an error in the session/result `Run…`; `main` returns the non-zero code after `host.Run()` (Model thread is already attached, `win_application_host.cpp:75`). Pattern-existing `surfaces_lifecycle.cpp:255-263`. Without abort, without rollback, without sidecar removal (removal would make the next start worse - see A.9 p.3 — `CHECK` result.
+- **Invariant:** the persistence error clearly reaches the caller code (user policy).
+- **Tests:** `apptraverse_window_catalog_model_test`; `apptraverse_minimal_app_win32_acceptance_test` (waiting `exit_code == 0`, Line 380.
+- **New test:** failure-injection is a candidate for stage 22.
+- **Remains:** rollback to the old sidecar after failure (A.9 p.7) is documented as a known risk of stage 22.
 
-### U5.2 — Убрать build-time нормализацию из runtime-shutdown MinimalApp (U4-02)
+### U5.2 – Remove build-time normalization from runtime-shutdown MinimalApp (U4-02)
 
-- **Файлы:** `examples/minimal_app/common/minimal_app_lifecycle.cpp`.
-- **Изменение:** удалить `StabilizeDistilledPersistentSnapshot(*application)` из shutdown; export tool не трогать.
-- **Инвариант:** journal/base меняются только через `CompactJournalInto` с guard 11B.2; lifecycle MinimalApp совпадает с WindowCatalog.
-- **Тесты:** `apptraverse_minimal_app_win32_acceptance_test` (frame restore между запусками), `apptraverse_window_catalog_model_test` (регрессия общего пути).
-- **Новый тест:** нет; при желании — проверка, что журнал frame-события переживает перезапуск (решение пользователя).
-- **Условие:** подтверждение, что «сворачивание» журнала при каждом выходе не было намеренным.
+- **Files:** `examples/minimal_app/common/minimal_app_lifecycle.cpp`.
+- **Modification:** remove `StabilizeDistilledPersistentSnapshot(*application)` from shutdown; export tool not to be touched.
+- **Invariant:** The journal/base can only be changed `CompactJournalInto` with guard 11B.2; lifecycle MinimalApp coincides with WindowCatalog.
+- **Tests:** `apptraverse_minimal_app_win32_acceptance_test` (frame restore between launches), `apptraverse_window_catalog_model_test` (general path regression).
+- **New test:** no; if desired, check that the frame event log is going through a restart (user decision).
+- **Condition:** confirmation that the "curtailment" of the journal at each release was not intentional.
 
-### U5.3 — Fail-fast вместо assert в `LoadPersistentModelSnapshot` (U4-03)
+### U5.3 - Fail-fast instead of affirm `LoadPersistentModelSnapshot` (U4-03)
 
-- **Файлы:** `src/object_serialization.cpp`.
-- **Изменение:** каждую `assert(in.ok …)` формата заменить на проверку + `WriteFatalStderr("fatal: persistent checkpoint truncated/corrupt …")` + `std::abort()` (стиль `:1509-1514`). Формат не меняется.
-- **Инвариант:** нет UB в Release на собственном повреждённом файле; поведение Debug не меняется для валидных файлов.
-- **Тесты:** `apptraverse_model_persistence_test`, `apptraverse_window_catalog_model_test`, `apptraverse_minimal_app_win32_acceptance_test`.
-- **Новый тест:** желателен death-test на усечённый checkpoint (через существующий helper запуска процесса в acceptance test) — по решению пользователя.
+- **Files:** `src/object_serialization.cpp`.
+- **Modification:** each `assert(in.ok …)` replace the format with a test of + `WriteFatalStderr("fatal: persistent checkpoint truncated/corrupt …")` + `std::abort()` (style `:1509-1514`). The format does not change.
+- **Invariant:** there is no UB in Release on your own corrupted file; Debug behavior does not change for valid files.
+- **Tests:** `apptraverse_model_persistence_test`, `apptraverse_window_catalog_model_test`, `apptraverse_minimal_app_win32_acceptance_test`.
+- **New test:** desirable death-test for truncated checkpoint (through the existing helper to start the process in acceptance test) - by the user's decision.
 
-### U5.4 — Одна функция загрузки sidecar (U4-05)
+### U5.4 – One sidecar boot function (U4-05)
 
-- **Файлы:** `include/apptraverse/object_serialization.h`, `src/object_serialization.cpp`, оба lifecycle, `tests/window_catalog_model_test.cpp`, `tests/minimal_app_win32_acceptance_test.cpp`.
-- **Изменение:** вынести чтение файла из `TryLoadPersistedModelFromStorageSidecar` в внутренний helper по каталогу; добавить overload для `DirectoryDomainStorage&` (каталог = `storage.root()`, как у Save-overload). «Файла нет» → false; «есть, но не читается» → fatal (как уже для `exists` error). Заменить 4 inline-копии.
-- **Инвариант:** один путь загрузки checkpoint с проверкой ошибок; Save/Load симметричны по API.
-- **Тесты:** `apptraverse_model_persistence_test` (строка 412), `apptraverse_window_catalog_model_test`, `apptraverse_minimal_app_win32_acceptance_test`, `apptraverse_partitioned_model_domain_storage_test`.
-- **Новый тест:** нет.
+- **Files:** `include/apptraverse/object_serialization.h`, `src/object_serialization.cpp`, Both lifecycles, `tests/window_catalog_model_test.cpp`, `tests/minimal_app_win32_acceptance_test.cpp`.
+- **Modification:** read out `TryLoadPersistedModelFromStorageSidecar` to the internal helper by directory; add overload to `DirectoryDomainStorage&` (catalogue = `storage.root()`, "There is no file" → false; "there is, but it is not readable" → fatal (as is already for `exists` Replace the 4 inline copies.
+- **Invariant:** one checkpoint download path with error checking; Save/Load is API symmetrical.
+- **Tests:** `apptraverse_model_persistence_test` (line 412), `apptraverse_window_catalog_model_test`, `apptraverse_minimal_app_win32_acceptance_test`, `apptraverse_partitioned_model_domain_storage_test`.
+- **New test:** nope.
 
-### U5.5 — (опционально) удалить неиспользуемый patch bookkeeping (U4-11)
+### U5.5 - (optional) remove unused patch bookkeeping (U4-11)
 
-- **Файлы:** `src/model_persistence.cpp`, `include/apptraverse/model_persistence.h`.
-- **Изменение:** убрать `PersistentSnapshotPatchGuard` и неиспользуемые записи `RecordObjPtrPatch`/`RestoreAll`, сохранив очистку stale `ObjPtr`.
-- **Тесты:** `apptraverse_model_persistence_test`, catalog/minimal tests. **Новый тест:** нет.
+- **Files:** `src/model_persistence.cpp`, `include/apptraverse/model_persistence.h`.
+- **Modification:** remove `PersistentSnapshotPatchGuard` and unused records `RecordObjPtrPatch`/`RestoreAll`, retaining stale cleaning `ObjPtr`.
+- **Tests:** `apptraverse_model_persistence_test`, catalog/minimal tests. **New test:** nope.
 
-### D.2 Варианты для U4-04 и U4-08 (не выбраны)
+### D.2 Options for U4-04 and U4-08 (not selected)
 
-- **U4-04 sidecar:** (а) оставить до этапа 22 и задокументировать; (б) в U5 писать sidecar через tmp+rename тем же способом, что `ReplaceLayerFile` (без межфайловой транзакции).
-- **U4-08 SharedNode:** (а) оставить ON, обновить I0 ledger/комментарий CMake как сознательное решение unified; (б) вернуть решение I0 — опция/OFF и исключение SharedNode-исходников из core (меняет vtable `Node`; требует полной регрессии U6).
+- **U4-04 sidecar:** (a) leave to step 22 and document; (b) in U5 write sidecar via tmp+rename in the same way that `ReplaceLayerFile` (without an interfile transaction).
+- **U4-08 SharedNode:** (a) leave ON, update the I0 ledger/CMake comment as a conscious unified solution; (b) return the I0 option/OFF and remove the SharedNode source from the core (changes the vtable `Node`; requires complete regression of U6.
 
-### D.3 Решения пользователя (2026-10-26, после U4) — частично superseded P0
+### D.3 User Solutions (2026-10-26, after U4) – partially superseded P0
 
-- **U4-02:** убрать runtime Stabilize MinimalApp → **P2.b** (не U5.2).
-- **U4-04:** sidecar tmp+rename — вне scope прототипа / stage 22.
-- **U4-08 (отменено):** SharedNode **не** OFF — **полное удаление** **P1.1** (P0, 2026-10-27).
-- **U6 (отменено)** как активный шаг → **P6** E2E по платформам.
+- **U4-02:** remove Runtime Stabilize MinimalApp **P2.b** (not U5.2).
+- **U4-04:** sidecar tmp+rename - outside the scope of the prototype / stage 22.
+- **U4-08 (cancelled):** SharedNode **not** OFF — **complete removal** **P1.1** (P0, 2026-10-27).
+- **U6 (cancelled)** step-by-step **P6** E2E by platform.
 
 ---
 
 ## E. Risks for U6 / 9D / 9E
 
-### E.1 Обязательно проверить
+### E.1 Make sure to check
 
-1. **Настоящий Release** (`/O2 /DNDEBUG`) — U4-06: assert-only инварианты исчезают; повторить catalog/minimal сценарии.
-2. **Fresh configure** со всеми 9 патчами — U4-07.
-3. **Checkpoint при BACKING + USER** — U4-15: `Save()`/`Reset()` и `AppendUnloadedCheckpointTargets` сейчас опираются на единый `DirectoryDomainStorage`; в overlay unloaded-цели могут жить в BACKING, а write-skip `BackingComparedStorageWriter` не запишет совпадающие байты в USER.
-4. **Судьба checkpoint в 9D** (I0 ledger): base bindings сейчас только в sidecar; при отказе от sidecar нужен иной носитель base — это решение архитектуры 9D, не U5.
-5. **Supply-constant ids** в overlay: `Store` для них отбрасывается (`SupplyConstantDiscardWriter`) — checkpoint inject таких слоёв в USER не произойдёт; проверить hydrate.
-6. **Compaction guard в apps** после U5.2 и при появлении S+1 слоёв (R/E/B/S).
-7. **Рост журналов** (U4-16) при многократных сессиях.
-8. **Ошибки shutdown-save** — после U5.1 ненулевой exit code не должен ломать host/automation.
+1. **The Real Release** (`/O2 /DNDEBUG`) — U4-06: assert-only invariants disappear; repeat catalog/minimal scenarios
+2. **Fresh configure** with all 9 patches - U4-07.
+3. **Checkpoint at BACKING + USER** — U4-15: `Save()`/`Reset()` and `AppendUnloadedCheckpointTargets` it is now based on a single `DirectoryDomainStorage`; In overlay, unloaded targets can live in BACKING, and write-skip `BackingComparedStorageWriter` it will not record matching bytes in USER.
+4. **The fate of checkpoint in 9D** (I0 ledger): base bindings are now only in the sidecar; if you abandon the sidecar, you need a different base carrier - this is a 9D architecture solution, not U5.
+5. **Supply-constant ids** in overlay: `Store` they will be discarded for them (`SupplyConstantDiscardWriter`) — - Checkpoint inject no such layers in USER; check hydrate.
+6. **Compaction guard in apps** after U5.2 and when S+1 layers appear (R/E/B/S).
+7. **The rise of journals** (U4-16) for multiple sessions.
+8. **Shutdown-save errors** — After U5.1, the non-zero exit code must not break host/automation.
 
-### E.2 Существующие тесты
+### E.2 Existing tests
 
-| Тест | Что покрывает |
+| Test | What covers |
 | --- | --- |
 | `apptraverse_window_catalog_model_test` | lifecycle WindowCatalog, checkpoint reload, selection, holders, required refs |
 | `apptraverse_minimal_app_win32_acceptance_test` | MinimalApp cold load, frame restore, required refs, exit code |
 | `apptraverse_model_persistence_test` | checkpoint round-trip, journal, storage equivalence, Partitioned sidecar |
 | `apptraverse_directory_domain_storage_test` | save session, failed commits |
 | `apptraverse_partitioned_model_domain_storage_test` | Partitioned storage |
-| `apptraverse_overlay_user_backing_test`, `apptraverse_overlay_domain_storage_test` | USER/BACKING, historical base в overlay |
+| `apptraverse_overlay_user_backing_test`, `apptraverse_overlay_domain_storage_test` | USER/BACKING, historical base in overlay |
 | `apptraverse_object_clone_test`, `apptraverse_object_origin_facet_test` | 13.2 Clone, origin facet (12R/12B) |
-| evolution / prefab release / event version / downgrade fixtures (`APPTRAVERSE_BUILD_EVOLUTION_TESTS`) | S-эволюция, compaction guard 11B.2, R0–R2 |
-| `apptraverse_surfaces_distilled_embedded_matrix` | embedded distilled load (прототип 9D) |
+| evolution / prefab release / event version / downgrade fixtures (`APPTRAVERSE_BUILD_EVOLUTION_TESTS`) | S-evolution, compaction guard 11B.2, R0-R2 |
+| `apptraverse_surfaces_distilled_embedded_matrix` | embedded distilled load (prototype 9D) |

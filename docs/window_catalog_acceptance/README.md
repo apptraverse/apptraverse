@@ -25,8 +25,8 @@ Filenames from smoke:
 
 `TestLoadOnlyRestoresRuProfile` in `surfaces_win32_smoke_test.cpp`:
 
-- Finds restored windows by **child PID + window class + title** (`Поверхность 1`
-  and `Поверхность 2`), not the first visible surface HWND.
+- Finds restored windows by **child PID + window class + title** (`Surface 1`
+  and `Surface 2`), not the first visible surface HWND.
 - Compares saved/restored window geometry, RU then EN chrome on both surfaces
   (button text via `WM_GETTEXT` on control IDs), adds Surface 3 on RU, then
   checks persisted `language_index` after a normal exit.

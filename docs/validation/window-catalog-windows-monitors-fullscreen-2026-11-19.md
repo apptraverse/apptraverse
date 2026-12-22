@@ -38,7 +38,7 @@ Both imports retained the emulator's 420 DPI and 1.15 text scale. Both recorded 
 
 ## Canon review
 
-GPT-6 Astra ultra reviewed the Windows delta against §25 of the [architecture Canon](../architecture/AppTraverse_Architecture_RU.md). GPT-6.1 Sol high implemented the changes. During review, a fullscreen move was found to suppress the native callback that would report the new monitor. The presenter now reports the resulting HWND observation explicitly. The two-monitor native test checks the actual monitor on both transitions.
+GPT-6 Astra ultra reviewed the Windows delta against §25 of the [architecture Canon](../architecture/AppTraverse_Architecture.md). GPT-6.1 Sol high implemented the changes. During review, a fullscreen move was found to suppress the native callback that would report the new monitor. The presenter now reports the resulting HWND observation explicitly. The two-monitor native test checks the actual monitor on both transitions.
 
 | Rules | Reviewed boundary |
 |---|---|

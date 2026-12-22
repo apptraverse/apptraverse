@@ -26,7 +26,7 @@ void CheckPage() {
     "kind": "calendar#events",
     "nextPageToken": "opaque/?=+& %",
     "items": [
-      {"id":"today", "summary":"Встреча \ud83d\udcc5",
+      {"id":"today", "summary":"Meeting \ud83d\udcc5",
        "start":{"dateTime":"2026-12-18T09:30:00.125-08:00"},
        "end":{"dateTime":"2026-12-18T18:30:00+0100"},
        "conferenceData":{"entryPoints":[
@@ -48,7 +48,7 @@ void CheckPage() {
 
   auto const dec18 = sys_days{2026y / December / 18};
   auto const time = UnixSeconds(dec18 + hours{17} + minutes{30});
-  Check(page.events[0] == CalendarEvent{"today", "Встреча 📅", "https://meet.example/call?a=2",
+  Check(page.events[0] == CalendarEvent{"today", "Meeting 📅", "https://meet.example/call?a=2",
                                        time, time, false},
         "expand offsets to UTC, decode UTF-8 and find the video entry point");
   Check(page.events[1] == CalendarEvent{"all-day", {}, {}, UnixSeconds(dec18 + days{1}),

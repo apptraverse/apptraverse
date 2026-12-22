@@ -68,7 +68,7 @@ class PushTest {
     }
   }
   @Test void utf8BoundariesAndEveryStreamSplit(){
-    for(String value:List.of("", "\u041f\u0443\u0448 \ud83d\udd14", "x".repeat(2048))){
+    for(String value:List.of("", "Push \ud83d\udd14", "x".repeat(2048))){
       var packet=new Protocol.Packet(1,-1L,value,0);
       byte[] frame=Protocol.encode(packet);
       assertEquals(packet,Protocol.decode(frame));

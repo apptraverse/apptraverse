@@ -1,263 +1,263 @@
-# Системные настройки, доступность и единая раскладка AppTraverse
+# System settings, availability and unified layout of AppTraverse
 
-Дата согласования: 16 ноября 2026 года. Пример проверки: `examples/window_catalog`.
-Минимальная Windows: **Windows 7**. Статус: первый Windows-срез реализован и
-проверен в объёме validation ниже; полная accessibility-матрица и перенос
-остальных backend остаются этапами плана.
+Date of approval: November 16, 2026 Example of verification: `examples/window_catalog`.
+Minimum Windows: **Windows 7**. Status: The first Windows slice is implemented and
+checked in the scope of validation below; full accessibility-matrix and transfer
+the rest of the backends remain the stages of the plan.
 
-Уточнение пользователя: сохранённый снимок ОС и предпочтения устройства теперь
-являются штатным **client-local объектным состоянием**. На старте и при системных
-изменениях сравнение порождает локальные Events; разрешение мониторов окон тоже
-выполняется Events. Это уточнение заменяет прежнее требование не сохранять
-наблюдения ОС. Расчётные метрики, HWND и layout cache остаются runtime-only.
-Контракт: [Client-local environment](architecture/ClientLocalEnvironment.md).
+Clarification of the user: saved image of the OS and device preferences now
+staffed **client-local object state**. At launch and at system
+change comparison generates local Events; resolution of window monitors
+this clarification replaces the previous requirement not to retain
+calculation metrics, HWND and layout cache remain runtime-only.
+Contract: [Client-local environment](architecture/ClientLocalEnvironment.md).
 
-Текущие свидетельства и ограничения: [Windows layout/settings validation](validation/window-catalog-layout-settings-2026-11-16.md).
+Current evidence and limitations: [Windows layout/settings validation](validation/window-catalog-layout-settings-2026-11-16.md).
 
-Этот план закрепляет требование пользователя: один layout engine AppTraverse
-на всех платформах; constraints входят в дистиллированную поставку, изменяются
-в runtime через модель и могут обновляться новой ревизией поставки.
-Сейчас заказана реализация Windows WindowCatalog. Остальные платформенные
-адаптеры остаются этапами плана, а не объявляются реализованными.
+This plan fixes the user's requirement: one layout engine AppTraverse
+on all platforms; constraints are included in distilled delivery, change
+runtime through the model and can be updated with a new delivery review.
+Windows WindowCatalog has been ordered
+adapters remain the stages of the plan, not declared to be implemented.
 
-## 1. Граница ответственности
+## 1. Limit of responsibility
 
-| Данные или работа | Владелец |
+| Data or work | Owner |
 | --- | --- |
-| Состав UI, подписи, доступность действий, выбранные значения, constraints | Переносимая UI-модель |
-| Светлая/тёмная тема, системная палитра, шрифты и предпочтения доступности | Локальное окружение представления |
-| Viewport, масштаб конкретного окна, измерения и рассчитанные прямоугольники | Runtime представления |
-| Размещение, распределение свободного места, переполнение | Общий layout engine AppTraverse |
-| Измерение нативного текста/контролов, отображение и ввод | Платформенный backend и презентеры |
+| UI composition, signatures, action availability, selected values, constraints | Portable UI model |
+| Light/dark theme, system palette, fonts and accessibility preferences | Local environment of the presentation |
+| Viewport, specific window scale, measurements and calculated rectangles | Runtime Presentation |
+| Accommodation, distribution of free space, overflow | General layout engine AppTraverse |
+| Measurement of native text/controls, display and input | Platform backend and presenters |
 
-Модель задаёт намерение и ограничения, а локальное представление рассчитывает
-геометрию. Расчётчик — общая платформонезависимая библиотека, исполняемая рядом
-с UI mirror. Изменение размера окна, DPI, системного шрифта или масштаба текста
-само по себе не требует round trip в model thread или на другое устройство.
+The model specifies intent and constraints, and the local representation calculates
+the computer is a common platform-independent library that runs side by side
+change window size, DPI, system font or text scale
+it does not require a round trip to a model thread or other device.
 
-Системные настройки, нативные handles, фокус, метрики, результаты расчёта и кеши
-не входят в переносимый USER. Снимок параметров ОС и локальные предпочтения
-сохраняются в LOCAL через Events; handles, фокус, измерения, результаты расчёта
-и кеши не сохраняются. Изменение смыслового параметра раскладки пользователем, например
-пропорции панелей, может сохраняться моделью через обычный Event.
+System settings, native handles, focus, metrics, calculation results and cache
+not included in the portable USER. Snapshot of OS parameters and local preferences
+stored in LOCAL through Events; handles, focus, measurements, calculation results
+and the cache is not saved. Change the semantic parameters of the layout by the user, for example
+the proportions of the panels can be stored by the model through a regular Event.
 
-Сохраняется принятый путь действий:
+The course of action adopted remains:
 
 `GUI / accessibility action → ModelObjectProxy → Event → model → publication → UI mirror → presenters`.
 
-## 2. Единый layout engine
+## 2. Single layout engine
 
-Для одной области UI геометрией владеет только AppTraverse. Нельзя одновременно
-передавать нашим контролам прямоугольники и поручать независимый перерасчёт этой
-же области NSLayoutConstraint, Android Layout либо CSS Flex/Grid. Нативный
-контрол продолжает самостоятельно рисовать свой текст, рамку и содержимое.
+For one area of UI, only AppTraverse has geometry
+hand over rectangles to our controls and charge an independent recalculation of this
+nSLayoutConstraint, Android Layout or CSS Flex/Grid
+control continues to draw its own text, frame and content.
 
-Декларативное описание должно поддерживать:
+The declarative description should support:
 
-- горизонтальные и вертикальные контейнеры, привязки и ограничения размеров;
-- минимальные, предпочтительные и максимальные размеры, растяжение и промежутки;
-- системные отступы и intrinsic size, полученные от backend;
-- приоритеты ограничений с определённым поведением при нехватке места;
-- явную политику переполнения: перестроение, перенос или прокрутку;
-- логические единицы и одно преобразование в нативные координаты на границе backend.
+- horizontal and vertical containers, bindings and sizing limitations;
+- minimum, preferred and maximum dimensions, stretching and gaps;
+- system indentations and intrinsic size obtained from the backend;
+- prioritize constraints with specific behavior when space is scarce
+- explicit overflow policy: rearrangement, transfer or scrolling;
+- logical units and one transformation into native coordinates on the backend boundary.
 
-Первый вертикальный срез может реализовывать ограниченный документированный
-набор контейнерных constraints. Он не должен называться универсальным решателем
-произвольных линейных уравнений, пока такой решатель и его проверки не реализованы.
-API не должен знать о WindowCatalog, номерах его кнопок и прикладных классах.
+The first vertical slice can implement a limited documented
+it's not supposed to be called a universal solver
+arbitrary linear equations until such a solver and its tests are implemented.
+The API does not need to know about WindowCatalog, its button numbers and application classes.
 
-В текущем Windows-срезе выбран именно структурированный набор: leaf,
-horizontal/vertical/adaptive flow, min/preferred/max, grow, padding, gap и
-alignment. Обязательные minimum/maximum отличаются от сжимаемого preferred size.
-Произвольные anchor-уравнения и числовые приоритеты в этот срез не входят.
-Остальные backend пока сохраняют прежнюю раскладку до своих этапов переноса;
-добавление общей библиотеки само по себе не означает их автоматический перевод.
+In the current Windows-slice, a structured set is selected: leaf,
+horizontal/vertical/adaptive flow, min/preferred/max, grow, padding, gap and
+The mandatory minimum/maximum is different from the compressible preferred size.
+Arbitrary anchor equations and numerical priorities are not included in this section.
+The rest of the backend still retain the previous layout until their stages of transfer;
+the addition of a common library does not automatically translate it.
 
-Текст с переносом требует измерения с ограничением ширины. Раскладка выполняет
-measure/arrange и при необходимости ограниченное уточнение размеров. Изменение
-шрифта сбрасывает кеш измерений; изменение только цвета вызывает перерисовку.
-Не допускается уменьшать accessibility-текст для выполнения фиксированной
-геометрии. При маленьком viewport действует выбранная политика переполнения.
+Translation text requires width-limited measurement
+measure/arrange and, if necessary, limited sizing specification
+the font resets the measurement cache; changing only the color causes redrawing.
+It is not allowed to reduce accessibility-text to perform a fixed
+with a small viewport, the overflow policy is chosen.
 
-## 3. Дистилляция, runtime и обновления
+## 3. Distillation, Runtime and Updates
 
-В поставку входят значения constraints и ссылки на элементы. В неё не входят
-рассчитанные координаты для конкретного шрифта или экземпляра устройства.
-Дистилляция проверяет структуру, диапазоны параметров и обязательные связи.
-Взаимные ограничения сами по себе не считаются ошибкой: ошибка определяется
-контрактом реализованного решателя, а не наличием произвольного цикла ссылок.
+It includes constraints and element references. It doesn't include
+calculated coordinates for a particular font or instance of the device.
+Distillation checks the structure, parameter ranges, and binding relationships.
+Reciprocal restrictions are not in themselves considered a mistake: an error is defined
+the contract of the implemented solver, not the presence of an arbitrary cycle of references.
 
-| Источник изменения | Поведение |
+| Source of change | Behavior |
 | --- | --- |
-| Дистилляция prefab | Создаёт исходный набор правил |
-| Runtime Event модели | Согласованно изменяет правила; UI mirror получает публикацию и пересчитывается |
-| Новая ревизия поставки | Меняет исходные правила по обычному supply/update-контракту |
-| DPI, шрифт, тема, viewport | Сразу меняют локальное отображение; сравнение OS-снимка создаёт LOCAL Events, не меняя переносимые constraints |
+| Prefab distillation | Creates an initial set of rules |
+| Runtime Event Models | Consistently changes rules; UI mirror gets published and recalculated |
+| New audit of delivery | Changes the original rules for a regular supply/update contract |
+| DPI, font, theme, viewport | Change the local display immediately; compare the OS image creates LOCAL Events without changing the portable constraints |
 
-Обновление нескольких связанных правил публикуется согласованным набором.
-Нельзя представлять полуобновлённую раскладку между двумя зависимыми изменениями.
-Ошибочные ограничения получают конкретную диагностику; обязательные правила
-нельзя незаметно пропускать в презентере.
+Updates to several related rules are published in an agreed set.
+It is impossible to imagine a semi-updated layout between two dependent changes.
+Misguided restrictions get specific diagnosis; mandatory rules
+you can’t miss out on the presenter.
 
-Политика обновлений отделяет новые исходные значения поставки от явных USER
-переопределений. Обновление исходной поставки не является Event, меняющим
-неизменяемую supply-константу на месте. Механизм обновления должен проверяться
-на двух независимо дистиллированных ревизиях, а runtime-переопределение — отдельным
-сценарием. До исполнения такой проверки статус обновлений остаётся NOT RUN.
+Update Policy Separates New Initial Supply Values from Explicit USERs
+updating the original delivery is not an Event changing
+the immutable supply constant is in place, the update mechanism must be checked
+on two independently distilled revisions, and runtime redefinition - separate
+until such verification is performed, the status of the updates remains NOT RUN.
 
-Первый срез представляет правила через supply-owned `UiLayoutDefinition` со
-стабильной identity и динамический `UiLayoutState`, хранящий ссылку на definition
-и явный override. Без override выбирается definition новой совместимой поставки;
-override переживает замену поставки; ClearOverride снова выбирает текущую
-definition. Эта политика не обещает автоматическую миграцию несовместимой схемы
-или сетевую доставку обновлений. `TrySetOverride` отклоняет некорректное дерево
-до Commit, сохраняя предыдущее состояние и журнал без изменений.
+The first slice represents the rules through supply-owned `UiLayoutDefinition` ooze
+stable identity and dynamic `UiLayoutState`, a reference to the definition
+without override, the definition of a new compatible delivery is selected
+Override is experiencing a replacement delivery; ClearOverride again selects the current one
+This policy does not promise automatic migration of an incompatible scheme
+or network delivery of updates. `TrySetOverride` deflect
+to Commit, keeping the previous state and log unchanged.
 
-Для текущего прототипа соблюдается S0-only схема приложения из AGENTS.md:
-поля добавляются в текущие Load/Save; старые экспериментальные профили не
-мигрируются и не сбрасываются. Все вновь создаваемые платформенные supplies
-должны иметь одну текущую переносимую схему. USER проверяется только с подходящей
-ревизией поставки; исходные профили сохраняются.
+For the current prototype, the S0-only application scheme from AGENTS.md is observed:
+fields are added to current Load/Save; older experimental profiles are not
+they're migrating and they're not being dumped
+must have one current portable circuit. the USER is checked only with a suitable
+supply audits; original profiles are retained.
 
-## 4. Автоматическая тема и системные метрики
+## 4. Automatic theme and system metrics
 
-Общий runtime-контекст представления автоматически устанавливается application
-host. Он предоставляет семантическую палитру: фон, текст, выделение, границы,
-фокус и disabled-состояние; шрифты; предпочтения контраста, движения,
-прозрачности и другие реально поддерживаемые платформой параметры.
+The general runtime context of the presentation is automatically installed by the application
+It provides a semantic palette: background, text, highlighting, boundaries,
+focus and disabled state; fonts; contrast preferences, movement,
+transparency and other parameters supported by the platform.
 
-Host подписывается на системные уведомления и доставляет изменения в UI thread.
-Подписки удаляются при завершении presentation lifecycle. Нужны корректные
-обновления уже показанных и вновь создаваемых окон без периодического polling.
-Отсутствие платформенной возможности явно обозначается как отсутствие поддержки,
-а не как ложное значение «настройка выключена».
+Host subscribes to system notifications and delivers changes to the UI thread.
+Subscriptions are deleted when the presentation lifecycle is completed
+updating already shown and newly created windows without periodic polling.
+Lack of platform capability is clearly labeled as lack of support
+it's not like the false meaning of "setting off."
 
-Нативные стили используются по умолчанию. Собственная отрисовка получает цвета,
-метрики, состояния и focus indicator через backend. Растровый фон кнопки не
-заменяет поддержку темы или High Contrast. В контрастном режиме приоритет имеют
-цвета пользователя. Данные нельзя различать только цветом.
+Native styles are used by default. Your own rendering gets colors
+metrics, states and focus indicator through backend
+replaces theme support or High Contrast. In contrast mode, priority is given
+data cannot be distinguished by color alone.
 
-## 5. Семантика и доступность
+## 5. Semantics and accessibility
 
-Стандартные компоненты автоматически предоставляют роль, название из
-локализованной подписи, доступные действия, enabled/selected/value и применимые
-уведомления. При необходимости модель предоставляет отдельное доступное название,
-описание и связь с подписью. Для кнопок без текстовой подписи разработчик обязан
-задать смысл действия; библиотека не может угадать его из изображения.
+Standard Components Automatically Provide a Role
+localized signatures, available actions, enabled/selected/value and applicable
+if necessary, the model provides a separate available name
+description and association with the signature. For buttons without a text signature, the developer must
+the library cannot guess the meaning of the action from the image.
 
-Клавиатурный фокус не равен model selection. Нужны Tab/Shift+Tab, стандартная
-активация, навигация внутри списка, видимый фокус и восстановление фокуса после
-удаления строки или закрытия окна. Публикация модели не должна перехватывать фокус.
-Accessibility queries читают согласованный UI mirror; действия идут тем же
-ModelObjectProxy-путём и выполняются один раз. Настройки скринридера не служат
-условием включения семантики: она предоставляется всегда.
+Keyboard focus doesn't equal model selection. You need Tab/Shift+Tab, the standard one
+activation, navigation within the list, visible focus, and restoring focus after
+remove the line or close the window. Publishing the model should not capture the focus.
+Accessibility queries read consistent UI mirror; actions go the same way
+ModelObjectProxy is done once. Screen reader settings don't work
+semantics: It is always available.
 
-## 6. Windows, начиная с Windows 7
+## 6. Windows, starting with Windows 7
 
-Первый этап подключает общую раскладку к главным и дочерним окнам WindowCatalog,
-сохраняя нативные BUTTON/LISTBOX, model-first действия и lifecycle/persistence.
-Backend измеряет текст системным шрифтом, переводит логические единицы в пиксели
-и применяет готовую геометрию. Собственная модель не рассчитывает платформенные
-прямоугольники.
+The first stage connects the general layout to the main and daughter windows of WindowCatalog,
+preserving native BUTTON/LISTBOX, model-first actions and lifecycle/persistence.
+Backend measures text in system font, translates logical units into pixels
+and it uses a prefabricated geometry. The proprietary model doesn't calculate the platform
+rectangles.
 
-Совместимый базовый путь использует доступные Win7 API: системный DPI, системные
-цвета и шрифты, High Contrast, клавиатуру и нативную accessibility-инфраструктуру.
-Новые Windows API допускаются только как обнаруживаемые runtime-возможности.
-В таблице импорта исполняемого файла не должно быть обязательных Win10-only
-функций. Например, GetDpiForWindow нельзя вызывать безусловно; для старой системы
-нужен системный DPI. Это не обещание per-monitor DPI на Windows 7.
+Compatible basic path uses available Win7 APIs: system DPI, system
+colors and fonts, High Contrast, keyboard and native accessibility infrastructure.
+New Windows APIs are allowed only as detectable runtime capabilities.
+In the import table of the executable file should not be mandatory Win10-only
+for example, GetDpiForWindow cannot be called unconditionally; for the old system
+this is not the promise of a per-monitor DPI on Windows 7.
 
-Современная Windows отдельно получает per-monitor DPI и отдельный масштаб текста
-через доступные ей API. Наличие слайдера «Размер текста» новых Windows и общей
-системной тёмной темы не предполагается для Win7. Контрастная тема, системная
-палитра и readable layout обязательны для совместимого пути.
+Modern Windows separately receives a per-monitor DPI and a separate text scale
+availability of the slider "Text Size" of the new Windows and the General
+system dark theme is not expected for Win7
+the palette and the readable layout are essential for a compatible path.
 
-Проверка Win7 включает реальные запуск и работу на Win7, а также аудит импортов
-и зависимостей. Определение _WIN32_WINNT или успешная сборка на новой Windows
-не считаются доказательством совместимости.
+Verification of Win7 includes real launch and work on Win7, as well as an audit of imports
+definition of _WIN32_WINNT or successful build on new Windows
+it is not considered proof of compatibility.
 
-Toolchain также является частью этого контракта. Для Win7 используется
-совместимый v143/MSVC 14.44; MSVC 14.50/Visual Studio 2026 не подходит как
-базовый toolset. В исследованной сборке его готовая STL filesystem добавляла
-обязательные CreateFile2/CopyFile2 независимо от совместимых Win32 вызовов
-самого backend. Новый backend поэтому проверяется вместе с реальным PE import
-table и версиями подсистемы, а не только поиском API в исходниках. Для Debug
-на целевой машине дополнительно нужен соответствующий совместимый Debug CRT.
+Toolchain is also part of this contract
+compatible v143/MSVC 14.44; MSVC 14.50/Visual Studio 2026 is not suitable as
+the basic toolset. In the assembly studied, his finished STL filesystem added
+mandatory CreateFile2/CopyFile2 regardless of compatible Win32 calls
+the new backend is therefore checked along with the real PE import
+table and subsystem versions, not just API searches in the source code
+the target machine additionally needs a compatible Debug CRT.
 
-## 7. Следующие платформенные этапы
+## 7. The next platform stages
 
-| Платформа | Адаптер и особенности |
+| Platform | Adapter and features |
 | --- | --- |
-| Linux / GTK | GTK-тема и шрифты, настройки движения, нативное измерение, общий layout, AT-SPI/Orca; X11/Wayland проверяются отдельно |
-| Android | Убрать принудительную Light-тему и ручную палитру строк; тематические attrs, SP и платформенное нелинейное измерение; общий layout, configuration changes, TalkBack |
-| Web | Общий layout применяет прямоугольники в DOM; CSS отвечает за оформление; color-scheme, forced-colors, поддерживаемые media queries; keyboard/focus/ARIA списка, zoom/reflow |
-| macOS | Убрать preferredColorScheme(.light), белые фоны и фиксированные шрифты; нативные метрики и системные цвета; общий layout, VoiceOver, keyboard |
-| iOS | Dynamic Type, системные цвета и другие доступные preferences; нативное измерение и общий layout, VoiceOver, Switch Control и аппаратная клавиатура |
+| Linux / GTK | GTK theme and fonts, motion settings, native dimension, general layout, AT-SPI/Orca; X11/Wayland checked separately |
+| Android | Remove the forced Light theme and manual line palette; thematic attrs, SP and platform nonlinear measurement; general layout, configuration changes, TalkBack |
+| Web | Common layout applies rectangles in DOM; CSS is responsible for design; color-scheme, forced-colors, supported media queries; keyboard/focus/ARIA list, zoom/reflow |
+| macOS | Remove preferredColorScheme(.light), white backgrounds and fixed fonts; native metrics and system colors; general layout, VoiceOver, keyboard |
+| iOS | Dynamic Type, system colors and other available preferences; native dimension and general layout, VoiceOver, Switch Control and hardware keyboard |
 
-Порядок: переносимый контракт и тесты → Windows → Web → GTK → Android →
-macOS/iOS → итоговая матрица. Нативные контейнеры могут использоваться внутри
-контрола, но не получают второй независимый расчёт внешней геометрии.
+Order: Portable Contract and Tests → Windows → Web → GTK → Android →
+macOS/iOS → final matrix. Native containers can be used internally
+they do not receive a second independent calculation of external geometry.
 
-## 8. Приёмка на WindowCatalog
+## 8. Reception on WindowCatalog
 
-Одинаковый сценарий на каждой платформе: открыть каталог, создать окна,
-выбрать и открыть строку, закрыть/повторно открыть окно, удалить строку,
-сменить язык, сохранить и холодно загрузить состояние.
+The same scenario on each platform: open a directory, create windows
+select and open the line, close/reopen the window, delete the line,
+change the language, save and cold load the state.
 
-Проверки нового поведения:
+Tests of new behaviour:
 
-1. Constraints берутся из действительно дистиллированной поставки, а не
-   восстанавливаются скрытой прикладной веткой в презентере.
-2. Runtime Event меняет правила; публикация меняет геометрию. После Save/Load
-   явное сохраняемое изменение воспроизводится с той же схемой.
-3. Две поставки с разными исходными правилами проверяют договорённую политику
-   обновления; USER-переопределение и значения поставки не смешиваются.
-4. При изменении окна, шрифта и DPI UI пересчитывается локально. Нет обрезания
-   текста, перекрытий и потери доступных действий на узком viewport.
-5. Light/Dark/High Contrast проверяются для normal/selected/focused/pressed/
-   disabled, а новые окна сразу получают актуальные настройки.
-6. Клавиатура и реальный скринридер выполняют полный сценарий. Инспектор дерева
-   проверяет названия/роли/состояния, но не заменяет работу скринридера.
-7. Два сеанса с одним логическим каталогом и разными настройками имеют разную
-   местную геометрию, не меняя системные предпочтения друг друга.
-8. Повторяются затронутые headless, native acceptance, persistence/lifecycle и
-   межплатформенные USER-проверки в ранее подтверждённом объёме.
+1. Constraints are taken from a truly distilled supply, not a distilled supply
+   are restored by a hidden application branch in the presenter.
+2. Runtime Event changes rules; publishing changes geometry.After Save/Load
+   the apparent retained change is reproduced with the same pattern.
+3. Two Deliveries with Different Initial Rules Verify Agreement Policy
+   updates; USER redefinition and delivery values are not mixed.
+4. When you change the window, font and DPI, the UI is recalculated locally. No circumcision
+   text, overlaps and loss of available actions on narrow viewport.
+5. Light/Dark/High Contrast is checked for normal/selected/focused/pressed/
+   disabled, and new windows immediately get the current settings.
+6. The keyboard and the real screen reader perform the full script. - Wood inspector
+   checks names/roles/states, but does not replace the screen reader.
+7. Two sessions with the same logical directory and different settings are different
+   local geometry without changing each other's system preferences.
+8. Repeat affected headless, native acceptance, persistence/lifecycle and
+   cross-platform USER-checks in the previously confirmed volume.
 
-Автоматические unit-тесты проверяют generic layout независимо от WindowCatalog:
-распределение места, измерения, ограничения, переполнение и детерминированность.
-Модельные тесты проверяют дистилляцию, Events, replay и отсутствие системных
-метрик в USER. Нативные тесты проверяют фактическую геометрию, действия и teardown.
-Скриншоты и эмуляция предпочтений браузера дополняют, а не заменяют runtime.
+Automatic unit tests check generic layout independently of WindowCatalog:
+place distribution, measurements, constraints, overflow and determinism.
+Model tests check distillation, Events, replay and lack of system
+native tests check actual geometry, actions and teardown.
+Screenshots and emulation of browser preferences complement, not replace, runtime.
 
-## 9. Статус текущего задания
+## 9. Status of current assignment
 
-Ниже фиксируется именно новая реализация, не исторические PASS прежних работ.
-Таблица обновляется исполнителем только после соответствующего исполнения.
+Below is a new implementation, not historical PASS of previous works.
+The table is updated by the executor only after the corresponding execution.
 
-| Область | Статус на момент составления плана |
+| The Domain | Status at the time of preparation of the plan |
 | --- | --- |
-| План и архитектурный контракт | Сохранены этим документом |
-| Общий structured layout engine и его unit-тесты | PASS на GCC Windows/Linux; не означает перенос native backend этих платформ |
-| Generic UiLayoutState: native distillation, Event/replay, cold user.bin, смена совместимой поставки A→B, ClearOverride, proxy/publication, atomic validation | PASS: `apptraverse_ui_layout_state_test`, пять сценариев, 16 ноября 2026 |
-| Прикладные WindowCatalog правила / runtime Event / USER | PASS: model/headless/USER/supply/replay и native runtime override в выбранном объёме |
-| Windows WindowCatalog: нативное измерение и общий layout | v143 build 23 targets PASS; 23 различных теста PASS совокупно, scrollbar-пакет 7/7 и финальный keyboard/native-пакет 2/2; первоначальные FAIL и исправления описаны в validation |
-| Windows: системные настройки и keyboard/accessibility | Проверены текущая тёмная схема/шрифт, Tab и Return, создание/закрытие окон и cold restore vertical layout; полный SR/HC/text-scale сценарий NOT RUN |
-| Win7 реальный запуск | NOT RUN; требуется Win7-окружение |
-| Windows реальный скринридер | NOT RUN |
-| Новые Linux/Android/Web/macOS/iOS адаптеры | PLANNED |
-| Повторная межплатформенная runtime-приёмка новой версии | NOT RUN |
+| Plan and architectural contract | Retained by this document |
+| General structured layout engine and its unit tests | PASS on GCC Windows/Linux; does not mean the transfer of native backend of these platforms |
+| Generic UiLayoutState: native distillation, Event/replay, cold user.bin, A→B interoperable delivery change, ClearOverride, proxy/publication, atomic validation | PASS: `apptraverse_ui_layout_state_test`, Five scenarios, November 16, 2026 |
+| WindowCatalog Rules / Runtime Event / USER | PASS: model/headless/USER/supply/replay and native runtime override |
+| Windows WindowCatalog: Native Dimension and General layout | v143 build 23 PASS targets; 23 different PASS tests combined, 7/7 scrollbar package and 2/2 final keyboard/native package; initial FAILs and fixes are described in validation |
+| Windows: system settings and keyboard/accessibility | Current dark schema/font, Tab and Return, window creation/closure and cold restore vertical layout; full SR/HC/text-scale script NOT RUN |
+| Win7 is a real launch | NOT RUN; Win7 environment is required |
+| Windows is a real screen reader | NOT RUN |
+| New Linux/Android/Web/macOS/iOS adapters | PLANNED |
+| Repeated cross-platform runtime acceptance of the new version | NOT RUN |
 
-## 10. Критерий автоматической поддержки
+## 10. Automatic Support Criteria
 
-Независимая тестовая композиция стандартных UI-компонентов получает окружение,
-измерение, раскладку и доступность через обычный application host без ссылок
-на WindowCatalog. Прикладные презентеры не следят за DPI, темой и системным
-размером текста. Собственные контролы используют те же публичные API.
+An independent test composition of standard UI components receives an environment
+measurement, layout and availability through a regular application host without reference
+applied presenters don't follow DPI, theme and system
+your own controls use the same public APIs.
 
-Полной поддержкой считается выполненная матрица соответствующей платформы,
-а не наличие интерфейсов или успешная компиляция адаптера. Старые реальные
-проверки сохраняются с исходным объёмом; неподтверждённые возможности получают
-NOT RUN/BLOCKED с конкретной причиной.
+Full support is considered to be the executed matrix of the corresponding platform,
+it's not the presence of interfaces or the successful compilation of an adapter
+inspections are kept to the original volume; unconfirmed possibilities are obtained
+NOT RUN/BLOCKED with a specific cause.
 
 
 ## 11. Final authorized non-Apple scope — 2026-11-17

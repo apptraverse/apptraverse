@@ -1,6 +1,6 @@
 # I0 — Architecture cleanup ledger
 
-> **P0 (2026-10-27):** ledger — **история** I0 на baseline application-versioning. Строка SharedNode «DEFERRED/FUTURE» и `APPTRAVERSE_ENABLE_SHARED_NODE=0` **не** действуют: решение — **полное удаление** replication/network (**P1.1**, [PLAN §P](../versioning/PLAN.md)). Активный канон: [AppTraverse_Architecture_RU.md](../architecture/AppTraverse_Architecture_RU.md).
+> **P0 (2026-10-27):** ledger — **history** I0 on baseline application-version.SharedNode line "DEFERRED/FUTURE" and `APPTRAVERSE_ENABLE_SHARED_NODE=0` **not** they're acting — **complete removal** replication/network (**P1.1**, [PLAN §P](../versioning/PLAN.md)). The active canon: [AppTraverse_Architecture.md](../architecture/AppTraverse_Architecture.md).
 
 Inventory for **`integration/application-versioning`** (stages **I0.1** + **I0.2** slice).
 

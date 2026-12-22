@@ -1,62 +1,62 @@
-# UpdateLab — проверка размещения и Bitmap-кэша
+# UpdateLab – check placement and Bitmap cache
 
-## Выполненные проверки
+## Verifications carried out
 
-| Среда | Наблюдение |
+| Wednesday | Observation |
 |---|---|
-| Windows x64, MSVC v143 Debug и Linux x64, Clang Debug/WSL | На обеих платформах прошли `update_lab_state_test`, `update_lab_bitmap_cache_test` и **15 из 15** процессных проверок `tools/test_bitmap_lifecycle.py`. Проверены установка R0 и автономная установка сразу на R3, догрузка, дельты, замена пары приложение/helper, откат неисправного E2 и неподтверждённого E1, повторная генерация удалённого кэша. |
-| Разделы и ключ | Helper преобразовал один JPEG при установке, ещё один при выборе русского. На R1 были два попадания в кэш. На R2 и R3 по одному попаданию и одному преобразованию. При возврате на R0 оба прежних файла использовались повторно. Два контрола из разных разделов сослались на один Image и дали одно преобразование. |
-| Растр | Четыре исходных JPEG имеют размеры 3 759, 3 668, 3 777 и 3 940 Б. Из каждого получается BMP размером 84 534 Б, 240 × 88 пикселей, BGRA32. Тест сравнивает размеры, порядок каналов и изменение пикселей между ревизиями. |
-| Windows, реальное окно | `tools/test_update_lifecycle.py --bitmap-cache` проверил число видимых Win32-контролов `SS_BITMAP` и результат `STM_GETIMAGE`. При частичной загрузке и паузе в окне одна картинка. После докачки русского — две. Путь и время записи прежних файлов сохраняются при совместимом обновлении EXE и возврате на старую версию. |
-| Linux, GTK/X11 под Xvfb | Нативный smoke прошёл через выбор строки списка. Окно показало русский текст, обе подготовленные картинки и оставило маркер успешного завершения. |
-| USER между Windows и Linux | Проверен круговой перенос на установках с кэшем. Linux получил русский язык, заметку и исходные ObjId клонов, создал свой Bitmap и сохранил свой LOCAL. Windows приняла изменённую заметку и снова открыла свой Bitmap. Размеры переносимых файлов USER в этом прогоне — 189 и 233 Б. |
-| Совместимость | Классическая матрица прошла 44 из 44 процессных проверок и оба нативных smoke. После неё отдельно проверены две правки в финальной сборке. Историческая named-установка восстанавливает отсутствующую базу загрузкой. Обновление заменяет отличающийся неактивный слот и сохраняет байты работающего EXE. На Linux проверено восстановление бита исполнения. |
+| Windows x64, MSVC v143 Debug and Linux x64, Clang Debug/WSL | On both platforms have passed `update_lab_state_test`, `update_lab_bitmap_cache_test` and **15 out of 15** process-test `tools/test_bitmap_lifecycle.py`. Verified installation R0 and standalone installation immediately on R3, loading, deltas, pair replacement application / helper, rollback of faulty E2 and unconfirmed E1, regeneration of the remote cache. |
+| Sections and key | Helper converted one JPEG on installation, another when choosing Russian. R1 had two cache hits; R2 and R3 had one hit and one conversion; when returning to R0, both previous files were reused. Two controls from different sections referred to the same Image and gave one conversion. |
+| raster | The four original JPEGs have dimensions of 3,759, 3,668, 3,777 and 3,940 B. Each yields a BMP of 84,534 B, 240 × 88 pixels, BGRA32. The test compares sizes, channel order and pixel change between revisions. |
+| Windows, the real window | `tools/test_update_lifecycle.py --bitmap-cache` check the number of visible Win32 controls `SS_BITMAP` result `STM_GETIMAGE`. When you partially load and pause in the window, one picture. After pumping Russian, two. The path and time of writing the old files are saved when you update EXE compatible and return to the old version. |
+| Linux, GTK/X11 under Xvfb | Native smoke went through the selection of the list line, and the window showed the Russian text, both prepared pictures, and left a marker for successful completion. |
+| USER between Windows and Linux | Verified circular transfer on the cache installations. Linux received the Russian language, note and original ObjId clones, created its Bitmap and saved its LOCAL. Windows took a modified note and reopened its Bitmap. The dimensions of the portable USER files in this run are 189 and 233 B. |
+| Compatibility | The classic matrix has gone through 44 of the 44 process checks and both native smokes. It's followed by two separate edits to the final build. The historical named install restores the missing base with a download. The update replaces the differing inactive slot and saves bytes of the running EXE. On Linux, the execution bit recovery has been verified. |
 
-Для локального повторения передайте `tools/test_bitmap_lifecycle.py` каталог бинарников через `--bin` и новый каталог результата через `--run`. На Linux для поставки использовались исполняемые копии Debug без отладочных символов. [Сценарий процессной проверки](../../tools/test_bitmap_lifecycle.py)
+For local repetition, transmit `tools/test_bitmap_lifecycle.py` binary catalogue `--bin` and a new catalogue of results through `--run`. On Linux, executable copies of Debug without debugging symbols were used for delivery. [Process verification scenario](../../tools/test_bitmap_lifecycle.py)
 
-## Тестовый сервер Æther
+## Test server Æther
 
-На `aether-test-server` отдельный издатель собрал для приложения `lifecycle-artwork` четыре полные Windows-поставки R0–R3 и опубликовал каталог из 22 компонентов. Bootstrap-скрипт проверен на новом каталоге устройства. При старте он показал английский текст и один нативный Bitmap.
+Nana `aether-test-server` a separate publisher has assembled for the application `lifecycle-artwork` four full Windows deliveries of R0-R3 and published a catalog of 22 components. The Bootstrap script was tested on the new device directory. At launch, it showed English text and one native Bitmap.
 
-Из реального окна Windows клиент запросил русский пакет размером 401 579 Б. Пауза и закрытие сохранили первый блок в 65 536 Б. Тот же профиль продолжил с этого смещения и после получения всего пакета показал две картинки. Обновление только данных прошло через три дельты базового состояния и три дельты установленного русского пакета. На R3/E0 у обоих изображений была новая ревизия. Через эту идентичность обслуживаются Windows-артефакты. Приёмка Linux использовала файловый каталог и нативную Linux-поставку.
+From a real Windows window, the client requested a Russian package sized 401,579 B. The pause and closure kept the first block of 65,536 B. The same profile continued from this shift and after receiving the entire package showed two pictures. The data update only went through three deltas of the base state and three deltas of the installed Russian package. On R3/E0, both images had a new revision. Through this identity, Windows artifacts are served. Linux Acceptance used the file directory and native Linux delivery.
 
-Затем Windows получила одним компонентом E1 и его helper, всего 1 693 603 Б. Launcher подтвердил запуск R3/E1. Оба нативных контрола показали Bitmap с теми же путями и временем записи, что и до замены EXE. Первый запуск облачных проверок со старым бинарником поставщика завершился таймаутом ответа. Описанный полный проход выполнен с `update_lab_provider` из проверяемой сборки и прежним UID выделенного профиля.
+Windows then received one component of the E1 and its helper, a total of 1,693,603 B. Launcher confirmed the launch of R3/E1. Both native controls showed Bitmap with the same paths and write times as before the replacement of the EXE. The first run of cloud checks with the old vendor binary ended with a response timeout `update_lab_provider` from the checked build and the former UID dedicated profile.
 
-После отключения диагностической трассировки и перезапуска systemd сервис сохранил UID. Проверенное устройство R3/E1 получило ответ «0 Б» и открылось на русском. Для unit подтверждены `enabled` и `active`.
+After disabling the diagnostic tracing and restarting the systemd service saved the UID. The tested R3/E1 device received the answer "0 B" and opened in Russian `enabled` and `active`.
 
-## Канон
+## canon
 
-GPT-6 Astra ultra проверил исходники в режиме чтения. Область — изменение UpdateLab, его сборка, издатель, helper, скрипты и оба настольных интерфейса. Номера соответствуют [30 обязательным правилам](../architecture/AppTraverse_Architecture_RU.md). Для правил 9, 12, 23, 24 и 28 действует явное поручение по UpdateLab в AGENTS.md.
+GPT-6 Astra ultra checked the source in read mode. The area is UpdateLab change, build, publisher, helper, scripts and both desktop interfaces [30 mandatory rules](../architecture/AppTraverse_Architecture.md). For Rules 9, 12, 23, 24 and 28, there is an express order for UpdateLab in AGENTS.md.
 
-| № | Вывод по исходникам |
+| № | Original inference |
 |---|---|
-| 1 | Дистиллятор задаёт обязательную прямую ссылку `ImageControl.image`. Helper и сессия собирают установленные разделы перед разрешением ссылки. |
-| 2 | Отсутствие обязательного helper и ошибка преобразования останавливают подготовку. Готовый вид публикуется после её успеха. |
-| 3 | Builder задаёт ревизию, JPEG, ссылку и область владения. Load читает постоянные поля объекта. |
-| 4 | Отсутствующий опциональный пакет, фоновая загрузка, пауза и неактивная локаль обрабатываются как состояния исполнения. |
-| 5 | Команды UI проходят через proxy и модель. Модель публикует готовый путь. Helper пишет производные файлы устройства. |
-| 6 | Ограничено. Отрисовка BMP принадлежит backend. Лаборатория сохраняет ручную Win32-раскладку и GTK boxes. Общий layout здесь не проверялся. |
-| 7 | Библиотечный слой независим от UpdateLab. Использованы существующие runtime, UI session и storage. |
-| 8 | Классы включены в единую регистрацию модели каждого исполняемого процесса. |
-| 9 | Явное расширение UpdateLab разрешает постоянный профиль и продолжение загрузки в Debug. |
-| 10 | Издатель собирает исходные данные. JPEG-декодирование линкуется в helper. Release, его импорты и link map в этом срезе не проверялись. |
-| 11 | USER, LOCAL и временные разделы используют обычный RamDomainStorage. |
-| 12 | Действует разрешённый для UpdateLab жизненный цикл сохранения загрузок и активаций. Bitmap находится вне переносимого USER. |
-| 13 | Слои, манифест размещения и пара исполняемых файлов используют штатную сериализацию. BMP является производным растровым форматом. |
-| 14 | Временный domain живёт до окончания обхода ссылок. Нативные ресурсы имеют явного владельца. |
-| 15 | ObjId и scopes сохраняются. Ссылку между разделами разрешает общий составленный граф. Общая матрица Clone вне объёма проверки. |
-| 16 | Builder помечает области поставки. Чтение изображения и запись BMP не изменяют канонический JPEG. |
-| 17 | Неустановленный русский пакет не материализуется. Временный domain helper освобождается по завершении. |
-| 18 | Существующая история Node и replay сохраняются. Обращение к кэшу не добавляет событий истории. |
-| 19 | Для изменения неприменимо. Время жизни HBITMAP/GdkPixbuf относится к представлению. |
-| 20 | Подготовка охватывает и установленные неактивные языки. Публикация показывает изображение выбранного языка. |
-| 21 | Ограничено. Существующий маршрут frame Event сохранён. Работа с мониторами, общей геометрией и mixed-DPI в эту проверку не входит. |
-| 22 | Безоконный и нативный режимы используют одну Session и публикацию модели. |
-| 23 | S1/prefab разрешён отдельным заданием на UpdateLab. Новые Image и ImageControl описаны в S0. |
-| 24 | Подготовка, обработка ошибок, докачка и откат предусмотрены поручением. Проверяются результаты реальных операций. |
-| 25 | Оба объекта и helper используются в работающем примере. |
-| 26 | Сохраняется C++20 и политика без RTTI/исключений. Локальные пути и handles отделены от переносимого состояния. Запуск на Windows 7 не проверялся. |
-| 27 | Сборка инкрементальная, Debug. |
-| 28 | Размещение ресурсов, кеш и доставка разрешены для примера UpdateLab. |
-| 29 | Результаты запусков учитываются отдельно от аудита исходников. |
-| 30 | Работа подготовлена в feature-ветке. Публикация проверенных изменений в main разрешена пользователем. |
+| 1 | The distiller provides a mandatory direct link `ImageControl.image`. Helper and session collect established sections before permission of the link. |
+| 2 | The absence of a mandatory helper and a conversion error stop the preparation, and the finished view is published after its success. |
+| 3 | Builder sets the audit, JPEG, reference, and domain. Load reads the object's permanent fields. |
+| 4 | The missing option packet, background load, pause, and inactive locale are treated as execution states. |
+| 5 | UI commands go through the proxy and the model. The model publishes the finished path. Helper writes the device's derivative files. |
+| 6 | Restricted. BMP rendering belongs to backend. The lab saves handheld Win32 layout and GTK boxes. The general layout has not been tested here. |
+| 7 | The library layer is independent of UpdateLab, using existing runtime, UI session and storage. |
+| 8 | Classes are included in a single model registration for each executable process. |
+| 9 | The explicit UpdateLab extension allows a permanent profile and continued download to Debug. |
+| 10 | The publisher collects the original data. JPEG decoding is linked in helper. Release, its imports and link map in this section were not checked. |
+| 11 | USER, LOCAL, and temporal partitions use regular RamDomainStorage. |
+| 12 | The download and activation lifecycle allowed for UpdateLab is valid. Bitmap is outside the portable USER. |
+| 13 | Layers, placement manifests, and a pair of executables use regular serialization. BMP is a derivative raster format. |
+| 14 | Temporary domains live until the end of link circumvention. Native resources have a clear owner. |
+| 15 | ObjId and scopes are saved. The link between the partitions is allowed by a common graph, a common Clone matrix outside the scope of the check. |
+| 16 | Builder tags delivery areas: Image reading and BMP writing do not change the canonical JPEG. |
+| 17 | The unspecified Russian package does not materialize; the temporary domain helper is released upon completion. |
+| 18 | The existing story of Node and replay is preserved. Cache appeal does not add to the story's events. |
+| 19 | The HBITMAP/GdkPixbuf lifetime refers to the presentation. |
+| 20 | Preparation also covers established inactive languages, and the publication shows an image of the selected language. |
+| 21 | The existing frame Event route is saved. Monitors, general geometry and mixed-DPI are not included in this test. |
+| 22 | Windowless and native modes use a single Session and model publication. |
+| 23 | S1/prefab is allowed by a separate task on UpdateLab. New Image and ImageControl are described in S0. |
+| 24 | Preparation, error handling, pumping and rollback are mandated, and the results of actual operations are checked. |
+| 25 | Both objects and the helper are used in a working example. |
+| 26 | C++20 and no RTTI/exclusion policy are saved. Local paths and handles are separated from the portable state. Windows 7 launch has not been verified. |
+| 27 | The assembly is incremental, Debug. |
+| 28 | Resource placement, cache, and delivery are permitted for the example of UpdateLab. |
+| 29 | The results of the launches are taken into account separately from the audit of the source. |
+| 30 | The work is prepared in the feature branch, the publication of verified changes to the main is authorized by the user. |

@@ -443,7 +443,7 @@ Build `:app:assembleDebug` and `:app:assembleDebugAndroidTest`, install both APK
 on the selected emulator, then run its instrumentation with an owned `profile`
 argument. The runner emits `HOST_UID` for a separate owned headless peer to join;
 after the peer receives its Unicode marker it replies with exactly
-`peer-reply Привет 🌍`. The orchestration sets font scale to 1.0 before launch,
+`peer-reply Hello  ⁇  peer-reply`. The orchestration sets font scale to 1.0 before launch,
 handles `REQUEST_ROTATION` (landscape) and `REQUEST_FONT_SCALE` (1.15), and restores
 the original system settings afterward. The test uses actual native widgets,
 Activity replacement and a delayed obsolete JNI teardown callback; it requires

@@ -1,205 +1,205 @@
-# Локальное состояние устройства и события окружения
+# Local state of device and environment events
 
-Контракт уточнён пользователем 16 ноября 2026 года. Windows WindowCatalog —
-первый потребитель; общие объекты и сравнение не зависят от Win32.
+The contract was updated by the user on November 16, 2026
+first consumer; common objects and comparisons are independent of Win32.
 
-## Хранение и перенос
+## Storage and transfer
 
-`ClientLocalState` — сохраняемый маркер корня локального графа. При дистилляции
-создаётся обычный объект с собственной областью владения `ObjectScope.root_id`.
-Его значения, исторические базы и Events используют ту же сериализацию слоёв
-`ObjId/ClassId/S`, что остальные объекты. Новые локальные Events получают область
-владельца через `CommitLocal`. Чисто runtime-объекты не становятся локальными
-сохраняемыми объектами: HWND/HMONITOR/HFONT, подписки и результаты layout не пишутся.
+`ClientLocalState` — A stored marker of the root of the local graph
+it creates an ordinary object with its own area of ownership `ObjectScope.root_id`.
+Its meanings, historical bases and Events use the same serialization of layers
+`ObjId/ClassId/S`, New local events get the area
+owner `CommitLocal`. Purely runtime objects don't become local
+stored objects: HWND/HMONITOR/HFONT, subscriptions and layout results are not written.
 
-`ClientLocalDomainStorage` направляет записи отмеченных графов в отдельный
-`RamDomainStorage`; `OverlayDomainStorage` по-прежнему применяет обычные правила
-USER/BACKING. Штатное сохранение записывает `<profile>/user.bin` для переносимых
-объектов и `<profile>/local/user.bin` для LOCAL. Это один формат объектного
-хранилища, а не собственный INI/JSON или checkpoint. Закрытие дочернего окна
-по-прежнему сохраняет только в RAM; диск записывается при завершении приложения.
-Ссылка на локальный корень остаётся в переносимом графе, его содержимое — в LOCAL.
-Исторический снимок каталога удерживает эту identity как live-reference, не
-встраивает старую копию локального состояния в свою историю.
+`ClientLocalDomainStorage` sends the records of the marked graphs to a separate
+`RamDomainStorage`; `OverlayDomainStorage` continue to apply the usual rules
+USER/BACKING.Staff Retention records `<profile>/user.bin` portable
+facilities `<profile>/local/user.bin` it's a single object format for LOCAL
+storage, not your own INI/JSON or checkpoint
+still saves only in RAM; the disk is written when the application is completed.
+The reference to the local root remains in the portable graph, its contents remain in the LOCAL.
+The historical directory snapshot holds this identity as a live-reference, not a live-reference
+incorporates an old copy of the local state into its history.
 
-При переносе модель обновляется всегда. Локальный граф можно передать как seed
-на новое устройство. `SeedClientLocalStorage` принимает seed только при отсутствии
-собственного графа назначения, целиком сохраняет существующий LOCAL и не смешивает
-снимки двух устройств. В Windows load-only сборке `--local-seed-dir <source-local>`
-подключает такой первоначальный seed. При имеющемся LOCAL источник даже не читается.
-После переноса устройство самостоятельно изменяет локальные объекты.
+When moving, the model is always updated. The local graph can be translated as seed
+to a new device. `SeedClientLocalStorage` takes seed only in the absence of
+its own destination graph, completely retains the existing LOCAL and does not mix
+photos of two devices in Windows load-only assembly `--local-seed-dir <source-local>`
+it plugs in this original seed. With the LOCAL available, the source doesn't even read.
+After the transfer, the device independently changes local objects.
 
-`UiDeviceState` содержит предпочтение Auto/Light/Dark и смягчения тёмной темы,
-последний снимок ОС, наблюдения окон и желаемое размещение. Предпочтения меняются
-через Proxy/Event/publication, изолированы по профилям, применяются ко всем окнам
-этого приложения. Существующий `%LOCALAPPDATA%/.../appearance.ini` больше не
-читается и не изменяется; автоматической миграции экспериментального формата нет.
+`UiDeviceState` contains a preference for Auto/Light/Dark and dark theme mitigation
+the latest OS image, window observations and desired placement
+via Proxy/Event/publication, isolated by profile, applied to all windows
+this appendix exists `%LOCALAPPDATA%/.../appearance.ini` no more
+it is readable and does not change; there is no automatic migration of the experimental format.
 
-## Снимок и события
+## Picture and events
 
-Снимок `UiDeviceEnvironment` содержит:
+Picture `UiDeviceEnvironment` contains:
 
-- системный DPI X/Y и масштаб текста в тысячных;
-- текущую системную тему, семантические цвета, High Contrast;
-- системный message font (имя, высота, вес, italic);
-- предпочтение уменьшения анимации, клавиатурные подсказки, системный флаг
-  screenreader; последний является подсказкой ОС, не проверкой наличия читателя;
-- признаки поддержанных настроек: отсутствие API отличается от выключенной настройки;
-- активные логические экраны: ключ, границы и рабочая область в desktop pixels,
-  primary, ориентация и частота обновления. Количество выводится из списка.
+- system DPI X/Y and text scale in thousands;
+- current system theme, semantic colors, High Contrast
+- system message font (name, height, weight, italic);
+- preference to reduce animation, keyboard prompts, system flag
+  screenreader; the latter is a prompt of the OS, not a check of the presence of the reader;
+- signs of supported settings: the absence of an API is different from the settings turned off;
+- active logic screens: key, boundaries, and workspace in desktop pixels
+  Primary, orientation and refresh rate. The number is removed from the list.
 
-Список сортируется по ключу: изменение порядка перечисления не создаёт Event.
-Сравниваются значения, а не названия пришедших Windows messages.
+The list is sorted by key: changing the order of the listing does not create an Event.
+Compare the values, not the names of Windows messages.
 
-При запуске Windows adapter считывает реальную ОС на UI thread. Model prepare
-сравнивает её с загруженным LOCAL **до первой публикации и создания окон**:
+When you start Windows adapter reads the real OS on UI thread. Model prepare
+compares it to a downloaded LOCAL **before the first publication and creation of windows**:
 
-- предыдущего снимка нет — `UiDeviceEnvironmentChangedEvent` с признаком
+- there's no previous picture — `UiDeviceEnvironmentChangedEvent` signified
   `kEnvironmentInitialized`, `had_previous=false`;
-- значения изменились — тот же Event с предыдущим/новым снимками, причиной
-  `kStartup` и маской DPI/displays/resolution/work-area/text/colors/accessibility;
-- всё совпало — Event и новая generation не создаются.
+- values have changed - the same Event with the previous / new pictures, the reason
+  `kStartup` dPI/displays/resolution/work-area/text/colors/accessibility mask
+- event and new generation are not created.
 
-Во время работы тот же путь использует причину `kSystemNotification`.
-`ObserveEnvironment` не меняет бизнес-состояние каталога или constraints.
-`UiWindowEnvironmentChangedEvent` отдельно описывает фактический монитор, DPI
-и геометрию конкретного окна по его ObjId, без сохранения HWND.
-Оконный DPI читается через optional `GetDpiForWindow`, на Win7 — системный DPI.
-Число DPI из одного окна никогда не считается DPI всех мониторов.
+While working, the same path uses the cause `kSystemNotification`.
+`ObserveEnvironment` it does not change the business status of the directory or the constraints.
+`UiWindowEnvironmentChangedEvent` describes the actual monitor, the DPI
+and the geometry of a particular window by its ObjId, without saving HWND.
+The DPI window can be read via optional `GetDpiForWindow`, on Win7 - system DPI.
+The number of DPIs from a single window is never considered the DPI of all monitors.
 
-## Разрешение размещения через Events
+## Accommodation permit through Events
 
-Для каждого окна отдельно сохраняются предпочитаемый и фактически выбранный
-экран. Windows сопоставляет GDI-имя с активной целью `QueryDisplayConfig` и
-читает её PnP-путь `monitorDevicePath` через `DisplayConfigGetDeviceInfo`.
-Для драйверов без такого пути адаптер ищет активный монитор через
-`EnumDisplayDevicesW(..., EDD_GET_DEVICE_INTERFACE_NAME)`. Для виртуального
-или RDP-экрана без PnP-пути используется ключ с префиксом `gdi:`.
-Это локальная identity подключения, не глобальный серийный номер: замена драйвера,
-порта или установки может дать другой ключ. Смена DISPLAY1/DISPLAY2 сама по себе
-не отменяет привязку при наличии PnP interface path.
+For each window, the preferred and actually selected windows are stored separately
+Windows maps a GDI name to an active target `QueryDisplayConfig` and
+reads her PnP path `monitorDevicePath` through `DisplayConfigGetDeviceInfo`.
+For drivers without such a path, the adapter looks for an active monitor through
+`EnumDisplayDevicesW(..., EDD_GET_DEVICE_INTERFACE_NAME)`. For the virtual
+or an RDP screen without a PnP path using a prefixed key `gdi:`.
+This is a local connection identity, not a global serial number: a driver replacement
+the change of the DISPLAY1/DISPLAY2 port or installation can give another key
+it does not cancel the binding if there is a PnP interface path.
 
-`ObserveEnvironment` после принятия снимка формирует
-`UiWindowMonitorResolvedEvent` для изменившихся разрешений размещения:
+`ObserveEnvironment` after taking the picture, it forms
+`UiWindowMonitorResolvedEvent` for changed accommodation permits:
 
-- `kFound`: предпочтительный экран существует, он выбран;
-- `kMissing`: экран исчез, выбран primary, либо первый доступный экран;
-- `kUnavailable`: экранов нет, применение размещения откладывается.
+- `kFound`: Preferred screen exists, it is selected;
+- `kMissing`: The screen is gone, the primary screen is selected, or the first screen available
+- `kUnavailable`: There are no screens, the application of placement is postponed.
 
-Изменение рабочей области/разрешения/DPI также выпускает новую ревизию запроса
-размещения. Replay применяет уже принятый выбор, не обращается к ОС и не создаёт
-вложенные Events. Если экран вернулся, новое событие возвращает окно на него.
-Автоматический fallback сохраняет первоначальное предпочтение. Законченное
-пользовательское перемещение (`WM_EXITSIZEMOVE`) или явный model frame request
-обновляет предпочтение; служебные `WM_WINDOWPOSCHANGED` сообщают только факты.
-Если во время отсутствия экрана B пользователь завершил перенос окна на C,
-возврат B сохраняет окно на C. Это предпочтение принадлежит конкретному окну.
-Закрытие дочернего окна сохраняет его размещение до следующего открытия.
-Команда удаления в Windows WindowCatalog удаляет локальные данные окна по его
-`ObjId`. Отложенное сообщение от прежнего HWND больше не может их воссоздать.
-При загрузке нового USER Windows строит список допустимых наблюдений по текущему
-составу каталога. Если в импортированном каталоге временно отсутствует окно,
-его предпочитаемый монитор, обычная геометрия и полноэкранный режим сохраняются
-в LOCAL. При возвращении того же `ObjId` окно использует эти данные с учётом
-актуального набора мониторов.
+Modification of Workspace/Permission/DPI also issues a new audit of the request
+replay applies the choice already made, does not address the OS and does not create
+if the screen returns, the new event returns the window to it.
+Automatic fallback retains original preference
+user displacement (`WM_EXITSIZEMOVE`) or an explicit model frame request
+updates preference; service preference `WM_WINDOWPOSCHANGED` they only report facts.
+If, during the absence of screen B, the user has completed the transfer of the window to C,
+the return of B saves the window to C. This preference belongs to the particular window.
+Closing the child window saves its placement until the next opening.
+The deletion command in Windows WindowCatalog deletes the local window data from its
+`ObjId`. A delayed message from the former HWND can no longer recreate them.
+When booting a new USER, Windows builds a list of valid observations on the current one
+if the imported catalogue temporarily lacks a window,
+its preferred monitor, conventional geometry and full-screen mode are retained
+at LOCAL, when you come back `ObjId` the window uses this data with consideration
+actual set of monitors.
 
-Размер и положение сохраняются в DIPs относительно рабочей области, без
-глобального offset прежнего desktop. Презентер применяет опубликованный выбор,
-получает реальный DPI целевого HWND, переводит DIPs в pixels и ограничивает окно
-доступной рабочей областью. Переполнение содержимого остаётся задачей общего
-layout engine/scrollbars. Наблюдение получившейся геометрии идёт обратно Event-ом
-и не превращает применение запроса в новое пользовательское перемещение.
-Наблюдения iconic/zoomed frames не перетирают нормальное размещение;
-сохранение maximized-состояния остаётся ранее отложенной отдельной возможностью.
+Size and position are retained in DIPs relative to the workspace, without
+the global offset of the previous desktop. The presenter applies the published selection,
+gets the real DPI of the target HWND, converts DIPs to pixels and limits the window
+the overflow of content remains a common task
+layout engine/scrollbars. Observation of the resulting geometry goes back
+and does not convert the application of the request into a new user migration.
+Observations of iconic/zoomed frames do not override normal placement
+preservation of the maximized state remains a previously deferred separate possibility.
 
-### Полноэкранное окно Windows WindowCatalog
+### Full-screen Windows WindowCatalog window
 
-Поставка Windows задаёт двуязычную кнопку в правом верхнем углу клиентской
-области. В обычном режиме над ней остаётся системный заголовок. Кнопка и F11
-переключают режим, Esc возвращает окно в обычное представление. На полном
-экране кнопка выхода остаётся видимой при прокрутке содержимого.
+Windows Delivery specifies a bilingual button in the upper right corner of the client
+in normal mode, the system header remains above it. Button and F11
+they switch the mode, Esc returns the window to the normal view
+the exit button remains visible when scrolling the content.
 
-Включённый режим хранится по `ObjId` окна в `CatalogUiState` через LOCAL Event.
-Windows применяет публикацию к HWND и использует полные границы выбранного
-монитора. Фактический монитор и DPI продолжают обновляться. Для выхода и
-восстановления модель хранит геометрию обычного окна относительно рабочей
-области. Стили HWND и `WINDOWPLACEMENT` действуют в текущем сеансе.
+The activated mode is stored by `ObjId` window `CatalogUiState` via the LOCAL Event.
+Windows applies publication to HWND and uses the full boundaries of the selected
+the actual monitor and the DPI continue to be updated
+recovery model stores the geometry of a normal window relative to the working window
+hWND styles and `WINDOWPLACEMENT` acting in the current session.
 
-### Полноэкранный режим Linux, Android и Web
+### Full-screen mode Linux, Android and Web
 
-Linux/GTK, Android и Web используют тот же `CatalogUiState`, ключ окна
-`ObjId` и LOCAL Event. Поставки задают локализованные команды и варианты
-раскладки основного окна. Команды меняют модель через proxy, а UI применяет
-результат публикации. Явное удаление очищает LOCAL окна. Импорт USER без
-этого окна сохраняет его LOCAL до возвращения того же `ObjId`.
+Linux/GTK, Android and Web use the same `CatalogUiState`, window key
+`ObjId` and LOCAL Event. Deliveries are set by localized commands and options
+the commands change the model via proxy, and the UI applies
+explicit deletion clears LOCAL windows
+this window saves it to LOCAL until the same window returns `ObjId`.
 
-- GTK передаёт менеджеру окон нативный запрос fullscreen на выбранном моделью
-  мониторе и использует обычное размещение при выходе. GTK сохраняет имя
-  выхода, если его предоставляет оконная система. При отсутствии имени
-  используются сведения о мониторе, а для одинаковых описаний — индекс
-  текущего перечисления. На Wayland позицию обычного окна выбирает композитор.
-- Android применяет immersive к активной странице и сохраняет доступ к меню
-  выхода. Back выводит эту страницу из fullscreen через тот же Event. Видимость
-  системных панелей в режиме разделённого экрана определяет Android.
-- Web разворачивает активную страницу во viewport вкладки. Кнопка выхода и
-  Escape используют тот же Event. Состояние восстанавливается после загрузки
-  страницы. Браузерный режим fullscreen уровня монитора не запрашивается.
-- Headless проверяет модель и публикацию для desktop и paged поставок с тем же
-  форматом хранения и с теми же ключами окон.
+- GTK transmits the native fullscreen request to the window manager on the selected model
+  monitor and uses normal placement when exiting. GTK retains the name
+  exit, if it is provided by the window system
+  information about the monitor is used, and for the same descriptions - an index
+  on Wayland, the composer chooses the position of the usual window.
+- Android applies immersive to the active page and saves access to the menu
+  back brings this page out of fullscreen through the same Event
+  system panels in split screen mode are determined by Android.
+- The Web deploys an active page in the viewport tab
+  Escape uses the same Event
+  browser mode fullscreen level monitor is not requested.
+- Headless checks model and publication for desktop and paged deliveries with the same
+  storage format and with the same window keys.
 
-## Геометрия desktop и логических поверхностей
+## Geometry of desktop and logical surfaces
 
-`frame_dip` использует геометрию конкретного вида presentation; между видами
-она не интерпретируется как одинаковый физический desktop frame. LOCAL не
-подменяет переносимый семантический запрос окна.
+`frame_dip` geometry of a particular kind of presentation; between species
+it is not interpreted as the same physical desktop frame
+it replaces the portable semantic request of the window.
 
-- Windows и Linux/GTK desktop сохраняют внешний frame окна, включая нативные
-  decorations, в DIPs относительно рабочей области выбранного монитора.
-  Клиентский viewport и измеренные control rectangles остаются runtime-данными.
-- Android сохраняет логический клиентский surface в Android dp: native pixels
-  делятся на `densityDpi / 160`. Это поверхность внутри Activity, без desktop
-  decorations и глобального положения; её origin равен `0,0`.
-- Web сохраняет логический клиентский surface в CSS pixels с origin `0,0`.
-  `devicePixelRatio`/DPI описывает среду и растеризацию, но не добавляет нативные
-  рамки и не превращает CSS viewport в физический внешний desktop frame.
+- Windows and Linux/GTK desktop retain external frames, including native windows
+  decorations, in DIPs relative to the workspace of the selected monitor.
+  Client viewport and measured control rectangles remain runtime data.
+- Android retains logical client surface in Android dp: native pixels
+  divide `densityDpi / 160`. This is the surface inside Activity, no desktop
+  decorations and global position; its origin is equal to `0,0`.
+- Web Stores Logical Client Surface in CSS Pixels with Origin `0,0`.
+  `devicePixelRatio`/DPI describes the environment and rasterization, but does not add native
+  cSS viewport is not a physical external desktop frame.
 
-Поэтому Android/Web не обещают desktop-перемещение или восстановление внешней
-рамки через такие наблюдения. Презентер каждого backend применяет свой явно
-заданный вид поверхности; перенос LOCAL допускается только как первоначальный
-seed и затем сравнивается с реальной средой устройства.
+Therefore, Android/Web does not promise desktop relocation or external recovery
+the representative of each backend applies his or her explicit
+predetermined surface view; LOCAL transfer is allowed only as initial
+seed and then compared to the actual environment of the device.
 
-Явный `RequestFrame` — команда представлению даже при совпадении аргументов
-с сохранёнными семантическими значениями: после локального native перемещения
-эта команда должна снова применить исходную цель. В этом случае persistent data
-и journal не изменяются, а runtime publication marker будит представление.
-Повторные одинаковые команды до одной публикации объединяются. Replay Apply
-восстанавливает данные и не создаёт новый native request или native feedback.
+Explicit `RequestFrame` — The command to present even when the arguments coincide
+with stored semantic values: after local native movement
+this command has to apply the original target again
+the journal does not change, and the runtime publication marker awakens the presentation.
+Repeated identical commands up to one publication are combined.Replay Apply
+it restores data and does not create new native request or native feedback.
 
-## Windows adapter и границы
+## Windows adapter and boundaries
 
-Используются `WM_SETTINGCHANGE`, `WM_THEMECHANGED`, `WM_SYSCOLORCHANGE`,
+Used `WM_SETTINGCHANGE`, `WM_THEMECHANGED`, `WM_SYSCOLORCHANGE`,
 `WM_DISPLAYCHANGE`, `WM_DEVICECHANGE`, `WM_POWERBROADCAST`, `WM_DPICHANGED`,
-а также существующие optional WinRT text/color subscriptions. Polling нет.
-Повторные одинаковые уведомления от нескольких окон подавляются сравнением
-снимков и модельным no-op. Метрики и отрисовка обновляются сразу на UI thread;
-для доступности текста не требуется ждать публикации. Сохранённые OS-факты —
-baseline сравнения, а не команда применить старые настройки к Windows.
-High Contrast сохраняет приоритет над выбранной темой.
+and existing optional WinRT text/color subscriptions.
+Repeated identical notifications from multiple windows are suppressed by comparison
+images and model no-op. Metrics and rendering are updated immediately on UI thread;
+you don't have to wait for the text to be available
+baseline comparison, not a command to apply the old settings to Windows.
+High Contrast retains priority over the chosen theme.
 
-Win7 путь использует User32/GDI/SPI; новые DPI/WinRT API загружаются динамически.
-Автоматическая раскладка не делегируется системным layout solvers.
-Нормальный Debug сохраняет политику fresh graph в отдельном `debug-run-*/user`;
-для восстановления нужно использовать load-only и тот же профиль/поставку.
-Прототип S0-only: прежние экспериментальные профили сохраняются отдельно,
-не мигрируются и не читаются новой несовместимой схемой.
+The Win7 path uses User32/GDI/SPI; the new DPI/WinRT APIs load dynamically.
+Automatic layout is not delegated by system layout solvers.
+Normal Debug keeps its fresh graph policy separate `debug-run-*/user`;
+for recovery, you need to use load-only and the same profile/delivery.
+Prototype S0-only: previous experimental profiles are stored separately
+they are not migrated or read by a new incompatible scheme.
 
-Проверки и реально исполненный объём:
+Inspections and actually executed volume:
 [Windows local environment validation](../validation/window-catalog-local-environment-2026-11-16.md).
 
-Документация API:
+API documentation:
 [EnumDisplayDevices](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaydevicesw),
 [QueryDisplayConfig](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-querydisplayconfig),
-[путь активной цели](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_target_device_name),
+[goal-track](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_target_device_name),
 [EnumDisplayMonitors](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaymonitors),
 [WM_DISPLAYCHANGE](https://learn.microsoft.com/en-us/windows/win32/gdi/wm-displaychange),
 [WM_DPICHANGED](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged).

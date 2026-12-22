@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
   root->SubmitPrivateJoin("host-id");CHECK(joins==1);
   view.in_room = true; view.text = "A\xF0\x9F\x98\x80\nB"; view.revision = 42;
   view.can_undo = true; view.can_redo = true;
-  view.carets = {{"remote-a", "Alice", 0, 2}, {"remote-b", "Борис", 2, 3}};
+  view.carets = {{"remote-a", "Alice", 0, 2}, {"remote-b", "Boris", 2, 3}};
   root->Accept(view);
   auto document = *std::find_if(root->texts.begin(), root->texts.end(), [](auto const& text) { return text->role == gui::kDocument; });
   CHECK(document->document.carets == view.carets && document->text == view.text);
