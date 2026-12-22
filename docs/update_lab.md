@@ -1,84 +1,84 @@
 # UpdateLab
 
-UpdateLab — автономный пример AppTraverse для Windows x64 и Linux x64. Одно нативное окно показывает перевод, список языков, доступные версии, пользовательскую заметку, клоны префаба и прогресс загрузки. За доставку состояния, переводов и исполняемого файла отвечает отдельный клиент Æther.
+UpdateLab is a standalone example of the AppTraverse for Windows x64 and Linux x64. One native window shows the translation, list of languages, available versions, user note, prefab clones and download progress. A separate Æther client is responsible for delivering state, translations and executable file.
 
-Это отдельный стенд из [канона дистрибуции](architecture/DistributionCanon.md).
-Его собственные точки запуска и изолированные профили демонстрируют условные
-E0/E1, слой S1, пробный запуск и локальные точки возврата. Обычные прототипы
-AppTraverse следуют контракту S0 с соответствующей поставкой и своими
-раздельными корнями USER и LOCAL.
+It's a separate stand from [canon](architecture/DistributionCanon.md).
+Its own launch points and isolated profiles demonstrate conditional
+E0/E1, S1 layer, trial launch and local return points
+AppTraverse follows the S0 contract with appropriate delivery and its
+separate roots of USER and LOCAL.
 
-## Простое приложение жизненного цикла для Windows и Linux
+## Simple Lifecycle Application for Windows and Linux
 
-В окне два языка и список версий. English входит в R0. При выборе русского клиент получает реальный пакет через Æther и добавляет искусственную задержку из расчёта 64 КиБ/с. Во время загрузки английский остаётся активным. После применения всего пакета одновременно переключаются текст, подписи и выбранный язык. При закрытии окна прогресс сохраняется и активная загрузка продолжается со следующего блока после запуска. Кнопка «Пауза» сохраняет подтверждённые блоки и меняется на «Продолжить». Явная пауза сохраняется при перезапуске.
+The window contains two languages and a list of versions. English is included in R0. When selecting Russian, the client receives the real package via Æther and adds an artificial delay at 64 KB/s. During downloading, English remains active. After using the entire package, the text, signatures and selected language are switched simultaneously. When the window is closed, progress is saved and active loading continues from the next block after launch. The pause button saves the confirmed blocks and changes to Continue.
 
-Во время скачивания доступны выбор языка, список версий и проверка обновлений. Проверка каталога идёт параллельно. Выбор другого языка или версии задаёт новую цель загрузки, а принятые блоки первой цели остаются в кеше.
+While downloading, language selection, version listing, and update verification are available; directory verification goes parallel; selecting another language or version sets a new download target, and the received blocks of the first target remain in the cache.
 
-Панель жизненного цикла открывается для именованного приложения (`--app`). На обеих платформах она показывает установленную версию, языки и выпуски, проверку и предложение обновления, действия для данных и исполняемого файла, прогресс с паузой и статус. Классический режим показывает также переносимую заметку, клоны префаба, скорость соединения, импорт и экспорт USER, пробный сбой. В классическом режиме загрузку тоже можно приостановить.
+The life cycle panel is opened for the named application (`--app`). On both platforms, it shows the installed version, languages and releases, check and offer updates, actions for data and executable file, pause progress and status. Classic mode also shows portable note, prefab clones, connection speed, import and export of USER, trial failure.
 
 ```powershell
 ./tools/build_update_lab.ps1 -BuildDirectory build/win-lifecycle -BuildOnly
 ./tools/start_update_lifecycle.ps1 -Provider $ProviderUid -App lifecycle-pause-demo
 ```
 
-Скрипт устанавливает полный локальный R0/E0 при первом запуске. Следующие запуски открывают состояние того же устройства. Укажите `-DeviceRoot` для отдельной установки или `-App lifecycle-demo-alt` для второго приложения.
+The script sets a full local R0/E0 on the first run. The next run opens the state of the same device `-DeviceRoot` for a separate installation or `-App lifecycle-demo-alt` for the second annex.
 
-- **Версия** переключает на новый выпуск по прямым дельтам. В списке также видны доступные локальные точки возврата. Если выпуску нужен другой EXE, приложение перезапускается через launcher.
-- **Проверить обновления** запрашивает у сервиса актуальную версию. На R0 основной каталог предлагает R3/E1 и показывает оставшийся объём для каждого режима.
-- **Обновить только .bin** применяет цепочку native-состояний и дельты уже установленных языков, сохраняя работающий E0. После R0→R3 в окне отображается R3/E0. Данные всех четырёх демовыпусков совместимы с E0 и E1.
-- **Обновить с EXE** применяет то же целевое состояние и заменяет приложение через пробный запуск. При сбое сохраняется предыдущая рабочая установка. Если состояние уже R3, этот режим получает только E1.
+- **Version** it switches to a new release via direct deltas, and the list also shows the available local return points, and if the release needs a different EXE, the application restarts through the launcher.
+- **Check for updates** in R0, the main directory offers R3/E1 and shows the remaining volume for each mode.
+- **Update only .bin** it uses a chain of native states and a delta of already established languages, keeping E0 running. After R0→R3, the window displays R3/E0. The data from all four demo releases are compatible with E0 and E1.
+- **Update with EXE** it uses the same target state and replaces the application through a trial run. If it fails, the previous operating system is saved. If the state is already R3, this mode receives only E1.
 
-Параметр `-Provider` принимает UID Æther, который сообщает оператор сервиса. В запрос входят ID приложения и ID компонента. [Результаты проверки 23 ноября](validation/update-lab-lifecycle-2026-11-23.md).
+Parameter `-Provider` receives the UID Æther, which informs the service operator, the request includes the application ID and the component ID. [Results of the inspection on November 23](validation/update-lab-lifecycle-2026-11-23.md).
 
-## Размещение состояния и Bitmap-кэш
+## Status placement and Bitmap cache
 
-Пример `lifecycle-artwork` показывает две картинки. Первая доступна сразу после установки. Вторая появляется вместе с русским переводом после докачки. Пиксели можно восстановить на устройстве без обращения к сервису, пока установлены соответствующие исходники.
+Example `lifecycle-artwork` it shows two pictures. The first one is available immediately after installation. The second one appears along with the Russian translation after pumping. The pixels can be restored on the device without reference to the service, while the corresponding source codes are installed.
 
-| Решение при дистилляции | Что получает устройство |
+| Distillation solution | What the device gets |
 | --- | --- |
-| `Embedded` | Слои выбранного корня включаются в приложение и в его инструмент подготовки кэша. В примере это небольшой неизменный объект начальной поставки. |
-| `InstallFile` | Слои входят в обязательный `images/Rn/supply.bin`. Это размещение по умолчанию в варианте с кэшем. Там находятся английский текст, основной контрол и его JPEG. |
-| `Download` | Слои попадают в именованный компонент. В русском пакете вместе с переводом приходят второй контрол и его JPEG. Уже установленный пакет обновляется соседними дельтами. |
+| `Embedded` | The layers of the selected root are incorporated into the application and its cache preparation tool, and in the example, this is a small, immutable initial delivery object. |
+| `InstallFile` | Compulsory layers `images/Rn/supply.bin`. This is the default placement in the cache version. There's the English text, the main control, and its JPEG. |
+| `Download` | The layers fall into the named component. In the Russian package, the second control and its JPEG come along with the translation. The already installed package is updated by neighboring deltas. |
 
-Правило назначается корню владения по ObjId. Объекты его области и все их слои ClassId/S сохраняют свои адреса. Сама ссылка находится в месте использования — `ImageControl.image` указывает прямо на `Image`. Издатель сохраняет таблицу размещения корней выпуска в `placement.bin`. [Дистилляция примера](../examples/update_lab/supply_builder.cpp)
+The rule is assigned to the root of ownership by ObjId. The objects of its area and all their layers of ClassId/S retain their addresses — `ImageControl.image` pointer `Image`. The publisher maintains a table of the placement of the roots of the output in `placement.bin`. [Distillation of an example](../examples/update_lab/supply_builder.cpp)
 
-Для каждого E поставляется отдельный `update_lab_bitmap_cache` (`.exe` на Windows). Он открывает модель с тем же набором классов, получает точный инвентарь устанавливаемой версии, проходит по объектам установленной части графа и разрешает ссылки на изображения. На Windows JPEG читает WIC, на Linux — GdkPixbuf. Окно получает путь к готовому Bitmap через публикацию модели. Один и тот же helper можно вызвать вручную для пересборки кэша конкретного профиля.
+A separate E is provided for each E `update_lab_bitmap_cache` (`.exe` it opens the model with the same set of classes, gets the exact inventory of the version it installs, goes through the objects of the installed part of the graph and allows links to images. On Windows, JPEG reads WIC, on Linux, GdkPixbuf. The window gets to the finished Bitmap through the publication of the model. The same helper can be called manually to reassemble the cache of a specific profile.
 
 ```powershell
 ./tools/build_update_lab.ps1 -BuildDirectory build/win-lifecycle -BuildOnly
 ./tools/start_update_lifecycle.ps1 -App lifecycle-artwork -BitmapCache -Provider $ProviderUid
-# Для установленного E0
+# For the installed E0
 $device = Join-Path $env:LOCALAPPDATA 'AppTraverse/LifecycleDemo/app-lifecycle-artwork-bitmap-cache'
 $installation = Join-Path $device 'installation'
 $deviceProfile = Join-Path $device 'profile'
 & "$installation/slots/E0/update_lab_bitmap_cache.exe" --profile $deviceProfile --descriptor "$deviceProfile/local/installed.bin"
 ```
 
-Ключ состоит из ObjId исходного изображения, его ревизии, версии рецепта и профиля результата. В этом примере профиль — платформа и формат BGRA32. Кэш находится в `profile/local/bitmap-cache-v1/<platform>/bgra32-native/<ObjId>-r<revision>.bmp`. При изменении рецепта конвертер и приложение получают новую версию ключа. Изменение перевода или переход на другой E с тем же рецептом позволяет использовать прежний Bitmap. USER переносит выбранный язык и пользовательские данные. Целевое устройство готовит собственный кэш.
+The key consists of the ObjId of the original image, its revision, the recipe version and the result profile. In this example, the profile is the BGRA32 platform and format `profile/local/bitmap-cache-v1/<platform>/bgra32-native/<ObjId>-r<revision>.bmp`. When you change a recipe, the converter and the application get a new version of the key. Changing the translation or switching to another E with the same recipe allows you to use the old Bitmap. USER transfers the selected language and user data. The target device prepares its own cache.
 
-| Действие | Ожидаемый результат при исходно пустом кэше |
+| Action | Expected result with an initially empty cache |
 | --- | --- |
-| Установить R0 | Готов один Bitmap для основной картинки. |
-| Скачать русский на R0 | Добавляется один Bitmap. Окно одновременно публикует русский текст и картинку. |
-| Перейти на R1 | Меняется текст. Оба ранее собранных Bitmap используются повторно. |
-| Перейти на R2 | Меняется JPEG основной картинки. Создаётся её следующая ревизия. |
-| Перейти на R3 с установленным русским | Обновляется JPEG русского пакета, в том числе когда выбран английский. |
-| Вернуться на R0 | Окно снова использует Bitmap предыдущих ревизий. |
+| Install R0 | One Bitmap is ready for the main picture. |
+| Download Russian on R0 | One Bitmap is added, and the window simultaneously publishes Russian text and a picture. |
+| Go to R1 | The text changes. Both previously assembled Bitmaps are reused. |
+| Go to R2 | The JPEG of the main image changes. The next revision is created. |
+| Switch to R3 with Russian installed | The JPEG of the Russian package is updated, including when English is selected. |
+| Return to R0 | The window uses Bitmap again from previous revisions. |
 
-Пара E0 и E1 в примере использует один рецепт. Издатель проверяет, что для совместимых выпусков раздел Embedded совпадает с входом сборки EXE. Изменить JPEG вместе с его ревизией можно в `supply.bin` или загружаемом пакете. При изменении общего встроенного объекта требуется согласованная пересборка. Профиль результата и версия рецепта задаются в [коде кэша](../examples/update_lab/bitmap_cache.h). [Результаты проверок](validation/update-lab-bitmap-2026-11-28.md)
+The pair E0 and E1 in the example uses a single recipe. The publisher checks that for compatible releases, the Embedded section matches the EXE build input `supply.bin` if you change a common built-in object, you need to reassemble the result profile and the version of the recipe [cache](../examples/update_lab/bitmap_cache.h). [Results of the audits](validation/update-lab-bitmap-2026-11-28.md)
 
-## Запуск классического UpdateLab
+## The launch of the classic UpdateLab
 
-На Windows из корня репозитория, Visual Studio 2022/v143, Debug.
+On Windows from the root of the repository, Visual Studio 2022/v143, Debug.
 
 ```powershell
 ./tools/build_update_lab.ps1
 ./tools/start_update_lab.ps1 -InitialRelease 1
 ```
 
-Первый запуск ставит выбранную поставку из полного образа. Следующие запуски используют активный слот той же установки. По умолчанию клиент читает каталог и компоненты из `-StoreDirectory`. Укажите `-Provider <UID_Æther>` для сетевой доставки. Параметры `-Profile` и `-Installation` позволяют создать отдельное устройство.
+The first launch puts the selected delivery from the full image. The next launches use the active slot of the same setup. By default, the client reads the catalog and components from the same setup `-StoreDirectory`. Indicate `-Provider <UID_Æther>` for network delivery `-Profile` and `-Installation` it allows you to create a separate device.
 
-Для общей поставки сначала соберите Linux-бинарники в WSL, затем передайте их Windows-упаковщику.
+For general delivery, first assemble the Linux binaries in WSL, then hand them over to the Windows packer.
 
 ```sh
 bash tools/build_update_lab_linux.sh /home/nickc/update-lab-build
@@ -88,9 +88,9 @@ bash tools/build_update_lab_linux.sh /home/nickc/update-lab-build
 ./tools/build_update_lab.ps1 -LinuxBinaries '\\wsl.localhost\Ubuntu\home\nickc\update-lab-build\update-lab-package'
 ```
 
-Один клиент обслуживает обе платформы. Windows-скрипт пишет в `artifacts/update-lab/lzma1-releases`, Linux-скрипт — в `artifacts/update-lab/lzma1-releases-linux`. У Windows-скрипта есть параметры `-Store` и `-Through`, у Linux-скрипта путь переопределяет переменная `UPDATE_LAB_STORE`. Имена компонентов привязаны к версиям. Для пересобранного прототипа с другим содержимым под теми же номерами укажите новый каталог.
+One client serves both platforms. Windows script writes to `artifacts/update-lab/lzma1-releases`, Linux script - in `artifacts/update-lab/lzma1-releases-linux`. The Windows script has parameters `-Store` and `-Through`, In a Linux script, the path is overridden by a variable `UPDATE_LAB_STORE`. Component names are linked to versions. For a reassembled prototype with different content under the same numbers, enter a new catalog.
 
-Пример установки сразу на R3 с последующей работой через Æther.
+An example of installation directly on R3 followed by operation via Æther.
 
 ```sh
 ./artifacts/update-lab/lzma1-releases-linux/images/R3/linux-x64/update_lab_launcher \
@@ -98,26 +98,26 @@ bash tools/build_update_lab_linux.sh /home/nickc/update-lab-build
   --install /tmp/lab-install --profile /tmp/lab-profile --provider PROVIDER_UID
 ```
 
-Для проверки обновлений и догрузки из локального каталога замените `--provider PROVIDER_UID` на `--store ./artifacts/update-lab/lzma1-releases-linux`. Для установки достаточно каталога образа, launcher и полного исполняемого файла своей платформы. При передаче Linux-бинарников через Windows сохраните право запуска launcher (`chmod +x`). Launcher выставляет права установленному приложению.
+To check for updates and add-ons from the local directory, replace `--provider PROVIDER_UID` on `--store ./artifacts/update-lab/lzma1-releases-linux`. To install the image directory, the launcher and the full executable file of your platform are enough. When transferring Linux binaries through Windows, reserve the right to launch the launcher (`chmod +x`). Launcher grants rights to the installed application.
 
-Для ручной проверки начните с R0 в свежем профиле. Выберите русский, дождитесь переключения и вернитесь на English. Теперь выберите R3. После перезапуска у прежних клонов появится S1. Повторный выбор русского сработает без загрузки. Кнопка проверки сбоя запускает кандидата E2 и возвращает рабочую E1. Для проверки докачки выберите медленное соединение, начните первую загрузку Deutsch и закройте окно во время прогресса. Запустите приложение с тем же профилем.
+To manually check, start with R0 in a fresh profile. Select Russian, wait for the switch, and go back to English. Now select R3. After the restart, the old clones will have S1. Re-select Russian will work without download. The crash check button launches the E2 candidate and returns the working E1. To check the pump, select a slow connection, start the first Deutsch download, and close the window as you progress. Launch the application with the same profile.
 
-Чтобы воспроизвести появление обновления спустя время, опубликуйте тот же комплект бинарников с `-Through 1`, установите R1 и закройте приложение. Повторите публикацию в тот же `-Store` с `-Through 3`. При следующем старте R1 получит от работающего сервиса предложение R3/E1 и оставшийся объём загрузки.
+To reproduce the appearance of the update after a while, publish the same set of binaries with `-Through 1`, install R1 and close the application. Repeat the publication in the same `-Store` on `-Through 3`. At the next start, R1 will receive an R3/E1 offer from the service running and the remaining download volume.
 
-## Выпуски и состав дистилляции
+## Releases and composition of distillation
 
-| Поставка | Изменение | Исполняемый файл |
+| Delivery | Change of change | Executable file |
 | --- | --- | --- |
-| R0 | English встроен. Русский доступен по запросу | E0 |
-| R1 | Изменены английское и русское приветствия | E0 |
-| R2 | Добавлен загружаемый Deutsch | E0 |
-| R3 | Префаб получает TextObject/S1, обновлена русская строка готовности | E1 |
+| R0 | English built-in. Russian available on request | E0 |
+| R1 | English and Russian greetings changed | E0 |
+| R2 | Added downloadable Deutsch | E0 |
+| R3 | Prefab receives TextObject/S1, updated Russian line of readiness | E1 |
 
-E2 — отдельный намеренно неисправный кандидат для проверки отката. При выборе R0/R1 с активным Deutsch включается English. Неизменённые пользовательские клоны получают S1 штатной загрузкой через `Obj::origin_id()`. Их ObjId, пользовательский S0 и явный S1 override сохраняются при переходе назад и вперёд.
+E2 is a separate intentionally faulty candidate for rollback testing. When selecting R0/R1 with active Deutsch, English is turned on. Unmodified user clones receive S1 as a normal download via Deutsch `Obj::origin_id()`. Their ObjId, custom S0, and explicit S1 override are saved as you go back and forth.
 
-`DistillRelease` в `supply_builder.cpp` задаёт список загружаемых корней. Каждый `LocalizationState` хранит код и ссылки на отдельные `LocalizedString` со стабильными ObjId. Дистиллятор помещает корень и объекты его области владения в один раздел. Все корни без пометки остаются в полном встроенном состоянии. Адрес объекта и его слоёв одинаков в обоих случаях. Для видимого прогресса у загружаемых языков в демонстрационном графе есть стабильные 384 КиБ данных. Изменение одной строки порождает дельту соответствующего слоя.
+`DistillRelease` into `supply_builder.cpp` it gives you a list of downloadable roots `LocalizationState` stores code and links to individual `LocalizedString` the distiller puts the root and the objects of its domain in one partition. All the roots unmarked remain in full built-in state. The address of the object and its layers are the same in both cases. For visible progress, the downloaded languages in the demo graph have a stable 384 KiB of data. Changing one line generates a delta of the corresponding layer.
 
-Пример каталога сервиса, сокращённого до одной версии.
+An example of a service directory reduced to one version.
 
 ```text
 catalog.bin
@@ -148,44 +148,44 @@ images/
 fixtures/<platform>/broken.ats
 ```
 
-Каждый `images/Rn` самодостаточен для новой установки. В `full/` лежит по файлу на S-слой, в `full.ats` — то же базовое состояние для доставки одним файлом. Каталог `downloads/` содержит полную копию каждого опционального пакета этой версии. При обычной установке эти файлы остаются у поставщика. В `deltas/from-Rm/` помещаются соседние прямые переходы в Rn. `operations.bin` описывает удаления, tombstones и области владения для распакованного представления. Упакованная дельта содержит все эти данные внутри одного файла.
+Every day `images/Rn` self-sufficient for the new installation `full/` file on the S-layer, in `full.ats` — - the same basic state for single file delivery `downloads/` it contains a full copy of every optional package of this version. In the normal installation, these files remain with the vendor `deltas/from-Rm/` neighboring direct transitions are placed in Rn. `operations.bin` describes deletions, tombstones, and domains for an unpacked view. A packaged delta contains all of that data within a single file.
 
-Полный PE или ELF лежит рядом с launcher. Его сжатая копия `update.ats` предназначена для сетевого обновления. В `telemetry/` упаковщик кладёт символы и предоставленные сборкой каталоги декодирования SDK. Их можно передать через `--<platform>-e<N>-symbols` и `--<platform>-e<N>-telemetry`. Эти файлы остаются у издателя при сетевом обновлении.
+The full PE or ELF lies next to the launcher `update.ats` it's designed for network updates `telemetry/` the packer puts the symbols and the SDK decoding directories provided by the assembly `--<platform>-e<N>-symbols` and `--<platform>-e<N>-telemetry`. These files remain with the publisher during network updates.
 
-`release.bin` описывает конкретный образ, его E, корни языков, ревизии и ID пакетов. Сервисный `catalog.bin` строится упаковщиком и публикуется атомарно после записи файлов. Клиент получает ответ на запрос к сервису. Сервис перечитывает каталог при запросе, поэтому уже запущенный поставщик видит допубликованные версии.
+`release.bin` describes a specific image, its E, language roots, revisions and packet IDs `catalog.bin` it's built by the packer and published atomically after the files are written, the customer gets a response to the service request, the service re-reads the directory when the request is made, so the already running vendor sees the pre-published versions.
 
-## Что приложение запрашивает у сервиса
+## What the application requests from the service
 
-При обычном старте устройство отправляет `resolve-update` через Æther. Запрос содержит платформу и профиль ресурсов, текущие R и E, точный ID установленного варианта, цель (последняя либо конкретная R), выбранный язык, установленные опциональные пакеты с ревизиями и уже принятые байты компонентов. Ответ содержит доступные версии для этой платформы, целевую R/E, ID исполняемого файла при замене, цепочки состояния и ресурсов, размеры компонентов, сумму и остаток байтов полезной нагрузки. Служебный трафик Æther в оценку не входит.
+At a normal start, the device sends `resolve-update` the query contains the platform and resource profile, the current R and E, the exact ID of the installed variant, the purpose (last or specific R), the selected language, the optional packages with revisions installed and the components bytes already received. The answer contains the available versions for this platform, the target R / E, the ID of the executable file when replaced, the status and resource chains, the size of components, the amount and the balance of bytes of the payload.
 
-Например, на R0/E0 пользователь скачал русский и вернулся на английский. Когда опубликована R3, в план входят следующие компоненты.
+For example, on R0/E0, the user downloaded Russian and returned to English. When R3 is published, the plan includes the following components.
 
-1. Три соседние дельты базового состояния R0→R1→R2→R3.
-2. Две дельты установленного русского. Первая меняет приветствие на переходе R0→R1. Вторая меняет строку готовности на переходе R2→R3. На R2 русские данные сохраняют ревизию 1.
-3. Один полный E1 целевой платформы. Deutsch останется доступен для отдельного запроса.
+1. Three adjacent deltas of the base state R0→R1→R2→R3.
+2. Two deltas of the installed Russian. The first changes the greeting at the transition R0→R1. The second changes the readiness bar at the transition R2→R3. On R2, the Russian data retains the revision 1.
+3. One full E1 target platform Deutsch will remain available for a separate query.
 
-При первом выборе нового языка сервис включает его полный пакет целевой версии. При переходе установленного ресурса во встроенное состояние используется новая база. Пропуск обязательной дельты даёт ошибку с её ID. Ответ при запуске показывает предложение в окне. Выбор строки версии применяет обновление. Параметр `--latest` применяет последнюю доступную версию из командной строки. После разрешения цель фиксируется на время закачки.
+When you first select a new language, the service includes the full package of the target version. When you transition the installed resource to the embedded state, a new base is used. When you skip the mandatory delta, you miss its ID. The response when you launch shows the sentence in the window. The choice of the version line applies the update `--latest` it uses the last version available from the command line, and once it's resolved, the target is fixed for upload time.
 
-## Состояние устройства
+## Status of device
 
-| Путь | Владелец и содержимое |
+| Pathway | Owner and contents |
 | --- | --- |
-| `profile/user.bin` | Native USER, активные R и язык, заметка, ObjId клонов и пользовательские слои |
-| `profile/local/user.bin` | Native LOCAL, имя устройства, положение и размер окна, ограничение скорости |
-| `profile/local/installed.bin` | Установленный образ и ревизии всех установленных опциональных ресурсов |
-| `profile/local/transfer/user.bin` | Native DownloadNode, намерение, прогресс, готовность и ошибка |
-| `profile/local/packages-lzma1/` | Полученные пакеты, восстановленные native-состояния (`*.native`), незавершённые файлы `.part` |
-| `profile/local/packages-lzma1/prepared-plan.bin` | Зафиксированный план для завершения активации и автономного пробного запуска |
-| `profile/local/download-identity/` | Идентичность клиента Æther устройства |
-| `installation/` | Журнал launcher, слоты EXE и снимок для отката |
+| `profile/user.bin` | Native USER, active R and language, note, ObjId clones and user layers |
+| `profile/local/user.bin` | Native LOCAL, device name, position and size of window, speed limit |
+| `profile/local/installed.bin` | Identified image and audit of all identified optional resources |
+| `profile/local/transfer/user.bin` | Native DownloadNode, Intent, Progress, Readiness, and Error |
+| `profile/local/packages-lzma1/` | Received packets, restored native states (`*.native`), incomplete files `.part` |
+| `profile/local/packages-lzma1/prepared-plan.bin` | A fixed plan to complete activation and standalone trial run |
+| `profile/local/download-identity/` | Client Identity of Æther Device |
+| `installation/` | Launcher magazine, EXE slots and rollback snapshot |
 
-Загрузка идёт в рабочем потоке. Прогресс, готовность и ошибка поступают в модель как Events объекта DownloadNode. Блок сначала записывается и сбрасывается на диск, затем сохраняется прогресс. При рестарте загрузчик усекает незакоммиченный хвост и продолжает с подтверждённой позиции. Старый текст остаётся виден во время загрузки. После готовности базы, всех установленных ресурсов и исполняемого файла модель сохраняет язык и R одним UserChanged и публикует готовый интерфейс. При прерывании между заменами файлов USER и локального инвентаря приложение завершает подготовленную активацию до первой публикации интерфейса.
+The download is in the workflow. Progress, readiness and error enter the model as Events of the DownloadNode object. The block is first written and reset to the disk, then progress is saved. When the startup is restarted, the bootloader truncates the uncommitted tail and continues from the confirmed position. The old text remains visible during the loading. Once the base, all installed resources and the executable file is ready, the model stores the language and R with one UserChanged and publishes the finished interface. When interrupted between replacements USER files and local inventory, the application completes the prepared activation before the first publication of the interface.
 
-При замене EXE launcher сохраняет USER, LOCAL и перечень установленных ресурсов. Кандидат запускается из другого слота и подтверждает исправность после применения состояния и потребления публикации UI. Сбой, таймаут или прерванный trial восстанавливают снимок и предыдущий слот. Кеш загруженных байтов остаётся на устройстве. Для ручного возврата launcher хранит идентификатор первого выпуска и состав ранее подтверждённых локальных установок в installation/release-history/. Возврат применяет сохранённую поставку и переносит совместимые текущие USER и LOCAL. Промежуточные выпуски в цепочке дельт сами по себе точек возврата не создают. Старый профиль без истории консервативно начинает историю с текущего выпуска.
+When replaced, the EXE launcher stores the USER, LOCAL and the list of installed resources. The candidate is launched from another slot and confirms serviceability after applying the state and consumption of the UI publication. Failure, timeout or interrupted trial restores the snapshot and the previous slot. The cache of downloaded bytes remains on the device. For manual return, the launcher stores the first release ID and the composition of previously confirmed local installations in the installation/release-history/. The return applies the stored delivery and transfers the compatible current USER and LOCAL. Intermediate releases do not start the return on the old release chain with the conservative release.
 
-Export и Import переносят один сжатый файл USER. Целевая установка сохраняет собственные настройки, идентичность, платформенный исполняемый файл и инвентарь ресурсов. Если для импортированных R и языка нужны компоненты, их получает клиент на целевом устройстве.
+Export and Import carry a single compressed USER file. The target setup stores its own settings, identity, platform executable, and resource inventory. If the imported R and language require components, the client receives them on the target device.
 
-## Упаковщик и проверки
+## Packer and inspections
 
 ```text
 update_lab_pack full user.bin 0 R0.full.ats
@@ -194,63 +194,63 @@ update_lab_pack apply before.bin R0-R1.delta.ats 0 after.bin
 update_lab_pack inspect R0-R1.delta.ats
 ```
 
-Команда `update_lab_pack publish` собирает каталоги слоёв, вычисляет прямые дельты между соседними R, сжимает содержимое и записывает `catalog.bin`. Обе сборочные команды из раздела запуска вызывают этот режим.
+Team team `update_lab_pack publish` it collects catalogs of layers, calculates straight deltas between neighboring Rs, compresses contents, and writes down `catalog.bin`. Both assembly commands from the launch section invoke this mode.
 
-Все полные состояния, дельты, языки и обновления EXE используют однопоточный энкодер LZMA1 из 7-Zip SDK. Выбран максимальный уровень 9 и максимальная длина быстрого поиска 273 байта. Энкодер уменьшает словарь под размер входа. После прежних 24 байт метаданных идут 5 байт параметров декодера и один raw-поток LZMA1 с маркером окончания. У пакета нет magic и контрольной суммы. Клиент применяет цепочку дельт к native-состоянию и сохраняет результат в локальном кеше. Максимальное сжатие на устройстве требуется только при явном экспорте USER. [Анализ компрессоров и размер декодера](update_lab_compression.md).
+All full states, deltas, languages and EXE updates use a single-threaded LZMA1 encoder from a 7-Zip SDK. Maximum level 9 is selected and maximum length of fast search is 273 bytes. Encoder reduces the vocabulary to the input size. After the previous 24 bytes of metadata, 5 bytes of decoder parameters and one raw stream of LZMA1 with an end marker. The package has no magic and checksum. The client applies the delta chain to the native state and saves the result in the local cache. After the previous 24 byte metadata, only the explicit export of the USER requires. [Compressor analysis and decoder size](update_lab_compression.md).
 
-**Совместимость стенда.** Публикация использует каталог формата 5 и протокол
-доставки 3. Прежние LZMA1-каталоги и клиенты без пресетов обслуживаются через
-объявленный путь совместимости. [Исторический переход стенда с Zstd](validation/update-lab-lzma1-2026-11-23.md).
+**Stand compatibility.** The publication uses a 5 format directory and protocol
+former LZMA1 directories and customers without presets are served through
+the declared path of compatibility. [Historic transition stand with Zstd](validation/update-lab-lzma1-2026-11-23.md).
 
 ```powershell
 python tools/convert_update_lab_user.py old-user.ats new-user.ats --packer build/win-update-lab/examples/update_lab/Debug/update_lab_pack.exe
 ```
 
-`update_lab_state_test` проверяет native-слои, соответствие дельт полному образу, поведение S1/origin, типизированные ленивые ссылки, replay и разрешение цепочек. `tools/test_update_lab.py` запускает полный сценарий на Windows и при запуске из Linux. Для проверки обмена USER из Windows укажите каталог уже собранных Linux-бинарников через `--linux-bin`. `tools/test_update_lab_cloud.py` проверяет доставку через реального Æther-клиента. Параметр `--native-smoke` упражняет реальные Win32/GTK-контролы и UI mirror. [Аудит и команды повторения](validation/update-lab-distribution-canon-2026-12-19.md)
+`update_lab_state_test` checks the native layers, the compliance of deltas to the full image, the behavior of S1/origin, typed lazy links, replay and resolution of chains. `tools/test_update_lab.py` it runs the full script on Windows and when you run from Linux. To check the exchange of USER from Windows, specify the catalog of already assembled Linux binaries through `--linux-bin`. `tools/test_update_lab_cloud.py` verifies delivery through a real Æther client `--native-smoke` exercise real Win32/GTK controls and UI mirror. [Audit and repetition commands](validation/update-lab-distribution-canon-2026-12-19.md)
 
-[Проверки LZMA1 на Windows/Linux](validation/update-lab-lzma1-2026-11-23.md). [Результаты предыдущей поставки](validation/update-lab-2026-11-22.md).
+[Check LZMA1 on Windows/Linux](validation/update-lab-lzma1-2026-11-23.md). [Results of previous delivery](validation/update-lab-2026-11-22.md).
 
 
-## Пресеты одной версии
+## Presets of one version
 
-Опция `--device-presets true` добавляет варианты в именованные образы с
-Bitmap-helper. В полном образе рядом с `release.bin` лежит `presets.bin`.
-Пакеты находятся под `presets/<имя>/texture.ats`. Сохраняются обычная ссылка
-`ImageControl.image` и идентичность `Image`. Основной JPEG вынесен в один из
-вариантов этой картинки. Изображение русского перевода остаётся частью пакета языка.
+Option `--device-presets true` adds variants to named images with
+Bitmap-helper in full image next to `release.bin` lay `presets.bin`.
+The packages are under `presets/<name>/texture.ats`. The usual reference is retained
+`ImageControl.image` identity `Image`. The main JPEG is placed in one of the
+the image of the Russian translation remains part of the language package.
 
-| Пресет | Вход на устройстве | Доступная детализация примера |
+| preset | Entrance on the device | Available detail of the example |
 | --- | --- | --- |
-| `full-source` | Исходный JPEG | До 240 px |
-| `compact-source` | JPEG с уменьшенным разрешением | До 96 px |
-| `ready-bc1` | Готовые блоки BC1 sRGB с mip-уровнями | До 96 px |
+| `full-source` | Original JPEG | Up to 240 px |
+| `compact-source` | JPEG with reduced resolution | To 96 px |
+| `ready-bc1` | Ready-made BC1 sRGB blocks with mip levels | To 96 px |
 
-Протокол v3 передаёт форматы, предел размера, предпочтение готового результата и
-детализацию пользователя. Каталог возвращает вариант и эффективные параметры.
-Во время докачки устройство держит закреплённый план. Между вариантами одной R
-меняется компонент текстуры. EXE и языки сохраняют свои ревизии. Изменившийся вариант
-той же линии можно обновить прямой дельтой от точной базы.
+The v3 protocol transmits formats, size limit, preference for the finished result, and
+the directory returns the variant and the effective parameters.
+During pumping, the device holds a fixed plan between variants of one R
+the texture component changes. EXE and languages keep their revisions
+the same line can be updated with a direct delta from the exact base.
 
-Кнопка детализации меняет предпочтение USER через Event. Снижение детализации
-из имеющихся данных готовится в фоне. Для повышения за пределы установленного
-источника клиент запрашивает совместимый вариант. Старое изображение остаётся
-видимым до публикации нового. Укажите `--texture-on-demand`, чтобы при удалённом
-локальном кэше открыть окно и подготовить его в рабочем потоке. Такой запуск и
-обычная подготовка при установке используют один EXE помощника.
+Detail button changes USER preference through Event.Decreased detail
+from the available data is prepared in the background
+the client requests a compatible version. The old image remains
+visible before the publication of the new `--texture-on-demand`, so that at the remote
+open the window and prepare it in the working stream
+the usual preparation for installation uses one EXE assistant.
 
-На Windows возможности определяются через D3D11, на Linux — через доступный
-контекст EGL/OpenGL. При отсутствии доступного аппаратного контекста клиент
-запрашивает переносимый JPEG. При выбранном BC1 помощник либо берёт готовые
-блоки из установленного компонента, либо готовит локальное состояние с блоками
-и mip-уровнями из JPEG. У UpdateLab Win32 и GTK показывают нативный Bitmap,
-который помощник готовит для предпросмотра.
-Для проверки разных профилей укажите `--texture-formats jpeg` или
+On Windows, capabilities are determined through D3D11, on Linux, through available options
+eGL/OpenGL context: In the absence of available hardware context, the client
+if the BC1 is selected, the assistant either takes the ready-made JPEG
+blocks from the installed component, or prepares a local state with blocks
+updateLab Win32 and GTK show native Bitmap
+which the assistant prepares for the preview.
+In order to check the different profiles `--texture-formats jpeg` or
 `--texture-formats jpeg,bc1`, `--texture-max-size`, `--texture-budget portable|prepared`
-и `--texture-quality auto|low|medium|high`.
+and `--texture-quality auto|low|medium|high`.
 
-## Публикация
+## Publication
 
-Скрипт издателя передаёт сборки через аутентифицированный HTTPS. Команды и формат
-запроса описаны в [руководстве интеграции](../services/update_lifecycle/README.md).
+Publisher script transmits assemblies via authenticated HTTPS. Commands and format
+requests are described in [integrationist](../services/update_lifecycle/README.md).
 
-[Результаты проверки пресетов и локального возврата](validation/update-lab-device-presets-2026-12-19.md).
+[Results of preset checks and local returns](validation/update-lab-device-presets-2026-12-19.md).

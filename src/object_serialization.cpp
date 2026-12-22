@@ -1268,7 +1268,7 @@ StructuralPresentationKeepalive CaptureStructuralPresentationKeepalive(
     keepalive.live_objects.push_back(std::move(held));
     Presenter* const presenter = AsPresenter(obj);
     if (presenter != nullptr && presenter->presentation_loaded) {
-      // Keep the Domain::Find Ptr as Obj вЂ” do not re-wrap through
+      // Keep the Domain::Find Ptr as Obj and do not re-wrap through
       // Ptr<Presenter>{Ptr<Obj>} with a separate static_cast path. ObjPtr
       // stores Ptr<Obj> in ObjectPtrBase; Presenter::ptr from Find is enough
       // for OnUnload while the keepalive still owns the Obj.

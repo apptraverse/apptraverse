@@ -39,7 +39,7 @@ final class SharedChatUi: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: join)], timeout: 180), .completed)
         join.tap()
         send(token + " phone-first")
-        visible(token + " Mac reply: Привет 🌍 你好")
+        visible(token + " Mac reply: Hello 🌍 你好")
         capture("iphone-unicode-delivery")
         XCTAssertTrue(app.scrollViews["chat.participants"].exists)
         visible("MacHost", timeout: 15); visible("iPhoneTest", timeout: 15)
@@ -75,7 +75,7 @@ final class LocalSharedChatUi: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "org.apptraverse.SharedNodeChat.ios.acceptance")
     private let hostID = "00000000-0000-4000-8000-000000000001"
     private let probe = "fixture keyboard message"
-    private let reply = "fixture peer: Здравствуйте 🌎 世界"
+    private let reply = "fixture peer: Greetings 🌎 世界"
     private let draft = "fixture unsent draft"
 
     override func setUp() {

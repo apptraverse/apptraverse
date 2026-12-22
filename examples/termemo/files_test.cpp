@@ -143,9 +143,9 @@ void TestLinksAndDuplicateIds(fs::path const& root) {
 }
 
 void TestUnicodeWorkspace(fs::path const& root) {
-  std::string const folder{"Отчёты"};
-  std::string const title{"Собрать 📁"};
-  std::string const text{"echo 'Пример ñ'\n"};
+  std::string const folder{"Reports 📁"};
+  std::string const title{"Build 📁"};
+  std::string const text{"echo 'Example ñ'\n"};
   Check(CreateFolder(root, "", folder).empty(), "create a UTF-8 folder");
   auto created = CreateCommand(root, folder, title, text, false);
   Check(created && created.value->relative_path.starts_with(folder + "/"),
@@ -155,7 +155,7 @@ void TestUnicodeWorkspace(fs::path const& root) {
         reopened.value->commands[0].title == title && reopened.value->commands[0].text == text,
         "read UTF-8 name and command without re-encoding");
 
-  auto const native = (root / fs::path{u8"Отчёты"}).generic_u8string();
+  auto const native = (root / fs::path{u8"Reports 📁"}).generic_u8string();
   auto absolute = WorkspacePathFromUtf8({reinterpret_cast<char const*>(native.data()), native.size()});
   Check(absolute && ReadWorkspace(*absolute.value), "convert and open an absolute UTF-8 workspace");
   Check(!WorkspacePathFromUtf8("relative/path") && !WorkspacePathFromUtf8("\xc0\x80"),

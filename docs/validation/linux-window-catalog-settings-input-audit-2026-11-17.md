@@ -7,7 +7,7 @@ GTK presentation boundary. This is not a new certification of all platforms,
 accessibility environments, unrelated applications or network functionality.
 
 The assigned Astra ultra auditor read `AGENTS.md`, all 30 mandatory rules in
-[Canon section 25](../architecture/AppTraverse_Architecture_RU.md), the
+[Canon section 25](../architecture/AppTraverse_Architecture.md), the
 [LOCAL contract](../architecture/ClientLocalEnvironment.md), changed source,
 analogous GTK call sites and the retained evidence identified below. Sol high
 owns implementation and tests; the coordinator owns builds and native operation.

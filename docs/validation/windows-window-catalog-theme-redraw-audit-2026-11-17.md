@@ -8,7 +8,7 @@ regression boundary. This is not a new audit of network, unrelated applications,
 other platform adapters or all possible environments.
 
 The assigned Astra ultra auditor read `AGENTS.md`, the 30 mandatory rules in
-[Canon §25](../architecture/AppTraverse_Architecture_RU.md), the LOCAL contract,
+[Canon §25](../architecture/AppTraverse_Architecture.md), the LOCAL contract,
 the changed source and relevant analogous call sites. Sol high owns all code and
 test changes. The auditor changed only this report and ran no builds or native
 tests, made no implementation edits and performed no commit, push or merge.

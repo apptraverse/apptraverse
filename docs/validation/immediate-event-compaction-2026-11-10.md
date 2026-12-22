@@ -1,4 +1,4 @@
-# Immediate application event compaction вЂ” 2026-11-10
+# Immediate application event compaction in  ⁇  2026-11-10
 
 Base: `2583867e7d297f7e00b2db2015ebe3a8516f278c`.
 

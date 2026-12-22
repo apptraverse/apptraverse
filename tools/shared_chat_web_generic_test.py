@@ -45,9 +45,9 @@ def main():
         client.wait_for_function('document.querySelector(\'[data-apptraverse-control-id="106"]\').value.includes("rapid-native-input")',timeout=60000)
         assert control(client,106).input_value().count('rapid-native-input')==1
         assert control(client,106).evaluate('(el)=>el.readOnly')
-        control(client,107).fill('button-message Привет 🌍');control(client,108).click();control(client,107).fill('new-draft')
+        control(client,107).fill('button-message Hello 🌍');control(client,108).click();control(client,107).fill('new-draft')
         host.wait_for_function('document.querySelector(\'[data-apptraverse-control-id="106"]\').value.includes("button-message")',timeout=60000)
-        assert 'Привет 🌍' in control(host,106).input_value()
+        assert 'Hello 🌍' in control(host,106).input_value()
         assert control(client,107).input_value()=='new-draft',(control(client,107).input_value(),control(client,107).evaluate('(el)=>document.activeElement===el'))
         assert control(client,107).evaluate('(el)=>document.activeElement===el')
         client_uid=control(client,101).input_value()

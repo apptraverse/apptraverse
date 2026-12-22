@@ -146,7 +146,7 @@ new owned dir `build/chat-a01-msvc-debug` without overrides.
 | Second `-Configure` same dir | exit 0; SCOPE_PATCH=already-applied |
 | model + protocol tests | UNIT_PASS exit 0 |
 | `build/chat-a01-model-only -NoAetherDemos` | BUILD_PASS exit 0; cache DEMOs=OFF |
-| Unicode+space `build/чат demo a01` model-only | BUILD_PASS exit 0 |
+| Unicode+space `build/chat demo a01` model-only | BUILD_PASS exit 0 |
 | Foreign sodium path | absent from A01 CMakeCache |
 
 ## Next

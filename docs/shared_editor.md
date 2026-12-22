@@ -1,28 +1,28 @@
-# Совместный редактор на SharedNode
+# Joint Editor on SharedNode
 
-Редактор — отдельный пример AppTraverse. Два участника открывают один текст, видят каретки с именами друг друга, пишут одновременно и продолжают работу после отключения сети. У каждого свой профиль устройства. Проверяемая единица выпуска — версия приложения вместе с состоянием, платформенным кодом и опубликованными для неё пакетами.
+The editor is a separate example of AppTraverse: two participants open the same text, see carriages with each other's names, write at the same time and continue to work after a network is turned off, each has its own device profile, the release unit being checked is the version of the application along with the state, the platform code and the packages published for it.
 
-## Запуск проверок
+## Initiation of inspections
 
-Включите `APPTRAVERSE_BUILD_SHARED_EDITOR=ON` и `BUILD_TESTING=ON` при конфигурации Debug. Цели `apptraverse_shared_editor_model_test` и `apptraverse_shared_editor_session_test` используют обычную библиотеку SharedNode. Для GUI и CLI также включите `APPTRAVERSE_BUILD_AETHER_LINK=ON`. На Windows для Visual Studio укажите и `-DCMAKE_BUILD_TYPE=Debug`, и `--config Debug`.
+Turn it on `APPTRAVERSE_BUILD_SHARED_EDITOR=ON` and `BUILD_TESTING=ON` in the Debug configuration `apptraverse_shared_editor_model_test` and `apptraverse_shared_editor_session_test` use the regular SharedNode library. For GUI and CLI, also turn on `APPTRAVERSE_BUILD_AETHER_LINK=ON`. On Windows for Visual Studio, specify and `-DCMAKE_BUILD_TYPE=Debug`, and `--config Debug`.
 
 ```sh
 cmake --build build/shared-editor --config Debug --target apptraverse_shared_editor_model_test apptraverse_shared_editor_session_test
 ctest --test-dir build/shared-editor -C Debug -R "^apptraverse_shared_editor_(model|session)_test$" --output-on-failure
 ```
 
-При явном выборе Objects source подготовьте **новую caller-owned копию** проверенной утилитой. Она читает Git object database существующего клона, архивирует выбранный commit в отдельный каталог и применяет текущую цепочку patch только там. Общий CPM source и прежние подготовленные деревья не изменяются:
+With an explicit choice of Objects source, prepare **new caller-owned copy** it reads the Git object database of an existing clone, archives the selected commit into a separate directory, and applies the current patch chain only there
 
 ```powershell
 python cmake/scripts/verify-aether-patch-chain.py `
   --source-git-dir C:/cpm/aether-objects/30ce/.git --variant default
-# $prepared — абсолютный путь tree из напечатанного каталога Evidence/result.json.
+# $prepared is the absolute tree path from the printed Evidence/result.json catalog.
 cmake -S . -B <your-build> "-DCPM_aether-objects_SOURCE=$prepared"
 ```
 
-Для Windows IPv4-minimum/x86 выберите `--variant x86` и Git object database с соответствующим pinned commit. Bash-вход `cmake/scripts/verify-aether-patch-chain.sh` принимает те же аргументы. Исторический `tools/build_update_lab.ps1 -ObjectsSource $prepared` сохраняется. Можно вместо CPM использовать `-DFETCHCONTENT_SOURCE_DIR_AETHER-OBJECTS=$prepared`; если заданы оба override, они должны указывать на один реальный каталог. Старое дерево без текущего RNG patch отклоняется до подключения зависимости; не исправляйте его или активный CPM source на месте.
+For Windows IPv4-minimum/x86, select `--variant x86` git object database with corresponding pinned commit `cmake/scripts/verify-aether-patch-chain.sh` he makes the same argument `tools/build_update_lab.ps1 -ObjectsSource $prepared` it can be used instead of CPM `-DFETCHCONTENT_SOURCE_DIR_AETHER-OBJECTS=$prepared`; if both override are given, they should point to one real-world directory: Old tree without current RNG patch is deflected until dependency is connected; do not fix it or active CPM source in place.
 
-Изолированная проверка обоих pins и overrides без конфигурации существующих build-каталогов:
+Isolated verification of both pins and overrides without configuration of existing build directories:
 
 ```powershell
 python cmake/scripts/test-aether-source-overrides.py `
@@ -30,73 +30,73 @@ python cmake/scripts/test-aether-source-overrides.py `
   --x86-source-git-dir C:/cpm/aether-objects/7a5b/.git
 ```
 
-9 декабря 2026 года на Windows x64 в Debug прошли проверки модели и сессии (CTest, 2/2). Сессия использует три реплики и настоящее нативное хранилище во временных каталогах. Сценарии включают именные каретки, одновременные изменения, запоздавший ввод, повтор пакета и холодное восстановление. В отдельном прогоне тест почтового ящика подтвердил доставку после перезапуска сервиса и отключения автора. На Linux x64 в WSL прошёл CTest модели. На физическом Android API 31 выполнен нативный тест модели для `armeabi-v7a`. Один WASM-тест модели выполнен в Node.js и в Chrome 158.0.8127.108. Эти проверки исполняют модель без редактора на экране.
+On December 9, 2026, Windows x64 in Debug underwent model and session checks (CTest, 2/2). Session uses three replicas and real native storage in temporary directories. Scenarios include named carriages, simultaneous changes, late input, package replay and cold recovery. In a separate run, the mailbox test confirmed delivery after restarting the service and disabling the author. Linux x64 in the WSL passed the CTest model. On the physical Android API 31, the native model test was performed for Android `armeabi-v7a`. One WASM model test was done in Node.js and Chrome 158.0.8127.108, and these tests are performed by a model without an editor on the screen.
 
-Для проверки настоящего интерфейса на Windows вспомогательная программа `apptraverse_shared_editor_legacy_fixture` записала 743-байтовый файл штатной схемы S0 с текстом `legacy 🌍`. Один и тот же файл открыли в четырёх независимых профилях. Добавили символ в настоящий контрол документа, нажали Undo и Redo и считали текст из контрола после каждого действия.
+To check the present interface on Windows an auxiliary program `apptraverse_shared_editor_legacy_fixture` recorded a 743-byte file of the standard S0 scheme with text `legacy 🌍`. They opened the same file in four independent profiles, added a character to the actual document control, pressed Undo and Redo, and counted the text from the control after each action.
 
-| Среда | Исполненный сценарий |
+| Wednesday | Executed scenario |
 | --- | --- |
-| Windows x64 | Нативный EDIT и обе кнопки. После обычного закрытия и повторного запуска сохранилась правка. |
-| Linux x64, GTK/X11 | Нативный ввод через X11, нажатия GTK-кнопок, проверка текста через AT-SPI. |
-| Android API 31, armeabi-v7a | Редактирование на физическом устройстве, обе кнопки, уход в фон, остановка процесса и холодное восстановление. В портретной ориентации на экране помещаются поля учётной записи и команды. |
-| Chrome, WebAssembly | Файл восстановлен из IndexedDB, текст введён в браузерный редактор, проверены обе кнопки. |
+| Windows x64 | Native EDIT and both buttons. After the usual closing and re-starting, the edits remained. |
+| Linux x64, GTK/X11 | Native input via X11, pressing GTK buttons, checking text through AT-SPI. |
+| Android API 31, armeabi-v7a | Editing on a physical device, both buttons, leaving in the background, stopping the process and cold recovery. In portrait orientation, the screen places the account fields and commands. |
+| Chrome, WebAssembly | The file is restored from IndexedDB, the text is entered into the browser editor, both buttons are checked. |
 
-Для этих четырёх прогонов не требовалась регистрация в облаке. Совместную доставку, полномочия сервиса и выпуск клиента проверяют отдельными сценариями ниже.
+These four runs did not require registration in the cloud. Shared delivery, service authority and customer release are verified in separate scenarios below.
 
-## Контракт документа
+## Contract of instrument
 
-Документ является SharedNode. Одна пользовательская замена оформляется одним Event с якорем начала, идентификаторами удаляемых элементов и вставленным текстом. Дистиллированное представление отправляет команды через proxy. Модель публикует новое значение, после чего UI mirror обновляет текст, каретки и доступность Undo/Redo. Собственное обновление native control не порождает вторую правку.
+The document is SharedNode. One custom replacement is made with a single Event with a start anchor, deleted item identifiers and pasted text. Distilled view sends commands via proxy. The model publishes a new value, after which the UI mirror updates the text, carriages and Undo/Redo availability. The native control update does not generate a second edit.
 
-В протоколе редактора позиция адресует элемент по ID операции и смещению внутри вставки. Удалённый элемент остаётся якорем. Для двух вставок в одну позицию нужен детерминированный порядок. Например, если в тексте `АБ` один участник удалил `А`, а другой вставил после неё `Х`, обе реплики должны показать `ХБ` при любом порядке доставки. Платформенный ввод переводит свои координаты в Unicode scalar values. Завершённая композиция IME даёт одну пользовательскую правку.
+In the editor's protocol, the position addresses the element by the operation ID and the displacement within the insert. The remote element remains the anchor. For two inserts in the same position, you need a deterministic order `AB` one participant deleted `Aah`, And the other one put it in after it `X`, both lines should show `CBB` the platform input translates its coordinates into Unicode scalar values. The completed IME composition yields one user edit.
 
-Undo и Redo изменяют видимость собственной операции автора через событие с её постоянным ID. У чужой вставки сохраняется якорь, даже когда автор отменил окружающий текст. Если два участника независимо удалили символ, отмена только одного удаления его не возвращает. Якорь каретки передаётся с именем и идентичностью участника. Просроченная информация о курсоре исчезает из представления. Курсор не попадает в историю отмены.
+Undo and Redo change the appearance of the author's own operation through an event with its permanent ID. The alien insert retains an anchor even when the author has canceled the surrounding text. If two participants independently deleted the symbol, canceling only one deletion does not return it. The carriage anchor is transmitted with the name and identity of the participant. The expired cursor information disappears from the view. The cursor does not fall into the cancellation history.
 
-## Устройство и сервисы
+## Device and services
 
-| Возможность | Действие и граница подтверждения |
+| Opportunity | Validity and Boundary of Confirmation |
 | --- | --- |
-| Аккаунты и доступ | Вход по паролю или Google привязывается к внутреннему аккаунту. Приглашение даёт право на конкретный документ. UID транспорта идентифицирует устройство. Для связи двух способов входа требуется подтверждённая привязка. |
-| Rendezvous и push | Rendezvous согласует прямой путь между онлайн-участниками. Push будит клиент или сообщает пользователю о доступных изменениях. Успешная доставка push ничего не меняет в журнале документа. |
-| Почтовый ящик Æther | Принимает адресованные операции, сохраняет их до получения и позволяет автору выключить устройство. Подтверждение записи в ящик и подтверждение сохранения операции репликой имеют отдельный смысл. Повтор после потери ответа имеет тот же ID. |
-| Постоянная пользовательская реплика | Пользователь запускает headless-экземпляр документа на своей машине. Вернувшийся участник передаёт свои неподтверждённые правки и получает пропущенные события или снимок с границей покрытия. Операции, которых в снимке нет, сохраняются. При позднем подключении снимок и новые события дают тот же результат, что полный обмен. |
-| Дистрибуция | Устройство сообщает appId, платформу, текущие R/E, установленные пакеты с ревизиями и подтверждённые диапазоны. Сервис возвращает план перехода и объём оставшейся загрузки. |
-| Телеметрия | У SDK Æther свой механизм выдачи по запросу его сервера. AppTraverse и редактор используют отдельные пространства имён, общий сервис приёма и каталоги декодирования точных сборок. В панели релизов достаточно числа установок, успешных запусков, отказов, откатов и времени последней принятой записи с фильтром по выпуску. |
-| Диагностика | Сервис принимает пакеты воспроизведения и запускает headless replay. Доступ к деталям случая и тексту документа отдельный от доступа к агрегатам панели. Сеть и отправка отчётов работают вне графа редактируемого документа. |
+| Accounts and access | Password login, or Google login, is linked to an internal account. Invitation entitles you to a specific document. Transport UID identifies the device. The two login modes require a validated link. |
+| Rendezvous and push | Rendezvous agrees a direct path between online contributors. Push wakes the customer up or informs the user of the changes available. Successful push delivery changes nothing in the document log. |
+| The Æther mailbox | Accepts the operations addressed, saves them until they are received, and allows the author to turn off the device. Confirming the entry in the box and confirming that the operation is saved with a replica have a separate meaning. Repeat after the response is lost has the same ID. |
+| Constant user replica | The user runs a headless copy of the document on his or her machine, and the returning participant submits his or her unconfirmed edits and receives a missed event or a snapshot with a coverage boundary. Operations that are not in the picture are saved. With late connection, the picture and new events produce the same result as a full exchange. |
+| Distribution | The device reports appId, platform, current R/E, installed revision packages, and confirmed ranges. The service returns the transition plan and the amount of download remaining. |
+| Telemetry | SDK Æther has its own on-demand issuing mechanism. AppTraverse and the editor use separate namespaces, a shared reception service, and exact build decoding directories. The release panel has enough setups, successful launches, failures, rollbacks, and the time of the last accepted entry with the release filter. |
+| Diagnostics | The service accepts playback packets and runs headless replay. Access to case details and document text is separate from access to panel aggregates. Networking and reporting work outside the editable document box. |
 
-## Захват сбоя
+## Failure capture
 
-Обычный модельный runtime сворачивает поддерживаемое событие сразу после Commit. У SharedNode дополнительно действуют обязательства синхронизации и подтверждённые границы checkpoint. Диагностический компонент должен наблюдать вход **до Apply**, отдельно от обоих механизмов. Изменение одного `max_events` на привязанном к runtime Node не обеспечивает аварийный захват. [Канон](architecture/AppTraverse_Architecture_RU.md) · [SharedNode](architecture/SharedNode.md)
+A regular runtime model folds a supported event immediately after Commit. SharedNode additionally has synchronization obligations and verified checkpoint boundaries **till**, It's different from both mechanisms `max_events` the runtime Node does not provide emergency capture. [canon](architecture/AppTraverse_Architecture.md) · [SharedNode](architecture/SharedNode.md)
 
-1. В режиме диагностики фиксируем согласованную исходную точку, ObjId, последовательность входов, выпуск R/E и точный идентификатор сборки. Пример размера окна — 128 входов. Новый checkpoint становится активным лишь после записи всех данных, необходимых для воспроизведения оставшегося хвоста.
-2. Перед применением тестируемого входа сохраняем его порядковый номер и содержимое. После применения отмечаем завершение. Для сбоя UI-модели сохраняем наблюдаемое состояние и UI-вход, например явно переданную ширину. Кнопка включает тестовое условие. Ошибка возникает в логике при обработке этого условия.
-3. После перезапуска локальная очередь отправляет готовый пакет с постоянным ID. Потеря связи или ACK оставляет пакет на устройстве. Сервис сохраняет его один раз. Незавершённый вход обозначает прерванную обработку. Причину устанавливает воспроизведение или отдельное свидетельство сбоя.
-4. Воспроизведение использует архив соответствующей поставки и уже полученные внешние результаты. Критерий для тестового сбоя — тот же вход, слой логики и точка отказа. Отправка отчёта не записывается в его собственный дамп.
+1. In Diagnostic Mode, we capture the agreed starting point, ObjId, input sequence, R/E release, and exact build identifier. A window size example is 128 inputs. A new checkpoint becomes active only after recording all the data needed to reproduce the remaining tail.
+2. Before applying the test input, save its sequence number and contents. After applying, mark the end. To fail the UI model, store the observed state and the UI input, such as an explicitly transmitted width. The button turns on the test condition. The error occurs in logic when processing this condition.
+3. After restarting, the local queue sends the finished packet with a permanent ID. Loss of communication or ACK leaves the packet on the device. The service saves it once. Uncompleted input indicates interrupted processing. The cause is determined by playback or a separate malfunction certificate.
+4. The playback uses the corresponding delivery archive and the external results already obtained. The criterion for a test failure is the same input, the logic layer and the point of failure. The report is not sent to its own dump.
 
-## Разработка и выпуск
+## Development and production
 
-| Релиз | Изменение | Приёмочный сценарий |
+| Release | Change of change | Acceptance scenario |
 | --- | --- | --- |
-| R0 / E0 | Одно окно, совместный текст, имена над каретками, Undo/Redo. Английский в поставке, русский по запросу. | Два независимых устройства редактируют одновременно. Во время медленной загрузки русского можно печатать и поставить загрузку на паузу. После перезапуска язык переключается только при готовности всего пакета. |
-| R1 / E0 | Третьим языком становится загружаемый немецкий. | Он появляется в списке после обновления состояния. До выбора немецкого устройство получает только описание. Пользователь с установленным русским получает его дельту, если русский изменился. |
-| R2 / E1 | Новый код, иконка приложения и логотип в окне. Объект контрола ссылается на изображение. | Установщик готовит локальный Bitmap-кэш. Отдельно проверяем чистую установку R2, переход R0 → R1 → R2, изменение префаба S1 у клона и возврат на предыдущий выпуск. |
+| R0 / E0 | One window, joint text, names above carriages, Undo/Redo. English in delivery, Russian on request. | Two independent devices edit at the same time. During slow loading of Russian, you can type and pause the download. After restarting, the language switches only when the entire package is ready. |
+| R1 / E0 | The third language is downloadable German. | It appears on the list after the status update. Before selecting a German device receives only a description. A user with Russian installed receives its delta if the Russian has changed. |
+| R2 / E1 | A new code, an app icon and a logo in the window. The object of control references the image. | The installer prepares a local Bitmap cache. Separately check the clean installation of R2, the transition R0 → R1 → R2, the change of the prefab S1 at the clone and the return to the previous release. |
 
-Издатель готовит неизменяемый комплект один раз. В скрипте `publish_shared_editor.ps1` настольная машина передаёт артефакты по SSH. На сервере `shared_editor_pack` строит полный образ каждой R, сжимает пакеты LZMA1, вычисляет прямые и обратные соседние дельты и последним публикует каталог. Устройства запрашивают обновления через клиент Æther. В приёмке Windows отдельно проверяются переход на том же E, замена E и возврат к рабочему слоту при отсутствии подтверждения запуска. [Скрипт поставки](../tools/shared_editor_release.md) · [Протокол UpdateLab](update_lab.md)
+The publisher prepares an immutable set once `publish_shared_editor.ps1` the desktop machine transmits the artifacts over SSH `shared_editor_pack` builds a full image of each R, compresses LZMA1 packets, calculates the forward and reverse adjacent deltas, and publishes the directory last. Devices request updates through the Æther client. Windows receives separate checks for switching to the same E, replacing E, and returning to the working slot in the absence of startup confirmation. [Script of delivery](../tools/shared_editor_release.md) · [UpdateLab Protocol](update_lab.md)
 
-### Настройка сервисов из CLI
+### Setting up services from CLI
 
-Для настольной Windows-сборки с включённым SDK цели `shared_editor_push_cli` и `shared_editor_authority_cli` дают две программы в `examples/shared_editor/Debug` каталога сборки. Вторая выполняет те же команды, что `simplenote_cli` на тестовом сервере. Обе программы принимают пароль из терминала, stdin или закрытого файла. Для клиента аккаунтов параметр `--password-file` или `--password-stdin` указывается перед UID сервиса.
+For desktop Windows build with SDK enabled targets `shared_editor_push_cli` and `shared_editor_authority_cli` give two programs in `examples/shared_editor/Debug` the second one executes the same commands as the `simplenote_cli` both programs accept a password from a terminal, a stdin, or a closed file `--password-file` or `--password-stdin` it is indicated before the UID service.
 
-Windows authority CLI включает общий encoder/client для `distribution-publish`, `distribution-manifest`, `distribution-select` и `distribution-rollback`. Проверка help и закрытого ввода без сетевого контекста: `services/release_diagnostics/test_private_cli_windows.ps1 -Executable build/shared-editor-network/examples/shared_editor/Debug/shared_editor_authority_cli.exe`. На Windows x64 Debug 10 декабря 2026 года она прошла: owner-only файл/stdin принимаются; публичный ACL, пустой ввод и конфликтующие флаги отвергаются без вывода пароля. Это проверка локального CLI, а не свидетельство сетевой публикации.
+Windows authority CLI includes a common encoder/client `distribution-publish`, `distribution-manifest`, `distribution-select` and `distribution-rollback`. Check help and closed input without network context: `services/release_diagnostics/test_private_cli_windows.ps1 -Executable build/shared-editor-network/examples/shared_editor/Debug/shared_editor_authority_cli.exe`. On Windows x64 Debug, December 10, 2026, it passed: owner-only file/stdin accepted; public ACL, blank input, and conflicting flags rejected without password output. This is a local CLI validation, not a network publication certificate.
 
-| Что настраиваем | Что передаёт владелец приложения | Что появляется при работе устройства |
+| What are we setting up | What the owner of the application transmits | What happens when the device works |
 | --- | --- | --- |
-| FCM | JSON сервисного аккаунта в push-сервис | Firebase выдаёт приложению токен установки. При ротации устройство заменяет прежний адрес. |
-| APNs | Team ID, Key ID и закрытый ключ в push-сервис | Apple возвращает токен устройства. Приложение передаёт его с темой и окружением доставки. |
-| Web Push | Пару VAPID и контакт в push-сервис | Браузер получает адрес подписки с согласия пользователя. |
-| Вход через Google | OAuth client ID отдельно для desktop и web в сервис аккаунтов | Сервис проверяет ID token и получает постоянный идентификатор пользователя из `iss` и `sub`. |
-| Регистрация устройства в Æther | Parent UID в настройки приложения | SDK регистрирует новую идентичность и сохраняет её в приватном профиле. |
+| FCM | JSON service account in push-service | Firebase gives the app an installation token, and when you rotate, the device replaces the previous address. |
+| APNs | Team ID, Key ID and private key in push service | Apple returns the device token. The app transmits it with the theme and delivery environment. |
+| Web Push | Pair VAPID and contact in push-service | The browser receives the subscription address with the consent of the user. |
+| Entry through Google | OAuth client ID separate for desktop and web to account service | The service checks the ID token and receives a permanent user ID from `iss` and `sub`. |
+| Registration of the device in Æther | Parent UID in the application settings | The SDK registers the new identity and stores it in a private profile. |
 
-У устройства, приложения и пользователя разные идентификаторы. Æther назначает устройству endpoint UID при регистрации. Владелец приложения может выбрать parent UID для новых установок. Для Google владелец указывает зарегистрированный OAuth client ID отдельно для desktop и Web. После входа сервис проверяет ID token и связывает внутреннюю учётную запись с парой `iss` и `sub`.
+Device, application and user have different identifiers. Æther assigns an endpoint UID to the device when registering. The owner of the application can choose a parent UID for new installations. For Google, the owner specifies the registered OAuth client ID separately for desktop and Web. After login, the service checks the ID token and links the internal account to the pair `iss` and `sub`.
 
 ```sh
 simplenote_cli "$ACCOUNT_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" google-set desktop "$GOOGLE_DESKTOP_CLIENT_ID"
@@ -104,46 +104,46 @@ simplenote_cli "$ACCOUNT_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" go
 simplenote_cli "$ACCOUNT_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" registration-export registration.json
 ```
 
-Для push владелец загружает в сервис учётные данные FCM, APNs или Web Push. Устройство отдельно регистрирует адрес доставки, полученный от SDK провайдера. Сервис проверяет право на эту операцию для конкретного приложения и UID отправителя. Пароль запрашивается в терминале. Для автоматизации оба значения можно передать через закрытые файлы. Команда статуса возвращает сведения о настройке без ключей. [Операции push и примеры](../services/push/SCOPED_DEPLOYMENT.md)
+To push, the owner uploads FCM, APNs, or Web Push credentials to the service. The device separately logs the delivery address received from the provider's SDK. The service verifies the right to do this for the specific application and the sender's UID. The password is requested at the terminal. To automate, both values can be transmitted through private files. The status command returns the configuration information without the keys. [Push operations and examples](../services/push/SCOPED_DEPLOYMENT.md)
 
 ```sh
 shared_editor_push_cli --operation configure --app shared-editor --profile "$ADMIN_PROFILE" --email "$OWNER_EMAIL" --accounts-service "$ACCOUNT_UID" --push-service "$PUSH_UID" --provider fcm --input-file "$FCM_CREDENTIAL_FILE"
 shared_editor_push_cli --operation register --identity gui --app shared-editor --profile "$DEVICE_PROFILE" --email "$USER_EMAIL" --accounts-service "$ACCOUNT_UID" --push-service "$PUSH_UID" --provider fcm --password-file "$PASSWORD_FILE" --input-stdin
 ```
 
-Второй вызов читает токен устройства из stdin, а пароль берёт из файла. Варианты ввода, ротация, экспорт публичного ключа сервиса аккаунтов и настройка доверия на push-сервисе описаны в инструкции. [Развёртывание push](../services/push/SCOPED_DEPLOYMENT.md) · [Настройка Google и регистрации](../services/release_diagnostics/README.md)
+The second call reads the device token from the stdin, and the password takes from the file. Options for entering, rotating, exporting the public key of the account service and setting trust on the push service are described in the instructions. [Push deployment](../services/push/SCOPED_DEPLOYMENT.md) · [Google Setup and Registration](../services/release_diagnostics/README.md)
 
-Для `register`, `remove` и `wake` параметр `--identity` обязателен: `gui` выбирает существующую identity графического редактора, `headless` — headless-редактора, `operator` — старого push CLI. Передайте тот же корень `--profile`, который использует редактор, и сначала закройте его. Нативное SDK хранится в `PROFILE/sdk`; `PROFILE/ui` — отдельное состояние UI. Административные операции по умолчанию сохраняют старую operator identity. Проверка `--operation check-profile --identity gui --profile PATH` показывает имя клиента и путь SDK и проверяет эксклюзивную блокировку, не регистрируя новый UID.
+For `register`, `remove` and `wake` parameter `--identity` mandatory: `gui` select the existing identity of the graphic editor, `headless` — - headless editor, `operator` — - old push CLI. Pass the same root `--profile`, which is used by the editor, and first close it.Native SDK is stored in `PROFILE/sdk`; `PROFILE/ui` — Administrative operations retain the old operator identity by default `--operation check-profile --identity gui --profile PATH` shows the client name and path of the SDK and checks for an exclusive lock without registering a new UID.
 
-### Панель и CLI
+### Panel and CLI
 
-В панели релизов выберите приложение, платформу и выпуск. Сводка показывает количества записей журнала, ошибок, предупреждений, измерений и источников за период. У записей без подтверждённой привязки к выпуску нет влияния на эти счётчики. Подробности получает нативный клиент Æther. Для сводки достаточно роли viewer, для подробностей требуется developer или owner. [Протокол и настройка](../services/release_diagnostics/README.md)
+In the release bar, select the application, platform and issue. The summary shows the number of log entries, errors, warnings, measurements and sources per period. The records without a confirmed release binding have no effect on these counters. The details are given to the native Æther client. The viewer role is enough to summarize, the developer or owner is required for details. [Protocol and configuration](../services/release_diagnostics/README.md)
 
 ```sh
 simplenote_cli "$RELEASE_SERVICE_UID" "$PRIVATE_PROFILE" shared-editor "$EMAIL" diagnostics windows r2
 simplenote_cli "$RELEASE_SERVICE_UID" "$PRIVATE_PROFILE" shared-editor "$EMAIL" logs windows r2 details.json
 ```
 
-При ручном запуске CLI запросит пароль со скрытым вводом. Для автоматизации передайте `--password-file` или `--password-stdin` перед UID. Также поддерживается `SIMPLENOTE_PASSWORD`. Второй вызов привязывает порции ответа к одному снимку журнала. Если снимок сменится в процессе чтения, клиент сообщит об ошибке.
+When you manually start, the CLI will ask for a password with hidden input `--password-file` or `--password-stdin` it's in front of the UID `SIMPLENOTE_PASSWORD`. The second call binds portions of the response to one photo of the magazine, so if the photo changes during reading, the client will report an error.
 
-Для постоянно включённой реплики один раз запустите редактор с отдельным профилем, войдите под учётной записью и примите именное приглашение в документ. После сохранения и выхода тот же профиль можно запустить в фоне. В режиме почтового сервиса отдельный процесс хранит адресованные пакеты до подтверждения устройства. Его UID передают участникам через `--mailbox`. [Реплика пользователя](../services/shared_editor_replica/README.md) · [Почтовый сервис](../services/shared_editor_mailbox/README.md)
+For a replica that's always on, run an editor with a separate profile once, log in to the account, and accept a name invitation to the document. After saving and exiting the same profile, you can run it in the background. In email mode, a separate process stores the addressed packets until the device is confirmed `--mailbox`. [Remark by the user](../services/shared_editor_replica/README.md) · [Postal service](../services/shared_editor_mailbox/README.md)
 
 ```sh
 shared_editor_headless --profile "$DEVICE_PROFILE" --replica-store "$REPLICA_DIR" --accounts "$ACCOUNTS_UID" --serve
 shared_editor_mailbox_headless --profile "$MAILBOX_PROFILE" --store "$QUEUE_DIR"
 ```
 
-## Матрица подтверждения
+## Confirmation matrix
 
-Сначала headless-проверки воспроизводят одинаковые события документа и UI-модели. Затем нативный тест проверяет маршрут ввода, отображение имени около реальной каретки, обновление после scroll/reflow, Undo/Redo и холодный старт. Локальное эхо видимо сразу. Запоздалое обновление каретки или текста не должно переносить редактирование в другую позицию.
+First, the headless checks reproduce the same events of the document and the UI model. Then the native test checks the input route, the display of the name near the real carriage, the update after scroll/reflow, Undo/Redo and cold start. The local echo is visible immediately. A belated update of the carriage or text should not transfer editing to another position.
 
-| Платформа | Обязательное наблюдение |
+| Platform | Mandatory surveillance |
 | --- | --- |
-| Windows | Два профиля, ввод в нативное окно, остановка процесса, замена EXE и пробный запуск. |
-| Linux | GTK в настоящей графической сессии, холодный старт и перенос USER при существующем LOCAL. |
-| macOS | SwiftUI, отдельно закрытие окна и завершение процесса, повторный запуск. |
-| iOS/iPadOS | SwiftUI, переход в фон, остановка и повторный запуск, штатная установка новой сборки. |
-| Android | Нативный ввод, пересоздание Activity, холодный процесс и обновление пакета с сохранением профиля. |
-| Web | Два независимых браузерных профиля, скрытие вкладки, завершённая запись IndexedDB и повторное открытие той же origin. Код обновляется как поставка веб-приложения. |
+| Windows | Two profiles, enter into the native window, stop the process, replace the EXE and test run. |
+| Linux | GTK in the present graphics session, cold start and USER transfer with the existing LOCAL. |
+| macOS | SwiftUI, separately closing the window and completing the process, restarting. |
+| iOS/iPadOS | SwiftUI, transition to the background, stop and restart, standard installation of the new assembly. |
+| Android | Native input, Activity re-creation, cold process, and package updates with profile saving. |
+| Web | Two independent browser profiles, tab hiding, completed IndexedDB entry, and reopening the same origin.The code is updated as delivery of a web application. |
 
-Сквозной тест начинается с двух устройств на R0. Первое отправляет офлайн-правку и выключается. Второе переходит на R2, получает правку, отвечает и проходит откат. После следующего подключения текст и идентификаторы операций сходятся. Сценарий повторяется с почтовым ящиком и с постоянно работающей пользовательской репликой. Для каждого прогона фиксируются сборки, платформы, режим связи, фактический результат и свидетельство. План проверки сам по себе не является результатом исполнения.
+The end-to-end test starts with two devices on R0. The first one sends offline editing and turns off. The second one goes to R2, gets edited, responds and rolls back. After the next connection, the text and transaction identifiers converge. The script repeats with the inbox and with the user's replica constantly running. For each run, builds, platforms, communication mode, actual result and certificate are recorded. The verification plan itself is not the result of execution.

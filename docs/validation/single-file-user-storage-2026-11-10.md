@@ -1,4 +1,4 @@
-# RAM USER with one shutdown file вЂ” 2026-11-10
+# RAM USER with one shutdown file in  ⁇  2026-11-10
 
 Base: `679b9bed950bab72d91a2c5e0e1d93d3860f0f58`.
 

@@ -453,7 +453,7 @@ int wmain(int argc, wchar_t** argv) {
   auto const prefix = L"gui-" + std::to_wstring(GetCurrentProcessId());
   std::vector<std::wstring> messages{
       prefix + L"-host",
-      prefix + L"-alice-\u041f\u0440\u0438\u0432\u0435\u0442",
+      prefix + L"-alice-Hello-\u4e16\u754c",
       prefix + L"-bob-\u4f60\u597d"};
   for (std::size_t index = 0; index < peers.size(); ++index) {
     Send(peers[index], messages[index]);
@@ -549,7 +549,7 @@ int wmain(int argc, wchar_t** argv) {
   expected_frame.bottom =
       expected_frame.top + round_trip(saved_frame.bottom - saved_frame.top);
   std::wstring const saved_draft =
-      L"unsent-\u041f\u0440\u0438\u0432\u0435\u0442";
+      L"unsent-Hello-\u4e16\u754c";
   SetText(Control(bob_window, kInputControl), saved_draft);
   Call(bob_window, WM_SYSCOMMAND, SC_MAXIMIZE);
   Require(IsZoomed(bob_window), "Chat did not maximize");

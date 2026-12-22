@@ -13,9 +13,9 @@ namespace {
 
 constexpr char kHostId[] = "00000000-0000-4000-8000-000000000001";
 constexpr char kViewId[] = "00000000-0000-4000-8000-000000000002";
-constexpr char kProbeMessage[] = "fixture UI: Привет 🌍 你好";
+constexpr char kProbeMessage[] = "fixture UI: Hello 🌍 你好";
 constexpr char kKeyboardMessage[] = "fixture keyboard message";
-constexpr char kReplyMessage[] = "fixture peer: Здравствуйте 🌎 世界";
+constexpr char kReplyMessage[] = "fixture peer: Greetings 🌎 世界";
 constexpr char kSeedTranscript[] = "fixture seed scroll history";
 constexpr char kAppendTranscript[] = "fixture append scroll history";
 constexpr char kAppendedRow[] = "fixture scroll history appended";
@@ -24,9 +24,9 @@ constexpr unsigned kTranscriptRows = 18;
 std::string TranscriptRow(unsigned index) {
   auto const marker = "fixture scroll row " + std::to_string(index);
   return marker + " — " +
-         "Привет 🌎 世界. This synthetic line wraps so the native viewport can "
+         "Hello 🌎 世界. This synthetic line wraps so the native viewport can "
          "be anchored inside a message beyond its first visual line. "
-         "Привет 🌎 世界. A second wrapped span keeps the byte offset observable. " + marker;
+         "Hello 🌎 世界. A second wrapped span keeps the byte offset observable. " + marker;
 }
 
 // Like the RAM acceptance transport, delivery happens on the receiving

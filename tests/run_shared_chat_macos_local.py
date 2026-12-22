@@ -11,8 +11,8 @@ import shutil
 
 
 HOST_ID = "00000000-0000-4000-8000-000000000001"
-PROBE = "fixture UI: Привет 🌍 你好"
-REPLY = "fixture peer: Здравствуйте 🌎 世界"
+PROBE = "fixture UI: Hello 🌍 你好"
+REPLY = "fixture peer: Greetings 🌎 世界"
 DRAFT = "fixture unsent draft"
 SCROLL_SEED = "fixture seed scroll history"
 SCROLL_APPEND = "fixture append scroll history"

@@ -92,5 +92,5 @@ unsupported format.
     the portable values and LOCAL still supplies the second profile's device
     state. Native input and presentation are separate contracts.
 
-The [November architecture compendium](AppTraverse_Architecture_RU.md) records
+The [November architecture compendium](AppTraverse_Architecture.md) records
 the earlier architecture and the scope of its historical evidence.

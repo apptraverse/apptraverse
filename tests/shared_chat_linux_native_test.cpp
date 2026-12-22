@@ -340,9 +340,9 @@ int main(int argc, char** argv) {
     f.Until(
         [&] { return f.session.Mirror()->connection.messages.size() == 1; });
     CHECK(f.session.Mirror()->editing.draft.empty());
-    gtk_entry_set_text(GTK_ENTRY(input), "button-message Привет 🌍");
+    gtk_entry_set_text(GTK_ENTRY(input), "button-message Hello 🌍");
     f.Until([&] {
-      return f.session.Mirror()->editing.draft == "button-message Привет 🌍";
+      return f.session.Mirror()->editing.draft == "button-message Hello 🌍";
     });
     gtk_button_clicked(
         GTK_BUTTON(f.Button(chat::kSendControl)->ButtonWidget()));
@@ -354,7 +354,7 @@ int main(int argc, char** argv) {
              f.session.Mirror()->connection.messages;
     });
     CHECK(peer.session.Mirror()->connection.messages.back() ==
-          "LinuxNativeTest: button-message Привет 🌍");
+          "LinuxNativeTest: button-message Hello 🌍");
     gtk_entry_set_text(GTK_ENTRY(peer.Text(chat::kInputControl)->NativeWidget()),
                        "reply from GTK client");
     peer.Until([&] {
@@ -403,7 +403,7 @@ int main(int argc, char** argv) {
       });
     };
     for (int i{}; i < 24; ++i) {
-      send_from_host("Переписка " + std::to_string(i) +
+      send_from_host("Conversation " + std::to_string(i) +
                      " — long message that wraps when the chat window is narrow.");
     }
     auto* adjustment = TranscriptAdjustment(peer);

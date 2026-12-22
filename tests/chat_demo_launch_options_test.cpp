@@ -57,9 +57,9 @@ void TestMissingValuesAndUnicodePath() {
   auto missing = ParseChatLaunchOptions(std::vector<std::string>{"--host", "--state-dir"});
   CHECK(!missing.ok);
   auto unicode = ParseChatLaunchOptions(std::vector<std::string>{
-      "--client", "--state-dir", "/home/user/App Data/Chat Привет"});
+      "--client", "--state-dir", "/home/user/App Data/Chat 🌍"});
   CHECK(unicode.ok);
-  CHECK(unicode.options.state_dir == "/home/user/App Data/Chat Привет");
+  CHECK(unicode.options.state_dir == "/home/user/App Data/Chat 🌍");
 }
 
 void TestRetiredOptionsRejected() {

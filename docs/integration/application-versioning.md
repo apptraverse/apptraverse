@@ -1,14 +1,14 @@
 # Application Framework + Versioning integration
 
-**Рабочая ветка:** **`integration/unified-application`**.
+**Working branch:** **`integration/unified-application`**.
 
-**Активный план (единственный):** [docs/versioning/PLAN.md §P0–P6](../versioning/PLAN.md#активный-план-мультиплатформенный-windowcatalog-p0p6). **Архитектурный канон:** [AppTraverse_Architecture_RU.md](../architecture/AppTraverse_Architecture_RU.md) (срез **`8c863bc`**). **Прогресс:** [PROGRESS.md](../versioning/PROGRESS.md).
+**Active plan (only):** [docs/versioning/PLAN.md §P0–P6](../versioning/PLAN.md#active-multiplatform-windowcatalog-plan-p0p6). **Architectural canon:** [AppTraverse_Architecture.md](../architecture/AppTraverse_Architecture.md) (cut-off **`8c863bc`**). **Progress:** [PROGRESS.md](../versioning/PROGRESS.md).
 
-**Цель (2026-10-28):** сначала библиотечный application template и controls на **семи backend** (Windows, Linux, macOS, Android, iOS/iPadOS, Web, Headless), затем WindowCatalog как тонкий потребитель на всех семи, затем администрирование. Независимый MinimalApp проверяет отсутствие зависимости библиотеки от каталога. **NEXT P3.T1** — воспроизводимый Æther/WASM patch; далее P3.T2/T3 → P4.C → A1. Прежний Web initial-render PASS не равен готовности template.
+**Target (2026-10-28):** first library application template and controls on **backend** (Windows, Linux, macOS, Android, iOS/iPadOS, Web, Headless), then WindowCatalog as a thin consumer on all seven, then administration. Independent MinimalApp checks the library's lack of directory dependency. **NEXT P3.T1** — - playable Æther/WASM patch; then P3.T2/T3 → P4.C → A1. The former Web initial-render PASS does not equal template readiness.
 
 ---
 
-## Исторический merge (baseline)
+## Historic merge (baseline)
 
 | Event | SHA / notes |
 | --- | --- |
@@ -16,23 +16,23 @@
 | **U1** catalog model test | **`8835d26`** |
 | **U2** manual Windows catalog | **manual PASS** (Add/Open/Delete, EN/RU, geometry, restart) |
 | **U3** doc sync | doc-only |
-| **U4** architecture audit | [unified-architecture-audit.md](./unified-architecture-audit.md) (срез `53245f0`; рекомендации U5.2+ **не** активная очередь) |
+| **U4** architecture audit | [unified-architecture-audit.md](./unified-architecture-audit.md) (cut-off `53245f0`; recommendations U5.2+ **not** queue) |
 | **U5.1** shutdown-save exit code | **`8c863bc`** |
 
-**U5.2–U6**, **9D–9H** как последовательность исполнения **сняты** (2026-10-27, **P0**). Смысл перенесён в **P1–P6** (см. PLAN).
+**U5.2–U6**, **9D–9H** sequencing **stripped** (2026-10-27, **P0**). The meaning is transposed into **P1–P6** (see PLAN).
 
-**I0** ledger и **9A–9C** fixtures — историческая инвентаризация; **SharedNode** в I0 «DEFERRED» **отменено** → **полное удаление** в **P1.1**.
+**I0** ledger **9A–9C** fixtures – historical inventory; **SharedNode** in I0 "Deferred" **cancelled** → **complete removal** into **P1.1**.
 
 ---
 
-## Target runtime chain (контракт)
+## Target runtime chain (contract)
 
 ```text
 Build-time distilled graph
           ↓
-EmbeddedDistilledGraph / Directory bootstrap (переходный)
+EmbeddedDistilledGraph / Directory bootstrap (transitional)
           ↓
-DirectoryDomainStorage (+ checkpoint sidecar)  ← переходная реализация (не целевой контракт)
+DirectoryDomainStorage (+ checkpoint sidecar) ← Transitional implementation (non-target contract)
           ↓
 Model Domain
           ↓
@@ -43,14 +43,14 @@ ApplicationUiSession (UI mirror)
 Platform presenters / host
 ```
 
-**Целевая цепочка persistence:** embedded **BACKING** + **USER** (см. PLAN **P2**). Текущий **DirectoryDomainStorage + checkpoint sidecar** — переходный путь WindowCatalog на Windows; совместимость старых профилей после смены формата **EventRecord** (P1.1) не обещается — для разработки использовать **новый** state-dir.
+**The target chain of persistence:** embedded **BACKING** + **USER** (see PLAN **P2**). Current **DirectoryDomainStorage + checkpoint sidecar** — Transition path WindowCatalog on Windows; compatibility of old profiles after changing the format **EventRecord** (P1.1) is not promised to be used for development **new** state-dir.
 
-Детали checkpoint/template — **P2** в PLAN; не дублировать канон здесь.
+Checkpoint/template details - — **P2** pLAN; do not duplicate the canon here.
 
 ---
 
-## Связанные документы
+## Related documents
 
 - WindowCatalog demo: [window_catalog_demo.md](../window_catalog_demo.md)
 - Build notes: [window_catalog_build.md](../window_catalog_build.md)
-- I0 inventory: [I0_cleanup_ledger.md](./I0_cleanup_ledger.md) (история; см. пометку P0 в шапке)
+- I0 inventory: [I0_cleanup_ledger.md](./I0_cleanup_ledger.md) (History; see note P0 in cap)

@@ -11,7 +11,7 @@ List commands carry holder IDs captured from the displayed mirror.
 
 The native options menu projects the distilled `CatalogMenuDefinition`: Theme
 offers From system, Light, Dark and Soft dark; Language lists English and
-Русский by their endonyms. Labels and checks come from the published UI mirror.
+Labels and checks come from the published UI mirror.
 The Activity passes only a native command token, which the native adapter maps
 back to authored group/item indices and submits through `ModelObjectProxy`.
 The old in-content language control and the generic appearance popup are not

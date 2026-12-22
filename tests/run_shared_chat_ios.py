@@ -34,7 +34,7 @@ async def main(args):
             line=raw.decode(errors='replace'); host_log.write(line); host_log.flush()
             if not line.startswith('CHATUI '): continue
             state=json.loads(line[7:])
-            for source, reply, delay in [('phone-first','Mac reply: Привет 🌍 你好',0),
+            for source, reply, delay in [('phone-first','Mac reply: Hello 🌍 你好',0),
                     ('before-background','sent while phone backgrounded',3),
                     ('phone-after-background','Mac confirms background',0),
                     ('phone-after-restart','Mac confirms restart',0)]:

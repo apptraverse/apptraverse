@@ -16,7 +16,7 @@ source dispositions and evidence addenda.
 The current user instruction authorizes all remaining application UI migrations,
 including optional legacy examples, superseding older exclusions of other
 examples. Apple implementation remains excluded; preserve its source contracts.
-Normative sources are [Canon §25](../architecture/AppTraverse_Architecture_RU.md),
+Normative sources are [Canon §25](../architecture/AppTraverse_Architecture.md),
 [LOCAL](../architecture/ClientLocalEnvironment.md), repository `AGENTS.md`, and
 the [prior final 30-rule audit](windows-canon-ultra-audit-2026-11-16.md).
 

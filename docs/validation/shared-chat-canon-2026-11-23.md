@@ -3,7 +3,7 @@
 Scope is the opt-in SharedNode library and Shared Chat on AppTraverse main
 `18ed55a5`. The [framework-wide review](canon-seven-platforms-2026-11-23.md)
 covers WindowCatalog and MinimalApp. This review follows §20 and §25 of the
-[Canon](../architecture/AppTraverse_Architecture_RU.md) through the chat ports
+[Canon](../architecture/AppTraverse_Architecture.md) through the chat ports
 and the common model. The [SharedNode contract](../architecture/SharedNode.md)
 and the specific authorization in [AGENTS.md](../../AGENTS.md) supply the
 replication and chat persistence rules.

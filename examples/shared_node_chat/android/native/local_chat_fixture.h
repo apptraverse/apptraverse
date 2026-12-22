@@ -31,7 +31,7 @@ class AndroidLocalChatFixture {
     }
     if (!replied_ && peer.in_room && !peer.messages.empty()) {
       replied_ = true;
-      peer_.Send("peer-reply Привет 🌍");
+      peer_.Send("peer-reply Hello 🌍");
     }
   }
 
