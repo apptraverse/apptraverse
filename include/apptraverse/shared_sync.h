@@ -89,6 +89,8 @@ class SharedSyncRuntime {
   using AttachInitial = std::function<void(SharedNode::ptr)>;
   using RelayAuthority =
       std::function<std::string_view(SharedNode const&, SharedSyncMessage const&)>;
+  using RelayPolicy = std::function<bool(SharedNode const&, SharedSyncMessage const&,
+                                         std::optional<std::string_view> endpoint)>;
   using ImmutableRelayEvent =
       std::function<bool(Event const&, std::string_view author)>;
 
@@ -111,6 +113,13 @@ class SharedSyncRuntime {
   // Applications may designate a trusted host for selected ordinary Events.
   // With no policy, only an Event's authenticated author can send it.
   void SetRelayAuthority(RelayAuthority authority);
+  // With no endpoint, returns whether this Event may be relayed. With an
+  // endpoint, returns whether that peer may introduce it for another author.
+  void SetRelayPolicy(RelayPolicy policy);
+  // Supply the graph of an immutable, compacted event from materialized
+  // application state. Preserve the original event ID and stream stamp.
+  using RetiredReplay = std::function<bool(SharedNode const&, SharedSyncMessage&)>;
+  void SetRetiredReplay(RetiredReplay replay) { retired_replay_ = std::move(replay); }
   // Recover delivery obligations for retained events from before relaying.
   // The caller must affirm that the event and its dependencies are immutable.
   bool RecoverRetainedRelays(ae::ObjId node_id, ImmutableRelayEvent const& immutable);
@@ -192,8 +201,8 @@ class SharedSyncRuntime {
   bool BindEventOrigin(std::uint32_t type, ae::ObjId id,
                        ae::RamDomainStorage const& backing);
   bool QueueLocalEvents(SharedNode& node);
-  std::string_view RelayHost(SharedNode const& node,
-                            SharedSyncMessage const& message) const;
+  bool RelayAllowed(SharedNode const& node, SharedSyncMessage const& message,
+                    std::optional<std::string_view> endpoint = std::nullopt) const;
   bool QueueRelayedEvent(SharedNode& node, std::string const& source,
                         SharedSyncMessage const& message,
                         std::vector<std::uint8_t> const& bytes);
@@ -234,7 +243,8 @@ class SharedSyncRuntime {
   IByteLink& link_;
   std::string local_endpoint_;
   Persist persist_;
-  RelayAuthority relay_authority_;
+  RelayPolicy relay_policy_;
+  RetiredReplay retired_replay_;
   std::uint64_t retry_interval_us_;
   std::uint64_t now_us_{0};
   std::map<ae::ObjId, SharedNode::ptr> nodes_;

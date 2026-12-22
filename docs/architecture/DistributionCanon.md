@@ -55,5 +55,17 @@ declared experiment.
    rejected upload leaves the visible catalog usable.
 9. Enable synchronization only when the application replicates state. Direct
    integrations with an external API use that service's adapter.
+10. Evolve SharedNode checkpoints by adding native object layers. Keep the
+    serializer, class IDs, and existing layer layouts stable. Supply a default
+    for an absent layer and keep all state needed by the older executable in
+    layers it already knows. Check both directions using actual checkpoints
+    and both executables before rollout. Keep the managed checkpoint format
+    version when only native layers are added.
+11. Test automatic rollback after Ready with an event committed by the
+    candidate. The previous executable must open the latest compatible
+    checkpoint and retain that event. Check that a client with a stale cache
+    sees it exactly once, including after restart. If an executable cannot
+    open the checkpoint format, keep the checkpoint and block direct rollback
+    to that executable.
 
 [UpdateLab](../update_lab.md) is the repository's managed-delivery reference.

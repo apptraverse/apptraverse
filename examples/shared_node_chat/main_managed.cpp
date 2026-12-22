@@ -53,17 +53,28 @@ Output OpenWireOutput() {
 struct DemoOptions {
   std::string name = "Managed Chat";
   std::string host_uid;
+  std::string replica_uid;
   std::string message;
   std::string react_to;
   bool like = false;
+  bool inspect_state = false;
 };
 
 bool ParseOptions(int argc, char** argv, DemoOptions& options) {
+  if (auto const* host = std::getenv("APPTRAVERSE_APP_CHAT_JOIN_UID"))
+    options.host_uid = host;
+  if (auto const* replica = std::getenv("APPTRAVERSE_APP_CHAT_REPLICA_UID"))
+    options.replica_uid = replica;
   for (int i = 1; i < argc; ++i) {
     std::string_view const argument{argv[i]};
+    if (argument == "--inspect-state") {
+      options.inspect_state = true;
+      continue;
+    }
     if (++i >= argc) return false;
     if (argument == "--name") options.name = argv[i];
     else if (argument == "--join") options.host_uid = argv[i];
+    else if (argument == "--replica") options.replica_uid = argv[i];
     else if (argument == "--send") options.message = argv[i];
     else if (kReactions && argument == "--react-to") options.react_to = argv[i];
     else if (kReactions && argument == "--reaction" && std::string_view{argv[i]} == "like")
@@ -71,6 +82,8 @@ bool ParseOptions(int argc, char** argv, DemoOptions& options) {
     else return false;
   }
   if (options.like != !options.react_to.empty()) return false;
+  if (!options.replica_uid.empty() &&
+      (!options.host_uid.empty() || !managed::ValidUid(options.replica_uid))) return false;
   return options.host_uid.empty() ? options.message.empty() && !options.like
                                   : managed::ValidUid(options.host_uid);
 }
@@ -172,6 +185,7 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
 
   bool const has_saved_checkpoint = !command.data.bytes.empty();
   auto const endpoint = std::move(command.data.uid);
+  if (endpoint == options.host_uid || endpoint == options.replica_uid) return false;
 
   std::mutex mutex;
   std::condition_variable changed;
@@ -180,7 +194,7 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
   bool reaction_submitted = false;
   auto channel = std::make_shared<managed::IpcChannel>();
   ChatSession session{{}, options.name, [&] {
-    if (!options.host_uid.empty()) {
+    if (!options.host_uid.empty() || options.inspect_state) {
       auto const view = session.View();
       DisplayMessages(view, displayed_messages);
       if (view.ready && view.in_room && !options.message.empty() && !send_submitted) {
@@ -204,6 +218,7 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
   session.SetReplicaState(std::move(command.data.bytes));
   command.data = {};
   session.EnableManagedRoomRelay();
+  if (!options.replica_uid.empty()) session.SetManagedRoomReplica(options.replica_uid);
   bool const allow_empty = !session.CheckpointWritesEnabled() && !has_saved_checkpoint;
   session.Start();
   auto wait_for_graph = [&](bool require_room) {
@@ -219,6 +234,8 @@ bool Run(DemoOptions const& options, std::FILE& input, std::FILE& output,
     if (!wait_for_graph(true)) return false;
   } else if (!session.View().in_room) {
     session.JoinRoom(options.host_uid);
+  } else if (session.View().invite != options.host_uid) {
+    return false;
   }
 
   std::uint64_t revision = 1;
@@ -242,7 +259,7 @@ int main(int argc, char** argv) {
   DemoOptions options;
   if (!ParseOptions(argc, argv, options)) {
     std::cerr << "Usage: " << fs::path{argv[0]}.filename().string()
-              << " [--name NAME] [--join HOST_UID [--send MESSAGE]";
+              << " [--name NAME] [--inspect-state] [--replica UID | --join HOST_UID [--send MESSAGE]";
     if constexpr (kReactions) std::cerr << " [--react-to MESSAGE --reaction like]";
     std::cerr << "]\n";
     return 2;
