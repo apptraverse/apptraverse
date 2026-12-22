@@ -83,6 +83,7 @@ class AetherConnection {
   std::string telemetry_keeper_uid;
   bool telemetry_owner{true};
   bool connect_client{false};
+  AetherStreamRouting routing;
   std::string client_name;
   std::string registration_parent_uid;
   std::function<bool(std::string const&)> allow_peer;
@@ -99,7 +100,8 @@ class AetherConnection {
   explicit AetherConnection(std::filesystem::path path, std::string name,
                             std::string recipient, bool owner, bool connect,
                             std::shared_ptr<std::atomic<bool>> requested, std::string registration_parent,
-                            std::function<bool(std::string const&)> peer_policy)
+                            std::function<bool(std::string const&)> peer_policy,
+                            AetherStreamRouting stream_routing)
       : profile{std::move(path)},
         telemetry_keeper_uid{
 #if APPTRAVERSE_AETHER_TELEMETRY_UPLOAD
@@ -107,6 +109,7 @@ class AetherConnection {
 #endif
         },
         telemetry_owner{owner},
+        routing{stream_routing},
         client_name{std::move(name)},
         registration_parent_uid{registration_parent.empty()
             ? "3ac93165-3d37-4970-87a6-fa4ee27744e4" : std::move(registration_parent)},
@@ -203,6 +206,7 @@ class AetherConnection {
               ae::RxTimingConf::Every(std::chrono::milliseconds{1000}));
       sdk->aether().Save();
       AetherLinkOptions options;
+      options.cloud_relay_only = routing == AetherStreamRouting::CloudRelay;
       // Only explicitly watched peers are sampled. The transport may be
       // opened before its presence provider is attached.
       options.use_presence = true;
@@ -226,7 +230,8 @@ class AetherConnection {
     auto const usable_cloud = presence.aether_online &&
         network.network != Reachability::Unavailable &&
         network.internet != Reachability::Unavailable;
-    return usable_cloud || HasDirectPresence(presence.online_types)
+    return usable_cloud ||
+               (routing == AetherStreamRouting::Automatic && HasDirectPresence(presence.online_types))
                ? TransportPhase::Connected
                : TransportPhase::Disconnected;
   }
@@ -357,11 +362,11 @@ std::shared_ptr<AetherConnection> OpenAetherConnection(
     std::filesystem::path profile, std::string name,
     std::string telemetry_keeper_uid, bool telemetry_owner, bool connect_client,
     std::shared_ptr<std::atomic<bool>> network_requested, std::string registration_parent_uid,
-    std::function<bool(std::string const&)> allow_peer) {
+    std::function<bool(std::string const&)> allow_peer, AetherStreamRouting routing) {
   return std::make_shared<AetherConnection>(
       std::move(profile), std::move(name), std::move(telemetry_keeper_uid),
       telemetry_owner, connect_client, std::move(network_requested),
-      std::move(registration_parent_uid), std::move(allow_peer));
+      std::move(registration_parent_uid), std::move(allow_peer), routing);
 }
 std::unique_ptr<IConnectionTransport> MakeAetherTransport(
     std::shared_ptr<AetherConnection> c) {
@@ -374,10 +379,12 @@ std::unique_ptr<IPresenceSource> MakeAetherPresence(
 ConnectionAdapters MakeAetherConnectionAdapters(
     std::filesystem::path profile, std::string name,
     std::string telemetry_keeper_uid, bool telemetry_owner, bool connect_client,
-    std::shared_ptr<std::atomic<bool>> network_requested, std::string registration_parent_uid) {
+    std::shared_ptr<std::atomic<bool>> network_requested, std::string registration_parent_uid,
+    AetherStreamRouting routing) {
   auto c = OpenAetherConnection(
       std::move(profile), std::move(name), std::move(telemetry_keeper_uid),
-      telemetry_owner, connect_client, std::move(network_requested), std::move(registration_parent_uid));
+      telemetry_owner, connect_client, std::move(network_requested), std::move(registration_parent_uid),
+      {}, routing);
   return {MakeAetherTransport(c), MakeAetherPresence(c)};
 }
 }  // namespace apptraverse

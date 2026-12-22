@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' }
+
+def staging = findProperty('bookOrdersStage')
+def output = findProperty('bookOrdersOutput')
+if (output) layout.buildDirectory.set(file(output))
+
+android {
+    namespace 'app.bookorders.nativeapp'
+    compileSdk 34
+    buildToolsVersion '36.0.0'
+    ndkVersion '29.0.14206865'
+
+    defaultConfig {
+        applicationId 'app.bookorders.nativeapp'
+        minSdk 24
+        targetSdk 34
+        versionCode 2
+        versionName '2.0'
+        ndk { abiFilters.addAll((findProperty('bookOrdersAbis') ?: 'arm64-v8a,armeabi-v7a').split(',')) }
+        externalNativeBuild.cmake {
+            arguments '-DAPPTRAVERSE_BUILD_BOOK_ORDERS=ON', '-DAPPTRAVERSE_BUILD_AETHER_LINK=ON',
+                      '-DAPPTRAVERSE_AETHER_STREAM_HIERARCHY=OFF', '-DAPPTRAVERSE_BUILD_EXAMPLES=OFF',
+                      '-DAPPTRAVERSE_ENABLE_TELEMETRY=OFF', '-DAE_NO_DEBUG_LOG=ON',
+                      '-DCMAKE_POLICY_VERSION_MINIMUM=3.5', '-DBUILD_TESTING=OFF', '-DANDROID_STL=c++_static'
+            def cache = findProperty('bookOrdersCpmCache')
+            if (cache) arguments "-DCPM_SOURCE_CACHE=${cache}"
+            def debugFlags = findProperty('bookOrdersDebugFlags')
+            if (debugFlags) arguments "-DCMAKE_CXX_FLAGS_DEBUG=${debugFlags}", "-DCMAKE_C_FLAGS_DEBUG=${debugFlags}"
+            targets 'book_orders_android'
+        }
+    }
+    externalNativeBuild.cmake {
+        path file('../../../../CMakeLists.txt')
+        version '4.1.2'
+        if (staging) buildStagingDirectory file(staging)
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

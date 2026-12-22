@@ -1373,8 +1373,15 @@ void SharedSyncRuntime::Service(std::uint64_t now_us) {
       // A bounded transport may accept only one message at a time. An early
       // Event cannot be ACKed before bootstrap, so its retries must not starve
       // the InitialState that enables its recipient to make progress.
-      std::stable_sort(packets.begin(), packets.end(), [](auto const& a, auto const& b) {
-        return a.initial && !b.initial;
+      auto const send_priority = [&](auto const& packet) {
+        if (packet.initial) return 0;
+        return next_send_.contains(RetryKey{node_id, endpoint, packet.packet_id}) ? 2 : 1;
+      };
+      // A slow stream write can outlive the application ACK timeout. Let a
+      // fresh Event use the next available slot before retransmitting the one
+      // that just occupied it.
+      std::stable_sort(packets.begin(), packets.end(), [&](auto const& a, auto const& b) {
+        return send_priority(a) < send_priority(b);
       });
       for (auto const& pending : packets) {
         // A synchronous cumulative ACK can complete several copied entries.
@@ -1386,12 +1393,18 @@ void SharedSyncRuntime::Service(std::uint64_t now_us) {
         if (scheduled != next_send_.end() && now_us < scheduled->second) {
           continue;
         }
+        bool const retry = scheduled != next_send_.end();
+        auto const previous = retry ? scheduled->second : 0;
         next_send_[key] = RetryDeadline(now_us, retry_interval_us_);
         // A local queue refusal transmitted nothing: it must not consume the
         // peer's ACK timeout. Retry admission on the next Service turn. Set
         // the tentative deadline before Send so a synchronous ACK can erase
         // it without a later assignment resurrecting a completed packet.
-        if (!link_.Send(endpoint, pending.bytes)) { next_send_.erase(key); }
+        bool const sent = link_.Send(endpoint, pending.bytes);
+        if (!sent) {
+          if (retry) next_send_[key] = previous;
+          else next_send_.erase(key);
+        }
         if (failed_) {
           return;
         }
