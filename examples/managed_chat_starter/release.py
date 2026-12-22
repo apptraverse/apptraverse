@@ -52,6 +52,8 @@ def same_bundle(staging, existing):
 def package(build, release, room_variant, extra_clients=()):
     manifest = json.loads((PROJECT / "managed-release.json").read_text(encoding="utf-8"))
     manifest["release"] = release
+    if manifest["sharedNode"].get("alwaysOn") is not True:
+        raise ValueError("The managed chat starter requires sharedNode.alwaysOn to be true")
     executable = manifest["sharedNode"]["executable"]
     if not any(entry["name"] == executable and entry["kind"] == "executable" for entry in manifest["files"]):
         raise ValueError("The managed executable must be declared in the release manifest")
@@ -121,6 +123,33 @@ def publish(args):
     run(command)
 
 
+def hosting(args):
+    from tools.publish_managed_shared_node import native_json
+
+    cli = [args.aether_cli]
+    if args.registration_parent:
+        cli += ["--registration-parent", args.registration_parent]
+    advertised = native_json([*cli, "distribution-discover", args.discovery_uid, args.profile, "hosting"])
+    endpoints = {entry["uid"] for entry in advertised if entry.get("service") == "hosting"}
+    if args.hosting_uid:
+        if args.hosting_uid not in endpoints:
+            raise ValueError("The requested hosting UID was not advertised")
+        endpoint = args.hosting_uid
+    elif len(endpoints) == 1:
+        endpoint = next(iter(endpoints))
+    else:
+        raise ValueError("Expected one hosting service. Pin an advertised UID with --hosting-uid")
+    if args.password_file:
+        cli += ["--password-file", args.password_file]
+    command = [*cli, endpoint, args.profile, args.app, args.email, f"hosting-{args.command}", args.deployment]
+    if args.command == "deploy":
+        command += [args.release, str(args.replicas), args.spread, *args.peer]
+    result = native_json(command)
+    if result.get("app") != args.app or result.get("deployment") != args.deployment:
+        raise ValueError("Hosting response does not match the requested deployment")
+    print(json.dumps(result))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -146,6 +175,22 @@ def main():
                    "registration-parent", "beta-check"):
         publish_parser.add_argument(f"--{option}")
     publish_parser.set_defaults(action=publish)
+    deploy_parser = commands.add_parser("deploy", help="request deployment from the advertised hosting service")
+    status_parser = commands.add_parser("status", help="read deployment status from the advertised hosting service")
+    for action in (deploy_parser, status_parser):
+        action.add_argument("deployment")
+        action.add_argument("--app", required=True)
+        action.add_argument("--discovery-uid", required=True)
+        action.add_argument("--profile", required=True)
+        action.add_argument("--email", required=True)
+        action.add_argument("--aether-cli", default="simplenote_cli")
+        for option in ("hosting-uid", "password-file", "registration-parent"):
+            action.add_argument(f"--{option}")
+        action.set_defaults(action=hosting)
+    deploy_parser.add_argument("--release", required=True, type=release_id)
+    deploy_parser.add_argument("--replicas", type=int, choices=range(1, 17), default=2)
+    deploy_parser.add_argument("--spread", choices=("site", "region", "continent"), default="site")
+    deploy_parser.add_argument("--peer", action="append", default=[], metavar="UID")
     args = parser.parse_args()
     try:
         args.action(args)
