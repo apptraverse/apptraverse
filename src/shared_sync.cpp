@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "aether-miscpp/serialization/binary_archive.h"
+#include "aether-miscpp/format/format.h"
 #include "aether-objects/obj/registry.h"
 #include "apptraverse/runtime_node.h"
 
@@ -60,6 +61,10 @@ bool ValidRecoveryFrame(SharedSyncRecoveryFrame const& frame) {
 std::uint64_t RetryDeadline(std::uint64_t now, std::uint64_t interval) {
   auto const max = std::numeric_limits<std::uint64_t>::max();
   return interval > max - now ? max : now + interval;
+}
+
+std::string TransportIdentity(ae::ObjId node, ae::ObjId packet) {
+  return ae::Format("{}:{}", node, packet);
 }
 
 // The original 1.0 schema remains a native reflected type so persisted frozen
@@ -913,7 +918,7 @@ void SharedSyncRuntime::SendRecovery(std::string const& destination, ae::ObjId n
   message.packet_id = token.challenge;
   message.saved_prefixes = prefixes;
   std::vector<std::uint8_t> bytes;
-  if (SerializeSharedSyncMessage(message, bytes)) link_.Send(destination, bytes);
+  if (SerializeSharedSyncMessage(message, bytes)) link_.SendTransient(destination, bytes);
 }
 
 bool SharedSyncRuntime::QueueInitialState(ae::ObjId node_id,
@@ -1265,6 +1270,7 @@ bool SharedSyncRuntime::StageProgress(SharedNode& node, std::uint64_t through_ti
     for (auto const& old : previous) {
       if (old.progress) {
         peer->CompletePacket(old.packet_id);
+        link_.ForgetIdentified(peer->link->endpoint_uid, TransportIdentity(node.obj_id, old.packet_id));
         next_send_.erase(RetryKey{node.obj_id, peer->link->endpoint_uid, old.packet_id});
       }
     }
@@ -1354,7 +1360,7 @@ void SharedSyncRuntime::Service(std::uint64_t now_us) {
     }
     auto bytes = std::move(found->second);
     deferred_acks_.erase(found);
-    if (!link_.Send(std::get<1>(key), bytes) &&
+    if (!link_.SendTransient(std::get<1>(key), bytes) &&
         deferred_acks_.size() < kMaxDeferredAcks) {
       deferred_acks_.try_emplace(key, std::move(bytes));
     }
@@ -1400,7 +1406,8 @@ void SharedSyncRuntime::Service(std::uint64_t now_us) {
         // peer's ACK timeout. Retry admission on the next Service turn. Set
         // the tentative deadline before Send so a synchronous ACK can erase
         // it without a later assignment resurrecting a completed packet.
-        bool const sent = link_.Send(endpoint, pending.bytes);
+        bool const sent = link_.SendIdentified(
+            endpoint, TransportIdentity(node_id, pending.packet_id), pending.bytes);
         if (!sent) {
           if (retry) next_send_[key] = previous;
           else next_send_.erase(key);
@@ -1723,6 +1730,7 @@ bool SharedSyncRuntime::ApplySaved(SharedNode const& node, SharedPeerState& peer
   if (complete.empty()) return true;
   for (auto const packet_id : complete) {
     peer.CompletePacket(packet_id);
+    link_.ForgetIdentified(peer.link->endpoint_uid, TransportIdentity(node.obj_id, packet_id));
     next_send_.erase(RetryKey{node.obj_id, peer.link->endpoint_uid, packet_id});
   }
   auto const local = known.find(local_endpoint_);
@@ -1876,6 +1884,7 @@ bool SharedSyncRuntime::OnRelayAck(
   }
   // A relay ACK confirms this persisted packet, not our own author prefix.
   peer.CompletePacket(message.packet_id);
+  link_.ForgetIdentified(source, TransportIdentity(message.node_id, message.packet_id));
   next_send_.erase(RetryKey{message.node_id, source, message.packet_id});
   return PersistState();
 }
@@ -1925,6 +1934,7 @@ bool SharedSyncRuntime::OnAck(std::string const& source,
           packet.stamp.author_uid == local_endpoint_ &&
           packet.stamp.index <= prefix.index) {
         peer->CompletePacket(packet.packet_id);
+        link_.ForgetIdentified(source, TransportIdentity(message.node_id, packet.packet_id));
         next_send_.erase(RetryKey{message.node_id, source, packet.packet_id});
       }
     }
@@ -1947,6 +1957,7 @@ bool SharedSyncRuntime::OnAck(std::string const& source,
   auto const admission = pending->admission;
   bool const initial_admission = pending->initial && HasAdmission(admission);
   peer->CompletePacket(message.packet_id);
+  link_.ForgetIdentified(source, TransportIdentity(message.node_id, message.packet_id));
   next_send_.erase(RetryKey{message.node_id, source, message.packet_id});
   // Completion and reliable dissemination form one persistent transition. A
   // crash after this save restores both the confirmed B state and notices.
@@ -2052,7 +2063,7 @@ void SharedSyncRuntime::SendAck(std::string const& destination,
   std::vector<std::uint8_t> bytes;
   if (SerializeSharedSyncMessage(ack, bytes)) {
     RetryKey const key{ack.node_id, destination, ack.packet_id};
-    if (link_.Send(destination, bytes)) {
+    if (link_.SendTransient(destination, bytes)) {
       deferred_acks_.erase(key);
     } else if (deferred_acks_.contains(key) ||
                deferred_acks_.size() < kMaxDeferredAcks) {
