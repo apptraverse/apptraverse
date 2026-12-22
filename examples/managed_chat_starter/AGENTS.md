@@ -29,6 +29,12 @@ use its corresponding `_deps` path. With a source override, use that checkout's
 | Release, checkpoint compatibility, or update | **Versioning and distribution canon** in `DistributionCanon.md` and “Publish the managed chat example” in `ManagedSharedNodeIpc.md`. |
 | Graphical UI or native controls | **UI architecture canon** in `UIArchitectureCanon.md`. Add `UIComponentCanon.md` when changing controls, presenters, or native adapters. |
 
+For Shared Node updates, keep the existing serialization format and object
+layers. Add a native layer with a default for older checkpoints. Before
+publishing, test both executables against each other's checkpoints and verify
+rollback after the candidate commits a change. Follow the SharedNode checkpoint
+and rollback rules in `DistributionCanon.md`.
+
 ## Invariants
 
 - **Application canon.** Submit commands to the model thread and commit state

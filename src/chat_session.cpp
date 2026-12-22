@@ -114,7 +114,11 @@ struct ChatMessage {
 class TextEvent;
 class JoinEvent;
 class Room : public NodeFor<Room, SharedNode> {
+#ifdef APPTRAVERSE_CHAT_ROOM_LAYER_V1
+  APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::Room", Room, SharedNode, 1)
+#else
   APPTRAVERSE_NAMED_OBJECT("apptraverse::chat::Room", Room, SharedNode, 0)
+#endif
  protected:
   Room() = default;
 
@@ -129,6 +133,14 @@ class Room : public NodeFor<Room, SharedNode> {
   void Save(ae::Version<0>, Dnv& d) const {
     d(base_, host_uid, participants, messages, message_times);
   }
+#ifdef APPTRAVERSE_CHAT_ROOM_LAYER_V1
+  template <typename Dnv>
+  void Load(ae::Version<1>, Dnv& d) { d(base_, last_recorded_message); }
+  template <typename Dnv>
+  void Save(ae::Version<1>, Dnv& d) const { d(base_, last_recorded_message); }
+
+  std::string last_recorded_message;
+#endif
   bool CanApply(TextEvent const&) const;
   bool CanApply(JoinEvent const&) const;
   void Apply(TextEvent const&);
@@ -225,6 +237,9 @@ void Room::RecordText(Participant::ptr const& author, std::string const& text,
   messages.push_back({author->name, text,
                       author_uid + ":" + std::to_string(event_id.id()),
                       author_uid});
+#ifdef APPTRAVERSE_CHAT_ROOM_LAYER_V1
+  last_recorded_message = messages.back().id;
+#endif
   // Read the retained event record while it is being applied, including replay.
   // Persist the timestamp in materialized state before the journal is compacted.
   auto record=std::find_if(journal.begin(),journal.end(),[&](auto const& entry) {
