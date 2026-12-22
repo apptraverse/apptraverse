@@ -8,13 +8,15 @@ namespace apptraverse {
 // A worker-affine SDK identity/connection, shared by data and/or presence
 // adapters. A presence-only connection can accompany an unrelated router link.
 class AetherConnection;
+enum class AetherStreamRouting { Automatic, CloudRelay };
 std::shared_ptr<AetherConnection> OpenAetherConnection(
     std::filesystem::path profile, std::string client_name,
     std::string telemetry_keeper_uid = {}, bool telemetry_owner = true,
     bool connect_client = true,
     std::shared_ptr<std::atomic<bool>> network_requested = {},
     std::string registration_parent_uid = {},
-    std::function<bool(std::string const&)> allow_peer = {});
+    std::function<bool(std::string const&)> allow_peer = {},
+    AetherStreamRouting routing = AetherStreamRouting::Automatic);
 std::unique_ptr<IConnectionTransport> MakeAetherTransport(
     std::shared_ptr<AetherConnection>);
 std::unique_ptr<IPresenceSource> MakeAetherPresence(
@@ -24,5 +26,6 @@ ConnectionAdapters MakeAetherConnectionAdapters(
     std::string telemetry_keeper_uid = {}, bool telemetry_owner = true,
     bool connect_client = true,
     std::shared_ptr<std::atomic<bool>> network_requested = {},
-    std::string registration_parent_uid = {});
+    std::string registration_parent_uid = {},
+    AetherStreamRouting routing = AetherStreamRouting::Automatic);
 }  // namespace apptraverse

@@ -982,6 +982,31 @@ void TestRefusedSendDoesNotStartAckTimeout() {
   CHECK(pair.sent.size() == after_ack);
 }
 
+void TestNewEventUsesFreedSlotBeforeRetry() {
+  Pair pair;
+  auto const id = pair.AddRoom();
+  pair.Bootstrap(id);
+  auto const first = pair.h->Append(id, "|first", 100);
+  pair.h->transport->send_budget = 1;
+  pair.Service(0);
+  auto const in_flight = pair.Packet(SharedSyncKind::Event, "H", first);
+
+  auto const second = pair.h->Append(id, "|second", 101);
+  pair.h->transport->send_budget = 0;
+  pair.Service(kRetry);
+  pair.h->transport->send_budget = 1;
+  pair.Service(kRetry + 1);
+  auto const next = pair.Packet(SharedSyncKind::Event, "H", second);
+  CHECK(next.id != in_flight.id);
+  CHECK(pair.network.PendingPackets().size() == 2);
+
+  pair.h->transport->send_budget = 1;
+  pair.Service(kRetry + 2);
+  CHECK(pair.network.PendingPackets().size() == 3);
+  pair.Drain();
+  pair.Equal(id, 2);
+}
+
 void TestSynchronousPrefixAckStopsCurrentRetries() {
   Pair pair;
   auto const id = pair.AddRoom();
@@ -1791,6 +1816,7 @@ int main() {
   apptraverse::test::TestResumeReplaysAcknowledgedRetainedEventAfterRollback();
   apptraverse::test::TestFastAckReopensSessionAfterSenderRestart();
   apptraverse::test::TestRefusedSendDoesNotStartAckTimeout();
+  apptraverse::test::TestNewEventUsesFreedSlotBeforeRetry();
   apptraverse::test::TestSynchronousPrefixAckStopsCurrentRetries();
   apptraverse::test::
       TestMaterializedNotificationsSurviveReorderAndIgnoreDuplicateAck();

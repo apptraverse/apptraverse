@@ -166,7 +166,7 @@ void FixtureTransport::StartPeer(std::filesystem::path const& profile,
 // Neither Apple product links this file. No SDK identity or socket is opened.
 ConnectionAdapters MakeAetherConnectionAdapters(
     std::filesystem::path profile, std::string, std::string, bool, bool,
-    std::shared_ptr<std::atomic<bool>>, std::string) {
+    std::shared_ptr<std::atomic<bool>>, std::string, AetherStreamRouting) {
   auto transport =
       std::make_unique<FixtureTransport>(std::make_shared<FixtureHub>(), kViewId);
   auto const mode = std::getenv("APPTRAVERSE_CHAT_ACCEPTANCE_SCROLL_FIXTURE");

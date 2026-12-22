@@ -22,6 +22,8 @@ class HierarchicalStream;
 namespace apptraverse {
 
 struct AetherLinkOptions {
+  // Use the SDK's cloud route for default peer message streams.
+  bool cloud_relay_only{false};
   // Optional binary service endpoint; bypasses SharedNode fragmentation. TCP only.
   std::string raw_service_uid;
   // Disabled by default: send without availability observations and let the

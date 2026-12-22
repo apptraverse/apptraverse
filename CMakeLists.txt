@@ -38,6 +38,8 @@ option(APPTRAVERSE_BUILD_WIN32_CHAT_FIXTURES
   "Enable offline Windows chat tests without the transport SDK" OFF)
 option(APPTRAVERSE_BUILD_SHARED_EDITOR
   "Build the native SharedNode collaborative editor model and headless acceptance" OFF)
+option(APPTRAVERSE_BUILD_BOOK_ORDERS
+  "Build the native Book Order Management application" OFF)
 # Chat exercises many native text updates; verbose per-object Debug diagnostics
 # are opt-in. Preserve an explicit consumer override and all Debug codegen flags.
 if((APPTRAVERSE_BUILD_SHARED_NODE_CHAT OR APPTRAVERSE_BUILD_MANAGED_SHARED_NODE)
@@ -204,7 +206,7 @@ add_library(apptraverse_managed_ipc STATIC EXCLUDE_FROM_ALL src/managed_ipc.cpp)
 target_link_libraries(apptraverse_managed_ipc PUBLIC apptraverse)
 
 option(APPTRAVERSE_BUILD_AETHER_LINK
-  "Build the opt-in SharedNode Aether transport and headless cloud worker" OFF)
+  "Build the opt-in SharedNode Aether transport and headless cloud worker" ${APPTRAVERSE_BUILD_BOOK_ORDERS})
 if(APPTRAVERSE_BUILD_AETHER_LINK)
   if(APPTRAVERSE_BUILD_UPDATE_LAB AND NOT APPTRAVERSE_AETHER_USER_CONFIG)
     set(APPTRAVERSE_AETHER_USER_CONFIG
@@ -635,6 +637,9 @@ if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND APPTRAVERSE_BUILD_CALENDAR
 endif()
 if(APPTRAVERSE_BUILD_SHARED_EDITOR)
   add_subdirectory(examples/shared_editor)
+endif()
+if(APPTRAVERSE_BUILD_BOOK_ORDERS)
+  add_subdirectory(examples/book_orders)
 endif()
 if(APPTRAVERSE_BUILD_UPDATE_LAB)
   if(NOT APPTRAVERSE_BUILD_AETHER_LINK)

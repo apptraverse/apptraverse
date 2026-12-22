@@ -440,8 +440,13 @@ struct AetherByteLink::Impl {
   void Bind(Peer& peer, ae::P2pPortHandle handle) {
     BeginBinding(peer);
     if (IsRawService(peer.uid)) raw_services.Reset(UidText(peer.uid));
+    auto const route = options.cloud_relay_only && !IsRawService(peer.uid)
+        ? ae::StreamRoutePolicy{.lan = false, .direct_ip = false, .cloud = true,
+                                .keep_backup_channels = true, .hole_punching = false}
+        : ae::StreamRoutePolicy{};
     peer.raw = std::make_unique<ae::P2pStream>(context, client.Load(), peer.uid,
-                                               std::move(handle));
+                                               std::move(handle),
+                                               ae::RequestPolicy::MainServer{}, route);
     Subscribe(peer);
   }
   void Bind(Peer& peer, ae::ByteIStream& stream) {
