@@ -15,6 +15,13 @@ the normal window rectangle, preferred monitor and maximized state.
 
 The managed Linux targets demonstrate a headless room in gVisor, alternating
 terminal clients, and an upgrade that adds reactions while retaining history.
+
+To exercise native checkpoint evolution as part of that upgrade, build the
+candidate with `-DAPPTRAVERSE_CHAT_ROOM_LAYER_V1=ON`. This adds a native
+`Room` layer and leaves the existing layer layout and managed checkpoint
+format unchanged. Build the baseline in a separate CMake build directory with
+the option off. Use the two executables in the managed chat release test to
+check both checkpoint read directions, including history saved by the candidate.
 [Build and publish the managed chat](../../docs/architecture/ManagedSharedNodeIpc.md#publish-the-managed-chat-example).
 For a room with two active silent replicas, deploy the same managed Linux ELF
 twice with distinct Æthernet UIDs and separate checkpoint storage. On the copy
