@@ -9,37 +9,65 @@ acceptance scenario. The file points them to the relevant AppTraverse canons.
 
 ## Build and test
 
-Use Linux x64 or an x64 WSL distribution with Git, CMake, Ninja, Python 3.10+
-and a C/C++20 toolchain. The CMake dependency pins AppTraverse, which pins the
-Æthernet SDK. A first build downloads those dependencies. Debug builds use the
-existing chat supply directly.
+Use Linux x64 or an x64 WSL distribution with Git, CMake 3.25+, Ninja, Python
+3.10+, a C/C++20 toolchain and OpenSSL development headers. A first build
+downloads the pinned Æthernet SDK and other dependencies. Debug builds use the
+existing chat supply directly. Start in a checkout of AppTraverse.
 
 ```sh
-python3 release.py prepare v1
+export APPTRAVERSE_SOURCE="$PWD"
+python3 tools/create_managed_chat_project.py ../managed-chat
+cd ../managed-chat
+python3 release.py prepare v1 \
+  --cmake-arg="-DFETCHCONTENT_SOURCE_DIR_APPTRAVERSE=$APPTRAVERSE_SOURCE"
 ```
 
 This builds the client and both room targets, runs the offline native
 SharedSync smoke test, and packages `shared-node` and `starter-chat` under
 `build/releases/v1/`. Edit `managed-release.json` to change resource limits,
 checkpoint timing or state compatibility. The `prepare` command sets the release
-ID and includes the Linux client in the generated manifest.
+ID and includes the Linux client in the generated manifest. Keep
+`sharedNode.alwaysOn` enabled so both silent replicas keep running.
 Use repeated `--client PLATFORM:ARTIFACT=PATH` options to include builds of
 the existing cross-platform chat alongside the headless worker. Pass a packaged
 file for each platform, such as a Web bundle archive or Android APK.
 
-To build against an existing AppTraverse checkout, pass
-`--cmake-arg=-DFETCHCONTENT_SOURCE_DIR_APPTRAVERSE=/absolute/path/to/apptraverse`.
+When building without a source override, the starter fetches its pinned
+AppTraverse revision.
 
-## Connect and publish
+## Connect and create the application
 
-Get a discovery UID, application ID and authorized publisher account from the
-operator. For two active copies, the hosting operator provisions two silent
-UIDs on separate sites with distinct checkpoints. The first declares the second
-as its room replica; the second joins the room created by the first. The
-operator grants the two clients access on both sites. Use the founding UID
-when joining the room the first time.
+Get the discovery UID and an enrolled beta account from the operator. Use the
+supplied `simplenote_cli` or build it from the same AppTraverse checkout.
+
+```sh
+cmake -S "$APPTRAVERSE_SOURCE/services/release_diagnostics/backend" -B build/native-cli \
+  -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DAPPTRAVERSE_SOURCE="$APPTRAVERSE_SOURCE"
+cmake --build build/native-cli --target simplenote_cli
+CLI="$PWD/build/native-cli/native/simplenote_cli"
+```
+
+Set `APPTRAVERSE_DISCOVERY_UID`, `PUBLISHER_EMAIL` and
+`PUBLISHER_PASSWORD_FILE` from the account details. Choose an unused
+`APPTRAVERSE_APP_ID` of at most 48 lowercase letters, digits and hyphens,
+starting with a letter. Find the distribution UID and use it to create the
+application. The authority grants the creating account ownership for
+publication and hosting. An account using an existing application can skip
+`create`.
+
+```sh
+"$CLI" distribution-discover "$APPTRAVERSE_DISCOVERY_UID" .profiles/publisher distribution
+# Set DISTRIBUTION_UID to the selected uid in the discovery JSON.
+"$CLI" --password-file "$PUBLISHER_PASSWORD_FILE" "$DISTRIBUTION_UID" \
+  .profiles/publisher console "$PUBLISHER_EMAIL" create "$APPTRAVERSE_APP_ID"
+```
+
+## Publish and deploy
+
 Start each client with a private profile to get its own UID. It prints its UID
-when the Æthernet connection is ready.
+when the Æthernet connection is ready. Run the clients in separate terminals
+and save their UIDs as `ALICE_UID` and `BOB_UID`.
 
 ```sh
 build/releases/v1/starter-chat .profiles/alice Alice
@@ -50,20 +78,38 @@ Publish the prepared release through Æthernet.
 
 ```sh
 python3 release.py publish v1 --discovery-uid "$APPTRAVERSE_DISCOVERY_UID" \
-  --app "$APPTRAVERSE_APP_ID" --profile .profiles/publisher --email "$PUBLISHER_EMAIL" \
-  --password-file "$PUBLISHER_PASSWORD_FILE"
+  --distribution-uid "$DISTRIBUTION_UID" --app "$APPTRAVERSE_APP_ID" \
+  --profile .profiles/publisher --email "$PUBLISHER_EMAIL" \
+  --password-file "$PUBLISHER_PASSWORD_FILE" --aether-cli "$CLI"
 ```
 
-Supply `--distribution-uid` when the directory advertises several publishers.
 A test-credit authority requires `--beta-check` for the exact envelope. Run
 `python3 tools/publish_managed_shared_node.py --help` for envelope preparation.
 For an existing HTTPS-only stand, use `--endpoint` and
 `APPTRAVERSE_PUBLISH_TOKEN`.
 
-The receipt identifies the uploaded release. Wait for the operator's deployment
-status to show that the room is ready. In Alice's client, type `join ROOM_UID`
-and `send hello`, then `stop`. Start Bob with his own profile, join the same room
-and reply. Reopen Alice with her original profile to see Bob's reply.
+The receipt identifies the uploaded release. On a hosting-enabled installation,
+the discovery endpoint advertises a separate hosting UID. Request two active
+replicas in distinct sites with independent checkpoints. Hosting grants the
+client UIDs passed at deployment access to the room.
+
+```sh
+python3 release.py deploy demo-room --release v1 --replicas 2 --spread site \
+  --peer "$ALICE_UID" --peer "$BOB_UID" --app "$APPTRAVERSE_APP_ID" \
+  --discovery-uid "$APPTRAVERSE_DISCOVERY_UID" --profile .profiles/publisher \
+  --email "$PUBLISHER_EMAIL" --password-file "$PUBLISHER_PASSWORD_FILE" --aether-cli "$CLI"
+python3 release.py status demo-room --app "$APPTRAVERSE_APP_ID" \
+  --discovery-uid "$APPTRAVERSE_DISCOVERY_UID" --profile .profiles/publisher \
+  --email "$PUBLISHER_EMAIL" --password-file "$PUBLISHER_PASSWORD_FILE" --aether-cli "$CLI"
+```
+
+Poll `status` until the deployment reports `phase: "ready"` and both entries in
+`replicas` report `phase: "running"`. After a service interruption, repeat
+`deploy` with the same deployment ID, release, placement and peers to resume
+the existing request. Use the first replica's UID from the ready response as
+`ROOM_UID`. In Alice's client, type `join ROOM_UID` and `send hello`, then
+`stop`. Join the same room from Bob's client and reply. Reopen Alice with her
+original profile to see Bob's reply.
 
 Run `python3 release.py prepare v2` and publish `v2` with the same command to
 release the room variant that recognizes reactions. The two room targets have

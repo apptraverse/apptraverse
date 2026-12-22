@@ -18,6 +18,7 @@ enum Command : unsigned {
   DistributionBegin = 40, DistributionChunk, DistributionCommit, DistributionSelect, DistributionManifest,
   ManagedDistributionBegin = 45, ManagedDistributionChunk, ManagedDistributionCommit, DistributionDiscover,
   DistributionBetaCredits = 49, DistributionHostingStats,
+  HostingDeploy = 51, HostingDeploymentStatus,
   EditorDocument = 70, EditorInvite, EditorClaim, EditorAdmission, AccountIdentity,
   GoogleChallenge = 75, GoogleFinish,
   GooglePublicConfig = 77, GoogleConfigure, GoogleStatus,

@@ -87,6 +87,19 @@ int DiscoverDistributionServices(std::string const& uid, fs::path const& profile
 
 int DistributionCli(std::string const& command, std::vector<std::string> const& arguments,
     std::function<Writer()> const& authenticated, DistributionCall const& call, Bytes const& response) {
+  if (command == "hosting-deploy" || command == "hosting-status") {
+    bool const deploy = command == "hosting-deploy";
+    if (deploy ? arguments.size() < 4 || arguments.size() > 20 : arguments.size() != 1) return 2;
+    auto request = authenticated();
+    if (deploy) request.Number(arguments.size());
+    for (auto const& argument : arguments) request.Text(argument);
+    if (!call(deploy ? HostingDeploy : HostingDeploymentStatus, std::move(request))) return 1;
+    Reader reply{response};
+    auto result = reply.Text(16 * 1024);
+    if (result.empty() || !reply.Done()) return 1;
+    std::cout << result << '\n';
+    return 0;
+  }
   if (command == "distribution-beta" || command == "distribution-stats") {
     bool const beta = command == "distribution-beta";
     if (beta ? arguments.empty() || arguments.size() > 4 : arguments.size() > 1) return 2;

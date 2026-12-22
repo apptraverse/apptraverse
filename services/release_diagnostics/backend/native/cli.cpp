@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
                  "distribution-publish-managed RELEASE SHA256 ENVELOPE [BETA_CHECK],\n"
                  "distribution-beta balance|issue|inspect|redeem-change|dispute|cancel|fund-hosting [arguments...],\n"
                  "distribution-stats [INSTANCE_UID],\n"
+                 "hosting-deploy DEPLOYMENT_ID RELEASE REPLICAS SPREAD [PEER_UID...], hosting-status DEPLOYMENT_ID,\n"
                  "distribution-publish PUBLICATION APP_STORE_DIR, distribution-manifest stable|beta [OUTPUT_CATALOG],\n"
                  "distribution-select stable|beta EXPECTED_OR_none PUBLICATION, distribution-rollback CHANNEL EXPECTED PUBLICATION,\n"
 #endif
@@ -105,7 +106,7 @@ int main(int argc, char** argv) {
   };
   if (command == "register") return 0;
 #ifdef NOTE_DISTRIBUTION_CLI
-  if (command.starts_with("distribution-")) {
+  if (command.starts_with("distribution-") || command.starts_with("hosting-")) {
     std::vector<std::string> arguments(argv + 6, argv + argc);
     return DistributionCli(command, arguments, request, call, response);
   }

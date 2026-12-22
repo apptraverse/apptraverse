@@ -80,3 +80,32 @@ and any payment check to the authenticated Æthernet sender UID.
 The managed transport supports a 512 MiB envelope and reuses the 48 KiB native
 chunk limit. The discovery response includes all advertised UIDs for the requested
 kind, with at most 16 service entries per directory.
+
+## Create and deploy an always-on application
+
+An account enrolled for app creation can sign in to `console` on the
+distribution authority and create an application. Discover hosting separately
+through the trusted directory, then use the same account and app for both
+commands. Use an owner or developer account to deploy. An app viewer can
+inspect deployments.
+
+```sh
+"$CLI" --password-file "$PASSWORD_FILE" "$DISTRIBUTION_UID" "$PROFILE" console "$ACCOUNT" create "$APP"
+"$CLI" distribution-discover "$DISCOVERY_UID" "$PROFILE" hosting
+"$CLI" --password-file "$PASSWORD_FILE" "$HOSTING_UID" "$PROFILE" "$APP" "$ACCOUNT" \
+  hosting-deploy room-v1 "$RELEASE" 2 site "$ALICE_UID" "$BOB_UID"
+"$CLI" --password-file "$PASSWORD_FILE" "$HOSTING_UID" "$PROFILE" "$APP" "$ACCOUNT" \
+  hosting-status room-v1
+```
+
+Publish a release manifest with `sharedNode.alwaysOn: true` before deploying.
+A deployment request uses an app-scoped ID and returns its current status.
+Repeat the same request to continue an existing deployment. The status object
+has the deployment `phase` and `replicas`, each with its own `phase`, `uid`,
+`site` and `release`. Wait for `ready` on the deployment and `running` on its
+replicas before using their UIDs.
+
+| Command | Request fields after app ID and session | Success payload |
+| --- | --- | --- |
+| 51 Hosting Deploy | Count of following strings, then deployment ID, release ID, replica count, spread, and peer UIDs | Deployment status JSON string |
+| 52 Hosting Status | Deployment ID | Deployment status JSON string |

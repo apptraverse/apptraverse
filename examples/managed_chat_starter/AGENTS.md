@@ -53,8 +53,9 @@ and rollback rules in `DistributionCanon.md`.
 - **Two active silent nodes.** Keep a distinct Æthernet UID and local
   checkpoint for each replica. Declare the second UID in the founding room and
   have the second join the founding UID. Keep membership in the room state and
-  let SharedSync deliver and deduplicate original events. Keep placement,
-  gateway credentials and wake routing in the hosting configuration.
+  let SharedSync deliver and deduplicate original events. Keep both replicas
+  running with `alwaysOn: true`. The hosting service manages placement and gateway
+  credentials.
 - **Distribution canon.** Keep `stateStorage: "ipc"` and package the Linux x64
   room executable as `shared-node`. The starter uses state version `1` and a
   default checkpoint interval of 60 seconds. `0` saves each new indexed Event,
@@ -74,6 +75,6 @@ Model or persistence changes need a headless test covering the changed Event
 and a cold reload. Update changes need a candidate restore from previous
 state. Report which checks used local IPC and which used a provisioned host.
 Keep the publisher profile and private password input outside release artifacts.
-Use the room UID and peer grants supplied by the operator. For two-replica
+Use the founding room UID returned by hosting. For two-replica
 changes, restore a returning client with its previous checkpoint and verify
 that both independently hosted replicas end with one copy of the event.
