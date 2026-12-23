@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse
 from urllib.parse import urlencode
 from playwright.sync_api import expect, sync_playwright
-from wasm_window_catalog_browser_smoke import ACTIVE, ROWS, control, load, main_page, shutdown, snapshot
+from window_catalog_browser_fixture import ACTIVE, ROWS, control, load, main_page, shutdown, snapshot
 
 
 def fullscreen(page, value):

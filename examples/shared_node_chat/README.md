@@ -201,7 +201,7 @@ records transport progress. Duplicate Events are applied only once.
 The library adapter keeps presence disabled by default. The chat explicitly
 enables observation with `gate_delivery_on_presence=false`, so Unknown/Offline
 status does not prevent durable delivery attempts. Historical acceptance is in
-[historical validation](../../docs/validation/shared-node-ack-retry-2026-11-12.md).
+historical validation.
 
 Explicit cloud acceptance (not part of ordinary CTest):
 
@@ -239,11 +239,11 @@ not register cloud identities or run this benchmark.
 The timing controller also checks idle notifications and rejects legacy
 `native`/`root.id` sidecars. Its historical timing numbers do not establish
 performance of the current P2pStream implementation.
-The [previous measurements](../../docs/validation/shared-node-chat-latency-2026-11-12.md)
+The previous measurements
 used the superseded polling/disk configuration and include an intermittent stall.
-[Historical event-driven RAM checks and timing](../../docs/validation/shared-node-chat-event-driven-2026-11-12.md)
+Historical event-driven RAM checks and timing
 are recorded separately.
-The subsequent [backpressure latency fix and controlled measurements](../../docs/validation/shared-node-chat-latency-backpressure-2026-11-12.md)
+The subsequent backpressure latency fix and controlled measurements
 remove the extra ACK-timeout wait after a locally refused send.
 
 ## macOS (SwiftUI)

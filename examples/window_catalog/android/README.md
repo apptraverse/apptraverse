@@ -175,7 +175,7 @@ The target-ABI `apptraverse_window_catalog_android_environment_fixture PROFILE`
 reads actual lifecycle saves with Android's freshly distilled BACKING and reports
 portable model identity plus LOCAL baseline/revision/preferences. It rejects LOCAL
 root leakage into USER. Acceptance evidence is recorded separately from this
-source description in the [current Android system-settings validation](../../../docs/validation/window-catalog-android-settings-2026-11-17.md).
+source description in the current Android system-settings validation.
 
 The acceptance-only `-Papptraverse.testSupplyPadding=24` build option produces a
 compatible distinct supply at stable definition identities. It is used to verify

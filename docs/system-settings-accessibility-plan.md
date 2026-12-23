@@ -12,7 +12,7 @@ this clarification replaces the previous requirement not to retain
 calculation metrics, HWND and layout cache remain runtime-only.
 Contract: [Client-local environment](architecture/ClientLocalEnvironment.md).
 
-Current evidence and limitations: [Windows layout/settings validation](validation/window-catalog-layout-settings-2026-11-16.md).
+Current evidence and limitations: Windows layout/settings validation.
 
 This plan fixes the user's requirement: one layout engine AppTraverse
 on all platforms; constraints are included in distilled delivery, change
@@ -286,10 +286,10 @@ Catalog-specific regression, and does not count as successful native dismissal.
 The separately verified onStop persistence/cold-load boundary remains distinct.
 
 Evidence:
-[Windows/common corrections](validation/nonapple-layout-local-canon-fixes-2026-11-16.md),
-[Linux/Web](validation/window-catalog-linux-web-local-layout-2026-11-17.md),
-[Android](validation/window-catalog-android-settings-2026-11-17.md), and the
-[30-rule Canon audit](validation/windows-canon-ultra-audit-2026-11-16.md).
+Windows/common corrections,
+Linux/Web,
+Android, and the
+30-rule Canon audit.
 
 No actual OS-image replacement/OTA was executed; density/font/night-mode changes
 and application/supply updates do not establish OS-image-upgrade compatibility.

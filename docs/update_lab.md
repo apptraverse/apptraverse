@@ -28,7 +28,7 @@ The script sets a full local R0/E0 on the first run. The next run opens the stat
 - **Update only .bin** it uses a chain of native states and a delta of already established languages, keeping E0 running. After R0→R3, the window displays R3/E0. The data from all four demo releases are compatible with E0 and E1.
 - **Update with EXE** it uses the same target state and replaces the application through a trial run. If it fails, the previous operating system is saved. If the state is already R3, this mode receives only E1.
 
-Parameter `-Provider` receives the UID Æther, which informs the service operator, the request includes the application ID and the component ID. [Results of the inspection on November 23](validation/update-lab-lifecycle-2026-11-23.md).
+Parameter `-Provider` receives the UID Æther, which informs the service operator, the request includes the application ID and the component ID. Results of the inspection on November 23.
 
 ## Status placement and Bitmap cache
 
@@ -65,7 +65,7 @@ The key consists of the ObjId of the original image, its revision, the recipe ve
 | Switch to R3 with Russian installed | The JPEG of the Russian package is updated, including when English is selected. |
 | Return to R0 | The window uses Bitmap again from previous revisions. |
 
-The pair E0 and E1 in the example uses a single recipe. The publisher checks that for compatible releases, the Embedded section matches the EXE build input `supply.bin` if you change a common built-in object, you need to reassemble the result profile and the version of the recipe [cache](../examples/update_lab/bitmap_cache.h). [Results of the audits](validation/update-lab-bitmap-2026-11-28.md)
+The pair E0 and E1 in the example uses a single recipe. The publisher checks that for compatible releases, the Embedded section matches the EXE build input `supply.bin` if you change a common built-in object, you need to reassemble the result profile and the version of the recipe [cache](../examples/update_lab/bitmap_cache.h). Results of the audits
 
 ## The launch of the classic UpdateLab
 
@@ -200,15 +200,15 @@ All full states, deltas, languages and EXE updates use a single-threaded LZMA1 e
 
 **Stand compatibility.** The publication uses a 5 format directory and protocol
 former LZMA1 directories and customers without presets are served through
-the declared path of compatibility. [Historic transition stand with Zstd](validation/update-lab-lzma1-2026-11-23.md).
+the declared path of compatibility. Historic transition stand with Zstd.
 
 ```powershell
 python tools/convert_update_lab_user.py old-user.ats new-user.ats --packer build/win-update-lab/examples/update_lab/Debug/update_lab_pack.exe
 ```
 
-`update_lab_state_test` checks the native layers, the compliance of deltas to the full image, the behavior of S1/origin, typed lazy links, replay and resolution of chains. `tools/test_update_lab.py` it runs the full script on Windows and when you run from Linux. To check the exchange of USER from Windows, specify the catalog of already assembled Linux binaries through `--linux-bin`. `tools/test_update_lab_cloud.py` verifies delivery through a real Æther client `--native-smoke` exercise real Win32/GTK controls and UI mirror. [Audit and repetition commands](validation/update-lab-distribution-canon-2026-12-19.md)
+`update_lab_state_test` checks the native layers, the compliance of deltas to the full image, the behavior of S1/origin, typed lazy links, replay and resolution of chains. `tools/test_update_lab.py` it runs the full script on Windows and when you run from Linux. To check the exchange of USER from Windows, specify the catalog of already assembled Linux binaries through `--linux-bin`. `tools/test_update_lab_cloud.py` verifies delivery through a real Æther client `--native-smoke` exercise real Win32/GTK controls and UI mirror. Audit and repetition commands
 
-[Check LZMA1 on Windows/Linux](validation/update-lab-lzma1-2026-11-23.md). [Results of previous delivery](validation/update-lab-2026-11-22.md).
+Check LZMA1 on Windows/Linux. Results of previous delivery.
 
 
 ## Presets of one version
@@ -253,4 +253,4 @@ and `--texture-quality auto|low|medium|high`.
 Publisher script transmits assemblies via authenticated HTTPS. Commands and format
 requests are described in [integrationist](../services/update_lifecycle/README.md).
 
-[Results of preset checks and local returns](validation/update-lab-device-presets-2026-12-19.md).
+Results of preset checks and local returns.

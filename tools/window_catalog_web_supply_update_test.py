@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse
 import subprocess
 from playwright.sync_api import sync_playwright
-from wasm_window_catalog_browser_smoke import load, main_page, shutdown
+from window_catalog_browser_fixture import load, main_page, shutdown
 
 
 def main():

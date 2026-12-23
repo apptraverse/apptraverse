@@ -137,12 +137,12 @@ The verifier's `--source-git-dir` may point to any existing clone of `aetherneti
 
 The Close results include real persistence. This work establishes correctness and the requested write boundaries; Close still costs roughly 0.7–0.85 seconds for a newly created window in Debug. The earlier session-overlay measurements are not a performance baseline for this different implementation. `AFTER_SETTLE` means stable HWND geometry, not a proven publication drain. Native-window hiding was not observed separately.
 
-See [complete test and timing evidence](validation/domain-hierarchy-cloning-2026-11-10.md) for every test, all 20 Close samples, boundary output, executable hashes, and artifact locations. No required implementation or Windows acceptance stage remains open. Linux, macOS, Android devices, release performance, and a separate CPU sampling profile were outside this Windows acceptance run.
+See complete test and timing evidence for every test, all 20 Close samples, boundary output, executable hashes, and artifact locations. No required implementation or Windows acceptance stage remains open. Linux, macOS, Android devices, release performance, and a separate CPU sampling profile were outside this Windows acceptance run.
 
 
 ## Follow-up completion — automatic boundaries and Debug preparation
 
-Branch: `feature/domain-hierarchy-cloning`, follow-up to `166631a`. The final implementation and tests are recorded in [English validation](validation/window-catalog-automatic-cloning-2026-11-10.md).
+Branch: `feature/domain-hierarchy-cloning`, follow-up to `166631a`. The final implementation and tests are recorded in English validation.
 
 - WindowCatalog no longer supplies `boundary_ids`. Explicit roots copy; parent-domain and semantic constant references remain shared. Common persistent scope metadata retains this partition after cold load, including nested scopes.
 - Corrected temporary-domain storage shadowing and relocation of serialized raw ObjPtr fields absent from reflection. Regression tests cover live/cold lazy external references, private internal ownership, exact flags, no eager parent Load and zero runtime USER Store.
@@ -160,7 +160,7 @@ Completed the Windows/headless implementation of the agreed principles on `featu
 
 Final incremental Debug acceptance: **84/84 non-timing tests + 1/1 Close diagnostic PASS**. Child Close medians **204/208/216/118 ms**; main exit after child Close **45–78 ms**. RAM model Close control **4/6 ms**, zero disk bytes. Fresh-window HWND latency is higher than the earlier single-file run; this is recorded without claiming a controlled performance improvement. No MinSizeRel or platform-device build/run was performed.
 
-See [implementation, limitations, all test results and 20 Close samples](validation/windows-principles-2026-11-10.md). History/replay remain intact; future distributed/platform work stays deferred.
+See implementation, limitations, all test results and 20 Close samples. History/replay remain intact; future distributed/platform work stays deferred.
 
 ## Remove unused controls and enforce required window links — 2026-11-10
 
@@ -249,7 +249,7 @@ No identified Windows/headless item from this audit remains open. The previously
 - Final MinSizeRel EXEs import only KERNEL32/USER32 and pass four binary contracts excluding distillation, builder objects and unused concrete factories.
 - WindowCatalog: 684,544 bytes (668.5 KiB); MinimalApp: 622,592 bytes (608 KiB). Pruning saves 24.5/18 KiB after static CRT integration. Static CRT is the reason for the net increase over the dynamic-runtime baseline.
 - Validation: 82/82 Debug CTests and 17/17 targeted MinSizeRel CTests PASS, including native interaction/save/restart of the shipped applications. No clean build, user profile, dependency mutation or other-platform build.
-- Full size attribution, A/B controls, temporary-directory correction and linker retry evidence: [validation report](validation/windows-static-runtime-size-2026-11-10.md).
+- Full size attribution, A/B controls, temporary-directory correction and linker retry evidence: validation report.
 
 ## One Windows application registration entry point — 2026-11-10 — complete
 
@@ -257,7 +257,7 @@ No identified Windows/headless item from this audit remains open. The previously
 - Removed duplicate core/UI/model registration from sessions, distillation, the catalog builder and Windows test scenarios. Tests call the production entry point once, so extra test registration cannot mask missing application dependencies.
 - Full library APIs remain available to other consumers. Release binary gates now also prohibit the two broad registration modules, while preserving static runtime and excluding distillation/unneeded concrete factories.
 - PASS: 82/82 Debug CTests, 17/17 targeted MinSizeRel CTests, both Debug supply generations. MinSizeRel sizes unchanged at 684,544 / 622,592 bytes; only KERNEL32/USER32 imports.
-- [Detailed implementation and evidence](validation/windows-registration-entry-points-2026-11-10.md).
+- Detailed implementation and evidence.
 
 ## Windows/headless contract follow-up — 2026-11-10 — complete
 
@@ -277,7 +277,7 @@ Validation: **82/82 Debug PASS** (288.88 seconds), **17/17 targeted MinSizeRel P
 (59.58 seconds), both incremental builds and Debug supply generation PASS.
 Catalog size: **681,984 B (666 KiB)**, down 2,560 B; MinimalApp unchanged at
 **622,592 B (608 KiB)**. Both import only KERNEL32/USER32. No timing improvement
-is claimed. [Changes, regression evidence, scope and logs](validation/windows-headless-contract-followup-2026-11-10.md).
+is claimed. Changes, regression evidence, scope and logs.
 
 ## Shared Node history implementations — 2026-11-10 — validated
 
@@ -293,4 +293,4 @@ equivalent call sites; the affected Debug test and three consecutive additional
 MinSizeRel runs pass. Static-runtime/distillation binary gates pass. No latency
 improvement is claimed. Initially kept uncommitted; the user subsequently
 authorized committing and publishing the validated work.
-[Implementation, controlled size comparison, intermediate failures and logs](validation/node-history-template-sharing-2026-11-10.md).
+Implementation, controlled size comparison, intermediate failures and logs.

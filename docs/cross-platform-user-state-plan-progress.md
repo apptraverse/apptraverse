@@ -5,14 +5,14 @@ Scope: WindowCatalog on Windows, Linux, Android and Web. Preserve Apple source
 compatibility; Apple execution requires its own host. No SharedNode work.
 
 Result: implementation and acceptance complete. See the
-[final validation record](validation/window-catalog-portable-user-2026-11-11.md)
+final validation record
 for exact scope, commands, artifacts, preservation checks and limitations.
 
 ## Unified-order follow-up (2026-11-11)
 
 WindowCatalog now shares one order and active-window mechanism across hosts.
 Prototype S0 changed; the new matching supplies/USER passed the same 52-case
-matrix. See [unified-order validation](validation/window-catalog-unified-window-order-2026-11-11.md)
+matrix. See unified-order validation
 for runtime coverage and preserved older profiles. Earlier mode-specific
 implementation notes below describe the preceding revision.
 
@@ -81,7 +81,7 @@ Existing experimental profiles are preserved, not migrated or silently reset.
   This includes actual Android NDK x86-64 and Wasm32, not only host registries.
 - The Close lifetime defect was reproduced independently of AppTraverse and
   fixed in a narrow object-system patch. See
-  [the releasing-edge regression](validation/aether-ptr-releasing-edge-2026-11-11.md).
+  the releasing-edge regression.
   The previously failing Windows model suite then passed, including 100 holders.
 - Review found another cross-mode ownership issue: a previously active mobile
   page and its selection history retained an owning window link after desktop

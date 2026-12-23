@@ -44,10 +44,10 @@ The audit records dispositions for all 30 rules in the examined scope, not a
 certification of every possible environment or runtime scenario.
 
 Current evidence:
-[Windows/common corrections](docs/validation/nonapple-layout-local-canon-fixes-2026-11-16.md),
-[Linux/Web runtime, transfer and supply update](docs/validation/window-catalog-linux-web-local-layout-2026-11-17.md),
-[Android runtime, transfer and APK update](docs/validation/window-catalog-android-settings-2026-11-17.md).
-The [30-rule audit](docs/validation/windows-canon-ultra-audit-2026-11-16.md)
+Windows/common corrections,
+Linux/Web runtime, transfer and supply update,
+Android runtime, transfer and APK update.
+The 30-rule audit
 retains source and executed-evidence boundaries. Windows has 29 distinct final
 PASS outcomes. Linux/Web real GUI/browser, native USER/LOCAL transfer and compatible
 supply-update scopes passed. Android explicit transfers, actual compatible APK
@@ -76,7 +76,7 @@ Windows 7 is the minimum Windows target; use compatible desktop v143 rather
 than a newer STL that imports unsupported APIs. Actual Win7 execution is a
 separate acceptance boundary. This historical first Windows slice initially
 left other adapters planned; the completed 2026-11-17 non-Apple contract above
-supersedes that status. Preserve S0/new-profile and USER contracts below. Current evidence: [layout/settings validation](docs/validation/window-catalog-layout-settings-2026-11-16.md).
+supersedes that status. Preserve S0/new-profile and USER contracts below. Current evidence: layout/settings validation.
 
 ## Client-local environment — 2026-11-16
 
@@ -106,27 +106,27 @@ This authorization supersedes the older SharedNode removal/deferment below
 for this extension. Existing WindowCatalog/backend boundaries still apply.
 The follow-up authorizes ACK/retry and two live memory replicas, including
 loss/duplicate/out-of-order and restart checks; current evidence is in
-[live-memory validation](docs/validation/shared-node-live-memory-2026-11-11.md).
+live-memory validation.
 The next follow-up authorizes a third participant admitted through H and direct
 all-pairs delivery, with Join/snapshot/Event races, losses, Offline and restart
 checks, and no incremental replay of snapshot-covered history. Scope and current
-evidence are in [three-peer validation](docs/validation/shared-node-three-peer-memory-2026-11-11.md).
+evidence are in three-peer validation.
 The chronological-generation follow-up authorizes per-author/per-Node indexes,
 continuous-prefix ACKs and persistent monotonic author timestamps, with memory
 loss/reorder/restart checks. That slice left compaction blocked. The indexed contract
-and evidence are in [indexed-memory validation](docs/validation/shared-node-indexed-memory-2026-11-11.md).
+and evidence are in indexed-memory validation.
 The checkpoint follow-up supersedes that hold only through the confirmed
 SharedNode checkpoint policy: persistent progress promises, exact membership,
 all-recipient delivery evidence and memory restart/loss tests. It authorizes
 logical journal/origin-payload compaction, not native object-store garbage
-collection. See [checkpoint-memory validation](docs/validation/shared-node-checkpoint-memory-2026-11-11.md).
+collection. See checkpoint-memory validation.
 The transport follow-up authorizes the optional Aether adapter using the
 presence-on-streaming SDK line (`bench/presence-streaming-recovery`, pinned
 committed SDK including its allocation-free budget fix) and headless real-cloud
 verification. The next
 chat must be the simplest SharedNode demonstration, without localization or
 unrelated features; this slice connects the transport first. Current evidence
-is in [Aether validation](docs/validation/shared-node-aether-2026-11-11.md).
+is in Aether validation.
 The current follow-up explicitly requires the client's native presence API
 (`Client::IsLocallyOnline` / `Client::QueryPeerPresence`) and the simplest
 Windows chat demonstrating SharedNode. It supersedes the adapter probe/echo

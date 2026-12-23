@@ -5,14 +5,14 @@
 
 Drafting of the agreed principles: **November 10, 2026**. Repository: **apptraverse/apptraverse**. Verified implementation: **`06efdcbc2789df4ee84d53e24291d11c2319a866`**, branch **`feature/domain-hierarchy-cloning`**. Current workload and validation — Windows WindowCatalog, Windows MinimalApp, their shared library and headless tests.
 
-**Clarification November 11:** §8 and Rule 12 take into account the separately ordered Android/Web WindowCatalog saving limit and [maintaining a live iOS session](../validation/window-catalog-ios-live-save-2026-11-11.md). [Platform verification](../validation/window-catalog-mobile-web-lifecycle-2026-11-11.md) does not replace the full audit of the original edition and does not extend the remaining deferred tasks.
+**Clarification November 11:** §8 and Rule 12 take into account the separately ordered Android/Web WindowCatalog saving limit and maintaining a live iOS session. Platform verification does not replace the full audit of the original edition and does not extend the remaining deferred tasks.
 
 **Transfer of USER between platforms:** the actual work and evidence are in
 [compatibility](../cross-platform-user-state-plan-progress.md). Compatibility
 Windows/Linux/Android/Web refers to the overall current schema and delivery, not to
 migration of profiles of old experimental assemblies.
 
-It's a regulatory architectural contract based on agreed upon user decisions. Coincidence with current code is not the basis for declaring random behavior to be the norm [audit of this edition](../validation/canon-conformance-2026-11-10.md). Modification of the document does not in itself confirm new runs.
+It's a regulatory architectural contract based on agreed upon user decisions. Coincidence with current code is not the basis for declaring random behavior to be the norm audit of this edition. Modification of the document does not in itself confirm new runs.
 
 The initial set of October 27 and the clarifications of November 3 contained observations of the `8c863bc`. [Previous edition saved in the history of Git](https://github.com/apptraverse/apptraverse/blob/06efdcbc2789df4ee84d53e24291d11c2319a866/docs/architecture/AppTraverse_Architecture.md). The historical map §29 remains the map of that slice; it cannot be used as evidence of current limitations or PASS.
 
@@ -618,9 +618,9 @@ For each discrepancy found, the rule, the specific source, the consequences and 
 
 ## 26. Limits of actual implementation
 
-The cutoff for this test — `06efdcb`, Windows WindowCatalog/MinimalApp and general/headless paths. [Conformity table and open finds](../validation/canon-conformance-2026-11-10.md) separates the code, the results of past runs and the limitations of the current check.
+The cutoff for this test — `06efdcb`, Windows WindowCatalog/MinimalApp and general/headless paths. Conformity table and open finds separates the code, the results of past runs and the limitations of the current check.
 
-Previously confirmed acceptance: 82/82 Debug CTest; after the focus wait test correction, a separate Debug PASS; 17/17 MinSizeRel and three more native acceptances [last-minute](../validation/node-history-template-sharing-2026-11-10.md), MinSizeRel dimensions: Catalog 647 168 B, MinimalApp 569 856 B; acceleration from these dimensions does not follow.
+Previously confirmed acceptance: 82/82 Debug CTest; after the focus wait test correction, a separate Debug PASS; 17/17 MinSizeRel and three more native acceptances last-minute, MinSizeRel dimensions: Catalog 647 168 B, MinimalApp 569 856 B; acceleration from these dimensions does not follow.
 
 For RAM USER, Debug, cloning, history, localization, registration and runtime, there is positive evidence in the scenarios listed.The audit also revealed deviations and the Æther boundary not covered by the test; these are listed separately.The general PASS tests do not prove the absence of any architectural defects.
 
@@ -686,7 +686,7 @@ In the 27.2 scenario, Close stores data in RAM; file entry occurs in 27.3. Scena
 
 ## 29. Source map and basis of statements
 
-**Historical slice map `8c863bc`.** The following C01–C24 are saved for reading previous design decisions; the wording “current”, old paths, patch numbers and observed limitations refer only to that section [audit `06efdcb`](../validation/canon-conformance-2026-11-10.md).
+**Historical slice map `8c863bc`.** The following C01–C24 are saved for reading previous design decisions; the wording “current”, old paths, patch numbers and observed limitations refer only to that section audit `06efdcb`.
 
 All of the links in this section are anchored in one SHA. They serve as a navigation to implementation, not a substitute for the rules outlined in the document. Prototype regulatory constraints and target contracts are fixed from the requirements of the project owner; they are not assigned the status of already written code.
 

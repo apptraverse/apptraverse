@@ -175,5 +175,5 @@ and check the DPI values printed by verbose CTest.
 [AppTraverse Application Canon](../../docs/architecture/ApplicationCanon.md)
 · [UI Architecture Canon](../../docs/architecture/UIArchitectureCanon.md)
 · [UI Component Canon](../../docs/architecture/UIComponentCanon.md)
-· [Windows canon review and test results](../../docs/validation/calendar-windows-canon-2026-12-18.md)
+· Windows canon review and test results
 · [Earlier Calendar prototype audit](CANON.md)

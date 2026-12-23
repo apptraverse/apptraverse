@@ -941,135 +941,8 @@ if(WIN32)
     COMMAND apptraverse_surfaces_win32_library_consumer_test
   )
 
-  if(APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
-  add_executable(apptraverse_surfaces_win32_smoke_test
-    surfaces_win32_smoke_test.cpp
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/windows/win_app.cpp
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/common/surfaces_lifecycle.cpp
-  )
-  target_compile_definitions(apptraverse_surfaces_win32_smoke_test PRIVATE
-    APPTRAVERSE_ENABLE_DISTILLATION
-    "APPTRAVERSE_SURFACES_ACCEPTANCE_DIR=\"${PROJECT_SOURCE_DIR}/docs/window_catalog_acceptance\""
-    "APPTRAVERSE_SURFACES_LOAD_ONLY_EXE=R\"($<TARGET_FILE:win32_window_catalog_load_only>)\""
-  )
-  add_dependencies(apptraverse_surfaces_win32_smoke_test
-    win32_window_catalog_load_only)
-  target_link_libraries(apptraverse_surfaces_win32_smoke_test PRIVATE
-    window_catalog_distill
-    window_catalog_win32
-    apptraverse_surfaces_windows
-    user32
-    gdi32
-  )
-  target_include_directories(apptraverse_surfaces_win32_smoke_test PRIVATE
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/common
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/windows
-    ${PROJECT_SOURCE_DIR}/examples/main_window_runtime_demo/windows
-  )
-  target_link_libraries(apptraverse_surfaces_win32_smoke_test PRIVATE
-    apptraverse_ui_windows
-  )
-  if(MSVC)
-    target_compile_options(apptraverse_surfaces_win32_smoke_test PRIVATE /utf-8)
-  endif()
-  add_test(
-    NAME apptraverse_surfaces_win32_smoke_test
-    COMMAND apptraverse_surfaces_win32_smoke_test
-  )
-  add_custom_target(apptraverse_surfaces_win32_smoke_check
-    COMMAND $<TARGET_FILE:apptraverse_surfaces_win32_smoke_test>
-    DEPENDS apptraverse_surfaces_win32_smoke_test
-    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
-    COMMENT "Surfaces Windows multi-window smoke"
-  )
-  endif() # APPTRAVERSE_BUILD_LEGACY_EXAMPLES
 endif()
 
-if(APPTRAVERSE_BUILD_LEGACY_EXAMPLES AND APPTRAVERSE_BUILD_LINUX_GUI AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN)
-  find_package(PkgConfig REQUIRED)
-  pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
-  add_executable(apptraverse_surfaces_linux_smoke_test
-    surfaces_linux_smoke_test.cpp
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/linux/linux_app.cpp
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/linux/linux_presenters.cpp
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/linux/linux_fatal.cpp
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/common/surfaces_lifecycle.cpp
-  )
-  target_compile_definitions(apptraverse_surfaces_linux_smoke_test PRIVATE
-    APPTRAVERSE_ENABLE_DISTILLATION
-  )
-  target_link_libraries(apptraverse_surfaces_linux_smoke_test PRIVATE
-    window_catalog_distill
-    apptraverse_surfaces
-    PkgConfig::GTK3
-  )
-  target_include_directories(apptraverse_surfaces_linux_smoke_test PRIVATE
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/common
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/linux
-  )
-  add_test(
-    NAME apptraverse_surfaces_linux_smoke_test
-    COMMAND apptraverse_surfaces_linux_smoke_test
-  )
-  add_custom_target(apptraverse_surfaces_linux_smoke_check
-    COMMAND $<TARGET_FILE:apptraverse_surfaces_linux_smoke_test>
-    DEPENDS apptraverse_surfaces_linux_smoke_test
-    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
-    COMMENT "Surfaces Linux GTK3 multi-window smoke"
-  )
-endif()
-
-if(APPTRAVERSE_BUILD_LEGACY_EXAMPLES AND APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
-  enable_language(OBJCXX)
-  set_source_files_properties(
-    surfaces_macos_smoke_test.mm
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/macos/mac_app.mm
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/macos/mac_presenters.mm
-    PROPERTIES COMPILE_FLAGS "-fobjc-arc"
-  )
-  add_executable(apptraverse_surfaces_macos_smoke_test
-    surfaces_macos_smoke_test.mm
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/macos/mac_app.mm
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/macos/mac_presenters.mm
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/common/surfaces_lifecycle.cpp
-  )
-  target_compile_definitions(apptraverse_surfaces_macos_smoke_test PRIVATE
-    APPTRAVERSE_ENABLE_DISTILLATION
-  )
-  target_link_libraries(apptraverse_surfaces_macos_smoke_test PRIVATE
-    window_catalog_distill
-    apptraverse_surfaces
-    window_catalog_macos_content
-    "-framework AppKit"
-    "-framework Foundation"
-  )
-  target_include_directories(apptraverse_surfaces_macos_smoke_test PRIVATE
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/common
-    ${PROJECT_SOURCE_DIR}/examples/window_catalog/macos
-  )
-  target_compile_options(apptraverse_surfaces_macos_smoke_test PRIVATE
-    $<$<COMPILE_LANGUAGE:OBJCXX>:-fno-rtti>
-  )
-  # Same as the macOS host: clang++ links, Swift runtime via autolink entries.
-  set_target_properties(apptraverse_surfaces_macos_smoke_test PROPERTIES
-    LINKER_LANGUAGE OBJCXX
-  )
-  target_link_options(apptraverse_surfaces_macos_smoke_test PRIVATE
-    -L${CMAKE_OSX_SYSROOT}/usr/lib/swift
-    -L/usr/lib/swift
-    -Wl,-rpath,/usr/lib/swift
-  )
-  add_test(
-    NAME apptraverse_surfaces_macos_smoke_test
-    COMMAND apptraverse_surfaces_macos_smoke_test
-  )
-  add_custom_target(apptraverse_surfaces_macos_smoke_check
-    COMMAND $<TARGET_FILE:apptraverse_surfaces_macos_smoke_test>
-    DEPENDS apptraverse_surfaces_macos_smoke_test
-    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
-    COMMENT "Surfaces macOS multi-window smoke"
-  )
-endif()
 
 if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
   add_library(apptraverse_macos_ui_backend_lifecycle_test_swift STATIC
@@ -1143,12 +1016,6 @@ if(WIN32 AND APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
   endif()
 endif()
 
-if(WIN32 AND APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
-  add_test(NAME apptraverse_surface_generic_win32_smoke_test
-    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/surface_generic_win32_smoke_test.py"
-      $<TARGET_FILE:win32_window_catalog> $<TARGET_FILE:win32_window_catalog_load_only>
-      $<TARGET_FILE:win32_window_catalog_v1>)
-endif()
 
 if(APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
 add_executable(apptraverse_runtime_ui_prefab_test runtime_ui_prefab_test.cpp
@@ -1306,25 +1173,6 @@ if(WIN32)
   )
 
   if(APPTRAVERSE_BUILD_LEGACY_EXAMPLES)
-  foreach(_runtime_demo main_window dynamic_objects)
-    add_executable(apptraverse_${_runtime_demo}_win32_smoke_test runtime_ui_win32_smoke_test.cpp)
-    if(_runtime_demo STREQUAL "main_window")
-      set(_runtime_target win32_main_window_runtime_demo)
-    else()
-      set(_runtime_target win32_dynamic_objects_demo)
-      target_compile_definitions(apptraverse_${_runtime_demo}_win32_smoke_test PRIVATE RUNTIME_UI_TEST_DYNAMIC)
-    endif()
-    target_compile_definitions(apptraverse_${_runtime_demo}_win32_smoke_test PRIVATE
-      "RUNTIME_UI_DEMO_EXE=R\"($<TARGET_FILE:${_runtime_target}>)\""
-      "RUNTIME_UI_LOAD_ONLY_EXE=R\"($<TARGET_FILE:${_runtime_target}_load_only>)\"")
-    target_compile_features(apptraverse_${_runtime_demo}_win32_smoke_test PRIVATE cxx_std_20)
-    target_link_libraries(apptraverse_${_runtime_demo}_win32_smoke_test PRIVATE user32)
-    add_dependencies(apptraverse_${_runtime_demo}_win32_smoke_test ${_runtime_target} ${_runtime_target}_load_only)
-    add_test(NAME apptraverse_${_runtime_demo}_win32_smoke_test COMMAND apptraverse_${_runtime_demo}_win32_smoke_test)
-    add_custom_target(apptraverse_${_runtime_demo}_win32_smoke_check
-      COMMAND $<TARGET_FILE:apptraverse_${_runtime_demo}_win32_smoke_test>
-      DEPENDS apptraverse_${_runtime_demo}_win32_smoke_test)
-  endforeach()
   add_executable(apptraverse_dynamic_two_main_win32_test
     dynamic_two_main_win32_test.cpp
     ${PROJECT_SOURCE_DIR}/examples/dynamic_objects_demo/windows/win_presenters.cpp

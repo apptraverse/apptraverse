@@ -230,8 +230,8 @@ Java decoding, six matching Notify responses (including six-second idle gaps
 and a three-request burst), token replacement and ordinary chat admission/send.
 The Java test recipient replaces Firebase; this is not an FCM delivery test.
 Use a fresh directory on each run; it contains private SDK identity files.
-Current results are in [validation](../../docs/validation/push-service-2026-11-14.md).
-The follow-up [code review](../../docs/validation/push-review-2026-11-14.md)
+Current results are in validation.
+The follow-up code review
 records the foreground, badge and Windows input fixes and their executed checks.
 
 ## Native Apple clients
@@ -241,4 +241,4 @@ macOS and iOS use native APNs. Protocol v1 method 3 (response 0x83) registers
 Method 1 remains FCM. Service configuration: `APNS_KEY_FILE`, `APNS_TEAM_ID`,
 `APNS_KEY_ID`; use `PUSH_FCM_ENABLED=false` for Apple-only without Firebase ADC.
 Both providers use the same Notify method and sender allowlist. See
-[Apple build/signing and validation](../../docs/validation/apple-push-2026-11-15.md).
+Apple build/signing and validation.

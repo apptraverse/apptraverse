@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-"""Run the supported desktop chat checks with local peers."""
+"""Shared helpers for the desktop chat headless checks."""
 
-import argparse
 from dataclasses import asdict, dataclass
 import json
 import os
 from pathlib import Path
 import platform
-import shutil
 import signal
 import subprocess
-import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD = ROOT / "build" / (
@@ -61,45 +58,13 @@ def run(name, executable, target, command, build, timeout, env=None):
     return Check(name, status, output.strip() or f"Exit {code}")
 
 
-def desktop_checks(build, config, timeout):
+def headless_checks(build, config, timeout):
     build = build.resolve()
     results = []
     for target in ("apptraverse_shared_sync_test", "apptraverse_shared_chat_ram_test"):
         executable = binary(build, "tests", target, config)
         results.append(run(target, executable, target, [str(executable)], build, timeout))
 
-    system = platform.system()
-    if system == "Windows":
-        target = "apptraverse_shared_chat_win32_local_test"
-        directory = "examples/shared_node_chat"
-    elif system == "Linux":
-        target = "apptraverse_shared_chat_linux_native_test"
-        directory = "examples/shared_node_chat/linux"
-    else:
-        return results + [Check("native desktop", "NOT_RUN",
-                                f"Use the dedicated {system} runner")]
-
-    executable = binary(build, directory, target, config)
-    if not executable:
-        return results + [Check(target, "NOT_RUN", f"Build {target} in {build}")]
-    with tempfile.TemporaryDirectory(prefix="shared-chat-smoke-") as path:
-        command = [str(executable), str(Path(path) / "profile")]
-        env = os.environ.copy()
-        env.pop("APPTRAVERSE_PUSH_SERVICE_UID", None)
-        if system == "Linux":
-            tools = ("dbus-run-session", "openbox", "xvfb-run", "xdotool")
-            missing = [name for name in tools if shutil.which(name) is None]
-            if missing:
-                detail = "Missing native fixture dependencies: " + ", ".join(missing)
-                return results + [Check(target, "BLOCKED", detail)]
-            env["GDK_BACKEND"] = "x11"
-            command = [
-                "dbus-run-session", "--", "xvfb-run", "-a", "-s", "-screen 0 1280x850x24",
-                "sh", "-c",
-                'openbox >"$3" 2>&1 & wm=$!; trap \'kill "$wm" 2>/dev/null || true\' EXIT; "$1" "$2"',
-                "fixture", *command, str(Path(path) / "openbox.log"),
-            ]
-        results.append(run(target, executable, target, command, build, timeout, env))
     return results
 
 
@@ -118,19 +83,3 @@ def report(results, json_out):
         json_out.parent.mkdir(parents=True, exist_ok=True)
         json_out.write_text(json.dumps([asdict(row) for row in results], indent=2),
                             encoding="utf-8")
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD)
-    parser.add_argument("--config", default="Debug")
-    parser.add_argument("--timeout-sec", type=int, default=120)
-    parser.add_argument("--json-out", type=Path)
-    args = parser.parse_args()
-    results = desktop_checks(args.build_dir, args.config, args.timeout_sec)
-    report(results, args.json_out)
-    return exit_code(results)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

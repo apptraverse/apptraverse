@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
-from wasm_window_catalog_browser_smoke import ROWS, control, load as load_catalog, main_page, shutdown
+from window_catalog_browser_fixture import ROWS, control, load as load_catalog, main_page, shutdown
 
 
 def main() -> int:

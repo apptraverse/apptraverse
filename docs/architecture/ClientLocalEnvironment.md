@@ -194,7 +194,7 @@ Prototype S0-only: previous experimental profiles are stored separately
 they are not migrated or read by a new incompatible scheme.
 
 Inspections and actually executed volume:
-[Windows local environment validation](../validation/window-catalog-local-environment-2026-11-16.md).
+Windows local environment validation.
 
 API documentation:
 [EnumDisplayDevices](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaydevicesw),
