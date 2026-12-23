@@ -97,44 +97,12 @@ isolation and `SharedArrayBuffer`. The repository server supplies those headers.
 ```powershell
 python tools/serve_wasm.py build/wasm-ninja-debug/examples/window_catalog/web --port 8785
 
-# Run in a second terminal. Uses installed Chrome through Playwright.
-python tools/wasm_window_catalog_browser_smoke.py `
+# Run in a second terminal with Chrome available to Playwright.
+python tools/window_catalog_web_display_test.py `
   --url http://127.0.0.1:8785/web_window_catalog_demo.html `
-  --screenshot .artifacts/wasm-port-browser.png
-
-# Real tab/window lifecycle, using an isolated persistent Chrome profile.
-python tools/wasm_window_catalog_browser_lifecycle_smoke.py `
-  --url http://127.0.0.1:8785/web_window_catalog_demo_load_only.html
+  --load-url http://127.0.0.1:8785/web_window_catalog_demo_load_only.html `
+  --artifacts .artifacts/window-catalog-display
 ```
 
-The test uses a fresh browser context, native buttons/list input and real Chrome
-touch swipes. It checks Add, paging, Close, reopen, Delete, RU/EN localization,
-portrait/landscape model-derived Close geometry, and unsigned DOM object IDs.
-During foreground working actions the persistent file tree must be unchanged. Shutdown
-must create nonempty `user.bin` and `local/user.bin` in each profile. Cold
-consumer navigations verify restored children, locale and subsequent saving; a second
-normal Debug launch must start empty and preserve the old file bytes and mtime.
-There is no optimistic active-page mutation in the shell.
-
-The separate lifecycle runner uses Playwright 1.62's `no_defaults` CDP attachment
-and a private persistent Chrome profile. Its full window-close case currently
-runs on Windows; `--chrome-executable` selects another installed Chrome path.
-It checks real tab close/reload/navigation, hidden/visible transitions and native
-browser-window close followed by a new browser process. Do not substitute CDP
-`Browser.close` for that final action: the verified Chrome build skipped page
-lifecycle callbacks through that automation API.
-
-Verified on 2026-11-10: all three Debug build targets, Node embedded session test
-and the complete headless Chrome acceptance above passed. The final artifact
-passed in Chrome 157.0.8103.39 (9.830 seconds for the browser runner); the Node
-test passed in 0.876 seconds. `llvm-nm -C` inspection of the normal Debug runtime
-Wasm found no `BuildWebWindowCatalogGraph`, `BuildWindowCatalogGraph` or
-`DistillRoot` symbols; this is Debug artifact evidence, not a Release size claim.
-The Node test loads
-the saved file into a fresh RAM storage/domain and checks stable IDs, closed/open
-lazy state and exclusion of immutable localization bodies from USER. Other web
-examples, release size and other browsers are not covered by this acceptance.
-The historical 2026-11-10 result checked only explicit in-page shutdown.
-[The 2026-11-11 follow-up](../../../docs/validation/window-catalog-mobile-web-lifecycle-2026-11-11.md)
-records actual lifecycle acceptance (10.937 s), the functional rerun (8.005 s),
-shared regressions and limits.
+The browser display check exercises the current WindowCatalog fixture. The
+portable state, scroll, and supply update checks share the same browser helper.

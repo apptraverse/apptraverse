@@ -2,7 +2,7 @@
 
 **Current User Limitation (2026-11-10):** we only work with the Windows demo of the window directory, its headless tests and the shared library that we use. CI and the rest of the examples are not corrected. Existing comments on them remain deferred, not considered closed.
 
-**Status of the document:** The roadmap and the historical planning journal — [canon of 10 November 2026](../architecture/AppTraverse_Architecture.md). The current branch — `feature/domain-hierarchy-cloning`; Windows WindowCatalog/MinimalApp, shared library and headless. The older NEXT for iOS/Linux and the seven-platform sequence below are not permission to continue these work — [canon](../validation/canon-conformance-2026-11-10.md).
+**Status of the document:** The roadmap and the historical planning journal — [canon of 10 November 2026](../architecture/AppTraverse_Architecture.md). The current branch — `feature/domain-hierarchy-cloning`; Windows WindowCatalog/MinimalApp, shared library and headless. The older NEXT for iOS/Linux and the seven-platform sequence below are not permission to continue these work — canon.
 
 **Historical working branch (code + docs):** **`integration/unified-application`** — Combination of Object Core and Windows Application ([merge **`4848402`**](https://github.com/apptraverse/apptraverse/commit/4848402) ← `integration/serialization-surfaces` + `integration/application-versioning`). Original branches - — **historical baseline**, It's not parallel development.
 

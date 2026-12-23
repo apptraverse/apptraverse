@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Report observed desktop checks and name the remaining platform runs."""
+"""Report observed desktop headless checks and name the remaining platform runs."""
 
 import argparse
 from pathlib import Path
 import platform
 
-from run_desktop_chat_smoke import DEFAULT_BUILD, Check, desktop_checks, exit_code, report
+from chat_headless_checks import DEFAULT_BUILD, Check, headless_checks, exit_code, report
 
 
 def main():
@@ -17,7 +17,7 @@ def main():
     parser.add_argument("--desktop-only", action="store_true")
     args = parser.parse_args()
 
-    desktop = desktop_checks(args.build_dir, args.config, args.timeout_sec)
+    desktop = headless_checks(args.build_dir, args.config, args.timeout_sec)
     if args.desktop_only:
         report(desktop, args.json_out)
         return exit_code(desktop)

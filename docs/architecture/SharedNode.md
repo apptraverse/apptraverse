@@ -365,7 +365,7 @@ SDK provides streaming recovery, native Client presence and WebSocket support.
 AppTraverse applies its SDK portability patch for builds without C++ exceptions
 and for Wasm. The default native chat configuration enables TCP only. GetClientTiming uses its defined correlated
 RPC. The earlier transport pin and probe-based verification are historical in
-[the original validation](../validation/shared-node-aether-2026-11-11.md).
+the original validation.
 
 `AetherByteLink` implements `IByteLink` over Raw message streams. The simple
 chat opens one SDK `P2pStream` on stream ID 0 per recipient UID. SharedSync
@@ -509,9 +509,9 @@ cmake --build build/shared-node-debug --target apptraverse_shared_node_headless_
 This builds and executes seven native/memory test executables, including live
 delivery/restart, three-participant admission and new-only graph import, without
 historical GUI examples.
-Validation: [foundation](../validation/shared-node-native-memory-2026-11-11.md),
-[live delivery](../validation/shared-node-live-memory-2026-11-11.md),
-[three participants](../validation/shared-node-three-peer-memory-2026-11-11.md),
-[indexed delivery](../validation/shared-node-indexed-memory-2026-11-11.md),
-[confirmed checkpoints](../validation/shared-node-checkpoint-memory-2026-11-11.md),
-[Aether transport](../validation/shared-node-aether-2026-11-11.md).
+Validation: foundation,
+live delivery,
+three participants,
+indexed delivery,
+confirmed checkpoints,
+Aether transport.

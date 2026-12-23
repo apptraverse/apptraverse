@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from playwright.sync_api import expect, sync_playwright
-from wasm_window_catalog_browser_smoke import ACTIVE, MAIN, ROWS, child_page, control, load, main_page, shutdown, snapshot
+from window_catalog_browser_fixture import ACTIVE, MAIN, ROWS, child_page, control, load, main_page, shutdown, snapshot
 
 LIST = MAIN + ' .apptraverse-list'
 ANCHOR = """() => {

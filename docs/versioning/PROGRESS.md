@@ -4,7 +4,7 @@ The optional RocksDB mailbox is integrated with current recovery, relay,
 peer admission and retry behavior. Six selected Windows Debug tests passed;
 the service and chat session linked. Empty service UID removes the decorator
 references from the transport object. Live cloud and other platforms were not
-run. See [verification](../validation/offline-mailbox-2026-12-22.md).
+run. See verification.
 ## Command Library — Windows Termemo example
 
 The [Command Library](../../examples/termemo/README.md) stores each command
@@ -30,7 +30,7 @@ The Windows x64 executable was 1,019,392 bytes.
 
 ## S0 canon integration, 2026-12-20
 
-The [integration review](../validation/canon-integration-2026-12-19.md) lists
+The integration review lists
 the source revisions, canon coverage and limits of the selected suites.
 Windows Debug passed 25 tests, Windows MinSizeRel passed 10 and Linux Debug
 passed 73. These totals describe separate test selections.
@@ -220,7 +220,7 @@ native delivery acknowledgments in RAM. Clock and list presenters live in
 the example's component library. The Windows host persists on confirmed
 session end and the shared dropdown presenter keeps previews provisional.
 
-The [30-rule review and Windows evidence](../validation/calendar-windows-canon-2026-12-18.md)
+The 30-rule review and Windows evidence
 cover 24/24 targeted Debug tests and 19/19 MinSizeRel tests, including five
 headless tests per configuration. The shipping executable restored the
 existing LOCAL profile and loaded real Google events after tray Exit without
@@ -327,7 +327,7 @@ In the packaged Windows UI a fresh R0 installation discovered R1 and R2. R1 acti
 
 The Windows account/Google/registration CLI built with the editor SDK and passed private file and stdin input, denial of an Everyone-readable file and output redaction. Both native CLI launchers were installed on the Linux test VM and passed their private-input exercises there. The account authority created the real `shared-editor` workspace and the push service received its public verification key. A TCP connection from that VM to the configured Æther registrar on port 9010 timed out. [Account and registration CLI](../../services/release_diagnostics/README.md) · [Push deployment](../../services/push/SCOPED_DEPLOYMENT.md)
 
-Windows static Debug R0, R1 and R2 images were packed locally with complete application executables. The two GUI executables, launcher and both bitmap helpers passed the Debug CRT DLL import check. Windows native cache, push, accounts, frozen push protocol and connection-runtime tests passed 5/5. The real packaged R0 window exposed a remaining demo issue on this snapshot: its 408-byte Russian package finished before the native Pause command took effect. Windows, physical Android API 31 and Chromium again passed the Unicode/Undo/Redo/cold-profile scenario. [Scoped Canon audit](../validation/shared-editor-canon-2026-12-09.md)
+Windows static Debug R0, R1 and R2 images were packed locally with complete application executables. The two GUI executables, launcher and both bitmap helpers passed the Debug CRT DLL import check. Windows native cache, push, accounts, frozen push protocol and connection-runtime tests passed 5/5. The real packaged R0 window exposed a remaining demo issue on this snapshot: its 408-byte Russian package finished before the native Pause command took effect. Windows, physical Android API 31 and Chromium again passed the Unicode/Undo/Redo/cold-profile scenario. Scoped Canon audit
 
 The SDK-enabled Windows `shared_editor_push_cli` compiled and passed its private file/stdin, ACL rejection and redacted-output test. Native account and push CTests passed 2/2. The Java service passed 19 tests on Temurin 25, including credential rotation, device-token replacement, an interrupted upload resumed after restart, cross-application denial and the Web Push authorization header built with the rotated key. The native account service issued a grant that the Java verifier accepted. The three Linux account/provider test executables passed. The updated account service restored its stable UID on the test VM. The new private push unit is installed on that VM and the external Æther registrar has yet to issue its UID. Live vendor acceptance and device display remain unverified. [Provisioning commands and trust setup](../../services/push/SCOPED_DEPLOYMENT.md)
 
@@ -339,27 +339,27 @@ The same Windows S0 fixture opened in the Win32, GTK, Android and Web editors. A
 
 ## UpdateLab placement and Bitmap cache — 2026-11-28
 
-UpdateLab distills ownership roots into compiled state, an installation file or a downloadable component. A separate tool prepares versioned BMPs from direct Image references before activation. Windows and Linux each passed 15 process cases, including offline regeneration and rollback. The native Windows check observed one or two HBITMAPs as the selected language and installed resources changed. [Evidence and scoped Canon audit](../validation/update-lab-bitmap-2026-11-28.md)
+UpdateLab distills ownership roots into compiled state, an installation file or a downloadable component. A separate tool prepares versioned BMPs from direct Image references before activation. Windows and Linux each passed 15 process cases, including offline regeneration and rollback. The native Windows check observed one or two HBITMAPs as the selected language and installed resources changed. Evidence and scoped Canon audit
 
 ## UpdateLab download pause — 2026-11-23
 
-The Windows lifecycle demo keeps language, version and update controls available while downloading. Catalog checks run independently. The persisted pause survives a restart and resumes at the last committed block. Native Windows and real Æther tests passed against the separately published demo catalog. [Evidence](../validation/update-lab-lifecycle-2026-11-23.md#pause-and-work-with-the-window-during-loading).
+The Windows lifecycle demo keeps language, version and update controls available while downloading. Catalog checks run independently. The persisted pause survives a restart and resumes at the last committed block. Native Windows and real Æther tests passed against the separately published demo catalog. Evidence.
 
 ## Seven-platform Canon review — 2026-11-23
 
-Reviewed the 30 rules across WindowCatalog, the shared runtime, and the corresponding MinimalApp entry points. Fixed publication teardown, Android native menu refresh, MinimalApp registration and Android test bindings, nested CMake paths, and Linux shipping runtime linkage. Windows, Linux, Android, Web, and headless checks executed. The four-platform USER matrix passed and Windows ↔ Android preserved the destination's LOCAL. macOS and iOS were reviewed in source. [Rule-by-rule findings and execution scope](../validation/canon-seven-platforms-2026-11-23.md).
+Reviewed the 30 rules across WindowCatalog, the shared runtime, and the corresponding MinimalApp entry points. Fixed publication teardown, Android native menu refresh, MinimalApp registration and Android test bindings, nested CMake paths, and Linux shipping runtime linkage. Windows, Linux, Android, Web, and headless checks executed. The four-platform USER matrix passed and Windows ↔ Android preserved the destination's LOCAL. macOS and iOS were reviewed in source. Rule-by-rule findings and execution scope.
 
 ## UpdateLab Windows lifecycle demo and multi-application service — 2026-11-23
 
-Added a minimal Win32 window with shipped English, an explicitly slowed and resumable Russian download, version selection, and separate data-only and executable update plans. A single persistent Æther service on the test VM serves independent R0–R3 and R0–R1 catalogs. The PowerShell publisher uploads Windows binaries over SSH and invokes the service-side LZMA1 publisher. Windows native and cloud tests covered localization, resume, and executable replacement. The existing Windows/Linux UpdateLab passed all 44 process checks and both native smoke tests. [Executed evidence](../validation/update-lab-lifecycle-2026-11-23.md).
+Added a minimal Win32 window with shipped English, an explicitly slowed and resumable Russian download, version selection, and separate data-only and executable update plans. A single persistent Æther service on the test VM serves independent R0–R3 and R0–R1 catalogs. The PowerShell publisher uploads Windows binaries over SSH and invokes the service-side LZMA1 publisher. Windows native and cloud tests covered localization, resume, and executable replacement. The existing Windows/Linux UpdateLab passed all 44 process checks and both native smoke tests. Executed evidence.
 
 ## UpdateLab LZMA1 delivery — 2026-11-23
 
-The provider publishes full images, adjacent state/resource deltas and executable packages with raw LZMA1 at level 9. Windows/Linux Debug state tests, both native UI smoke tests, 44 process checks, four Windows Æther cases and a Linux download from a Windows provider passed. A legacy profile and portable export retained their native data. [Results](../validation/update-lab-lzma1-2026-11-23.md). [Remote publishing protocol options](../update_lab.md#publication).
+The provider publishes full images, adjacent state/resource deltas and executable packages with raw LZMA1 at level 9. Windows/Linux Debug state tests, both native UI smoke tests, 44 process checks, four Windows Æther cases and a Linux download from a Windows provider passed. A legacy profile and portable export retained their native data. Results. [Remote publishing protocol options](../update_lab.md#publication).
 
 ## UpdateLab versioned distribution — 2026-11-22
 
-Published full R0–R3 Windows/Linux images, native layer trees, adjacent state and optional-resource deltas, platform binaries and SDK decoding assets. Startup resolves the latest compatible supply, executable change and remaining bytes through the component service. Installed inactive resources follow their delta chains. Prepared activation recovers before the first UI publication. Windows/Linux Debug state tests, native Win32/GTK smoke, 43 process checks, four real Windows Æther cases and a Linux download from the Windows provider passed. [Evidence and measured payload sizes](../validation/update-lab-2026-11-22.md#version-delivery-and-update-resolution-service).
+Published full R0–R3 Windows/Linux images, native layer trees, adjacent state and optional-resource deltas, platform binaries and SDK decoding assets. Startup resolves the latest compatible supply, executable change and remaining bytes through the component service. Installed inactive resources follow their delta chains. Prepared activation recovers before the first UI publication. Windows/Linux Debug state tests, native Win32/GTK smoke, 43 process checks, four real Windows Æther cases and a Linux download from the Windows provider passed. Evidence and measured payload sizes.
 
 ## UpdateLab: Windows/Linux updates and USER transfer — 2026-11-22
 
@@ -388,7 +388,7 @@ native localization images plus adjacent native deltas as single compressed file
 The measured codec comparison selects Zstd 19/window 1 MiB for states/deltas and
 Zstd 9 for delivery blobs. Windows 7, physical Linux, Release and other platforms
 are NOT RUN. [Run instructions](../update_lab.md),
-[executed evidence](../validation/update-lab-2026-11-22.md),
+executed evidence,
 [compression measurements](../update_lab_compression.md).
 
 ## Apple chat physical-device run — 2026-11-21
@@ -405,7 +405,7 @@ full accessibility/OS matrices are NOT RUN. Mac visual inspection is unavailable
 The newer telemetry main that arrived during the build is not represented by
 these binaries: only independent Apple build fixes are selected for integration,
 without downgrading its coordinated dependencies. The tested snapshot is retained
-on its feature branch. [Versioned evidence and limits](../validation/chat-apple-device-2026-11-21.md).
+on its feature branch. Versioned evidence and limits.
 
 ## Product telemetry integration — 2026-11-21
 
@@ -597,7 +597,7 @@ The GTK presenter waits for coherent native allocation during fullscreen
 transitions and uses the saved normal decoration extents for explicit
 restore frames. Eight native MinSizeRel runs verified exact viewport
 sizes and preserved LOCAL frames across fullscreen exit, a cold exit
-and a cold windowed restart. See the [Wayland fullscreen validation](../validation/window-catalog-wayland-fullscreen-2026-11-21.md).
+and a cold windowed restart. See the Wayland fullscreen validation.
 
 ## WindowCatalog MinSizeRel ports — 2026-11-21
 
@@ -608,7 +608,7 @@ portable CLI ran without a display, and Chrome and Node passed the embedded
 Web checks. The Android API 34 emulator passed four DebugLoadOnly tests and
 the MinSizeRel Add, fullscreen and cold restore checks.
 
-The [port validation](../validation/window-catalog-minsize-ports-2026-11-21.md)
+The port validation
 records exact sizes, scope and platform-specific findings.
 
 ## SharedNode and chat canon review — 2026-11-21
@@ -647,7 +647,7 @@ termination drains/stops the session. Chat business/history remains RAM-only.
 The user prohibited builds: no configure/build/type-check, launch, simulator or
 runtime test was performed. Compilation, native behavior, cloud/APNs and binary
 linkage are NOT RUN. The bounded thirty-rule source audit and its limitations
-are recorded in [the source review](../validation/chat-swiftui-source-2026-11-21.md).
+are recorded in the source review.
 
 ## Android-inspired SwiftUI WindowCatalog on iPhone — 2026-11-21
 
@@ -704,7 +704,7 @@ exclude the network SDK and SharedNode. Four x86 Debug checks and seven x86
 MinSizeRel checks passed, including native process acceptance and adaptive
 chrome in MinSizeRel. The three x64 binary checks passed and the ordinary
 x64 catalog remains 886,272 bytes.
-See the [30-rule review and executed checks](../validation/window-catalog-windows-x86-canon-2026-11-20.md).
+See the 30-rule review and executed checks.
 
 ## Æther SafeStream and peer transport update — 2026-11-20
 
@@ -885,7 +885,7 @@ Native GTK/X11, Android emulator, Web browser, Windows and headless checks ran.
 The four-platform transfer fixture passed 52 processes. A separate Android
 USER-only import retained Android LOCAL when the catalog changed from three
 windows to two or four. See the
-[port validation](../validation/window-catalog-nonapple-display-2026-11-19.md)
+port validation
 for the executed scope and platform limits.
 
 ## Windows WindowCatalog monitor placement and fullscreen
@@ -899,7 +899,7 @@ Android emulator imports from the same three-child baseline passed with two
 and four children from Windows USER. The emulator kept its own LOCAL theme,
 language and display settings across both imports and subsequent cold launches.
 
-The [validation record](../validation/window-catalog-windows-monitors-fullscreen-2026-11-19.md)
+The validation record
 contains the executed Windows and transfer scenarios.
 
 The Windows Canon follow-up verified a 3 → 2 → 3 USER import in separate
@@ -914,7 +914,7 @@ and localized the loading caption from the restored LOCAL language. Tests opened
 previous S0 profile in the new build and reopened a newly created window in the
 previous build. The rebuilt MinSizeRel map excludes the unused Catalog language
 button and text controls. Details are in the
-[Windows validation record](../validation/window-catalog-windows-monitors-fullscreen-2026-11-19.md#broader-windows-canon-corrections).
+Windows validation record.
 
 ## Shared Chat Windows Catalog presentation — 2026-11-18
 
@@ -924,7 +924,7 @@ Events; direct `P2pStream` over TCP remains the transport. Debug UI model and
 RAM tests passed, and the live three-process Win32 chat acceptance passed.
 Release built and its native menu and LOCAL Soft dark restore passed a live
 process restart check.
-The [validation record](../validation/shared-chat-windows-catalog-theme-2026-11-18.md)
+The validation record
 retains the actual GUI, profile, Windows 7 and Narrator boundaries.
 
 ## WindowCatalog shared native menu ports — 2026-11-18
@@ -942,7 +942,7 @@ rerun stopped at the desktop foreground-window precondition. The menu model
 and Win32 native chrome tests passed.
 
 Sizes and evidence are in
-[platform menu validation](../validation/window-catalog-platform-menu-2026-11-18.md).
+platform menu validation.
 
 ## Windows WindowCatalog language/theme menu — 2026-11-17
 
@@ -958,7 +958,7 @@ process LOCAL cold restore and USER-only transfer PASS. Manual F10/arrows/Enter,
 Russian labels and Tab/Shift+Tab PASS. Embedded Debug consumer excludes menu
 builders by symbol inspection. Narrator speech, live changed OS accessibility
 settings, actual Win7 and other platforms remain NOT RUN. No OS settings changed.
-See [validation](../validation/window-catalog-menu-2026-11-17.md) and
+See validation and
 [porting structure](../window-catalog-platform-menus.md).
 
 ## Linux WindowCatalog native Settings and input checkpoint — 2026-11-17
@@ -993,8 +993,8 @@ consumer also PASSes keyboard/input/caret/remount/Enter/button, RAM restart and
 LOCAL cold restore against the final GTK sources, making seven distinct accepted
 native scopes. The AT-SPI bus was active; no reader certification is inferred.
 Full reader/hardware accessibility, Apple runtime, physical mixed-DPI matrices
-and Release packaging remain NOT RUN. [Implementation and evidence](../validation/window-catalog-linux-menu-input-2026-11-17.md),
-[focused 30-rule audit](../validation/linux-window-catalog-settings-input-audit-2026-11-17.md).
+and Release packaging remain NOT RUN. Implementation and evidence,
+focused 30-rule audit.
 
 ## Windows WindowCatalog appearance menu and quiet native projection — 2026-11-17
 
@@ -1024,8 +1024,8 @@ The updated load-only application is open with the user's preserved matching
 S0 profile; launch produced the Window Catalog HWND with empty stderr.
 Actual Win7, physical mixed-DPI/accessibility matrices, Apple runtime and Release
 packaging remain NOT RUN; other backend source/runtime claims retain their
-previous scope. [Implementation and executed evidence](../validation/window-catalog-windows-theme-redraw-2026-11-17.md),
-[focused 30-rule audit](../validation/windows-window-catalog-theme-redraw-audit-2026-11-17.md).
+previous scope. Implementation and executed evidence,
+focused 30-rule audit.
 
 ## Remaining non-Apple application UI migration — 2026-11-17 — source accepted; scoped native validation complete
 
@@ -1063,11 +1063,11 @@ The historical full S1 rollback lifecycle remains BLOCKED / NOT PASS by safe
 unknown-Event refusal; its corruption guard retains PASS. Historical Android
 Recents failures remain NOT PASS. Apple runtime, actual Win7/OS-image upgrade,
 physical mixed-DPI/screen-reader matrices and Release packaging remain NOT RUN.
-[Main/dynamic evidence](../validation/main-dynamic-generic-ui-2026-11-17.md),
-[Surface evidence](../validation/surface-generic-ui-2026-11-17.md),
-[chat common/Windows](../validation/shared-node-chat-generic-ui-2026-11-17.md),
-[chat non-Apple](../validation/shared-node-chat-nonapple-native-2026-11-17.md),
-[all 30 Canon dispositions](../validation/all-applications-ui-canon-audit-2026-11-17.md).
+Main/dynamic evidence,
+Surface evidence,
+chat common/Windows,
+chat non-Apple,
+all 30 Canon dispositions.
 
 ## Non-Apple layout / LOCAL Canon corrections — 2026-11-17
 
@@ -1096,9 +1096,9 @@ Actual OS-image upgrade, Win7, physical mixed-DPI and full accessibility hardwar
 matrices, Apple work/runtime and Release packaging remain NOT RUN. No new
 52-process full portability matrix is claimed. Historical records retain their
 original scope.
-[Windows/common evidence](../validation/nonapple-layout-local-canon-fixes-2026-11-16.md),
-[Linux/Web evidence](../validation/window-catalog-linux-web-local-layout-2026-11-17.md),
-[Android evidence](../validation/window-catalog-android-settings-2026-11-17.md).
+Windows/common evidence,
+Linux/Web evidence,
+Android evidence.
 
 ## Apple native APNs integration — 2026-11-15 — CODE/TRANSPORT PASS, APNs NOT VERIFIED
 
@@ -1110,7 +1110,7 @@ and 11/11 tests PASS, real Java/C++ Aether registration/Notify probe PASS includ
 APNs registration ACK and idle/burst. iOS Swift type-check PASS only; no new iOS
 binary/UI run. Real APNs registration/display requires signing identities and
 provider key, unavailable here; not claimed PASS. Windows not built.
-[Build/signing instructions and evidence](../validation/apple-push-2026-11-15.md).
+Build/signing instructions and evidence.
 
 ## SharedNode Chat cross-platform matrix — 2026-11-15
 
@@ -1122,7 +1122,7 @@ delivery after restart, PASS. Linux MinSizeRel headless cold restore and GTK
 window startup PASS; Linux GUI interaction and Apple native execution were not
 verified on this Windows host. Native minimum builds embed the Debug transport
 supply, keep USER separate and no longer use fast-math flags; Web minimum uses
-wasm32. [Artifact sizes and limits](../validation/shared-node-chat-platform-matrix-2026-11-15.md).
+wasm32. Artifact sizes and limits.
 
 ## SharedNode queued sends — 2026-11-14
 
@@ -1146,7 +1146,7 @@ assemble/lint PASS. The checkpoint test verifies disabled Send during delayed
 local save, enabled Input and recovery with a newer draft intact. Three live
 Windows sends settled in the model in 135–171 ms. The user's earlier long pause
 was not reproduced; stage timings were added, without changing send semantics.
-[Evidence and exact button lifecycle](../validation/shared-node-scroll-send-2026-11-14.md).
+Evidence and exact button lifecycle.
 
 ## SharedNode push review and UI fixes — 2026-11-14 — PASS in stated scope
 
@@ -1160,7 +1160,7 @@ Windows/Android Debug builds (push on/off) PASS; Android lint has zero errors.
 Real Firebase foreground suppression and clearing two background notifications
 through the launcher icon PASS; Windows typing/insertion/send checked in the GUI.
 An analogous pre-existing Apple input-publication risk is recorded separately,
-not claimed fixed or runtime-tested here. [Detailed review, evidence and limits](../validation/push-review-2026-11-14.md).
+not claimed fixed or runtime-tested here. Detailed review, evidence and limits.
 
 ## Apple chat current-main refresh — 2026-11-13 — PASS
 
@@ -1176,7 +1176,7 @@ Fixed compact model geometry and diagnostics-only UI commits; adjusted acceptanc
 for current USER layout and continuous progress traffic while preserving strict
 data ACK checks. Runtime diagnostics never enter USER. Windows and other backends
 were not built. Debug simulator latency remains visible and is not a performance
-PASS. [Validation and earlier failed attempts](../validation/shared-node-chat-apple-main-update-2026-11-13.md).
+PASS. Validation and earlier failed attempts.
 
 ## SharedNode iPhone SwiftUI port — 2026-11-13 — BUILD PASS, UI IN PROGRESS
 
@@ -1186,7 +1186,7 @@ adds the missing iOS c-ares dependency. macOS and iOS Debug products build;
 **18/18 final CTests PASS**. iOS product is installed; native UI/cloud acceptance
 is not complete because CoreSimulator is slow/stalling during runner setup.
 The user explicitly requested merging this current state and continuing tests.
-[Validation](../validation/shared-node-chat-ios-swiftui-2026-11-13.md).
+Validation.
 
 ## SharedNode macOS SwiftUI chat — 2026-11-13 — PASS
 
@@ -1196,11 +1196,11 @@ overlapping-admission coverage receipts and pinned SDK cloud completion plus
 owner-loop socket readiness fixes. **18/18 CTests PASS** and three-window
 cloud recovery/180-second idle acceptance PASS. User confirmed manual Mac/Windows
 chat works. Windows was not built per user instruction.
-[Validation](../validation/shared-node-chat-macos-swiftui-2026-11-13.md).
+Validation.
 
 ## SharedNode upstream main update — 2026-11-12
 
-AppTraverse main integrated; SDK and telemetry pinned to current upstream main. Ten core/object Debug tests PASS. Full SDK/adapter integration BLOCKED by missing Objects telemetry API and obsolete native presence API/test references. No new cloud/chat PASS. See [validation](../validation/shared-node-main-update-2026-11-12.md).
+AppTraverse main integrated; SDK and telemetry pinned to current upstream main. Ten core/object Debug tests PASS. Full SDK/adapter integration BLOCKED by missing Objects telemetry API and obsolete native presence API/test references. No new cloud/chat PASS. See validation.
 
 # AppTraverse – Progress in Versioning Supplies
 
@@ -1221,7 +1221,7 @@ disclosed without attributing their cause. **9/9 CTests, three native windows
 and the H/A/B outage/checkpoint/restart campaign PASS.** The cloud harness
 now distinguishes refused local checks from accepted same-Event retries and
 checks the latter remain at least one second apart.
-[Cause, experiments, historical comparison and raw data](../validation/shared-node-chat-latency-backpressure-2026-11-12.md).
+Cause, experiments, historical comparison and raw data.
 
 ## SharedNode event-driven RAM chat — 2026-11-12 — PASS
 
@@ -1243,7 +1243,7 @@ three seconds of idle on both peers and no chat disk files. **Three native
 chat windows PASS** after the queue correction; restarted chat is empty in
 RAM while retaining SDK UID. The separate persistent three-process transport
 campaign also passes all delivery/outage/checkpoint/restart stages. Earlier
-development failures are retained in the [validation record](../validation/shared-node-chat-event-driven-2026-11-12.md).
+development failures are retained in the validation record.
 
 ## SharedNode two-peer chat latency — 2026-11-12 — MEASURED / INTERMITTENT STALL FOUND
 
@@ -1258,7 +1258,7 @@ P95 **2331.67 ms**; Client→Host median **1264.26 ms**, P95 **1877.02 ms**.
 Run 01 completes 94 measured samples then **times out after 30 s** on the
 next Host→Client message. The successful repeat does not resolve that stall.
 No production delivery policy or SDK code was changed. Raw samples and
-[measurement boundaries, statistics and limits](../validation/shared-node-chat-latency-2026-11-12.md)
+measurement boundaries, statistics and limits
 are preserved. Previous short smoke PASS scopes remain historical evidence.
 
 ## SharedNode ACK/retry without presence — 2026-11-12 — PASS
@@ -1278,7 +1278,7 @@ restart with continuing author indexes. Zero presence queries throughout.
 **Actual three-window chat acceptance PASS:** Unicode/all-participant
 messages, names without badges, stopped-peer delivery, same-UID restart,
 new post-restart message and clean shutdown. SDK and object pins are unchanged.
-[Implementation, evidence and scope](../validation/shared-node-ack-retry-2026-11-12.md).
+Implementation, evidence and scope.
 
 ## SharedNode native presence over working push/streaming — 2026-11-11 — TRANSPORT PASS / REMOTE PRESENCE BLOCKED
 
@@ -1300,7 +1300,7 @@ API Online is observed, but three queried peer-cloud servers provide zero
 timing samples/native Online results. Initial snapshot and GUI Join time out
 because strict Unknown gating correctly retains pending sends. No server or
 global network settings were changed; no echo fallback was introduced.
-[Exact source package, validation, failed attempts and limits](../validation/shared-node-presence-streaming-2026-11-11.md).
+Exact source package, validation, failed attempts and limits.
 
 ## SharedNode native Client presence and minimal Windows chat — 2026-11-11 — BUILD PASS / CLOUD BLOCKED
 
@@ -1324,7 +1324,7 @@ The differing registration request-ID contract is documented as evidence,
 without asserting an unobserved server-side cause. No native Online/Offline,
 room admission, GUI delivery or restart PASS is claimed for this pin. The
 earlier echo-based cloud PASS below is historical. Profiles remain private.
-[Implementation, commands, evidence and blocker](../validation/shared-node-chat-native-presence-2026-11-11.md).
+Implementation, commands, evidence and blocker.
 
 ## SharedNode optional Aether transport and real cloud — 2026-11-11 — PASS
 
@@ -1344,7 +1344,7 @@ one-message transport; bootstrap prioritization plus a deterministic regression
 fix it. Earlier SDK allocation and bootstrap failures remain documented as
 failures. SDK/model state remains private and local. Next UI is the explicitly
 requested simplest SharedNode chat, without localization or unrelated features.
-[Validation, exact pin and limits](../validation/shared-node-aether-2026-11-11.md).
+Validation, exact pin and limits.
 
 ## SharedNode progress promises and confirmed checkpoint compaction — 2026-11-11 — PASS
 
@@ -1366,7 +1366,7 @@ fail; the mutation was reverted and the final profile passed. Wire 1.3 uses
 native fields; native 1.0/1.1/1.2 packet compatibility remains tested. Small
 stamp/ID metadata remains; native orphan-layer GC and physical file reclamation
 are outside this logical compaction stage.
-[Validation and limits](../validation/shared-node-checkpoint-memory-2026-11-11.md).
+Validation and limits.
 
 ## SharedNode author indexes and continuous ACKs — 2026-11-11 — PASS
 
@@ -1386,7 +1386,7 @@ future snapshot. A mutation allowing ACK completion past a hole lost an Event
 and failed the replica-count oracle; reverted and final suite passed. Wire
 1.2 uses native reflected fields; old 1.0/1.1 wire packets retain individual
 ACK behavior. No compaction or silent-participant progress marker yet.
-[Validation and limits](../validation/shared-node-indexed-memory-2026-11-11.md).
+Validation and limits.
 
 ## SharedNode host admission and direct three-peer memory delivery — 2026-11-11 — PASS
 
@@ -1405,7 +1405,7 @@ host offline with direct A↔B delivery, actual destruction/restore and native
 A→B history and no host relay. Disabling coverage suppression made that oracle
 fail; the mutation was reverted and the final suite passed. Native messages are
 1.1; admission requires 1.1. Compaction and full mixed-build negotiation remain
-separate work. [Validation and limits](../validation/shared-node-three-peer-memory-2026-11-11.md).
+separate work. Validation and limits.
 
 ## SharedNode live memory delivery, ACK/retry and restart — 2026-11-11 — PASS
 
@@ -1421,7 +1421,7 @@ passed** on MSVC x64 Debug. Live cases cover initial/Event/ACK loss, duplicates,
 reverse order, early Event, Offline pacing, wrong ACK, two Nodes, and actual
 App/Room destruction plus restore around initial delivery and steady-state
 pending/ACK. The cold ACK oracle detects an intentionally premature ACK mutation;
-that mutation was reverted. [Validation and exact boundaries](../validation/shared-node-live-memory-2026-11-11.md).
+that mutation was reverted. Validation and exact boundaries.
 
 ## SharedNode native serialization and memory foundation — 2026-11-11 — PASS
 
@@ -1437,7 +1437,7 @@ and Link UID using native serialization.
 Debug using exactly main's pinned 27-patch object dependency. This is the native
 serialization/memory first slice; ACK/retry, live import reconciliation,
 heartbeat, version compatibility and compaction are subsequent stages.
-[Scope, commands and evidence](../validation/shared-node-native-memory-2026-11-11.md).
+Scope, commands and evidence.
 ## Unified WindowCatalog order and activation — 2026-11-11 — PASS
 
 One lazy-identity `window_order` holds all open windows; index 0 is active.
@@ -1454,7 +1454,7 @@ Verified incremental Debug: Windows 8 focused + 2 native tests; Linux final
 and Web USER verify native top window matches active_id, Close/reopen/restart.
 All four new supplies match. This updates prototype S0 without migration;
 old profiles preserved. Apple source updated, runtime not run; MinSizeRel not
-rebuilt. [Changes, diagnostic attempts and evidence](../validation/window-catalog-unified-window-order-2026-11-11.md).
+rebuilt. Changes, diagnostic attempts and evidence.
 
 ## Presenter-owned Close control — 2026-11-11 — PASS
 
@@ -1470,7 +1470,7 @@ GUI scenarios; Linux 16/16; Android emulator 7/7; Web embedded, functional and
 headed lifecycle; four-platform matrix 52/52 with 32 unchanged read-only inputs.
 Original Android APK and default USER preserved. Apple source policy updated;
 Apple runtime and MinSizeRel not run for this change.
-[Implementation, scope and evidence](../validation/window-catalog-presenter-close-policy-2026-11-11.md).
+Implementation, scope and evidence.
 
 ## Native desktop Close presentation — 2026-11-11 — PASS
 
@@ -1483,7 +1483,7 @@ Verified incremental Debug: Windows 3 focused tests plus two real foreign-USER
 GUI close/reopen/restart cases, Linux 16/16, Android 7/7, Web embedded/functional/
 lifecycle, and the 52-process USER matrix. Apple uses the shared source path;
 Apple runtime and MinSizeRel were not run. Android's original APK and USER were
-restored unchanged. [Implementation and evidence](../validation/window-catalog-native-desktop-close-2026-11-11.md).
+restored unchanged. Implementation and evidence.
 
 ## Portable WindowCatalog USER — 2026-11-11 — PASS
 
@@ -1516,41 +1516,41 @@ supersedes the older catalog-specific mobile-factory exclusion below. No new
 Release/MinSizeRel, ARM-device or Apple runtime result is claimed. Older
 experimental profiles are not migrated; `main` is unchanged by this task.
 
-[Final validation and evidence](../validation/window-catalog-portable-user-2026-11-11.md)
+Final validation and evidence
 · [Completed plan and progress](../cross-platform-user-state-plan-progress.md).
 
 ## Windows/headless contract follow-up — 2026-11-10 — PASS
 
 Separated mobile catalog event registration from the Windows desktop path; removed serialized defaults from the common list presenter and contract-test model/events; removed the headless presenter's missing-window silent skip; consolidated headless registration at main. The headless mobile scenario remains enabled.
 
-The expanded binary check rejects the previous catalog EXE and passes all four rebuilt normal/load-only consumers. **82/82 Debug**, **17/17 targeted MinSizeRel** tests pass. Catalog is **681,984 B (666 KiB)**, down **2,560 B**; MinimalApp stays **622,592 B**. Both import only KERNEL32/USER32. This closes the four audit findings; the named binary exclusions are not a proof of globally minimal code. [Implementation, regression evidence and validation](../validation/windows-headless-contract-followup-2026-11-10.md).
+The expanded binary check rejects the previous catalog EXE and passes all four rebuilt normal/load-only consumers. **82/82 Debug**, **17/17 targeted MinSizeRel** tests pass. Catalog is **681,984 B (666 KiB)**, down **2,560 B**; MinimalApp stays **622,592 B**. Both import only KERNEL32/USER32. This closes the four audit findings; the named binary exclusions are not a proof of globally minimal code. Implementation, regression evidence and validation.
 
 ## One Windows application registration entry point — 2026-11-10 — PASS
 
 WindowCatalog and MinimalApp each register their complete runtime schema once from main, before normal startup or Debug distillation. Duplicate registration in model sessions, distillation, the catalog builder and Windows test helpers was removed. Tests now cold-load through the same entry point as the applications. Internal library anchors and other-platform entry points remain compatible.
 
-**82/82 Debug**, **17/17 targeted MinSizeRel** tests pass, including four binary contracts rejecting full registration modules, unused factories and distillation. Sizes are unchanged: catalog **684,544 B**, MinimalApp **622,592 B**; imports remain KERNEL32/USER32 only. [Implementation, call paths and validation](../validation/windows-registration-entry-points-2026-11-10.md).
+**82/82 Debug**, **17/17 targeted MinSizeRel** tests pass, including four binary contracts rejecting full registration modules, unused factories and distillation. Sizes are unchanged: catalog **684,544 B**, MinimalApp **622,592 B**; imports remain KERNEL32/USER32 only. Implementation, call paths and validation.
 
 ## Windows static release runtime and size — 2026-11-10 — PASS
 
 Release configurations now select the static MSVC CRT for the application and dependencies; Debug retains its existing CRT. Windows runtime registration and archive members exclude unused standalone presenters, mobile Close factory, initial graph builders and distillation/directory-persistence code. Full library registration entry points remain available.
 
-Final MinSizeRel: WindowCatalog **684,544 B (668.5 KiB)**, MinimalApp **622,592 B (608 KiB)**. Both import only KERNEL32 and USER32. Pruning saves **24.5 / 18 KiB** against the static-CRT-only controls; the static CRT itself adds **212 / 214.5 KiB** against the dynamic baseline. **82/82 Debug**, **17/17 targeted MinSizeRel** tests pass, including four binary contracts and native save/restart of the normal EXEs. [Size analysis, implementation and evidence](../validation/windows-static-runtime-size-2026-11-10.md).
+Final MinSizeRel: WindowCatalog **684,544 B (668.5 KiB)**, MinimalApp **622,592 B (608 KiB)**. Both import only KERNEL32 and USER32. Pruning saves **24.5 / 18 KiB** against the static-CRT-only controls; the static CRT itself adds **212 / 214.5 KiB** against the dynamic baseline. **82/82 Debug**, **17/17 targeted MinSizeRel** tests pass, including four binary contracts and native save/restart of the normal EXEs. Size analysis, implementation and evidence.
 
 
 ## RAM USER and one shutdown file — 2026-11-10 — PASS
 
 WindowCatalog desktop and Windows MinimalApp now use `SingleFileUserStorage`: startup loads `user.bin` into ordinary RAM domain storage; child Close saves only to RAM; application shutdown writes the complete USER layer table and scope metadata to one file. BACKING remains separate and is in memory during the session (including normal Debug). No destructor/background flush, session sidecar or migration of old directory profiles. Existing binary streams encode the file.
 
-Verified zero files after fresh child Close, unchanged existing file bytes/timestamp, RAM lazy reload, cold file restoration of open/closed child geometry and private presenter state, independent sessions, scopes/tombstones and overwrite/error handling. **85/85 Debug tests PASS**, **4/4 targeted MinSizeRel tests PASS**, **40/40 MinSizeRel timing observations PASS**. Child Close medians: Debug **116/148/157/111 ms**, MinSizeRel **23/42/15/13 ms** (cold/burst/stable/saved). MinSizeRel process exit with open child, including file save: **43–55 ms** median across scenarios. [Full validation and scope](../validation/single-file-user-storage-2026-11-10.md).
+Verified zero files after fresh child Close, unchanged existing file bytes/timestamp, RAM lazy reload, cold file restoration of open/closed child geometry and private presenter state, independent sessions, scopes/tombstones and overwrite/error handling. **85/85 Debug tests PASS**, **4/4 targeted MinSizeRel tests PASS**, **40/40 MinSizeRel timing observations PASS**. Child Close medians: Debug **116/148/157/111 ms**, MinSizeRel **23/42/15/13 ms** (cold/burst/stable/saved). MinSizeRel process exit with open child, including file save: **43–55 ms** median across scenarios. Full validation and scope.
 
 ## Immediate application event compaction — 2026-11-10
 
-Application runtimes now fold committed events into the base immediately; new nodes inherit this runtime policy. Geometry tests verify empty journals, current bases, zero USER writes before Close, and cold restoration. Library history/version guards remain intact. All 83 non-timing Debug entries passed across the full run plus corrected MinimalApp rerun; Debug timing PASS; 3/3 targeted MinSizeRel tests and 20 normal-executable Close observations PASS. Observed Debug Close slowdown is explicitly unresolved, not an optimization claim. See [validation and timings](../validation/immediate-event-compaction-2026-11-10.md).
+Application runtimes now fold committed events into the base immediately; new nodes inherit this runtime policy. Geometry tests verify empty journals, current bases, zero USER writes before Close, and cold restoration. Library history/version guards remain intact. All 83 non-timing Debug entries passed across the full run plus corrected MinimalApp rerun; Debug timing PASS; 3/3 targeted MinSizeRel tests and 20 normal-executable Close observations PASS. Observed Debug Close slowdown is explicitly unresolved, not an optimization claim. See validation and timings.
 
 ## Automatic clone boundaries, Debug preparation and Close — 2026-11-10 — PASS
 
-Branch: `feature/domain-hierarchy-cloning`, follow-up to `166631a`. The final implementation and tests are recorded in [English validation](../validation/window-catalog-automatic-cloning-2026-11-10.md).
+Branch: `feature/domain-hierarchy-cloning`, follow-up to `166631a`. The final implementation and tests are recorded in English validation.
 
 - WindowCatalog no longer supplies `boundary_ids`. Explicit roots copy; parent-domain and semantic constant references remain shared. Common persistent scope metadata retains this partition after cold load, including nested scopes.
 - Corrected temporary-domain storage shadowing and relocation of serialized raw ObjPtr fields absent from reflection. Regression tests cover live/cold lazy external references, private internal ownership, exact flags, no eager parent Load and zero runtime USER Store.
@@ -1572,7 +1572,7 @@ Branch: `feature/domain-hierarchy-cloning`; completion work started from `580f36
 - Fresh pinned source plus all **22 repository patches: PASS**. Windows x64 MSVC/Ninja Debug, `AE_NO_DEBUG_LOG=ON`, assertions/runtime checks enabled: **83/83 CTest entries PASS**.
 - Debug Close, five repeats per scenario, HWND destruction medians: **679 / 830 / 842 / 225 ms** (cold / burst immediate / after settle / saved). Main exit **108–157 ms**; no timeouts. Real persistence is enabled. These measurements establish remaining Close cost, not a claimed speedup over the earlier session-overlay implementation.
 
-[English plan and completed progress](../domain-hierarchy-cloning-plan-progress.md) · [Full test and timing evidence](../validation/domain-hierarchy-cloning-2026-11-10.md).
+[English plan and completed progress](../domain-hierarchy-cloning-plan-progress.md) · Full test and timing evidence.
 
 
 ## Source of truth
@@ -4448,7 +4448,7 @@ Completed the Windows/headless implementation of the agreed principles on `featu
 
 Final incremental Debug acceptance: **84/84 non-timing tests + 1/1 Close diagnostic PASS**. Child Close medians **204/208/216/118 ms**; main exit after child Close **45–78 ms**. RAM model Close control **4/6 ms**, zero disk bytes. Fresh-window HWND latency is higher than the earlier single-file run; this is recorded without claiming a controlled performance improvement. No MinSizeRel or platform-device build/run was performed.
 
-See [implementation, limitations, all test results and 20 Close samples](../validation/windows-principles-2026-11-10.md). History/replay remain intact; future distributed/platform work stays deferred.
+See implementation, limitations, all test results and 20 Close samples. History/replay remain intact; future distributed/platform work stays deferred.
 
 
 ## Required localization graph — 2026-11-10
@@ -4481,7 +4481,7 @@ MinSizeRel **17/17 PASS**; the corrected native focus test also passes separatel
 in Debug and three consecutive MinSizeRel runs. Static runtime and distillation
 exclusion gates pass. The user subsequently authorized commit/push after the
 initial uncommitted review.
-See [implementation, intermediate failures, size evidence and limitations](../validation/node-history-template-sharing-2026-11-10.md).
+See implementation, intermediate failures, size evidence and limitations.
 
 ## Canon update and scoped source audit — 2026-11-10
 
@@ -4495,7 +4495,7 @@ The audit remains open for optional clone tracing, post-clone business-link
 repair in the headless mobile-close prefab, unknown ancestor-class factory
 rejection (source-confirmed risk without a runtime repro), and stale CI.
 Passing existing tests does not cover the two missing boundary fixtures.
-[Detailed findings, evidence, checklist and limitations](../validation/canon-conformance-2026-11-10.md).
+Detailed findings, evidence, checklist and limitations.
 
 ## Remove permanent runtime tracing — 2026-11-10
 
@@ -4513,7 +4513,7 @@ acceptance tests. No MinSizeRel or timing benchmark. An extra legacy Surfaces
 link attempt exposed existing missing registration/presenter implementation
 dependencies; its compile passed but executable link did not. No unrelated
 registration/CI/domain/prefab fixes were made.
-See [follow-up evidence and remaining findings](../validation/canon-conformance-2026-11-10.md#follow-up-remove-permanent-runtime-tracing--2026-11-10).
+See follow-up evidence and remaining findings.
 
 ## WindowCatalog-only canon completion — 2026-11-10
 
@@ -4531,7 +4531,7 @@ focused suite **18/18 PASS**, **101.63 s**, including Catalog native acceptance
 and the 5×4 Close diagnostic. No MinSizeRel, device or other application builds.
 No further concrete canon violations were found in the reviewed active Windows
 Catalog paths. CI and legacy examples remain excluded, not fixed.
-See [full scope, fixes, failures and verification evidence](../validation/window-catalog-canon-2026-11-10.md).
+See full scope, fixes, failures and verification evidence.
 
 
 ## WindowCatalog five-finding follow-up — 2026-11-10 — PASS
@@ -4552,7 +4552,7 @@ this build's existing `/Z7` flags. No MinSizeRel/full VS2022/other-platform run.
 The preceding audit's no-further-findings conclusion was incomplete; this
 follow-up records the additional evidence rather than treating its old test
 PASS as proof of all contracts.
-See [changes, regressions and precise verification scope](../validation/window-catalog-canon-five-fixes-2026-11-10.md).
+See changes, regressions and precise verification scope.
 
 
 ## WindowCatalog fresh MinSizeRel acceptance — 2026-11-10 — PASS
@@ -4569,7 +4569,7 @@ Close diagnostic (explicit load-only EXE, 5×4): child destruction medians
 **21/45/15/18 ms**, corresponding Main exit medians **31/31/28/30 ms**. Normal
 EXE restart is a separate functional test, not those timing observations.
 No main merge, upstream Æther publication, other-example/platform or CI work.
-See [full evidence and scope](../validation/window-catalog-minsizerel-2026-11-10.md).
+See full evidence and scope.
 
 
 ## 2026-11-10 — Linux WindowCatalog port prepared; WSL execution blocked
@@ -4580,7 +4580,7 @@ See [full evidence and scope](../validation/window-catalog-minsizerel-2026-11-10
 - Regression proof: new `apptraverse_nested_window_frame_publication_test` built and FAILed on old serializer (exit 1, first nested request); PASS after fix. Covers multiple windows, aliases, coalescing, repeat/root publications, snapshots, native/maximized reports without feedback, centered placement via screen Event, and newly loaded presenters.
 - Executed: incremental existing Windows Debug, both demo EXEs and selected tests; **24/24 PASS, 101.94 s**, including the prior 22-test scope plus nested-frame and desktop-geometry tests, native acceptance and 5x4 Close. `AE_NO_DEBUG_LOG=ON`; existing dependency/cache state preserved. Python smoke syntax and `git diff --check` PASS. Initial five-test run had three file-test failures with default TEMP; unchanged code passed 5/5 with isolated test TEMP, which was also used for the final run.
 - **Linux configure/build/native/headless execution: BLOCKED / NOT RUN.** `wsl --list` returns `Wsl/E_ACCESSDENIED` in this Windows agent session even after the user authorized WSL and filesystem/network access. No claim about installed distro/toolchain/GTK or a running Linux application. Linux smoke is prepared for GTK3/X11 on WSLg, using test-only runners sharing production host composition; native Wayland and Linux release acceptance are outside this iteration.
-- Full evidence, new target names and exact remaining acceptance: [Linux port report](../validation/window-catalog-linux-port-2026-11-10.md). Logs: `.artifacts/linux-port-windows-build.log`, `.artifacts/linux-port-windows-tests.log`, `.artifacts/linux-port-windows-tests.xml`, `.artifacts/linux-port-nested-frame-before.log`, `.artifacts/linux-port-nested-frame-after.log`.
+- Full evidence, new target names and exact remaining acceptance: Linux port report. Logs: `.artifacts/linux-port-windows-build.log`, `.artifacts/linux-port-windows-tests.log`, `.artifacts/linux-port-windows-tests.xml`, `.artifacts/linux-port-nested-frame-before.log`, `.artifacts/linux-port-nested-frame-after.log`.
 - Next: resume with a functioning WSL agent environment, inspect/reuse its existing build/cache, compile the Linux application/runners, run shared and GTK cold-restart tests, then launch the ordinary Linux executable once. This checkpoint publishes prepared code and Windows evidence; it is not Linux acceptance or readiness to merge to main.
 
 ## 2026-11-10 — Linux GTK/X11 acceptance; Android/WebAssembly authorized next
@@ -4593,7 +4593,7 @@ See [full evidence and scope](../validation/window-catalog-minsizerel-2026-11-10
 - **WSLg1.0.79 limitation:** own X11 WM reports58,38 for move90,70; exact position acceptance fails there. Standard Openbox reports requested coordinates and passes full suite. No magic offset correction added. Ordinary Debug application launched once on WSLg and its Window Catalog X11 window confirmed. Native Wayland/Linux release NOT RUN.
 - Windows incremental Debug unchanged scope **24/24 PASS,84.26s**, including native acceptance and5x4Close. Child medians189/208/181/131ms, Main48/38/48/65ms. Existing cache, /Z7, AE_NO_DEBUG_LOG=ON, isolated TEMP retained.
 - User authorized autonomous overnight Linux -> Android -> WebAssembly, no continuation questions. Android14/API34 emulator Aether_NDK_Smoke_x86_64 is booted/online (emulator-5554), and user confirmed it works. Android/Web toolchains inventoried; no port PASS claimed yet. macOS/iOS work is in another branch and remains untouched.
-- Evidence and limitations: [Linux port report](../validation/window-catalog-linux-port-2026-11-10.md).
+- Evidence and limitations: Linux port report.
 
 ## 2026-11-10 — Android WindowCatalog port and shared regressions — PASS
 
@@ -4603,7 +4603,7 @@ See [full evidence and scope](../validation/window-catalog-minsizerel-2026-11-10
 - Final emulator Android14/API34 x86_64: **Debug 5/5 PASS, 40.007s; debugLoadOnly 5/5 PASS, 41.807s**. Native input, localization, rotation, same-process Activity replacement, no working writes, one-file background save, cold restore and fresh Debug file preservation verified. Android runtime symbols exclude builders/distillation; C++ runtime is static.
 - Shared regression: focused model/Android embedded **2/2 PASS**; final Linux private Xvfb/Openbox **15/15 PASS, 46.67s**. Windows batch **24/25 PASS, 142.49s**, then the unchanged native foreground test **1/1 PASS, 11.10s** after activating only the test's main window once. Emulator foreground ownership caused the earlier focus failure; no production/test workaround was added. All 25 checks are covered across the batch and focused rerun; not a clean 25/25 batch claim. Final Windows Close 5x4 diagnostic also PASS.
 - Existing dependency sources and incremental Debug builds retained. ARM64/physical devices/Release/other examples NOT RUN. Linux's WSLg exact-position limitation and deferred maximization remain unchanged. Apple branch untouched.
-- [Detailed implementation, failures, evidence and scope](../validation/window-catalog-android-port-2026-11-10.md); [portable Android reproduction](../../examples/window_catalog/android/README.md). Emulator remains running with normal Debug for inspection.
+- Detailed implementation, failures, evidence and scope; [portable Android reproduction](../../examples/window_catalog/android/README.md). Emulator remains running with normal Debug for inspection.
 
 ## 2026-11-10 — WebAssembly WindowCatalog port — PASS
 
@@ -4612,7 +4612,7 @@ See [full evidence and scope](../validation/window-catalog-minsizerel-2026-11-10
 - Builder/distillation remain in the Debug Node producer; one registration entry point and runtime-only objects serve both browser consumers. Fixed actual Wasm i32/uint32 ObjId mismatch that made cloned pages unreachable by DOM lookup; no fallback added.
 - Final Emscripten3.1.64 Debug build PASS. SDK Node24.19.0 embedded-session **PASS,0.876s**. Chrome157.0.8103.39 real browser acceptance **PASS,9.830s**: native DOM actions, touch swipes, locale, resize, one-file shutdown, two cold restarts, fresh Debug preservation. Runtime Wasm symbols exclude the inspected graph builders/distiller. Python syntax/diff checks PASS.
 - No shared-source changes after the Android checkpoint's Windows/Linux/Android regressions. Other browsers/devices, Release, production deployment and other examples NOT RUN. macOS/iOS branch untouched; maximization remains deferred.
-- [Detailed Web verification](../validation/window-catalog-web-port-2026-11-10.md); [portable reproduction](../../examples/window_catalog/web/README.md). Local server remains at `http://127.0.0.1:8785/web_window_catalog_demo.html`.
+- Detailed Web verification; [portable reproduction](../../examples/window_catalog/web/README.md). Local server remains at `http://127.0.0.1:8785/web_window_catalog_demo.html`.
 
 ## 2026-11-11 — Android/Web ordinary close and restart
 
@@ -4623,7 +4623,7 @@ See [full evidence and scope](../validation/window-catalog-minsizerel-2026-11-10
 - Web final Debug build and Node embedded test **PASS**. Chrome157.0.8103.39 functional **PASS, 8.005 s**; real lifecycle **PASS, 10.937 s**: tab close, queued-command reload, navigation, hide/return, native browser-window close/process restart with the same profile, and Close-then-reload. The harness bypasses Playwright focus emulation and does not substitute fake events or CDP browser termination for ordinary close.
 - Manual browser persistence URL: `http://127.0.0.1:8785/web_window_catalog_demo_load_only.html`. Normal Debug remains fresh. Crash/no-notification termination, other browsers/devices and Release packaging are outside this proof. WSLg position and maximization limitations remain unchanged; Apple work untouched.
 - Final ordinary Android launcher check **PASS**: Back/save, real Recents removal, natural process exit and cold PID21102→22112 restored active Window1, RU and closed Window2. The current persistent APK remains installed/open. A rebuilt Debug producer had changed embedded constant IDs, so the earlier agent-created test USER was archived before preparing a matching profile; all prior user Debug-run files remain unchanged. Cross-supply upgrades remain unsupported, with no runtime repair/reset added.
-- [Implementation, test failures, exact results and evidence](../validation/window-catalog-mobile-web-lifecycle-2026-11-11.md). Canon §8/rule12 and platform READMEs now distinguish desktop shutdown from Android/Web lifecycle boundaries.
+- Implementation, test failures, exact results and evidence. Canon §8/rule12 and platform READMEs now distinguish desktop shutdown from Android/Web lifecycle boundaries.
 
 ## 2026-11-10 — isolated Apple branch: macOS WindowCatalog
 
@@ -4641,7 +4641,7 @@ processes, 51 checkpoints). Final visual QA confirms native selection highlight.
 No other-platform native or iOS PASS is claimed; iPhone deferred by user.
 External Computer Use service requires macOS 14.4 and cannot start on this host;
 own-window content capture works. Full scope, failures/fixes and limits:
-[macOS validation](../validation/window-catalog-macos-2026-11-10.md).
+macOS validation.
 
 ## 2026-11-10 — macOS actual window-list mouse route
 
@@ -4651,7 +4651,7 @@ selection/doubleAction route; preserved displayed row identity and confirmed
 model selection. Added visible native text geometry and first-mouse checks.
 Final Debug/embedded/cold native+lifecycle+WindowCatalog headless: **3/3 PASS**,
 83.74 s; six common regression checks: **6/6 PASS**, 35.19 s.
-[Full native-click evidence](../validation/window-catalog-macos-native-clicks-2026-11-10.md).
+Full native-click evidence.
 
 The corrected MinSizeRel executable is 1,199,752 B. Its earlier embedded supply
 is byte-identical; the updated output app was relaunched with the user's
@@ -4675,7 +4675,7 @@ built; iPhone 15 Pro/iOS 17.2 simulator acceptance **3/3 processes PASS**,
 47 checkpoints plus three native callback identity checks. Product Debug
 installed/launched normally; portrait/landscape captures visually checked.
 Physical iPhone/signing and other-platform native execution are NOT RUN.
-[iOS architecture and executed evidence](../validation/window-catalog-ios-2026-11-10.md).
+iOS architecture and executed evidence.
 
 ## 2026-11-11 — iOS native deactivation and persistent consumer
 
@@ -4694,7 +4694,7 @@ Latest user's supply/USER pair backed up together for persistent installation.
 Installed the explicit consumer with that exact supply and transferred the
 6,092-byte USER. Actual product OS deactivation, terminate and cold launch PASS;
 USER remained byte-identical, Window 2 and its three-page ring restored.
-[Diagnosis, lifecycle semantics and evidence](../validation/window-catalog-ios-lifecycle-2026-11-11.md).
+Diagnosis, lifecycle semantics and evidence.
 
 ## 2026-11-11 — Merge completed Apple branch into the shared platform branch
 
@@ -4703,10 +4703,10 @@ USER remained byte-identical, Window 2 and its three-page ring restored.
 - Incremental Windows **25/25 PASS** (24-test batch91.89s, native16.81s with main-only foreground activation); Linux **15/15 PASS46.72s**, private Xvfb/Openbox. Existing dependency caches retained; no Release builds.
 - Unchanged Android persistent artifact: six of seven cases in batch113.107s, remaining unchanged rotation/navigation case PASS13.261s on focused rerun. USER remained byte-identical; ordinary launcher restored current RU Window2. Unchanged Web functional/lifecycle/Node tests PASS; headed lifecycle16.391s. No Android/Web APK or embedded-supply replacement.
 - Merged macOS/iOS native build and execution are **NOT RUN** on this Windows/WSL host. Imported MacBook PASS evidence remains historical; a MacBook incremental/native run must validate the merged revision before claiming new Apple runtime acceptance. No toolchain limitation is disguised as PASS.
-- [Merge decisions, executed results and evidence](../validation/window-catalog-apple-merge-2026-11-11.md).
+- Merge decisions, executed results and evidence.
 ## 2026-11-11 — iOS live USER save
 
-[iOS live-save follow-up — 2026-11-11](../validation/window-catalog-ios-live-save-2026-11-11.md):
+iOS live-save follow-up — 2026-11-11:
 explicit user request replaces iOS deactivation shutdown with queued USER save
 on the continuing model thread. Model, mirror, presenters and UI adapters remain
 alive; activation retains the same session. Shared persistence format/model/core
@@ -4725,7 +4725,7 @@ Optimized fixtures5/5 processes PASS; final product rebuilt without test access
 and independently smoke-tested for cold load, live save and same-PID resume.
 Final simulator x86_64 executable540,376B, `.app`541,584B (57.1% smaller than the
 prior unstripped MinSizeRel). Model/USER/lifecycle unchanged; user app/profile
-preserved. [Scope and measurements](../validation/window-catalog-ios-minsize-2026-11-11.md).
+preserved. Scope and measurements.
 
 ## 2026-11-11 — macOS MinSizeRel optimization
 
@@ -4734,7 +4734,7 @@ Shared Apple MinSizeRel policy now supports an independent macOS option with
 Native x86_64 build and final-product startup/orderly-save/cold-restart smoke
 PASS; iOS configure check PASS after helper rename. Executable543,464B, bundle
 files544,474B. Previous profiles preserved; no runtime/schema changes.
-[Scope and measurements](../validation/window-catalog-macos-minsize-2026-11-11.md).
+Scope and measurements.
 
 ## 2026-11-12 — latest library on Apple WindowCatalog
 
@@ -4750,7 +4750,7 @@ USER erasure between paired phases, no app/model/presenter implementation edits.
 Historical profiles preserved; native macOS product save/cold smoke PASS.
 Final iOS Latest launch/copied-USER visual smoke PASS on an isolated fresh
 iPhone15Pro simulator after CoreSimulator service recovery/first migration.
-[Exact evidence, initial failures and limits](../validation/window-catalog-apple-latest-library-2026-11-12.md).
+Exact evidence, initial failures and limits.
 
 ## 2026-11-13 — direct P2pStream TCP chat
 
@@ -4763,7 +4763,7 @@ Windows x64 embedded-supply Debug: twelve requested targets built, scoped
 CTest8/8 PASS, six complete three-peer native GUI scenarios PASS, and actual
 TCP outage/forced restart/both-side cold restart/order/dedup/journal collapse
 acceptance PASS (23.83s including cleanup). No adaptive transport is applied.
-[Scope, failure evidence and remaining limits](../validation/shared-node-p2pstream-tcp-2026-11-13.md).
+Scope, failure evidence and remaining limits.
 
 
 ### 2026-11-13 — chat launch roles and UID-only connection
@@ -4928,7 +4928,7 @@ Windows Debug build, UI model test, ordinary Android Debug APK, Firebase-enabled
 Android source compilation, Java tests/distribution and real C++/Java Aether
 Register/Notify plus response exchange passed. Actual FCM delivery is NOT RUN
 pending owner-supplied Firebase files. Full scope and evidence:
-[push validation](../validation/push-service-2026-11-14.md).
+push validation.
 
 
 ### Firebase end-to-end follow-up — 2026-11-14
@@ -4938,7 +4938,7 @@ real Windows GUI → Aether Java service → FCM → Android 14 emulator path. B
 notification display and tap-to-open with the exact received chat message passed.
 Fixed the packaged Windows launcher's cmd.exe classpath-length limit using Java's
 wildcard classpath. Credentials and app configuration are not committed. See the
-[updated push validation](../validation/push-service-2026-11-14.md).
+updated push validation.
 
 
 ### Repeated push and popup follow-up — 2026-11-14
@@ -4948,7 +4948,7 @@ age incorrectly including prior idle time. The live C++/Java regression now chec
 three matching Notify responses across six-second idle gaps and passes. Updated
 Windows/Android builds and UI model test pass. Two real FCM notifications from the
 Windows GUI were verified, including a screenshot of the repeated heads-up banner.
-See [push validation](../validation/push-service-2026-11-14.md).
+See push validation.
 
 ### Current-main integration and Android check — 2026-11-15
 
@@ -4958,7 +4958,7 @@ WebRTC runtime and disables WebRTC initialization. Java, native, and Android
 builds passed. A fresh Windows headless chat host and Android 14 emulator
 exchanged ordinary SharedNode messages; Android FCM registration, service
 Notify, system notification display, and exact message display in the app passed.
-See [integration validation](../validation/push-integration-2026-11-15.md).
+See integration validation.
 
 
 ## 2026-11-16 — WindowCatalog layout constraints and Windows system settings
@@ -4993,7 +4993,7 @@ real screenreader, High Contrast switching, nondefault text slider, physical
 multi-monitor DPI and new cross-platform USER matrix are NOT RUN. Schema remains
 S0-only; use a fresh isolated profile and matching newly distilled supply.
 See the [plan](../system-settings-accessibility-plan.md) and
-[validation with exact scope/history](../validation/window-catalog-layout-settings-2026-11-16.md).
+validation with exact scope/history.
 
 
 ### Local appearance preferences — 2026-11-16 (historical; superseded below)
@@ -5032,7 +5032,7 @@ MinimalApp's old direct GetDpiForWindow call was replaced with the shared option
 API helper so that check builds under the Win7 target.
 
 [Contract](../architecture/ClientLocalEnvironment.md) and
-[executed validation/limits](../validation/window-catalog-local-environment-2026-11-16.md).
+executed validation/limits.
 Actual Win7, physical multi-monitor/hotplug and other-platform runtime matrices
 were NOT RUN; no historical platform PASS is reasserted.
 
@@ -5053,8 +5053,8 @@ historical fixtures and missing-load negative. The actual native scopes include
 Add/remove identity, language/v1 for Surface, shutdown, separate USER/LOCAL and
 cold placement. The dedicated v143 14.44 Debug cache used one job and
 `/DEBUG /INCREMENTAL:NO`; no non-Debug build, actual Win7, physical DPI matrix or
-Apple runtime is implied. See [Main/Dynamic validation](../validation/main-dynamic-generic-ui-2026-11-17.md)
-and [Surface validation](../validation/surface-generic-ui-2026-11-17.md).
+Apple runtime is implied. See Main/Dynamic validation
+and Surface validation.
 
 The aggregate static PE check of all seven rebuilt legacy GUI binaries passed
 subsystem 6.01 with zero known post-Win7 direct imports in the audited list;
@@ -5072,4 +5072,4 @@ normal exit 0, and model/registry CTest 2/2 passed. Four native UI tests built, 
 automation initialization requires system authentication, so zero UI methods ran.
 UI typing/clicks, multiple-window interaction and launcher close are not marked
 PASS. Independent example and other backend runtime matrices were NOT RUN.
-See [the exact scope](../validation/macos-swiftui-custom-session-2026-11-22.md).
+See the exact scope.

@@ -54,14 +54,6 @@ endif()
 add_test(NAME apptraverse_aether_channels_test COMMAND apptraverse_aether_channels_test)
 set_tests_properties(apptraverse_aether_channels_test PROPERTIES TIMEOUT 60)
 
-# Explicit network control: normal CTest never registers cloud identities.
-add_executable(apptraverse_aether_sdk_ab_smoke EXCLUDE_FROM_ALL
-  "${_sdk_root}/examples/a_b_message_exchange/main.cpp"
-  "${_sdk_root}/examples/a_b_message_exchange/a_b_message_exchange.cpp")
-target_compile_definitions(apptraverse_aether_sdk_ab_smoke PRIVATE
-  AE_AB_MESSAGE_EXCHANGE_STAGE_TIMEOUT_MS=15000)
-target_link_libraries(apptraverse_aether_sdk_ab_smoke PRIVATE aether)
-
 add_executable(apptraverse_aether_packet_queue_test
   "${PROJECT_SOURCE_DIR}/tests/aether_packet_queue_main.cpp"
   "${_sdk_root}/tests/test-transport/test-packet-queue-manager.cpp")
