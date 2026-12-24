@@ -62,14 +62,18 @@ def check_request(value):
     if (value.get("protocol") != PROTOCOL or not valid_uid(value.get("request_id"))
             or not valid_name(value.get("app"))):
         raise ValueError("invalid request")
-    if operation == "catalog" and set(value) == base | {"digest", "size", "offset", "data"}:
+    if operation in ("catalog", "log") and set(value) == base | {"digest", "size", "offset", "data"}:
         size, offset, data = value["size"], value["offset"], value["data"]
         if (not isinstance(value["digest"], str) or not DIGEST.fullmatch(value["digest"])
                 or type(size) is not int or not 0 < size <= MAX_BUNDLE
                 or type(offset) is not int or not 0 <= offset < size or offset % CHUNK
                 or not isinstance(data, str)
                 or len(base64.b64decode(data, validate=True)) != min(CHUNK, size - offset)):
-            raise ValueError("invalid catalog chunk")
+            raise ValueError("invalid upload chunk")
+        return
+    if (operation == "logs" and set(value) == base | {"digest", "index"}
+            and isinstance(value["digest"], str) and DIGEST.fullmatch(value["digest"])
+            and type(value["index"]) is int and 0 <= value["index"] < 2**31):
         return
     if operation == "stats" and set(value) == base:
         return

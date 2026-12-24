@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 
 from aether_transport import exchange, exchange_frame, link, messages, send
-from catalog_upload import upload
+from catalog_upload import upload, upload_bytes
 from fixture_receiver import Fixture
-from telemetry_sdk import MAX_FRAME, Journal, check_request, decode, encode, request, valid_uid
+from telemetry_sdk import MAX_BUNDLE, MAX_FRAME, Journal, check_request, decode, encode, request, valid_uid
 
 
 def stop_receiver(_signal, _frame):
@@ -33,6 +33,10 @@ def receiver(args):
             raise ValueError("invalid telemetry request")
         sys.stdout.buffer.write(response)
         return
+    serve(args, fixture)
+
+
+def serve(args, receiver):
     signal.signal(signal.SIGTERM, stop_receiver)
     with link(args.link, args.parent, args.profile, args.registration_port,
               "service", args.registration_key) as process:
@@ -43,7 +47,7 @@ def receiver(args):
                 continue
             if not valid_uid(source):
                 raise ValueError("invalid SDK source UID")
-            response = fixture.handle(source, bytes.fromhex(payload))
+            response = receiver.handle(source, bytes.fromhex(payload))
             if response is not None:
                 send(process, source, response)
 
@@ -82,6 +86,16 @@ def main():
     catalog.add_argument("build_dir", type=Path)
     catalog.add_argument("--service-uid", required=True)
     catalog.add_argument("--timeout", type=float, default=45)
+    for operation in ("log-upload", "logs"):
+        command = commands.add_parser(operation)
+        transport_options(command)
+        command.add_argument("--service-uid", required=True)
+        command.add_argument("--timeout", type=float, default=45)
+        command.add_argument("app")
+        if operation == "log-upload":
+            command.add_argument("artifact", type=Path)
+        else:
+            command.add_argument("digest")
     for operation in ("send", "stats", "event"):
         command = commands.add_parser(operation)
         transport_options(command)
@@ -118,7 +132,7 @@ def main():
             print(json.dumps(entry, ensure_ascii=True, sort_keys=True))
         return 0
 
-    if args.command == "catalog-upload":
+    if args.command in ("catalog-upload", "log-upload", "logs"):
         with link(args.link, args.parent, args.profile, args.registration_port,
                   "client", args.registration_key) as process:
             ready = False
@@ -129,7 +143,24 @@ def main():
                 ready = True
                 return reply
 
-            response = upload(args.app, args.build_dir, transfer)
+            if args.command == "catalog-upload":
+                response = upload(args.app, args.build_dir, transfer)
+            elif args.command == "log-upload":
+                with args.artifact.open("rb") as stream:
+                    data = stream.read(MAX_BUNDLE + 1)
+                response = upload_bytes(args.app, "log", data, transfer)
+            else:
+                index = 0
+                while True:
+                    response = transfer(encode(request(args.app, "logs", digest=args.digest, index=index)))
+                    if response["status"] != "ok":
+                        break
+                    if response.get("index") != index or response.get("digest") != args.digest:
+                        raise ValueError("log response mismatch")
+                    print(encode(response).decode("ascii"))
+                    index += 1
+                    if index == response["count"]:
+                        return 0
         print(encode(response).decode("ascii"))
         return 0 if response["status"] in {"accepted", "duplicate"} else 3
 

@@ -58,22 +58,28 @@ def unpack(data):
 
 def upload(app, directory, exchange):
     build_id, data = bundle(directory)
+    return upload_bytes(app, "catalog", data, exchange, build_id)
+
+
+def upload_bytes(app, operation, data, exchange, build_id=None):
+    if not 0 < len(data) <= MAX_BUNDLE:
+        raise ValueError("invalid upload size")
     digest = hashlib.sha256(data).hexdigest()
     for offset in range(0, len(data), CHUNK):
         chunk = base64.b64encode(data[offset:offset + CHUNK]).decode("ascii")
-        response = exchange(encode(request(app, "catalog", digest=digest, size=len(data),
+        response = exchange(encode(request(app, operation, digest=digest, size=len(data),
                                            offset=offset, data=chunk)))
         status = response["status"]
         if status in {"accepted", "duplicate"}:
-            if (response.get("build_id") != build_id or response.get("digest") != digest
+            if ((build_id and response.get("build_id") != build_id) or response.get("digest") != digest
                     or not valid_uid(response.get("receipt_id"))):
-                raise ValueError("catalog receipt mismatch")
+                raise ValueError("upload receipt mismatch")
             return response
         if status != "continue":
             return response
         if response.get("next_offset") != offset + CHUNK:
-            raise ValueError("catalog offset mismatch")
-    raise ValueError("catalog receipt missing")
+            raise ValueError("upload offset mismatch")
+    raise ValueError("upload receipt missing")
 
 
 def init_store(db):
@@ -87,39 +93,25 @@ def init_store(db):
     )""")
 
 
-def receive(db, root, source, value):
-    app, digest, size, offset = (value[k] for k in ("app", "digest", "size", "offset"))
-    key = (app, source, digest)
-    chunk = base64.b64decode(value["data"], validate=True)
+def receive(db, root, source, value, *, require_product=False):
+    app, digest = value["app"], value["digest"]
     db.execute("BEGIN IMMEDIATE")
     previous = db.execute("SELECT build_id, receipt FROM catalog_builds WHERE app=? AND digest=?",
                           (app, digest)).fetchone()
     if previous:
         return dict(status="duplicate", digest=digest, build_id=previous[0], receipt_id=previous[1])
 
-    row = db.execute("""SELECT size, chunk FROM catalog_parts
-                        WHERE app=? AND source=? AND digest=? AND offset=?""", (*key, offset)).fetchone()
-    if row and row != (size, chunk):
-        return dict(status="conflict")
-    if not row:
-        length, expected = db.execute("""SELECT COALESCE(SUM(length(chunk)),0), MAX(size)
-            FROM catalog_parts WHERE app=? AND source=? AND digest=?""", key).fetchone()
-        if offset != length or (expected is not None and expected != size):
-            return dict(status="conflict")
-        db.execute("INSERT INTO catalog_parts VALUES (?, ?, ?, ?, ?, ?)", (*key, size, offset, chunk))
-    next_offset = offset + len(chunk)
-    if next_offset < size:
-        return dict(status="continue", next_offset=next_offset)
-
-    data = b"".join(part for (part,) in db.execute("""SELECT chunk FROM catalog_parts
-        WHERE app=? AND source=? AND digest=? ORDER BY offset""", key))
-    db.execute("DELETE FROM catalog_parts WHERE app=? AND source=? AND digest=?", key)
+    data = stage(db, "catalog_parts", source, value)
+    if isinstance(data, dict):
+        return data
     try:
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError("bundle digest mismatch")
         build_id, manifest, maps = unpack(data)
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError, zlib.error):
         return dict(status="invalid_catalog")
+    if require_product and manifest.get("product") != app:
+        return dict(status="forbidden")
     if db.execute("SELECT 1 FROM catalog_builds WHERE app=? AND build_id=?", (app, build_id)).fetchone():
         return dict(status="conflict")
     target = root / ("app-" + app)
@@ -129,3 +121,30 @@ def receive(db, root, source, value):
     db.execute("INSERT INTO catalog_builds VALUES (?, ?, ?, ?, ?)",
                (app, build_id, digest, json.dumps(manifest), receipt))
     return dict(status="accepted", digest=digest, build_id=build_id, receipt_id=receipt)
+
+
+def stage(db, table, source, value):
+    """Store ordered chunks in a caller-selected private table inside a transaction."""
+    if table not in {"catalog_parts", "log_parts"}:
+        raise ValueError("invalid upload table")
+    app, digest, size, offset = (value[k] for k in ("app", "digest", "size", "offset"))
+    key = (app, source, digest)
+    chunk = base64.b64decode(value["data"], validate=True)
+    row = db.execute(f"""SELECT size, chunk FROM {table}
+                        WHERE app=? AND source=? AND digest=? AND offset=?""", (*key, offset)).fetchone()
+    if row and row != (size, chunk):
+        return dict(status="conflict")
+    if not row:
+        length, expected = db.execute(f"""SELECT COALESCE(SUM(length(chunk)),0), MAX(size)
+            FROM {table} WHERE app=? AND source=? AND digest=?""", key).fetchone()
+        if offset != length or (expected is not None and expected != size):
+            return dict(status="conflict")
+        db.execute(f"INSERT INTO {table} VALUES (?, ?, ?, ?, ?, ?)", (*key, size, offset, chunk))
+    next_offset = offset + len(chunk)
+    if next_offset < size:
+        return dict(status="continue", next_offset=next_offset)
+
+    data = b"".join(part for (part,) in db.execute(f"""SELECT chunk FROM {table}
+        WHERE app=? AND source=? AND digest=? ORDER BY offset""", key))
+    db.execute(f"DELETE FROM {table} WHERE app=? AND source=? AND digest=?", key)
+    return data

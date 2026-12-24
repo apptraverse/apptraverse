@@ -26,6 +26,8 @@ an `app` and an `op`. Operations add the following fields.
 |---|---|---|
 | `submit` | `event` with UUID `id`, `name`, UTC `utc` (RFC 3339, millisecond precision, Z), and object `data` | `accepted` or `duplicate`, with `event_id` and stable UUID `receipt_id` |
 | `catalog` | `digest`, `size`, `offset`, base64 `data` | `continue` with `next_offset`, then `accepted` or `duplicate` with `build_id`, `digest`, `receipt_id` |
+| `log` | AETLOG01 artifact chunks, using the catalog chunk envelope | `continue`, then `accepted` or `duplicate` with `digest`, `build_id`, `receipt_id`, `count` |
+| `logs` | Artifact `digest`, zero-based `index` | `ok` with `record`, `source`, `index`, `count`, `digest` |
 | `stats` | None | `ok`, with integer `events` and `event_bytes` |
 | `event` | Sender UID `source` and UUID `event_id` | `ok`, with the original `event` |
 
@@ -87,6 +89,31 @@ ASCII escapes. `digest` is lowercase SHA-256 of the compressed bundle.
 4 MiB per map, 8 MiB compressed, and 24 MiB expanded. The final request
 returns a receipt only after installation. An invalid bundle returns
 `invalid_catalog`. Catalogs do not affect event statistics.
+
+## Application logs on the private collector
+
+Use the writer's `submit` grant to send an AETLOG01 artifact. The collector
+requires the application product and build to match the previously uploaded
+catalog. The `digest` is the SHA-256 of the exact file bytes, without additional
+compression. The catalog framing rules apply, with an 8 MiB artifact limit.
+An unknown build returns `missing_catalog`. A malformed artifact returns
+`invalid_log`. The collector stores the artifact and decoded records together.
+Log counts include both messages and metrics, separate from event statistics.
+
+Use the reader's `read` grant to retrieve records by the digest printed by
+`log-upload`. The CLI requests one record at a time and prints JSON Lines.
+The public fixture returns `unsupported` for these two operations.
+
+```sh
+python3 "$CLI" log-upload apptraverse-app host.aetlog \
+  --link "$LINK" --parent "$TEST_PARENT" --profile ./writer \
+  --registration-port "$REG_PORT" --registration-key "$ROOT_PUBLIC_HEX" \
+  --service-uid "$SERVICE_UID"
+python3 "$CLI" logs apptraverse-app "$ARTIFACT_DIGEST" \
+  --link "$LINK" --parent "$TEST_PARENT" --profile ./reader \
+  --registration-port "$REG_PORT" --registration-key "$ROOT_PUBLIC_HEX" \
+  --service-uid "$SERVICE_UID"
+```
 
 ## Local CLI and SDK
 
