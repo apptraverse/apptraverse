@@ -10,7 +10,9 @@
 #include "aether/ae_actions/select_client.h"
 #include "aether/aether_app.h"
 #include "aether/config.h"
+#include "aether/crypto.h"
 #include "aether/global_ids.h"
+#include "aether/registration_cloud.h"
 #if AE_SUPPORT_P2P
 #  include "aether/peer/peer_types.h"
 #endif
@@ -104,7 +106,7 @@ class AetherConnection {
                             std::string recipient, bool owner, bool connect,
                             std::shared_ptr<std::atomic<bool>> requested, std::string registration_parent,
                             std::function<bool(std::string const&)> peer_policy,
-                            AetherStreamRouting stream_routing)
+                            AetherStreamRouting stream_routing, AetherLoopbackRegistration loopback)
       : profile{std::move(path)},
         telemetry_keeper_uid{
 #if APPTRAVERSE_AETHER_TELEMETRY_UPLOAD
@@ -147,6 +149,47 @@ class AetherConnection {
     if (!sdk) {
       failed = true;
       return;
+    }
+    if (loopback.signing_key && !loopback.port) { failed = true; return; }
+    if (loopback.port) {
+#if AE_SUPPORT_REGISTRATION
+      auto cloud = sdk->aether()->registration_cloud.Load();
+      if (!cloud) { failed = true; return; }
+      // The persisted bootstrap cloud has a single registration server.
+      // Change its endpoints before selection, when no route is active.
+      auto& servers = cloud->servers();
+      auto bootstrap = servers.find(ae::ServerId{0});
+      if (servers.size() != 1 || bootstrap == servers.end()) { failed = true; return; }
+      auto server = bootstrap->second.server.Load();
+      if (!server) { failed = true; return; }
+      ae::Endpoint endpoint{
+          {ae::Address{ae::IpV4Addr{{127, 0, 0, 1}}}, loopback.port},
+          ae::Protocol::kTcp};
+      auto& endpoints = server->endpoints;
+      if (endpoints.size() != 1 || endpoints.front().address != endpoint.address ||
+          endpoints.front().port != endpoint.port || endpoints.front().protocol != endpoint.protocol) {
+        endpoints = {endpoint};
+        server->Register();
+      }
+      if (loopback.signing_key) {
+#if AE_SIGNATURE == AE_HYDRO_SIGNATURE
+        using PublicKey = ae::HydrogenSignPublicKey;
+#elif AE_SIGNATURE == AE_ED25519
+        using PublicKey = ae::SodiumSignPublicKey;
+#endif
+#if AE_SIGNATURE == AE_HYDRO_SIGNATURE || AE_SIGNATURE == AE_ED25519
+        auto crypto = sdk->aether()->crypto.Load();
+        if (!crypto) { failed = true; return; }
+        crypto->signs_pk_[ae::kDefaultSignatureMethod] = PublicKey{*loopback.signing_key};
+#else
+        failed = true;
+        return;
+#endif
+      }
+#else
+      failed = true;
+      return;
+#endif
     }
     if (telemetry_owner)
       telemetry = std::make_unique<AetherTelemetryDelivery>(
@@ -433,11 +476,13 @@ std::shared_ptr<AetherConnection> OpenAetherConnection(
     std::filesystem::path profile, std::string name,
     std::string telemetry_keeper_uid, bool telemetry_owner, bool connect_client,
     std::shared_ptr<std::atomic<bool>> network_requested, std::string registration_parent_uid,
-    std::function<bool(std::string const&)> allow_peer, AetherStreamRouting routing) {
+    std::function<bool(std::string const&)> allow_peer, AetherStreamRouting routing,
+    AetherLoopbackRegistration loopback) {
   return std::make_shared<AetherConnection>(
       std::move(profile), std::move(name), std::move(telemetry_keeper_uid),
       telemetry_owner, connect_client, std::move(network_requested),
-      std::move(registration_parent_uid), std::move(allow_peer), routing);
+      std::move(registration_parent_uid), std::move(allow_peer), routing,
+      loopback);
 }
 std::unique_ptr<IConnectionTransport> MakeAetherTransport(
     std::shared_ptr<AetherConnection> c) {

@@ -1,0 +1,129 @@
+"""AppTraverse Telemetry v1 wire format and durable local outbox."""
+import json
+import re
+import sqlite3
+import uuid
+from contextlib import closing
+from datetime import datetime, timezone
+
+MAX_FRAME = 16384
+PROTOCOL = "apptraverse.telemetry/1"
+NAME = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
+UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def valid_uid(value):
+    return isinstance(value, str) and UID.fullmatch(value) and int(uuid.UUID(value)) != 0
+
+
+def valid_name(value):
+    return isinstance(value, str) and NAME.fullmatch(value)
+
+
+def encode(value):
+    data = json.dumps(value, ensure_ascii=True, sort_keys=True, allow_nan=False,
+                      separators=(",", ":")).encode("ascii")
+    if len(data) > MAX_FRAME:
+        raise ValueError("frame too large")
+    return data
+
+
+def decode(data):
+    if len(data) > MAX_FRAME:
+        raise ValueError("frame too large")
+
+    def object_pairs(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate JSON key")
+        return result
+
+    def invalid_number(_):
+        raise ValueError("non-finite number")
+
+    return json.loads(data.decode("utf-8"), object_pairs_hook=object_pairs,
+                      parse_constant=invalid_number)
+
+
+def request(app, operation, **fields):
+    return {"protocol": PROTOCOL, "request_id": str(uuid.uuid4()), "app": app,
+            "op": operation, **fields}
+
+
+def check_request(value):
+    if not isinstance(value, dict):
+        raise ValueError("invalid request")
+    base = {"protocol", "request_id", "app", "op"}
+    operation = value.get("op")
+    if (value.get("protocol") != PROTOCOL or not valid_uid(value.get("request_id"))
+            or not valid_name(value.get("app"))):
+        raise ValueError("invalid request")
+    if operation == "stats" and set(value) == base:
+        return
+    if (operation == "event" and set(value) == base | {"source", "event_id"}
+            and valid_uid(value["source"]) and valid_uid(value["event_id"])):
+        return
+    if operation != "submit" or set(value) != base | {"event"}:
+        raise ValueError("invalid operation")
+    event = value["event"]
+    if (not isinstance(event, dict) or set(event) != {"id", "name", "utc", "data"}
+            or not valid_uid(event["id"]) or not valid_name(event["name"])
+            or not isinstance(event["data"], dict)
+            or not isinstance(event["utc"], str)
+            or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", event["utc"])):
+        raise ValueError("invalid event")
+    datetime.fromisoformat(event["utc"].replace("Z", "+00:00"))
+    encode(value)
+
+
+class Journal:
+    def __init__(self, path):
+        self.path = path
+        with closing(self.connect()) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS outbox (
+                id TEXT PRIMARY KEY, frame BLOB NOT NULL, receipt BLOB
+            )""")
+
+    def connect(self):
+        db = sqlite3.connect(self.path)
+        db.execute("PRAGMA synchronous=FULL")
+        return db
+
+    def record(self, app, name, data):
+        event_id = str(uuid.uuid4())
+        event = {"id": event_id, "name": name, "data": data,
+                 "utc": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")}
+        value = request(app, "submit", event=event)
+        check_request(value)
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT INTO outbox (id, frame) VALUES (?, ?)", (event_id, encode(value)))
+        return event_id
+
+    def frame(self, event_id):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT frame FROM outbox WHERE id=?", (event_id,)).fetchone()
+        if row is None:
+            raise ValueError("unknown journal event")
+        return row[0]
+
+    def entries(self):
+        with closing(self.connect()) as db:
+            for frame, receipt in db.execute("SELECT frame, receipt FROM outbox ORDER BY rowid"):
+                value = decode(frame)
+                yield {"app": value["app"], "event": value["event"],
+                       "receipt": decode(receipt) if receipt else None}
+
+    def acknowledge(self, event_id, response):
+        original = decode(self.frame(event_id))
+        if (response.get("app") != original["app"] or response.get("event_id") != event_id
+                or response.get("status") not in {"accepted", "duplicate"}
+                or not valid_uid(response.get("receipt_id"))
+                or response.get("request_id") != original["request_id"]
+                or response.get("protocol") != PROTOCOL):
+            raise ValueError("invalid telemetry receipt")
+        with closing(self.connect()) as db, db:
+            existing = db.execute("SELECT receipt FROM outbox WHERE id=?", (event_id,)).fetchone()[0]
+            if existing and decode(existing)["receipt_id"] != response["receipt_id"]:
+                raise ValueError("receipt changed")
+            if not existing:
+                db.execute("UPDATE outbox SET receipt=? WHERE id=?", (encode(response), event_id))

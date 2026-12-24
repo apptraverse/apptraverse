@@ -209,6 +209,7 @@ option(APPTRAVERSE_BUILD_AETHER_LINK
   "Build the opt-in SharedNode Aether transport and headless cloud worker" ${APPTRAVERSE_BUILD_BOOK_ORDERS})
 include(CTest)
 include(cmake/offline_mailbox.cmake)
+option(APPTRAVERSE_BUILD_TELEMETRY_LINK "Build the Telemetry CLI Æther transport" OFF)
 if(APPTRAVERSE_BUILD_MAILBOX_SERVICE AND NOT APPTRAVERSE_BUILD_AETHER_LINK)
   message(FATAL_ERROR "Mailbox service requires APPTRAVERSE_BUILD_AETHER_LINK=ON")
 endif()
@@ -248,6 +249,10 @@ if(APPTRAVERSE_BUILD_AETHER_LINK)
     add_executable(apptraverse_push_live_probe EXCLUDE_FROM_ALL services/push/tests/live_probe.cpp)
     target_link_libraries(apptraverse_push_live_probe PRIVATE apptraverse_shared_chat_session apptraverse_shared_aether)
   endif()
+endif()
+
+if(APPTRAVERSE_BUILD_TELEMETRY_LINK)
+  add_subdirectory(services/telemetry)
 endif()
 
 add_library(apptraverse_shared_chat_session STATIC EXCLUDE_FROM_ALL src/chat_session.cpp)

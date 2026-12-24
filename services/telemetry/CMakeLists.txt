@@ -1,0 +1,5 @@
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT TARGET apptraverse_shared_aether)
+  message(FATAL_ERROR "Telemetry CLI transport requires Linux and APPTRAVERSE_BUILD_AETHER_LINK")
+endif()
+add_executable(apptraverse_telemetry_link aether_link_main.cpp)
+target_link_libraries(apptraverse_telemetry_link PRIVATE apptraverse_shared_aether)
