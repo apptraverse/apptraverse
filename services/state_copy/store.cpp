@@ -88,7 +88,8 @@ bool Member(sqlite3* db, string_view app, string_view client) {
   return Run(db, "SELECT 1 FROM members WHERE app=?1 AND client=?2", {app, client});
 }
 
-std::string Dispatch(sqlite3* db, string_view actor, const std::vector<string_view>& f) {
+std::string Dispatch(sqlite3* db, string_view actor, const std::vector<string_view>& f,
+                     bool count_download) {
   constexpr string_view denied = "DENIED";
   const auto command = f[2];
   const auto app = f[3];
@@ -144,6 +145,7 @@ std::string Dispatch(sqlite3* db, string_view actor, const std::vector<string_vi
                         " WHERE app=?1 AND tree=?2 AND id=?3", {app, tree, node}};
     if (!query.Row()) return "MISSING";
     const auto payload = query.Text(0);
+    if (!count_download) return "OK\t" + payload;
     const auto bytes = query.Text(1);
     Run(db, "INSERT INTO usage VALUES(?1,?2,1,CAST(?3 AS INTEGER))"
             " ON CONFLICT(app,client) DO UPDATE SET downloads=downloads+1,bytes=bytes+excluded.bytes",
@@ -300,10 +302,27 @@ std::string Store::Handle(std::string_view actor, std::string_view frame) {
 
   std::string prefix = "SC1\t" + std::string{fields[1]} + '\t';
   if (fields.size() < 4 || fields.size() > 8) return prefix + "BAD_REQUEST";
+  const auto now = std::chrono::steady_clock::now();
+  while (!recent_.empty() && recent_.front().expires <= now) recent_.pop_front();
+  const auto previous = std::find_if(recent_.begin(), recent_.end(), [&](const auto& entry) {
+    return entry.actor == actor && entry.frame.starts_with(prefix);
+  });
+  if (previous != recent_.end()) {
+    if (previous->frame != frame) return prefix + "CONFLICT";
+    if (!previous->status.empty()) return prefix + previous->status;
+  }
   try {
     Transaction transaction{db_};
-    auto result = Dispatch(db_, actor, fields);
+    auto result = Dispatch(db_, actor, fields, previous == recent_.end());
     transaction.Commit();
+    if (previous == recent_.end()) {
+      // Replay only status codes. Successful reads must check current permissions.
+      if (recent_.size() == 64) recent_.pop_front();
+      const bool read = result.starts_with("OK\t") || (fields[2] == "LIST" && result == "OK");
+      recent_.push_back({std::string{actor}, std::string{frame},
+                         read ? std::string{} : result,
+                         now + std::chrono::seconds{45}});
+    }
     return prefix + result;
   } catch (const std::runtime_error&) {
     return prefix + "STORE_ERROR";

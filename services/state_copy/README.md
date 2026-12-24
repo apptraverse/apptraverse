@@ -60,8 +60,13 @@ Non-success statuses are DENIED, MISSING, CONFLICT, BAD_REQUEST, LIMIT and
 STORE_ERROR. MISSING applies to missing nodes or parents in an accessible tree.
 CONFLICT is an occupied tree ID or node ID. A denied operation yields no
 payload or usage. Each accepted operation and any counter changes commit in one
-transaction before the reply. A request UUID correlates a reply. It does not
-deduplicate historical requests. On transport timeout after admission the CLI
+transaction before the reply. The CLI resends the same frame at five-second
+intervals while awaiting a reply, up to its 30-second deadline. The endpoint
+remembers the last 64 requests in memory for up to 45 seconds, keyed by
+authenticated UID and request UUID. Reuse with a different frame returns
+CONFLICT. A repeated mutation returns the original status. Reads that return
+data recheck permissions, and a repeated GET within the window counts once.
+The window ends on eviction or endpoint restart. On timeout after admission the CLI
 reports an unknown outcome. Reconcile by reading the applicable tree before
 retrying a mutation. Issue the next command for a profile after its previous
 command finishes.

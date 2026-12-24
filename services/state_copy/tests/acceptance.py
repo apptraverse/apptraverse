@@ -214,6 +214,42 @@ def crash_recovery(backend):
     print("PASS committed WAL recovered after killing the writer process")
 
 
+def replay(backend):
+    app, client, tree, node = (uid() for _ in range(4))
+    backend.enroll(app)
+
+    def frame(*fields):
+        return f"SC1\t{uid()}\t" + "\t".join(fields)
+
+    def admin(command, expected):
+        request = frame(command, app, client)
+        result = backend.request(app, request + "\n")
+        assert result.stdout.rstrip("\r\n") == request[:41] + expected
+
+    admin("ALLOW", "OK")
+    with subprocess.Popen(
+        [backend.exe, "session", str(backend.db), client],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    ) as process:
+        def check(request, expected):
+            process.stdin.write(request + "\n")
+            process.stdin.flush()
+            assert process.stdout.readline().rstrip("\r\n") == request[:41] + expected
+
+        create = frame("CREATE", app, tree)
+        check(create, "OK")
+        check(create, "OK")
+        check(create[:41] + "CREATE\t" + app + "\t" + uid(), "CONFLICT")
+        check(frame("ADD", app, tree, "", node, "cafe"), "OK")
+        get = frame("GET", app, tree, node)
+        check(get, "OK\tcafe")
+        check(get, "OK\tcafe")
+        admin("USAGE", "OK\t1\t1\t2\t1\t2")
+        admin("REVOKE", "OK")
+        check(get, "DENIED")
+    print("PASS replay preserves mutation results, counts one GET and rechecks revocation")
+
+
 def simultaneous_create(backend):
     app, alice, bob, tree = (uid() for _ in range(4))
     backend.enroll(app)
@@ -256,6 +292,7 @@ def main():
             accept(backend)
             crash_recovery(backend)
             simultaneous_create(backend)
+            replay(backend)
 
 
 if __name__ == "__main__":

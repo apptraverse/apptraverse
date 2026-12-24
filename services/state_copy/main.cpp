@@ -122,9 +122,14 @@ int Request(const char* profile, const char* parent, const std::string& service_
   });
   const std::vector<std::uint8_t> bytes{frame.begin(), frame.end()};
   bool submitted = false;
+  auto next_attempt = Clock::now();
   const auto deadline = Clock::now() + 30s;
   while (reply.empty() && !stopped && Clock::now() < deadline && Tick(*transport)) {
-    if (!submitted) submitted = transport->Send(service_uid, bytes);
+    const auto now = Clock::now();
+    if (reply.empty() && now >= next_attempt && transport->Send(service_uid, bytes)) {
+      submitted = true;
+      next_attempt = now + 5s;
+    }
     std::this_thread::sleep_for(10ms);
   }
   transport->SetReceiver({});

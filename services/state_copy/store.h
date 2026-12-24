@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <chrono>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -25,8 +27,15 @@ class Store {
   std::string Handle(std::string_view actor, std::string_view frame);
 
  private:
+  struct Recent {
+    std::string actor;
+    std::string frame;
+    std::string status;
+    std::chrono::steady_clock::time_point expires;
+  };
   explicit Store(const std::filesystem::path& path);
   sqlite3* db_ = nullptr;
+  std::deque<Recent> recent_;
 };
 
 }  // namespace apptraverse::state_copy
