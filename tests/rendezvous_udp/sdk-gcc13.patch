@@ -1,0 +1,31 @@
+diff --git a/aether/safe_stream/details/circular_buffer.h b/aether/safe_stream/details/circular_buffer.h
+index d8ff9b84..432b8c61 100644
+--- a/aether/safe_stream/details/circular_buffer.h
++++ b/aether/safe_stream/details/circular_buffer.h
+@@ -60,3 +60,3 @@ class CircularBuffer {
+    */
+-  constexpr Result<index_range_type, CircularBufferError> Push(
++  Result<index_range_type, CircularBufferError> Push(
+       std::span<value_type const> data) noexcept {
+@@ -70,3 +70,3 @@ class CircularBuffer {
+    */
+-  constexpr Result<index_range_type, CircularBufferError> Insert(
++  Result<index_range_type, CircularBufferError> Insert(
+       index_type pos, std::span<value_type const> data) noexcept {
+@@ -95,3 +95,3 @@ class CircularBuffer {
+    */
+-  constexpr Result<DSpan, CircularBufferError> Read(
++  Result<DSpan, CircularBufferError> Read(
+       index_type start, std::size_t size) const noexcept {
+diff --git a/aether/tele_statistics.h b/aether/tele_statistics.h
+index 7e0ce818..43b71182 100644
+--- a/aether/tele_statistics.h
++++ b/aether/tele_statistics.h
+@@ -57,5 +57,4 @@ class TeleStatistics : public Obj {
+     TelemetryPersistentState snapshot{TelemetryCompatibilityId(),
+-                                      backend_->Snapshot(), outbox_};
+-    snapshot.source = GetTelemetryProductInfo();
+-    snapshot.epochs = epochs_;
++                                      backend_->Snapshot(), outbox_, false,
++                                      GetTelemetryProductInfo(), epochs_};
+     dnv(base_, snapshot);
