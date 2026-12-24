@@ -42,6 +42,17 @@ hosting stop "$DEPLOYMENT"
 hosting restart "$DEPLOYMENT"
 ```
 
+To deploy a published worker, supply its immutable managed release ID and the
+Æther UID of the Distribution endpoint that serves worker packages:
+
+```sh
+hosting deploy "$DISTRIBUTION_VERSION" --instances 2 --distribution-uid "$DISTRIBUTION_UID"
+```
+
+Hosting retrieves the package using its own service profile. The deployment
+reports `fetching` during retrieval. After a failed fetch, status reports
+`degraded` and `fetch_error`. Use `restart` to retry.
+
 An application grant covers all the application's deployments. Exit 3 is a
 service refusal. For a transport failure after a lifecycle mutation, retry
 with the same arguments and the same `--request-id` before the subcommand.
@@ -64,6 +75,7 @@ to 48 lowercase letters, digits or hyphens.
 | `upload-chunk` | `sha256` as lowercase hex, package `size`, zero-based `offset`, Base64 `data` | Next durable `offset` |
 | `upload-finish` | `sha256`, package `size` | `version` |
 | `deploy` | `version`, integer `instances` | `deployment`, `desired`, `generation` |
+| `deploy-from-distribution` | Distribution release ID in `version`, `distribution_uid`, integer `instances` | `deployment`, `desired`, `generation` |
 | `status` | `deployment` | `deployment`, `version`, `desired`, `running`, `generation`, `state`, `runtime_seconds` |
 | `scale` | `deployment`, integer `instances` | `deployment`, `desired`, `generation` |
 | `stop` | `deployment` | `deployment`, `desired`, `generation` |
@@ -83,6 +95,9 @@ state. Poll status for `starting`, `running`, `degraded`, `stopping` or `stopped
 Stop retains checkpoints. Restart uses the last nonzero target, advances the
 generation and restores each slot from its committed checkpoint. The service
 reports completed sandbox runtime for the deployment under the verified app.
+For deployments sourced from Distribution, status includes `distribution_uid`
+and `distribution_version`. The local content-addressed `version` is filled
+after verification and installation.
 
 An error reply contains an `error` string. `forbidden` indicates a missing
 application grant and `not_found` indicates an inaccessible version or

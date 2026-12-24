@@ -75,6 +75,7 @@ def main():
     deploy = commands.add_parser("deploy")
     deploy.add_argument("version")
     deploy.add_argument("--instances", required=True, type=int)
+    deploy.add_argument("--distribution-uid", help="Æther UID of the Distribution service holding this version")
     for op in ("status", "scale", "stop", "restart"):
         command = commands.add_parser(op)
         command.add_argument("deployment")
@@ -91,6 +92,8 @@ def main():
     for key in ("version", "deployment", "instances"):
         if hasattr(args, key):
             request[key] = getattr(args, key)
+    if getattr(args, "distribution_uid", None):
+        request.update(op="deploy-from-distribution", distribution_uid=args.distribution_uid)
     nonce = args.request_id.encode("ascii")
     connection = [args.profile, args.root_uid, args.service_uid]
     try:
