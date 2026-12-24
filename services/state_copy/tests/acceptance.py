@@ -40,8 +40,9 @@ class Local:
 
 
 class Live:
-    def __init__(self, exe, directory, parent):
+    def __init__(self, exe, directory, parent, loopback):
         self.exe = exe
+        self.loopback = loopback
         self.directory = directory
         self.parent = parent
         self.db = directory / "state.db"
@@ -51,7 +52,7 @@ class Live:
 
     def identity(self):
         profile = self.directory / uid()
-        result = invoke(self.exe, "identity", profile, self.parent)
+        result = invoke(self.exe, *self.loopback, "identity", profile, self.parent)
         result.check_returncode()
         actor = result.stdout.strip().splitlines()[-1]
         uuid.UUID(actor)
@@ -63,13 +64,13 @@ class Live:
         invoke(self.exe, "enroll", self.db, actor).check_returncode()
 
     def request(self, actor, frame):
-        return invoke(self.exe, "request", self.profiles[actor], self.parent,
+        return invoke(self.exe, *self.loopback, "request", self.profiles[actor], self.parent,
                       self.service_uid, frame=frame)
 
     def restart(self):
         self.close()
         self.service = subprocess.Popen(
-            [self.exe, "serve", str(self.directory / "endpoint"),
+            [self.exe, *self.loopback, "serve", str(self.directory / "endpoint"),
              self.parent, str(self.db)], text=True, stdout=subprocess.PIPE,
         )
         for line in self.service.stdout:
@@ -234,12 +235,19 @@ def main():
     parser.add_argument("exe", type=lambda path: str(pathlib.Path(path).resolve()))
     parser.add_argument("--private-parent", type=str)
     parser.add_argument("--profile-root", type=pathlib.Path)
+    parser.add_argument("--loopback-port", type=int)
+    parser.add_argument("--root-key-file", type=pathlib.Path)
     args = parser.parse_args()
+    loopback = []
+    if args.loopback_port is not None or args.root_key_file is not None:
+        if not args.private_parent or not args.loopback_port or not args.root_key_file:
+            parser.error("loopback requires --private-parent, --loopback-port and --root-key-file")
+        loopback = ["--loopback", str(args.loopback_port), args.root_key_file.read_text().strip()]
     if args.private_parent and args.profile_root is None:
         parser.error("live execution requires a private root and a new --profile-root directory")
     if args.private_parent:
         args.profile_root.mkdir(mode=0o700, parents=True, exist_ok=False)
-        backend = Live(args.exe, args.profile_root, args.private_parent)
+        backend = Live(args.exe, args.profile_root, args.private_parent, loopback)
         with contextlib.closing(backend):
             accept(backend)
     else:

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <charconv>
 #include <chrono>
 #include <csignal>
 #include <iostream>
@@ -28,14 +29,29 @@ int Fail(std::string_view error) {
   return 1;
 }
 
+bool ParseLoopback(std::string_view port, std::string_view hex,
+                   AetherLoopbackRegistration& loopback) {
+  auto parsed = std::from_chars(port.data(), port.data() + port.size(), loopback.port);
+  if (parsed.ec != std::errc{} || parsed.ptr != port.data() + port.size() ||
+      !loopback.port || hex.size() != 64) return false;
+  auto& key = loopback.signing_key.emplace();
+  for (auto& byte : key) {
+    parsed = std::from_chars(hex.data(), hex.data() + 2, byte, 16);
+    if (parsed.ec != std::errc{} || parsed.ptr != hex.data() + 2) return false;
+    hex.remove_prefix(2);
+  }
+  return true;
+}
+
 std::unique_ptr<IConnectionTransport> Connect(const char* profile, const char* parent,
+                                              const AetherLoopbackRegistration& loopback,
                                               std::string peer = {}) {
   auto only_peer = [peer = std::move(peer)](const std::string& source) {
     return peer.empty() || source == peer;
   };
   return MakeDirectAetherTransport(OpenAetherConnection(
       profile, "state-copy", {}, true, true, {}, parent, std::move(only_peer),
-      AetherStreamRouting::CloudRelay));
+      AetherStreamRouting::CloudRelay, loopback));
 }
 
 bool Tick(IConnectionTransport& transport) {
@@ -57,11 +73,12 @@ bool Ready(IConnectionTransport& transport) {
   return false;
 }
 
-int Serve(const char* profile, const char* parent, const char* database) {
+int Serve(const char* profile, const char* parent, const char* database,
+          const AetherLoopbackRegistration& loopback) {
   std::string error;
   auto store = Store::Open(database, error);
   if (!store) return Fail(error);
-  auto transport = Connect(profile, parent);
+  auto transport = Connect(profile, parent, loopback);
   if (!Ready(*transport)) return 1;
   constexpr std::size_t max_pending_replies = 64;
   std::vector<PendingReply> pending;
@@ -84,7 +101,8 @@ int Serve(const char* profile, const char* parent, const char* database) {
   return stopped ? 0 : Fail("Aether connection failed");
 }
 
-int Request(const char* profile, const char* parent, const std::string& service_uid) {
+int Request(const char* profile, const char* parent, const std::string& service_uid,
+            const AetherLoopbackRegistration& loopback) {
   if (!IsUid(service_uid)) return Fail("Invalid service UID");
   std::string frame;
   if (!std::getline(std::cin, frame)) return Fail("Expected one SC1 line on stdin");
@@ -94,7 +112,7 @@ int Request(const char* profile, const char* parent, const std::string& service_
     return Fail("Invalid SC1 request prefix or size");
   const auto prefix = frame.substr(0, 41);
   std::string reply;
-  auto transport = Connect(profile, parent, service_uid);
+  auto transport = Connect(profile, parent, loopback, service_uid);
   if (!Ready(*transport)) return 1;
 
   transport->SetReceiver([&](const auto& source, const auto& bytes) {
@@ -123,6 +141,15 @@ int Request(const char* profile, const char* parent, const std::string& service_
 int main(int argc, char* argv[]) {
   std::signal(SIGINT, Stop);
   std::signal(SIGTERM, Stop);
+  AetherLoopbackRegistration loopback;
+  if (argc > 1 && std::string_view{argv[1]} == "--loopback") {
+    if (argc < 5 || !ParseLoopback(argv[2], argv[3], loopback)) {
+      std::cerr << "Expected --loopback PORT ROOT_PUBLIC_KEY_HEX\n";
+      return 2;
+    }
+    argc -= 3;
+    argv += 3;
+  }
   const std::string_view command = argc > 1 ? argv[1] : "";
   if (command == "enroll" && argc == 4) {
     std::string error;
@@ -133,16 +160,17 @@ int main(int argc, char* argv[]) {
       argc >= 4 && !IsUid(argv[3]))
     return Fail("Explicit registration parent UID required");
   if (command == "identity" && argc == 4) {
-    auto transport = Connect(argv[2], argv[3]);
+    auto transport = Connect(argv[2], argv[3], loopback);
     if (!Ready(*transport)) return 1;
     std::cout << transport->EndpointId() << '\n';
     return 0;
   }
-  if (command == "serve" && argc == 5) return Serve(argv[2], argv[3], argv[4]);
-  if (command == "request" && argc == 5) return Request(argv[2], argv[3], argv[4]);
+  if (command == "serve" && argc == 5) return Serve(argv[2], argv[3], argv[4], loopback);
+  if (command == "request" && argc == 5) return Request(argv[2], argv[3], argv[4], loopback);
   std::cerr << "Usage: apptraverse_state_copy enroll DB APPLICATION_UID\n"
                "       apptraverse_state_copy identity PROFILE REGISTRATION_PARENT_UID\n"
                "       apptraverse_state_copy serve PROFILE REGISTRATION_PARENT_UID DB\n"
-               "       apptraverse_state_copy request PROFILE REGISTRATION_PARENT_UID SERVICE_UID < frame\n";
+               "       apptraverse_state_copy request PROFILE REGISTRATION_PARENT_UID SERVICE_UID < frame\n"
+               "For an isolated registrar, prefix network commands with --loopback PORT ROOT_PUBLIC_KEY_HEX\n";
   return 2;
 }

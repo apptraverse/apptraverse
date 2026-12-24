@@ -10,7 +10,24 @@ private test registrar and relay endpoints at runtime. Start with fresh SDK
 profiles, because persisted registration and connection objects take
 precedence on restart.
 
-The SDK pin is 4163a08ebf8a841bbb4f1f21319143e792b1399a. In an owned checkout
+For an isolated loopback registrar, build with the standard managed SDK and
+pass `--loopback PORT ROOT_PUBLIC_KEY_HEX` before each network command.
+Use a clean checkout of the pinned SDK. On Windows the managed build applies
+the ConnectEx/IOCP patch for the compatible pin. The private fixture uses
+Hydrogen by default. Pass `SODIUM` after the trial directory when starting it
+for a Windows client using the standard Sodium profile.
+
+~~~sh
+parent=$(cat "$trial/parent.uid")
+key=$(cat "$trial/root-public.hex")
+"$bin" --loopback 19010 "$key" identity "$trial/probe" "$parent"
+python3 services/state_copy/tests/acceptance.py "$bin" \
+  --private-parent "$parent" --profile-root "$trial/matrix" \
+  --loopback-port 19010 --root-key-file "$trial/root-public.hex"
+~~~
+
+For a dedicated private registrar at a non-loopback address, the SDK pin is
+4163a08ebf8a841bbb4f1f21319143e792b1399a. In an owned checkout
 at that commit, apply sdk-private-registration.patch and copy aether_config.h.in
 to a private config. Fill in the absolute base header path, registration
 endpoint and the public test signing key for the build's signature suite.
@@ -102,7 +119,7 @@ java --enable-native-access=ALL-UNNAMED \
   -cp "$fixture_classes:$admin_libs/*" io.aether.admin.StateCopyPrivateCloud "$trial"
 ~~~
 
-After the fixture reports readiness, prepare the private SDK build with
+After the fixture reports readiness, use the loopback commands above with
 `root-public.hex` and run the registration probe and acceptance in the same
 namespace with `parent.uid`. Cache or build dependencies before entering the
 namespace. Keep the REG and WORK process running for the test, then stop it

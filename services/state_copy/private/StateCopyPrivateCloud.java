@@ -67,12 +67,13 @@ public final class StateCopyPrivateCloud {
 
     public static void main(String[] args) throws Exception {
         requireLoopbackNamespace();
+        var clientSuite = args.length > 1 ? CryptoLib.valueOf(args[1]) : CryptoLib.HYDROGEN;
         var admin = new AdminShell();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> admin.destroy(true).waitSuccessful(10_000)));
         for (var suite : CryptoLib.values()) {
             var root = CryptoProviderFactory.getProvider(suite.name()).createSignKeys();
             admin.rootSigners.put(suite, root.toSigner());
-            if (suite == CryptoLib.HYDROGEN) {
+            if (suite == clientSuite) {
                 Files.writeString(Path.of(args[0], "root-public.hex"),
                     HexUtils.toHexString(root.getPublicKey().getData()));
             }
