@@ -6,6 +6,7 @@ import io.aether.StandardUUIDs;
 import io.aether.api.CryptoUtils;
 import io.aether.api.common.CryptoLib;
 import io.aether.api.common.KeySignPrivate;
+import io.aether.api.common.ServerType;
 import io.aether.cloud.server.ServerCloudConfBuilder;
 import io.aether.crypto.CryptoProviderFactory;
 import io.aether.crypto.PairAsymKeysSigned;
@@ -92,6 +93,16 @@ public final class StateCopyPrivateCloud {
         var registrar = admin.localCloudServers.getFirst().getLocalService();
         if (!registrar.clientsByUid.getFuture(parent).waitSuccessful(15_000)) {
             throw new IllegalStateException("Private anonymous test root was not provisioned");
+        }
+        // Registration assigns only workers already visible to the registrar.
+        var deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+        while (true) {
+            var worker = registrar.serversBySID.getNow(21);
+            if (worker != null && worker.getType() == ServerType.WORK) break;
+            if (System.nanoTime() >= deadline) {
+                throw new IllegalStateException("Registrar did not discover WORK SID 21");
+            }
+            Thread.sleep(100);
         }
         Files.writeString(Path.of(args[0], "parent.uid"), parent.toString());
         System.out.println("STATE_COPY_PRIVATE_CLOUD_READY");

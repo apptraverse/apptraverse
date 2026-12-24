@@ -119,6 +119,7 @@ java --enable-native-access=ALL-UNNAMED \
   -cp "$fixture_classes:$admin_libs/*" io.aether.admin.StateCopyPrivateCloud "$trial"
 ~~~
 
+The fixture waits for REG to discover WORK SID 21 before reporting readiness.
 After the fixture reports readiness, use the loopback commands above with
 `root-public.hex` and run the registration probe and acceptance in the same
 namespace with `parent.uid`. Cache or build dependencies before entering the
