@@ -328,3 +328,22 @@ operator-configured public trust anchor. Caller-supplied roles grant nothing.
 production helper and writes mode0600 `keys.properties` and `grant.txt` under a
 mode0700 directory for Java `GrantProbe`. It prints no bearer grant. Use a new
 unused directory, and run the probe within the five-minute validity interval.
+
+## Import decoder catalogs without Distribution
+
+Transfer the exact generated `aether-catalog` directory to a private staging
+directory on the Linux diagnostics host using the operator's existing SSH
+access. Keep `build.json` alongside its `catalogs/` directory. Use the
+decoder's existing catalog directory as the destination.
+
+```sh
+python3 services/release_diagnostics/collector/import_catalogs.py \
+  --build-dir "$STAGED_BUILD_CATALOG" --catalogs "$DECODER_CATALOGS"
+```
+
+The command validates all catalogs referenced by the manifest, including exact
+hash, source revision, namespace and schema. It installs immutable, digest-named
+files and reports which files it added. The same import can be repeated.
+Imports use filesystem authorization on the diagnostics host and need no
+Distribution release or channel. Import the catalogs before ingesting raw
+artifacts that reference them.
