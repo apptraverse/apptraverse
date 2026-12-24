@@ -210,6 +210,10 @@ option(APPTRAVERSE_BUILD_AETHER_LINK
 include(CTest)
 include(cmake/offline_mailbox.cmake)
 option(APPTRAVERSE_BUILD_TELEMETRY_LINK "Build the Telemetry CLI Æther transport" OFF)
+option(APPTRAVERSE_BUILD_STATE_COPY "Build the State Copy Æther endpoint and CLI" OFF)
+if(APPTRAVERSE_BUILD_STATE_COPY AND NOT APPTRAVERSE_BUILD_AETHER_LINK)
+  message(FATAL_ERROR "State Copy requires APPTRAVERSE_BUILD_AETHER_LINK=ON")
+endif()
 if(APPTRAVERSE_BUILD_MAILBOX_SERVICE AND NOT APPTRAVERSE_BUILD_AETHER_LINK)
   message(FATAL_ERROR "Mailbox service requires APPTRAVERSE_BUILD_AETHER_LINK=ON")
 endif()
@@ -221,6 +225,9 @@ if(APPTRAVERSE_BUILD_AETHER_LINK)
   endif()
   include(cmake/shared_aether.cmake)
   apptraverse_add_shared_aether()
+  if(APPTRAVERSE_BUILD_STATE_COPY)
+    add_subdirectory(services/state_copy)
+  endif()
   # A combined USER_CONFIG can include SDK configuration constants. Make
   # those headers available to the codec reader without a transport dependency.
   get_target_property(_apptraverse_sdk_source apptraverse_shared_aether
