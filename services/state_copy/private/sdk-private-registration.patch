@@ -1,0 +1,37 @@
+diff --git a/aether/aether_app.cpp b/aether/aether_app.cpp
+--- a/aether/aether_app.cpp
++++ b/aether/aether_app.cpp
+@@ -297,7 +297,11 @@
+           .with_id(GlobalId::kRegistrationCloud)
+           .with_flags(ObjFlags::kUnloadedByDefault),
+       context.aether());
+-#    if defined(__EMSCRIPTEN__) ||                               \
++#    if defined(STATE_COPY_PRIVATE_REGISTRATION)
++  reg_c->AddServerSettings(Endpoint{
++      {AddressParser::StringToAddress(STATE_COPY_REGISTRATION_HOST),
++       STATE_COPY_REGISTRATION_PORT}, Protocol::kTcp});
++#    elif defined(__EMSCRIPTEN__) ||                               \
+         (defined(AE_NATIVE_WEBSOCKET) && AE_SUPPORT_WEBSOCKET && \
+          !AE_SUPPORT_TCP && !AE_SUPPORT_UDP)
+   // A deliberately WebSocket-only native build needs WSS registration too.
+@@ -328,7 +332,19 @@
+   crypto = Crypto::ptr::Create(CreateWith{context.domain()}
+                                    .with_id(GlobalId::kCrypto)
+                                    .with_flags(ObjFlags::kUnloadedByDefault));
+-#  if AE_SIGNATURE == AE_ED25519
++#  if defined(STATE_COPY_PRIVATE_REGISTRATION)
++  static_assert(sizeof(STATE_COPY_REGISTRATION_PUBLIC_KEY) == 65,
++                "Use the private registration server's 32-byte public key in hex");
++#    if AE_SIGNATURE == AE_ED25519
++  crypto->signs_pk_[ae::SignatureMethod::kEd25519] = ae::SodiumSignPublicKey{
++      MakeArray(STATE_COPY_REGISTRATION_PUBLIC_KEY)};
++#    elif AE_SIGNATURE == AE_HYDRO_SIGNATURE
++  crypto->signs_pk_[ae::SignatureMethod::kHydroSignature] = ae::HydrogenSignPublicKey{
++      MakeArray(STATE_COPY_REGISTRATION_PUBLIC_KEY)};
++#    else
++#      error Unsupported private registration signature method
++#    endif
++#  elif AE_SIGNATURE == AE_ED25519
+   crypto->signs_pk_[ae::SignatureMethod::kEd25519] = ae::SodiumSignPublicKey{
+       MakeArray("4F202A94AB729FE9B381613AE77A8A7D89EDAB9299C33"
+                 "20D1A0B994BA710CCEB")};
