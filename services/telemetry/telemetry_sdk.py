@@ -1,4 +1,5 @@
 """AppTraverse Telemetry v1 wire format and durable local outbox."""
+import base64
 import json
 import re
 import sqlite3
@@ -7,6 +8,9 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 MAX_FRAME = 16384
+CHUNK = 11000
+MAX_BUNDLE = 8 * 1024 * 1024
+DIGEST = re.compile(r"[0-9a-f]{64}")
 PROTOCOL = "apptraverse.telemetry/1"
 NAME = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 UID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -58,6 +62,15 @@ def check_request(value):
     if (value.get("protocol") != PROTOCOL or not valid_uid(value.get("request_id"))
             or not valid_name(value.get("app"))):
         raise ValueError("invalid request")
+    if operation == "catalog" and set(value) == base | {"digest", "size", "offset", "data"}:
+        size, offset, data = value["size"], value["offset"], value["data"]
+        if (not isinstance(value["digest"], str) or not DIGEST.fullmatch(value["digest"])
+                or type(size) is not int or not 0 < size <= MAX_BUNDLE
+                or type(offset) is not int or not 0 <= offset < size or offset % CHUNK
+                or not isinstance(data, str)
+                or len(base64.b64decode(data, validate=True)) != min(CHUNK, size - offset)):
+            raise ValueError("invalid catalog chunk")
+        return
     if operation == "stats" and set(value) == base:
         return
     if (operation == "event" and set(value) == base | {"source", "event_id"}

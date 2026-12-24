@@ -25,6 +25,7 @@ an `app` and an `op`. Operations add the following fields.
 | Operation | Additional fields | Successful response |
 |---|---|---|
 | `submit` | `event` with UUID `id`, `name`, UTC `utc` (RFC 3339, millisecond precision, Z), and object `data` | `accepted` or `duplicate`, with `event_id` and stable UUID `receipt_id` |
+| `catalog` | `digest`, `size`, `offset`, base64 `data` | `continue` with `next_offset`, then `accepted` or `duplicate` with `build_id`, `digest`, `receipt_id` |
 | `stats` | None | `ok`, with integer `events` and `event_bytes` |
 | `event` | Sender UID `source` and UUID `event_id` | `ok`, with the original `event` |
 
@@ -40,6 +41,52 @@ returns the original receipt. A different event for that key returns `conflict`.
 Stats count committed unique events and their event bytes for the verified app.
 The fixture uses compact JSON with sorted keys and ASCII escapes for byte
 accounting. This counter has no billing semantics.
+
+## Upload a decoder catalog directly over Æther
+
+Add a dedicated `catalog` list to the receiver's existing grants for the app.
+For example, replace the placeholders below with actual SDK UIDs.
+
+```json
+{"sample":{"submit":["WRITER_UID"],"read":["READER_UID"],"catalog":["PUBLISHER_UID"]}}
+```
+
+The list defaults to empty. The receiver checks the authenticated sender on
+every frame, including retries. A publisher for another application gets
+`forbidden` (exit 3). The publisher uses the generated build directory with
+`build.json` and `catalogs/<sha256>.json` in the same checkout as the CLI.
+The CLI and receiver share the catalog validation code in
+`services/release_diagnostics/collector/import_catalogs.py`.
+
+```sh
+CLI=services/telemetry/telemetry_cli.py
+BUILD_CATALOG="$PWD/build-telemetry/_deps/aether-client-cpp-build/generated/aether-catalog"
+python3 "$CLI" catalog-upload sample "$BUILD_CATALOG" \
+  --link "$LINK" --parent "$TEST_PARENT" --profile ./publisher \
+  --registration-port "$REG_PORT" --registration-key "$ROOT_PUBLIC_HEX" \
+  --service-uid "$SERVICE_UID"
+```
+
+The command uses one Æther session. Use the same command after interruption.
+The fixture stages chunks under the app, sender UID and bundle digest. Identical
+chunks can be repeated. A successful replay returns the original receipt.
+The receiver checks the bundle digest, exact maps, source revisions, namespaces,
+schema and the generated build ID before installing the maps. A different bundle
+for an already installed app/build pair returns `conflict`. The fixture keeps
+the build manifest and receipt in its SQLite database. For a database named
+`receiver.sqlite`, point the decoder at `receiver.sqlite.catalogs/app-sample`.
+Use a private directory on Linux. The direct upload requires neither SSH nor a
+Distribution release.
+
+The wire bundle is zlib-compressed UTF-8 JSON with keys `manifest` (the parsed
+build.json object) and `maps` (digest filenames mapped to standard base64 of
+the original bytes). The sender serializes compact JSON with sorted keys and
+ASCII escapes. `digest` is lowercase SHA-256 of the compressed bundle.
+`size` and `offset` count compressed bytes. Each request carries up to
+11,000 bytes, with offsets starting at zero in 11,000-byte steps. Limits are
+4 MiB per map, 8 MiB compressed, and 24 MiB expanded. The final request
+returns a receipt only after installation. An invalid bundle returns
+`invalid_catalog`. Catalogs do not affect event statistics.
 
 ## Local CLI and SDK
 
@@ -167,3 +214,25 @@ processes and test database stopped at the end of the run.
 The shared test root and the private production collector remain integration
 items. The successful run covers the public protocol and the isolated
 receiver over live Æther.
+
+## Direct upload acceptance on 2026-12-24
+
+Run against the isolated registration and work servers described above, after
+they exchange server descriptors. The acceptance script provisions a fifth UID
+for the catalog publisher when passed `--catalog-dir`.
+
+```sh
+python3 services/telemetry/acceptance.py --link "$LINK" --parent "$TEST_PARENT" \
+  --registration-port "$REG_PORT" --registration-key "$ROOT_PUBLIC_HEX" \
+  --catalog-dir "$BUILD_CATALOG"
+```
+
+Two isolated live runs exited 0. The real SDK build catalog compressed to
+54,586 bytes in five frames. The test checked byte-for-byte equality of the
+decoder map, the recorded build ID, an empty staging table after commit and
+the same receipt on replay. Both the foreign app's publisher and the event
+writer received `forbidden`. The test checked that the denials created no
+files, staged chunks or build records. The existing event suite passed too.
+A separate local check verified restart after the first chunk, duplicate
+chunks, out-of-order rejection, a corrupt bundle and decoding a synthetic
+record using the installed map. Production deployment remains separate.

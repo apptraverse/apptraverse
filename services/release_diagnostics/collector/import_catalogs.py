@@ -22,7 +22,11 @@ def read_bounded(path):
 
 
 def prepare(build_dir):
-    manifest = json.loads(read_bounded(build_dir / "build.json"))
+    return validate(json.loads(read_bounded(build_dir / "build.json")),
+                    lambda name: read_bounded(build_dir / "catalogs" / name))
+
+
+def validate(manifest, read_map):
     build = manifest["build"]
     build_id = build["build_id"]
     spaces = manifest["namespaces"]
@@ -34,7 +38,9 @@ def prepare(build_dir):
         if not DIGEST.fullmatch(digest):
             raise ValueError("invalid catalog digest")
         name = digest + ".json"
-        raw = read_bounded(build_dir / "catalogs" / name)
+        raw = read_map(name)
+        if len(raw) > LIMIT:
+            raise ValueError("catalog exceeds 4 MiB")
         if hashlib.sha256(raw).hexdigest() != digest:
             raise ValueError(f"catalog digest mismatch for {name}")
         mapping = json.loads(raw)

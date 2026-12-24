@@ -27,7 +27,7 @@ def verify(directory, args):
     journal, other = directory / "journal.sqlite", directory / "other.sqlite"
     data = directory / "event.json"
     data.write_text('{"result":"ok"}', encoding="utf-8")
-    names = ("sender", "reader", "other")
+    names = ("sender", "reader", "other", "publisher") if args.catalog_dir else ("sender", "reader", "other")
     with ExitStack() as cleanup:
         if args.link:
             def transport(role):
@@ -42,10 +42,10 @@ def verify(directory, args):
         else:
             uids = [f"00000000-0000-4000-8000-{i:012}" for i in range(1, 4)]
         assert len(set(uids)) == len(names) and all(valid_uid(uid) for uid in uids)
-        sender, reader, foreign = uids
+        sender, reader, foreign = uids[:3]
         grants.write_text(json.dumps({
-            "sample": {"submit": [sender], "read": [reader]},
-            "different": {"submit": [foreign], "read": [foreign]},
+            "sample": {"submit": [sender], "read": [reader], "catalog": uids[3:]},
+            "different": {"submit": [foreign], "read": [foreign], "catalog": [foreign]},
         }), encoding="utf-8")
         if args.link:
             process = subprocess.Popen(
@@ -64,6 +64,37 @@ def verify(directory, args):
 
         def call(operation, role, *positionals, status=0):
             return json.loads(run(operation, *options[role], *positionals, status=status))
+
+        if args.catalog_dir:
+            import sqlite3
+            from catalog_upload import bundle
+            from telemetry_sdk import CHUNK
+
+            build_id, data_bytes = bundle(args.catalog_dir)
+            assert len(data_bytes) > CHUNK, "use a multi-frame catalog"
+            assert call("catalog-upload", "other", "sample", args.catalog_dir, status=3)["status"] == "forbidden"
+            assert call("catalog-upload", "sender", "sample", args.catalog_dir, status=3)["status"] == "forbidden"
+            with closing(sqlite3.connect(database)) as db:
+                for table in ("catalog_parts", "catalog_builds"):
+                    assert not db.execute(f"SELECT 1 FROM {table}").fetchone()
+            root = Path(str(database) + ".catalogs")
+            assert not root.exists()
+            accepted = call("catalog-upload", "publisher", "sample", args.catalog_dir)
+            assert accepted["status"] == "accepted" and accepted["build_id"] == build_id
+            assert valid_uid(accepted["receipt_id"])
+            replay = call("catalog-upload", "publisher", "sample", args.catalog_dir)
+            assert replay["status"] == "duplicate" and replay["receipt_id"] == accepted["receipt_id"]
+            assert call("catalog-upload", "other", "sample", args.catalog_dir, status=3)["status"] == "forbidden"
+            manifest = json.loads((args.catalog_dir / "build.json").read_bytes())
+            for space in manifest["namespaces"]:
+                name = space["catalog_sha256"] + ".json"
+                assert (root / "app-sample" / name).read_bytes() == (args.catalog_dir / "catalogs" / name).read_bytes()
+            assert not (root / "app-different").exists()
+            with closing(sqlite3.connect(database)) as db:
+                assert db.execute("SELECT app, build_id FROM catalog_builds").fetchall() == [("sample", build_id)]
+                assert not db.execute("SELECT 1 FROM catalog_parts").fetchone()
+            print(f"PASS catalog-upload {len(data_bytes)} compressed bytes, exact maps, replay, foreign and sender denied",
+                  flush=True)
 
         event_id = run("record", journal, "sample", "startup", data)
         assert json.loads(run("journal", journal))["receipt"] is None
@@ -108,10 +139,13 @@ if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--link")
+    parser.add_argument("--catalog-dir", type=Path)
     parser.add_argument("--parent")
     parser.add_argument("--registration-port", type=int)
     parser.add_argument("--registration-key")
     args = parser.parse_args()
+    if args.catalog_dir and not args.link:
+        parser.error("catalog acceptance requires the live link")
     if args.link and (not valid_uid(args.parent) or not 1 <= (args.registration_port or 0) <= 65535):
         parser.error("live tests require an isolated loopback registration port and explicit parent UID")
     with tempfile.TemporaryDirectory(prefix="apptraverse-telemetry-") as directory:

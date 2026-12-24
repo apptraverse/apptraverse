@@ -7,7 +7,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from aether_transport import exchange, link, messages, send
+from aether_transport import exchange, exchange_frame, link, messages, send
+from catalog_upload import upload
 from fixture_receiver import Fixture
 from telemetry_sdk import MAX_FRAME, Journal, check_request, decode, encode, request, valid_uid
 
@@ -75,6 +76,12 @@ def main():
     receive.add_argument("grants")
     transport_options(receive)
     receive.add_argument("--fixture-uid")
+    catalog = commands.add_parser("catalog-upload")
+    transport_options(catalog)
+    catalog.add_argument("app")
+    catalog.add_argument("build_dir", type=Path)
+    catalog.add_argument("--service-uid", required=True)
+    catalog.add_argument("--timeout", type=float, default=45)
     for operation in ("send", "stats", "event"):
         command = commands.add_parser(operation)
         transport_options(command)
@@ -111,6 +118,21 @@ def main():
             print(json.dumps(entry, ensure_ascii=True, sort_keys=True))
         return 0
 
+    if args.command == "catalog-upload":
+        with link(args.link, args.parent, args.profile, args.registration_port,
+                  "client", args.registration_key) as process:
+            ready = False
+
+            def transfer(frame):
+                nonlocal ready
+                reply = exchange_frame(process, args.service_uid, frame, args.timeout, ready=ready)
+                ready = True
+                return reply
+
+            response = upload(args.app, args.build_dir, transfer)
+        print(encode(response).decode("ascii"))
+        return 0 if response["status"] in {"accepted", "duplicate"} else 3
+
     journal = Journal(args.journal) if args.command == "send" else None
     if journal:
         frame = journal.frame(args.event_id)
@@ -137,6 +159,6 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, RecursionError, OverflowError, TypeError, sqlite3.Error) as exc:
+    except (OSError, ValueError, RecursionError, OverflowError, TypeError, KeyError, AttributeError, sqlite3.Error) as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(1)

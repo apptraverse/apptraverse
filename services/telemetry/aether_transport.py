@@ -80,29 +80,37 @@ def send(process, peer, frame, *, timeout=5):
 
 def exchange(executable, parent, profile, service_uid, frame, *, registration_port=0, registration_key=None, timeout=45):
     """Return a correlated reply from the configured authenticated SDK peer."""
+    with link(executable, parent, profile, registration_port, "client", registration_key) as process:
+        return exchange_frame(process, service_uid, frame, timeout)
+
+
+def exchange_frame(process, service_uid, frame, timeout, *, ready=False):
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be a positive finite number")
     if not valid_uid(service_uid):
         raise ValueError("invalid service UID")
     original = decode(frame)
     check_request(original)
-    with link(executable, parent, profile, registration_port, "client", registration_key) as process:
-        ready = False
-        for line in messages(process, timeout, idle_interval=3):
-            if line is None:
-                if ready:
-                    send(process, service_uid, frame)
-                continue
-            source, _, payload = line.partition(b" ")
-            if source == b"UID":
-                ready = True
+    if ready:
+        send(process, service_uid, frame)
+    for line in messages(process, timeout, idle_interval=3):
+        if line is None:
+            if ready:
                 send(process, service_uid, frame)
-            elif source == service_uid.encode("ascii"):
-                try:
-                    value = decode(bytes.fromhex(payload.decode("ascii")))
-                except (ValueError, RecursionError):
-                    continue
-                if (isinstance(value, dict) and value.get("protocol") == PROTOCOL
-                        and value.get("request_id") == original["request_id"]
-                        and value.get("app") == original["app"]):
-                    return value
+            continue
+        if line.startswith(b"UID "):
+            ready = True
+            send(process, service_uid, frame)
+            continue
+        source, _, payload = line.partition(b" ")
+        if source != service_uid.encode("ascii"):
+            continue
+        try:
+            value = decode(bytes.fromhex(payload.decode("ascii")))
+        except (ValueError, RecursionError):
+            continue
+        if (isinstance(value, dict) and value.get("protocol") == PROTOCOL
+                and value.get("request_id") == original["request_id"]
+                and value.get("app") == original["app"]):
+            return value
+    raise ValueError("Aether link closed")

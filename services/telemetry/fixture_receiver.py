@@ -2,6 +2,9 @@
 import sqlite3
 import uuid
 from contextlib import closing
+from pathlib import Path
+
+import catalog_upload
 
 from telemetry_sdk import PROTOCOL, check_request, decode, encode, valid_name, valid_uid
 
@@ -11,7 +14,8 @@ class Fixture:
         if not isinstance(grants, dict):
             raise ValueError("invalid fixture grants")
         for app, roles in grants.items():
-            if not valid_name(app) or not isinstance(roles, dict) or set(roles) != {"submit", "read"}:
+            if (not valid_name(app) or not isinstance(roles, dict)
+                    or not {"submit", "read"} <= set(roles) <= {"submit", "read", "catalog"}):
                 raise ValueError("invalid fixture grants")
             for peers in roles.values():
                 if not isinstance(peers, list) or not all(valid_uid(peer) for peer in peers):
@@ -19,6 +23,7 @@ class Fixture:
         self.grants = grants
         self.path = path
         with closing(self.connect()) as db, db:
+            catalog_upload.init_store(db)
             db.execute("""CREATE TABLE IF NOT EXISTS events (
                 app TEXT NOT NULL, source TEXT NOT NULL, id TEXT NOT NULL,
                 event BLOB NOT NULL, receipt TEXT NOT NULL,
@@ -38,11 +43,14 @@ class Fixture:
             return None
         app, operation = value["app"], value["op"]
         reply = {"protocol": PROTOCOL, "request_id": value["request_id"], "app": app}
-        permission = "submit" if operation == "submit" else "read"
+        permission = operation if operation in {"submit", "catalog"} else "read"
         if source not in self.grants.get(app, {}).get(permission, ()):
             return encode(dict(reply, status="forbidden"))
 
         with closing(self.connect()) as db, db:
+            if operation == "catalog":
+                root = Path(str(self.path) + ".catalogs")
+                return encode(dict(reply, **catalog_upload.receive(db, root, source, value)))
             if operation == "stats":
                 count, size = db.execute(
                     "SELECT COUNT(*), COALESCE(SUM(length(event)), 0) FROM events WHERE app=?",
