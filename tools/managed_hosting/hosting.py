@@ -7,8 +7,10 @@ import base64
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -30,7 +32,27 @@ def decode(nonce, reply):
 
 
 def upload(args, connection):
-    with args.package.open("rb") as package:
+    with args.package.open("rb") as source, tempfile.TemporaryFile() as envelope:
+        package = source
+        if args.op == "upload-binary":
+            size = source.seek(0, 2)
+            if not 0 < size < MAX_PACKAGE:
+                raise ValueError("invalid worker size")
+            source.seek(0)
+            manifest = {
+                "schema": 2, "release": "direct",
+                "files": [{"name": "worker", "size": size, "kind": "executable", "platform": "linux-x64"}],
+                "sharedNode": {"executable": "worker", "stateVersion": 1,
+                               "compatibleStateVersions": [1], "stateStorage": "ipc",
+                               "alwaysOn": True, "idleSeconds": 30,
+                               "resources": {"cpuMillis": 500, "memoryBytes": 134217728,
+                                             "diskBytes": 1048576, "pids": 64}},
+            }
+            header = json.dumps(manifest, separators=(",", ":")).encode()
+            envelope.write(len(header).to_bytes(4, "little") + header)
+            shutil.copyfileobj(source, envelope)
+            envelope.seek(0)
+            package = envelope
         digest = hashlib.file_digest(package, "sha256").hexdigest()
         size = package.seek(0, 2)
         if not 4 < size <= MAX_PACKAGE:
@@ -71,6 +93,13 @@ def main():
     parser.add_argument("--request-id", default=uuid.uuid4().hex)
     commands = parser.add_subparsers(dest="op", required=True)
     commands.add_parser("identity")
+    commands.add_parser("workspace-create")
+    commands.add_parser("workspace-status")
+    grant = commands.add_parser("workspace-grant")
+    grant.add_argument("subject")
+    grant.add_argument("role", choices=("uploader", "operator", "viewer"))
+    commands.add_parser("workspace-revoke").add_argument("subject")
+    commands.add_parser("upload-binary").add_argument("package", type=Path)
     commands.add_parser("upload").add_argument("package", type=Path)
     deploy = commands.add_parser("deploy")
     deploy.add_argument("version")
@@ -89,7 +118,7 @@ def main():
     if not re.fullmatch(r"[0-9a-f]{32}", args.request_id):
         parser.error("--request-id must contain 32 lowercase hexadecimal digits")
     request = {"op": args.op, "app": args.app}
-    for key in ("version", "deployment", "instances"):
+    for key in ("version", "deployment", "instances", "subject", "role"):
         if hasattr(args, key):
             request[key] = getattr(args, key)
     if getattr(args, "distribution_uid", None):
@@ -97,7 +126,7 @@ def main():
     nonce = args.request_id.encode("ascii")
     connection = [args.profile, args.root_uid, args.service_uid]
     try:
-        if args.op == "upload":
+        if args.op in ("upload", "upload-binary"):
             result = upload(args, connection)
         else:
             reply = subprocess.run([args.gateway, "request", *connection],
