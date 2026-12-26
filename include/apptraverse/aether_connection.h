@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <string_view>
 
 #include "apptraverse/connection_runtime.h"
 namespace apptraverse {
@@ -32,6 +33,10 @@ std::unique_ptr<IConnectionTransport> MakeAetherTransport(
 // Infrastructure services use the original link to avoid recursive mailboxes.
 std::unique_ptr<IConnectionTransport> MakeDirectAetherTransport(
     std::shared_ptr<AetherConnection>);
+// One outstanding native cloud message per connection, without P2P stream framing.
+// Completion reports the local write, not a delivery receipt.
+bool SendAetherServiceMessage(AetherConnection&, std::string_view destination,
+                              std::string_view payload, std::function<void(bool)> completion);
 std::unique_ptr<IPresenceSource> MakeAetherPresence(
     std::shared_ptr<AetherConnection>);
 ConnectionAdapters MakeAetherConnectionAdapters(
