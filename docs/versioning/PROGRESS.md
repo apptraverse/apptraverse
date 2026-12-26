@@ -1,3 +1,12 @@
+## Telemetry application UID isolation — 2026-12-26
+
+The public Python CLI and SDK share typed log and metric journal operations,
+per-application records and usage queries. The Windows fixture passed both
+the legacy event suite and the application UID checks. On isolated WSL2
+Æther, two application UIDs and separate readers passed the private collector
+matrix, including cross-UID denial, the same native Host archive in both
+scopes, separate receipts and restart. See services/telemetry/README.md.
+
 ## Offline mailbox integrated with current main — 2026-12-22
 
 The optional RocksDB mailbox is integrated with current recovery, relay,
