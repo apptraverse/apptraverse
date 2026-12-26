@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 MAX_PACKAGE = 128 * 1024 * 1024
-CHUNK = 512 * 1024
+CHUNK = 16 * 1024
 
 
 def encode(nonce, request):

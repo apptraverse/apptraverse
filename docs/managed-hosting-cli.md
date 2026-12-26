@@ -127,14 +127,19 @@ and the artifacts in manifest order. An upload for the same caller,
 application, digest and size can repeat already accepted bytes. A new digest
 from offset zero replaces an incomplete upload for that caller and app.
 The SDK can advance to the durable offset returned by the service. Verify
-the entire package with `upload-finish` before deploying it.
+the entire package with `upload-finish` before deploying it. The CLI sends
+16 KiB blocks and resumes a partial transfer when the same upload is retried.
 
 The deployment ID is distinct from the version ID. The instance count is
 1–16, subject to the Hosting capacity. Mutation success records the desired
 state. Poll status for `starting`, `running`, `degraded`, `stopping` or `stopped`.
 Stop retains checkpoints. Restart uses the last nonzero target, advances the
 generation and restores each slot from its committed checkpoint. The service
-reports completed sandbox runtime for the deployment under the verified app.
+reports `runtime_seconds` for the verified application's deployment, including
+the latest live samples. For a single slot, `usage.received` and `usage.sent`
+are worker traffic totals in bytes. A fresh running sample adds `usage.seconds`
+for the current sandbox, `usage.cpu` as a percentage of one CPU and
+`usage.memory_bytes` when available. Missing measurements are omitted.
 For deployments sourced from Distribution, status includes `distribution_uid`
 and `distribution_version`. The local content-addressed `version` is filled
 after verification and installation.
