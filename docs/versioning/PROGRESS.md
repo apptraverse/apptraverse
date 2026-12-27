@@ -1,3 +1,11 @@
+## Rendezvous address access and relay — 2026-12-26
+
+The standalone CLI passed the isolated REG/WORK checks with a fixed pair of
+authenticated UIDs. A third UID received explicit denials for enrollment
+and connection. Direct UDP and the WORK relay each delivered 20 distinct
+echo replies. The relay run blocked peer UDP at both routers. See the
+[commands](../../tests/rendezvous_udp/README.md) and [results](../../tests/rendezvous_udp/results.txt).
+
 ## Telemetry application UID isolation — 2026-12-26
 
 The public Python CLI and SDK share typed log and metric journal operations,
