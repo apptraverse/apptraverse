@@ -207,6 +207,11 @@ target_link_libraries(apptraverse_managed_ipc PUBLIC apptraverse)
 
 option(APPTRAVERSE_BUILD_AETHER_LINK
   "Build the opt-in SharedNode Aether transport and headless cloud worker" ${APPTRAVERSE_BUILD_BOOK_ORDERS})
+option(APPTRAVERSE_BUILD_MANAGED_HOSTING "Build the Linux Managed Hosting Æther gateway" OFF)
+if(APPTRAVERSE_BUILD_MANAGED_HOSTING AND
+   (NOT APPTRAVERSE_BUILD_AETHER_LINK OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+  message(FATAL_ERROR "Managed Hosting requires Linux and APPTRAVERSE_BUILD_AETHER_LINK=ON")
+endif()
 include(CTest)
 include(cmake/offline_mailbox.cmake)
 option(APPTRAVERSE_BUILD_TELEMETRY_LINK "Build the Telemetry CLI Æther transport" OFF)
@@ -227,6 +232,10 @@ if(APPTRAVERSE_BUILD_AETHER_LINK)
   apptraverse_add_shared_aether()
   if(APPTRAVERSE_BUILD_STATE_COPY)
     add_subdirectory(services/state_copy)
+  endif()
+  if(APPTRAVERSE_BUILD_MANAGED_HOSTING)
+    add_executable(apptraverse_hosting_aether services/managed_hosting/aether_gateway.cpp)
+    target_link_libraries(apptraverse_hosting_aether PRIVATE apptraverse_shared_aether)
   endif()
   # A combined USER_CONFIG can include SDK configuration constants. Make
   # those headers available to the codec reader without a transport dependency.
