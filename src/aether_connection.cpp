@@ -9,6 +9,7 @@
 
 #include "aether/ae_actions/select_client.h"
 #include "aether/aether_app.h"
+#include "aether/cloud_connections/cloud_server_connection.h"
 #include "aether/config.h"
 #include "aether/crypto.h"
 #include "aether/global_ids.h"
@@ -83,6 +84,8 @@ class AetherConnection {
   std::unique_ptr<ae::AetherApp> sdk;
   ae::Client::ptr client;
   ae::Subscription selection;
+  std::function<void(bool)> service_completion;
+  ae::Subscription service_write;
   std::unique_ptr<AetherByteLink> link;
   std::unique_ptr<AetherTelemetryDelivery> telemetry;
   std::string telemetry_keeper_uid;
@@ -216,6 +219,7 @@ class AetherConnection {
     telemetry.reset();
     link.reset();
     selection.Reset();
+    service_write.Reset();
     client = {};
     sdk.reset();
   }
@@ -258,7 +262,8 @@ class AetherConnection {
       options.use_presence = true;
       options.explicit_presence_watches = true;
       options.gate_delivery_on_presence = false;
-      options.allow_peer = std::move(allow_peer);
+      // The native service message API also checks the connection's peer policy.
+      options.allow_peer = allow_peer;
 #ifdef APPTRAVERSE_MAILBOX_SERVICE_UID
       if (options.allow_peer) {
         auto peer_policy = std::move(options.allow_peer);
@@ -495,6 +500,27 @@ std::unique_ptr<IConnectionTransport> MakeAetherTransport(
 std::unique_ptr<IConnectionTransport> MakeDirectAetherTransport(
     std::shared_ptr<AetherConnection> c) {
   return std::make_unique<Transport>(std::move(c));
+}
+bool SendAetherServiceMessage(AetherConnection& connection, std::string_view destination,
+                              std::string_view payload, std::function<void(bool)> completion) {
+  if (connection.Phase() != TransportPhase::Connected || destination.size() != 36 ||
+      payload.empty() || payload.size() > 512 || !completion || connection.service_completion)
+    return false;
+  const auto uid = ae::Uid::FromString(ae::UidString{destination});
+  if (uid.empty() || uid == connection.client->uid()) return false;
+  if (connection.allow_peer && !connection.allow_peer(std::string{destination})) return false;
+  const ae::AeMessage message{uid, {payload.begin(), payload.end()}};
+  auto& write = connection.client->cloud_connection().CallApi(
+      ae::ApiCall{[&](ae::ApiContext<ae::AuthorizedApi>& api, auto*) {
+        api->SendMessage(message);
+      }});
+  connection.service_completion = std::move(completion);
+  connection.service_write = write.status_event().Subscribe(
+      [&connection](ae::WriteAction::Status status) {
+        auto done = std::move(connection.service_completion);
+        if (done) done(status == ae::WriteAction::Status::kSuccess);
+      });
+  return true;
 }
 std::unique_ptr<IPresenceSource> MakeAetherPresence(
     std::shared_ptr<AetherConnection> c) {
