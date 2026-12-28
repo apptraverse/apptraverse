@@ -167,7 +167,8 @@ int main(int argc, char* argv[]) {
   }
   if (command == "prove" && argc == 5) return Prove(argv[2], argv[3], argv[4], loopback);
   if (command == "request" && argc == 5) return Request(argv[2], argv[3], argv[4], loopback);
-  std::cerr << "Usage: apptraverse_state_copy identity PROFILE REGISTRATION_PARENT_UID\n"
+  std::cerr << "Snapshots client\n"
+               "Usage: apptraverse_state_copy identity PROFILE REGISTRATION_PARENT_UID\n"
                "       apptraverse_state_copy prove PROFILE PARENT VERIFIER_UID < nonce\n"
                "       apptraverse_state_copy request PROFILE REGISTRATION_PARENT_UID SERVICE_UID < frame\n"
                "For an isolated registrar, prefix network commands with --loopback PORT ROOT_PUBLIC_KEY_HEX\n";

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Transfer only AppTraverse USER through a State Copy application namespace."""
+"""Transfer AppTraverse USER snapshots between authorized devices."""
 import argparse
 import hashlib
 import os

@@ -1,4 +1,8 @@
-# State Copy client
+# Snapshots client
+
+Snapshots transfers application state between authorized devices. Each client
+uses its own Æther profile. The application UID identifies the project namespace
+in SC1, and the service UID identifies the Snapshots endpoint.
 
 ## SC1 wire contract
 
@@ -55,7 +59,10 @@ bytes record each authorized committed GET against the requesting UID, even if
 delivery of the reply later fails. COPY is server-side and contributes to the
 new owner's storage. Usage survives tree deletion and restarts.
 
-Use [user_profile.py](user_profile.py) to transfer the USER profile through the Æther client transport.
+Use [user_profile.py](user_profile.py) to save, share, copy or restore the
+portable USER file of a stopped application. LOCAL data and Æther credentials
+stay on the device. Restore checks the complete snapshot before publishing
+`user.bin` and preserves an existing file.
 
 Build the CLI with `APPTRAVERSE_BUILD_AETHER_LINK=ON` and `APPTRAVERSE_BUILD_STATE_COPY=ON`.
 Run `apptraverse_state_copy request PROFILE REGISTRATION_PARENT_UID SERVICE_UID` with one frame on stdin.
