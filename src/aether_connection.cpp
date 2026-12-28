@@ -608,7 +608,7 @@ bool CheckAetherWorkParents(AetherConnection& c, AetherWorkMap const& works,
   }
   auto parent = ae::Uid::FromString(ae::UidString{c.registration_parent_uid});
   c.parent_check = std::make_unique<ae::WorkParentCheck>(
-      ae::AeContext{*c.sdk}, c.client, c.client->uid(), parent, trusted);
+      ae::AeContext{*c.sdk}, c.client, c.client->uid(), parent, trusted, std::chrono::seconds{60});
   c.parent_result = c.parent_check->result_event().Subscribe(
       [&c, done = std::move(completion)](bool accepted) {
         c.selected = true;
