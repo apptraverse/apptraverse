@@ -252,10 +252,10 @@ int SpaceCli(std::string const& authority, fs::path const& profile,
 }
 #endif
 
-int RunSpaceCommands(SpaceRequest request, std::vector<std::string> const& args) {
-  if (!request || args.empty()) return 2;
+int RunSpaceCommands(SpaceRequest invoke, std::vector<std::string> const& args) {
+  if (!invoke || args.empty()) return 2;
   auto const& op = args[0];
-  Requests rpc{std::move(request), {}};
+  Requests rpc{std::move(invoke), {}};
   if (op == "create" && args.size() == 2 && Identifier(args[1])) {
     Writer request;
     request.Text(args[1]);
