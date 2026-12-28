@@ -14,6 +14,18 @@ project(AppTraverse
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+option(APPTRAVERSE_SERVICE_GATEWAY "Use explicit native service identities and trusted WORK checks" OFF)
+if(APPTRAVERSE_SERVICE_GATEWAY)
+  if(EMSCRIPTEN OR ANDROID OR IOS)
+    message(FATAL_ERROR "Service gateways require a native host")
+  endif()
+  set(APPTRAVERSE_BUILD_AETHER_LINK ON CACHE BOOL "" FORCE)
+  set(APPTRAVERSE_AETHER_NATIVE_WEBSOCKET ON CACHE BOOL "" FORCE)
+  set(AE_SODIUM_ONLY ON CACHE BOOL "" FORCE)
+  set(APPTRAVERSE_AETHER_USER_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/cmake/aether_service_config.h"
+      CACHE FILEPATH "Service profile" FORCE)
+  set(USER_CONFIG "${APPTRAVERSE_AETHER_USER_CONFIG}")
+endif()
 get_filename_component(_aether_config_name "${APPTRAVERSE_AETHER_USER_CONFIG}" NAME)
 if(WIN32 AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND
    _aether_config_name STREQUAL "shared_aether_ipv4_cloud_config.h")
@@ -238,7 +250,7 @@ if(APPTRAVERSE_BUILD_AETHER_LINK)
   # those headers available to the codec reader without a transport dependency.
   get_target_property(_apptraverse_sdk_source apptraverse_shared_aether
     APPTRAVERSE_SDK_SOURCE_DIR)
-  set_property(SOURCE src/object_storage_compression.cpp APPEND PROPERTY
+  set_property(SOURCE src/object_storage_compression.cpp src/single_file_user_storage.cpp APPEND PROPERTY
     INCLUDE_DIRECTORIES "${_apptraverse_sdk_source}")
   if(MSVC)
     # The pinned SDK's numeric header triggers C4702 in template

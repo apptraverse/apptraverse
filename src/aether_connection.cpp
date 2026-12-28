@@ -14,6 +14,13 @@
 #include "aether/crypto.h"
 #include "aether/global_ids.h"
 #include "aether/registration_cloud.h"
+#if defined(APPTRAVERSE_SERVICE_GATEWAY)
+#  include "aether/connection_manager/work_parent_check.h"
+#  include "aether-miscpp/format/format.h"
+#  if !AE_WSS_ONLY || !AE_NATIVE_WEBSOCKET || !AE_SUPPORT_WEBSOCKET || AE_SUPPORT_TCP || AE_SUPPORT_UDP
+#    error "Service gateways require WSS-only transport"
+#  endif
+#endif
 #if AE_SUPPORT_P2P
 #  include "aether/peer/peer_types.h"
 #endif
@@ -80,6 +87,13 @@ std::optional<ae::RendezvousSettings> ReadRendezvous(ae::Uid const& self) {
 
 class AetherConnection {
  public:
+#if defined(APPTRAVERSE_SERVICE_GATEWAY)
+  std::optional<ae::PreparedRegistration> preparation;
+  std::unique_ptr<ae::WorkParentCheck> parent_check;
+  ae::Subscription parent_result;
+  bool enrolled{false};
+  bool verified{false};
+#endif
   std::filesystem::path profile;
   std::unique_ptr<ae::AetherApp> sdk;
   ae::Client::ptr client;
@@ -119,14 +133,24 @@ class AetherConnection {
         telemetry_owner{owner},
         routing{stream_routing},
         client_name{std::move(name)},
+#if defined(APPTRAVERSE_SERVICE_GATEWAY)
+        registration_parent_uid{std::move(registration_parent)},
+#else
         registration_parent_uid{registration_parent.empty()
             ? "3ac93165-3d37-4970-87a6-fa4ee27744e4" : std::move(registration_parent)},
+#endif
         allow_peer{std::move(peer_policy)},
         network_requested{requested
                               ? std::move(requested)
                               : std::make_shared<std::atomic<bool>>(connect)} {
 #if !APPTRAVERSE_AETHER_TELEMETRY_UPLOAD
     (void)recipient;
+#endif
+#if defined(APPTRAVERSE_SERVICE_GATEWAY)
+    if (connect || network_requested->load() || loopback.port || client_name.empty()) {
+      failed = true;
+      return;
+    }
 #endif
     if (registration_parent_uid.size() != 36) { failed = true; return; }
     for (std::size_t i = 0; i != registration_parent_uid.size(); ++i) {
@@ -200,6 +224,10 @@ class AetherConnection {
     StartSelection();
   }
   void StartSelection() {
+#if defined(APPTRAVERSE_SERVICE_GATEWAY)
+    // RegisterClient(prepared) already created the one permitted action.
+    if (!enrolled) return;
+#endif
     if (connect_client || !network_requested->load()) return;
     connect_client = true;
     started = serviced;
@@ -216,6 +244,11 @@ class AetherConnection {
             });
   }
   ~AetherConnection() {
+#if defined(APPTRAVERSE_SERVICE_GATEWAY)
+    parent_result.Reset();
+    parent_check.reset();
+    preparation.reset();
+#endif
     telemetry.reset();
     link.reset();
     selection.Reset();
@@ -231,7 +264,9 @@ class AetherConnection {
     }
     serviced = time.monotonic_us;
     if (!started) started = serviced;
+#if !defined(APPTRAVERSE_SERVICE_GATEWAY)
     StartSelection();
+#endif
     sdk->Update(ae::Now());
     if (telemetry) (void)telemetry->Tick();
     if (!connect_client) return;
@@ -239,6 +274,15 @@ class AetherConnection {
       failed = true;
       return;
     }
+#if defined(APPTRAVERSE_SERVICE_GATEWAY)
+    if (failed || !verified) {
+      if (enrolled && client.is_valid() && !failed) {
+        sdk->aether().Save();
+        enrolled = false;
+      }
+      return;
+    }
+#endif
     if (client.is_valid() && !link) {
 #if AE_SUPPORT_P2P
       ae::PeerSettings peer_settings;
@@ -361,11 +405,11 @@ class Transport final : public IConnectionTransport {
     return connection_->link->ConfigureRawService(id,std::move(receiver),std::move(reset));
   }
   void SetReceiver(Receiver r) override {
-    connection_->link->SetReceiver(std::move(r));
+    if (Ready()) connection_->link->SetReceiver(std::move(r));
   }
   bool Send(std::string const& id,
             std::vector<std::uint8_t> const& data) override {
-    return connection_->link->Send(id, data);
+    return Ready() && connection_->link->Send(id, data);
   }
   LinkAvailability Availability(std::string const&) const override {
     return LinkAvailability::Unknown;
@@ -497,6 +541,84 @@ std::unique_ptr<IConnectionTransport> MakeAetherTransport(
   return MakeDirectAetherTransport(std::move(c));
 #endif
 }
+#if defined(APPTRAVERSE_SERVICE_GATEWAY)
+std::optional<std::string> PrepareAetherRegistration(AetherConnection& c) {
+  if (c.failed || c.connect_client || c.preparation) return std::nullopt;
+  auto parent = ae::Uid::FromString(ae::UidString{c.registration_parent_uid});
+  auto prepared = c.sdk->aether()->PrepareRegistration(c.client_name, parent);
+  if (!prepared) return std::nullopt;
+  auto fingerprint = prepared.Fingerprint();
+  if (fingerprint.size() != 64) return std::nullopt;
+  c.preparation.emplace(std::move(prepared));
+  return fingerprint;
+}
+
+void CancelAetherRegistration(AetherConnection& c) {
+  c.preparation.reset();
+}
+
+bool CommitAetherRegistration(AetherConnection& c, std::chrono::system_clock::time_point expiry) {
+  if (!c.preparation) return false;
+  auto prepared = std::move(*c.preparation);
+  c.preparation.reset();
+  if (c.failed || c.connect_client || !prepared.SetExpiration(expiry) ||
+      !c.sdk->aether()->RegisterClient(std::move(prepared))) {
+    c.failed = true;
+    return false;
+  }
+  c.enrolled = true;
+  c.network_requested->store(true);
+  c.StartSelection();
+  return c.connect_client;
+}
+
+std::optional<std::string> AetherRegistrationUid(AetherConnection const& c) {
+  if (c.failed || c.enrolled || !c.selected || !c.client || c.parent_check) return std::nullopt;
+  return ae::Format("{}", c.client->uid());
+}
+
+bool SelectExistingAetherClient(AetherConnection& c, std::string_view expected_uid) {
+  if (c.failed || c.connect_client || c.preparation) return false;
+  c.failed = true;
+  if (expected_uid.size() != 36) return false;
+  auto uid = ae::Uid::FromString(ae::UidString{expected_uid});
+  if (uid.empty() || ae::Format("{}", uid) != expected_uid) return false;
+  auto parent = ae::Uid::FromString(ae::UidString{c.registration_parent_uid});
+  c.client = c.sdk->aether()->SelectExistingClient(c.client_name, uid, parent);
+  if (!c.client) return false;
+  c.connect_client = true;
+  c.failed = false;
+  return true;
+}
+
+bool CheckAetherWorkParents(AetherConnection& c, AetherWorkMap const& works,
+                            std::function<void(bool)> completion) {
+  if (c.failed || !c.client || c.selected || c.parent_check || !completion ||
+      works.size() != 3) return false;
+  std::map<ae::ServerId, ae::Endpoint> trusted;
+  for (auto id : {20, 21, 24}) {
+    auto entry = works.find(id);
+    if (entry == works.end()) return false;
+    std::string_view uri = entry->second;
+    if (!uri.starts_with("wss://") || !uri.ends_with(":9023") || uri.size() <= 11) return false;
+    auto host = uri.substr(6, uri.size() - 11);
+    if (host.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-") != host.npos) return false;
+    trusted.emplace(id, ae::Endpoint{{ae::NamedAddr{std::string{host}}, 9023},
+                                     ae::Protocol::kWebSocketSecure});
+  }
+  auto parent = ae::Uid::FromString(ae::UidString{c.registration_parent_uid});
+  c.parent_check = std::make_unique<ae::WorkParentCheck>(
+      ae::AeContext{*c.sdk}, c.client, c.client->uid(), parent, trusted);
+  c.parent_result = c.parent_check->result_event().Subscribe(
+      [&c, done = std::move(completion)](bool accepted) {
+        c.selected = true;
+        c.verified = accepted;
+        c.failed = !accepted;
+        done(accepted);
+      });
+  return true;
+}
+#endif
 std::unique_ptr<IConnectionTransport> MakeDirectAetherTransport(
     std::shared_ptr<AetherConnection> c) {
   return std::make_unique<Transport>(std::move(c));

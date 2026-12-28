@@ -1,5 +1,7 @@
 #include "space_cli.h"
+#if !defined(APPTRAVERSE_SERVICE_GATEWAY)
 #include "client.h"
+#endif
 #include "distribution.h"
 #include "editor_private_input.h"
 #include <array>
@@ -78,18 +80,11 @@ bool NewToken(fs::path const& file) {
 }
 
 struct Requests {
-  Connection client;
+  SpaceRequest request;
   Bytes reply;
   bool Call(unsigned command, Writer data) {
-    bool ok = false;
-    client.Call(command, std::move(data.bytes), [&](bool success, Bytes payload) {
-      ok = success;
-      reply = std::move(payload);
-    });
-    while (client.Busy()) {
-      client.Tick();
-      std::this_thread::sleep_for(std::chrono::milliseconds{8});
-    }
+    reply.clear();
+    bool ok = request(command, std::move(data.bytes), reply);
     if (!ok) {
       Reader error{reply};
       auto code = error.Text(64);
@@ -236,12 +231,31 @@ int List(Requests& rpc, std::string const& space) {
 }
 }
 
+#if !defined(APPTRAVERSE_SERVICE_GATEWAY)
 int SpaceCli(std::string const& authority, fs::path const& profile,
              std::vector<std::string> const& args, std::string parent) {
   if (!DistributionUid(authority) || profile.empty() || args.empty() ||
       (!parent.empty() && !DistributionUid(parent))) return 2;
+  Connection client{profile, authority, std::move(parent)};
+  return RunSpaceCommands([&](unsigned command, Bytes data, Bytes& reply) {
+    bool ok = false;
+    client.Call(command, std::move(data), [&](bool success, Bytes payload) {
+      ok = success;
+      reply = std::move(payload);
+    });
+    while (client.Busy()) {
+      client.Tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds{8});
+    }
+    return ok;
+  }, args);
+}
+#endif
+
+int RunSpaceCommands(SpaceRequest request, std::vector<std::string> const& args) {
+  if (!request || args.empty()) return 2;
   auto const& op = args[0];
-  Requests rpc{{profile, authority, std::move(parent)}, {}};
+  Requests rpc{std::move(request), {}};
   if (op == "create" && args.size() == 2 && Identifier(args[1])) {
     Writer request;
     request.Text(args[1]);

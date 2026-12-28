@@ -1,6 +1,8 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <map>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -28,6 +30,22 @@ std::shared_ptr<AetherConnection> OpenAetherConnection(
     std::function<bool(std::string const&)> allow_peer = {},
     AetherStreamRouting routing = AetherStreamRouting::Automatic,
     AetherLoopbackRegistration loopback = {});
+#if defined(APPTRAVERSE_SERVICE_GATEWAY)
+// Open with connect_client=false, no network_requested and an explicit parent.
+// Use one connection for enrollment and a fresh one for the verified session.
+std::optional<std::string> PrepareAetherRegistration(AetherConnection&);
+void CancelAetherRegistration(AetherConnection&);
+bool CommitAetherRegistration(AetherConnection&, std::chrono::system_clock::time_point expiry);
+// For matching the operator's ACTIVE subject. Does not enable the data path.
+std::optional<std::string> AetherRegistrationUid(AetherConnection const&);
+std::optional<std::string> AetherRegistrationUid(AetherConnection const&);
+bool SelectExistingAetherClient(AetherConnection&, std::string_view expected_uid);
+using AetherWorkMap = std::map<std::uint16_t, std::string>;
+// Supply trusted, complete WSS URIs. Drive Service on the same thread until
+// completion. No application link is exposed before success.
+bool CheckAetherWorkParents(AetherConnection&, AetherWorkMap const&,
+                            std::function<void(bool)> completion);
+#endif
 std::unique_ptr<IConnectionTransport> MakeAetherTransport(
     std::shared_ptr<AetherConnection>);
 // Infrastructure services use the original link to avoid recursive mailboxes.
