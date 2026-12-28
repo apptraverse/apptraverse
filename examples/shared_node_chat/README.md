@@ -422,7 +422,7 @@ See [the binary push service](../../services/push/README.md) for the minimal Win
 The WebAssembly chat can subscribe to standard browser Web Push. Set the push
 service UID and VAPID public key in its URL, then click **Enable notifications**.
 The service worker and server setup are described in [the push service
-instructions](../../services/push/README.md#optional-browser-push).
+instructions](../../services/push/README.md#binary-contract-v1).
 With Emscripten and Ninja installed, build it from the repository root:
 
 ```sh

@@ -31,7 +31,6 @@ if(NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN AND
     COMMAND $<TARGET_FILE:apptraverse_shared_editor_event_supply_exporter>
       "${CMAKE_CURRENT_SOURCE_DIR}/generated/editor_session_event_supply.h"
       "${CMAKE_CURRENT_SOURCE_DIR}/generated/editor_push_event_supply.h"
-      "${CMAKE_CURRENT_SOURCE_DIR}/generated/editor_mailbox_event_supply.h"
       "${CMAKE_CURRENT_SOURCE_DIR}/generated/editor_update_event_supply.h"
     DEPENDS apptraverse_shared_editor_event_supply_exporter VERBATIM)
 endif()
@@ -51,11 +50,6 @@ if(BUILD_TESTING)
       $<TARGET_FILE:apptraverse_shared_editor_legacy_fixture>)
   add_dependencies(apptraverse_shared_editor_session_test
     apptraverse_shared_editor_legacy_fixture)
-  add_executable(apptraverse_shared_editor_mailbox_test editor_mailbox_test.cpp)
-  target_link_libraries(apptraverse_shared_editor_mailbox_test PRIVATE
-    apptraverse_shared_editor_session)
-  add_test(NAME apptraverse_shared_editor_mailbox_test
-    COMMAND apptraverse_shared_editor_mailbox_test)
   add_executable(apptraverse_shared_editor_accounts_test editor_accounts_test.cpp)
   target_link_libraries(apptraverse_shared_editor_accounts_test PRIVATE
     apptraverse_shared_editor_session)

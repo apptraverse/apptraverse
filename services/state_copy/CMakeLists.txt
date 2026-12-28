@@ -1,0 +1,2 @@
+add_executable(apptraverse_state_copy main.cpp)
+target_link_libraries(apptraverse_state_copy PRIVATE apptraverse_shared_aether)

@@ -5,14 +5,6 @@ include(editor_session.cmake)
 include(editor_update.cmake)
 include(editor_authority.cmake)
 
-if(APPTRAVERSE_BUILD_AETHER_LINK AND NOT ANDROID AND NOT IOS AND NOT EMSCRIPTEN)
-  add_executable(shared_editor_headless main_headless.cpp)
-  target_link_libraries(shared_editor_headless PRIVATE
-    apptraverse_shared_editor_session apptraverse_shared_aether)
-  add_executable(shared_editor_mailbox_headless main_mailbox.cpp)
-  target_link_libraries(shared_editor_mailbox_headless PRIVATE
-    apptraverse_shared_editor_session apptraverse_shared_aether)
-endif()
 include(editor_ui.cmake)
 
 if(BUILD_TESTING)

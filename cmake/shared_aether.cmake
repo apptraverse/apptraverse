@@ -1,16 +1,16 @@
 # Keep the optional SDK out of ordinary model/UI builds. Shared object and
 # serialization dependencies have already been added by the root project.
 set(APPTRAVERSE_AETHER_CLIENT_GIT_TAG
-  "4163a08ebf8a841bbb4f1f21319143e792b1399a")
+  "2dc4b9a405d783fe294a148c8d134db11ec014ae")
 if(APPTRAVERSE_CHAT_IPV4_MINIMUM)
-  set(APPTRAVERSE_AETHER_CLIENT_GIT_TAG "5e3e3920c94a28e022405a35f1c94bdf7ad7a8e2")
+  set(APPTRAVERSE_AETHER_CLIENT_GIT_TAG "0eef9b7a46188cfc61fa23f754982c35bdae92b7")
 endif()
 set(_apptraverse_hierarchy_default ON)
 if(APPTRAVERSE_BUILD_SHARED_NODE_CHAT)
   set(_apptraverse_hierarchy_default OFF)
 endif()
 option(APPTRAVERSE_AETHER_STREAM_HIERARCHY
-  "Enable the Æther SDK stream hierarchy and SharedNode stream attachment"
+  "Enable the Г†ther SDK stream hierarchy and SharedNode stream attachment"
   ${_apptraverse_hierarchy_default})
 set(_apptraverse_native_websocket_default OFF)
 if(WIN32 AND APPTRAVERSE_BUILD_SHARED_NODE_CHAT)
@@ -20,7 +20,7 @@ if(APPTRAVERSE_CHAT_IPV4_MINIMUM)
   set(_apptraverse_native_websocket_default OFF)
 endif()
 option(APPTRAVERSE_AETHER_NATIVE_WEBSOCKET
-  "Build the native Æther WebSocket/WSS backend"
+  "Build the native Г†ther WebSocket/WSS backend"
   ${_apptraverse_native_websocket_default})
 set(APPTRAVERSE_AETHER_CLIENT_SOURCE "" CACHE PATH "Optional clean SDK checkout at the pinned upstream revision")
 option(APPTRAVERSE_AETHER_USE_WORKSPACE_SOURCE "Build directly from an explicitly selected SDK working tree" OFF)
@@ -36,7 +36,6 @@ endif()
 set(APPTRAVERSE_AETHER_USER_CONFIG "${_apptraverse_shared_aether_default_config}"
     CACHE FILEPATH "Aether transport configuration for this build")
 option(APPTRAVERSE_AETHER_FAULT_PROXY "Enable process-scoped socket fault hooks for explicit acceptance tests" OFF)
-option(APPTRAVERSE_BUILD_AETHER_RENDEZVOUS "Build the standalone chat rendezvous service" OFF)
 function(_apptraverse_verify_sdk source)
   execute_process(COMMAND git -C "${source}" rev-parse HEAD
     OUTPUT_VARIABLE sdk_sha OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
@@ -52,7 +51,7 @@ function(apptraverse_add_shared_aether)
   set(USER_CONFIG "${APPTRAVERSE_AETHER_USER_CONFIG}")
   set(AE_ENABLE_STREAM_HIERARCHY "${APPTRAVERSE_AETHER_STREAM_HIERARCHY}")
   set(AE_NATIVE_WEBSOCKET ${APPTRAVERSE_AETHER_NATIVE_WEBSOCKET}
-      CACHE BOOL "Native Æther WebSocket/WSS backend" FORCE)
+      CACHE BOOL "Native Г†ther WebSocket/WSS backend" FORCE)
   if(NOT APPTRAVERSE_AETHER_STREAM_HIERARCHY)
     set(AE_SUPPORT_ADAPTIVE_DATAGRAM OFF)
   endif()
@@ -121,7 +120,7 @@ function(apptraverse_add_shared_aether)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${event_teardown_patch}")
   file(SHA256 "${event_teardown_patch}" event_teardown_patch_hash)
   string(SHA256 patch_hash "${patch_hash}${tcp_receive_patch_hash}${event_teardown_patch_hash}")
-  if(WIN32 AND APPTRAVERSE_AETHER_CLIENT_GIT_TAG STREQUAL "4163a08ebf8a841bbb4f1f21319143e792b1399a")
+  if(WIN32 AND APPTRAVERSE_AETHER_CLIENT_GIT_TAG STREQUAL "2dc4b9a405d783fe294a148c8d134db11ec014ae")
     set(connectex_patch "${APPTRAVERSE_CMAKE_DIR}/patches/aether-client-windows-connectex-iocp.patch")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${connectex_patch}")
     file(SHA256 "${connectex_patch}" connectex_patch_hash)
@@ -206,10 +205,6 @@ function(apptraverse_add_shared_aether)
   endif()
   add_library(apptraverse_shared_aether STATIC EXCLUDE_FROM_ALL
     src/aether_link.cpp src/aether_connection.cpp)
-  if(APPTRAVERSE_BUILD_AETHER_RENDEZVOUS)
-    add_executable(shared_chat_rendezvous "${CMAKE_CURRENT_SOURCE_DIR}/tools/shared_chat_rendezvous.cpp")
-    target_link_libraries(shared_chat_rendezvous PRIVATE aether apptraverse)
-  endif()
   target_link_libraries(apptraverse_shared_aether PUBLIC
     apptraverse_shared_node aether)
   if(APPTRAVERSE_MAILBOX_SERVICE_UID)

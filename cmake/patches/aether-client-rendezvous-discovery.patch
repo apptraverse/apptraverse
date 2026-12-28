@@ -1,0 +1,431 @@
+diff --git a/aether/peer/peer_identity.cpp b/aether/peer/peer_identity.cpp
+index a53d3858..98cdb0b2 100644
+--- a/aether/peer/peer_identity.cpp
++++ b/aether/peer/peer_identity.cpp
+@@ -29,7 +29,8 @@ void Client::ConfigurePeer(PeerSettings settings) {
+ #  if AE_SUPPORT_HOLE_PUNCH
+   if (settings.rendezvous &&
+       (settings.rendezvous->uid == uid_ || settings.rendezvous->uid.empty() ||
+-       !ValidRendezvousEndpoint(settings.rendezvous->endpoint) ||
++       (!settings.rendezvous->DiscoverEndpoint() &&
++        !ValidRendezvousEndpoint(settings.rendezvous->endpoint)) ||
+        (!settings.rendezvous->standard && !settings.rendezvous->dual_socket))) {
+     FailWithoutExceptions("Invalid rendezvous configuration");
+   }
+diff --git a/aether/peer/peer_transport.cpp b/aether/peer/peer_transport.cpp
+index 01842f71..40e2abdc 100644
+--- a/aether/peer/peer_transport.cpp
++++ b/aether/peer/peer_transport.cpp
+@@ -115,7 +115,8 @@ struct PeerTransport::Impl : std::enable_shared_from_this<PeerTransport::Impl> {
+ #  if AE_SUPPORT_HOLE_PUNCH
+     if (settings.rendezvous &&
+         (settings.rendezvous->uid.empty() ||
+-         !ValidRendezvousEndpoint(settings.rendezvous->endpoint) ||
++         (!settings.rendezvous->DiscoverEndpoint() &&
++          !ValidRendezvousEndpoint(settings.rendezvous->endpoint)) ||
+          (!settings.rendezvous->standard &&
+           !settings.rendezvous->dual_socket))) {
+       FailWithoutExceptions("Invalid rendezvous configuration");
+@@ -152,8 +153,10 @@ struct PeerTransport::Impl : std::enable_shared_from_this<PeerTransport::Impl> {
+       connectivity.RemovePeerRxWindow(path->schedule_id);
+     }
+   }
+-  bool AddSocket(Address const& address, std::uint16_t port, PunchLane lane) {
+-    auto socket = std::make_unique<PeerUdp>(address, port, false, true);
++  bool AddSocket(PeerUdp::Interface const& adapter, std::uint16_t port,
++                 PunchLane lane) {
++    auto socket = std::make_unique<PeerUdp>(
++        adapter.address, port, false, true, adapter.index);
+     if (!socket->valid() || socket->port() == 0) {
+       return false;
+     }
+@@ -173,15 +176,15 @@ struct PeerTransport::Impl : std::enable_shared_from_this<PeerTransport::Impl> {
+     }
+     return true;
+   }
+-  bool AddInterface(Address const& address) {
+-    if (!AddSocket(address, settings.listen_port, PunchLane::kStandard)) {
++  bool AddInterface(PeerUdp::Interface const& adapter) {
++    if (!AddSocket(adapter, settings.listen_port, PunchLane::kStandard)) {
+       return false;
+     }
+ 
+ #  if AE_SUPPORT_HOLE_PUNCH
+     if (settings.rendezvous && settings.rendezvous->dual_socket) {
+-      AddSocket(address, 0, PunchLane::kFirst);
+-      AddSocket(address, 0, PunchLane::kSecond);
++      AddSocket(adapter, 0, PunchLane::kFirst);
++      AddSocket(adapter, 0, PunchLane::kSecond);
+     }
+ #  endif
+     return true;
+@@ -391,13 +394,15 @@ struct PeerTransport::Impl : std::enable_shared_from_this<PeerTransport::Impl> {
+     // unanswered attempts must not monopolize the handshake budget. Preserve
+     // authenticated sessions and give each new attempt two seconds to finish.
+     auto oldest = paths.end();
++    auto const* best_punch = Best(peer, false, false, true);
+     for (auto it = paths.begin(); it != paths.end(); ++it) {
+       auto const& path = **it;
+-      if (path.route == PeerRoute::kHolePunch && path.punch_peer != peer &&
+-          (!path.session->ready() ||
+-           !path.view.receive_presence.IsOnline(
+-               Now(), connectivity.offline_detection_timeout())) &&
+-          Clock::now() - path.created > std::chrono::seconds{2} &&
++      if (path.route == PeerRoute::kHolePunch && path.punch_started &&
++          (path.punch_peer == peer
++               ? &path != best_punch &&
++                     Clock::now() - path.created > std::chrono::seconds{5}
++               : !Connected(path) &&
++                     Clock::now() - path.created > std::chrono::seconds{2}) &&
+           (oldest == paths.end() || path.created < (*oldest)->created)) {
+         oldest = it;
+       }
+@@ -505,9 +510,10 @@ struct PeerTransport::Impl : std::enable_shared_from_this<PeerTransport::Impl> {
+     auto const& available = *interfaces;
+     bool changed = false;
+     for (std::size_t index = 0; index < sockets.size(); ++index) {
+-      if (!sockets[index] ||
+-          std::find(available.begin(), available.end(),
+-                    sockets[index]->local()) != available.end()) {
++      auto const& socket = sockets[index];
++      if (!socket ||
++          std::find(available.begin(), available.end(), PeerUdp::Interface{
++              socket->local(), socket->interface_index()}) != available.end()) {
+         continue;
+       }
+       std::erase_if(paths, [&](auto const& path) {
+@@ -520,14 +526,15 @@ struct PeerTransport::Impl : std::enable_shared_from_this<PeerTransport::Impl> {
+       sockets[index].reset();
+       changed = true;
+     }
+-    for (auto const& address : available) {
++    for (auto const& adapter : available) {
+       if (std::any_of(sockets.begin(), sockets.end(), [&](auto const& socket) {
+-            return socket && socket->local() == address;
++            return socket && socket->local() == adapter.address &&
++                   socket->interface_index() == adapter.index;
+           })) {
+         continue;
+       }
+       // An address may disappear before bind. Retry it on the next scan.
+-      changed |= AddInterface(address);
++      changed |= AddInterface(adapter);
+     }
+ #  if AE_SUPPORT_LAN
+     if (settings.discovery && (changed || !discovery)) {
+@@ -1148,12 +1155,13 @@ bool PeerTransport::PreparePunch(PunchPlan const& plan) {
+ bool PeerTransport::BeginPunch(PunchPlan const& plan) {
+   return impl_->BeginPunch(plan);
+ }
+-bool PeerTransport::NeedsHolePunch(Uid const& uid) const {
++bool PeerTransport::NeedsHolePunch(Uid const& uid, bool full_sweep) const {
+ #  if AE_SUPPORT_HOLE_PUNCH
+ 
+   if (!impl_->identity.certified) {
+     return false;
+   }
++  if (full_sweep) return true;
+   auto policy = impl_->keep_backups.find(uid);
+   return !impl_->Best(uid, false, false, true) &&
+          (policy == impl_->keep_backups.end() || policy->second ||
+@@ -1161,6 +1169,7 @@ bool PeerTransport::NeedsHolePunch(Uid const& uid) const {
+ 
+ #  else
+   static_cast<void>(uid);
++  static_cast<void>(full_sweep);
+   return false;
+ #  endif
+ }
+diff --git a/aether/peer/peer_transport.h b/aether/peer/peer_transport.h
+index 649812b1..8dcc0065 100644
+--- a/aether/peer/peer_transport.h
++++ b/aether/peer/peer_transport.h
+@@ -50,7 +50,7 @@ class PeerTransport {
+   rendezvous_datagram_event() const;
+   bool PreparePunch(PunchPlan const& plan);
+   bool BeginPunch(PunchPlan const& plan);
+-  bool NeedsHolePunch(Uid const& peer) const;
++  bool NeedsHolePunch(Uid const& peer, bool full_sweep = false) const;
+   OnlineType OnlineTypes(Uid const* peer = nullptr) const noexcept;
+   PeerPresenceState PresenceState(Uid peer) const noexcept;
+   RxTimingConf RxTiming(Uid peer) const;
+diff --git a/aether/peer/peer_types.h b/aether/peer/peer_types.h
+index 6f791fcb..e65b33a8 100644
+--- a/aether/peer/peer_types.h
++++ b/aether/peer/peer_types.h
+@@ -32,6 +32,9 @@ struct RendezvousSettings {
+   AddressPort endpoint{};
+   bool standard{true};
+   bool dual_socket{true};
++
++  // A zero port requests an endpoint from the service over Æther signaling.
++  bool DiscoverEndpoint() const { return endpoint.port == 0; }
+ };
+ 
+ struct PeerCertificate {
+diff --git a/aether/peer/peer_udp.cpp b/aether/peer/peer_udp.cpp
+index 366e15cc..d8d6a36f 100644
+--- a/aether/peer/peer_udp.cpp
++++ b/aether/peer/peer_udp.cpp
+@@ -75,11 +75,11 @@ struct PeerUdp::Impl {
+     }
+   }
+ };
+-std::optional<std::vector<Address>> PeerUdp::Interfaces() {
++std::optional<std::vector<PeerUdp::Interface>> PeerUdp::Interfaces() {
+   if (!peer_udp_internal::Initialize()) {
+     return std::nullopt;
+   }
+-  std::vector<Address> addresses;
++  std::vector<Interface> addresses;
+ #  ifdef _WIN32
+   ULONG length = 16384;
+   std::vector<std::uint8_t> bytes(length);
+@@ -100,7 +100,8 @@ std::optional<std::vector<Address>> PeerUdp::Interfaces() {
+     for (auto* item = adapter->FirstUnicastAddress; item; item = item->Next) {
+       if (item->Address.lpSockaddr->sa_family == AF_INET) {
+         auto* native = reinterpret_cast<sockaddr_in*>(item->Address.lpSockaddr);
+-        addresses.push_back(peer_udp_internal::FromNative(native->sin_addr));
++        addresses.push_back(
++            {peer_udp_internal::FromNative(native->sin_addr), adapter->IfIndex});
+       }
+     }
+   }
+@@ -113,19 +114,23 @@ std::optional<std::vector<Address>> PeerUdp::Interfaces() {
+     if (item->ifa_addr && item->ifa_addr->sa_family == AF_INET &&
+         (item->ifa_flags & IFF_UP) != 0) {
+       auto* native = reinterpret_cast<sockaddr_in*>(item->ifa_addr);
+-      addresses.push_back(peer_udp_internal::FromNative(native->sin_addr));
++      addresses.push_back(
++          {peer_udp_internal::FromNative(native->sin_addr), if_nametoindex(item->ifa_name)});
+     }
+   }
+   freeifaddrs(interfaces);
+ #  endif
+-  std::sort(addresses.begin(), addresses.end());
++  std::sort(addresses.begin(), addresses.end(), [](auto const& a, auto const& b) {
++    return a.index == b.index ? a.address < b.address : a.index < b.index;
++  });
+   addresses.erase(std::unique(addresses.begin(), addresses.end()),
+                   addresses.end());
+   return addresses;
+ }
+ PeerUdp::PeerUdp(Address local, std::uint16_t port, bool discovery,
+-                 bool no_fragment)
+-    : impl_{std::make_unique<Impl>()}, local_{std::move(local)} {
++                 bool no_fragment, std::uint32_t interface_index)
++    : impl_{std::make_unique<Impl>()}, local_{std::move(local)},
++      interface_index_{interface_index} {
+   if (!Open(port, discovery, no_fragment)) {
+     impl_.reset();
+   }
+@@ -148,6 +153,15 @@ bool PeerUdp::Open(std::uint16_t port, bool discovery, bool no_fragment) {
+     return setsockopt(impl_->socket, level, option,
+                       reinterpret_cast<char const*>(&value), sizeof value) == 0;
+   };
++#  if defined(_WIN32) || defined(IP_UNICAST_IF)
++  if (interface_index_ && !set(IPPROTO_IP, IP_UNICAST_IF, htonl(interface_index_))) {
++    return false;
++  }
++#  elif defined(IP_BOUND_IF)
++  if (interface_index_ && !set(IPPROTO_IP, IP_BOUND_IF, interface_index_)) {
++    return false;
++  }
++#  endif
+   impl_->no_fragment = no_fragment;
+   if (no_fragment) {
+ #  ifdef _WIN32
+@@ -219,7 +233,7 @@ bool PeerUdp::Open(std::uint16_t port, bool discovery, bool no_fragment) {
+     for (auto const& iface : *interfaces) {
+       ip_mreq group{};
+       inet_pton(AF_INET, "239.255.46.1", &group.imr_multiaddr);
+-      group.imr_interface = peer_udp_internal::NativeAddress(iface);
++      group.imr_interface = peer_udp_internal::NativeAddress(iface.address);
+       joined |= set(IPPROTO_IP, IP_ADD_MEMBERSHIP, group);
+     }
+     if (!joined) {
+diff --git a/aether/peer/peer_udp.h b/aether/peer/peer_udp.h
+index 081c6263..8d845133 100644
+--- a/aether/peer/peer_udp.h
++++ b/aether/peer/peer_udp.h
+@@ -14,9 +14,14 @@ struct PeerDatagram {
+ enum class PeerSendResult { kSent, kBlocked, kError, kTooLarge };
+ class PeerUdp {
+  public:
+-  static std::optional<std::vector<Address>> Interfaces();
++  struct Interface {
++    Address address;
++    std::uint32_t index{};
++    bool operator==(Interface const&) const = default;
++  };
++  static std::optional<std::vector<Interface>> Interfaces();
+   PeerUdp(Address local, std::uint16_t port, bool discovery = false,
+-          bool no_fragment = false);
++          bool no_fragment = false, std::uint32_t interface_index = 0);
+   ~PeerUdp();
+   PeerUdp(PeerUdp const&) = delete;
+   PeerUdp& operator=(PeerUdp const&) = delete;
+@@ -27,6 +32,7 @@ class PeerUdp {
+ #  endif
+   std::optional<PeerDatagram> Receive();
+   Address const& local() const { return local_; }
++  std::uint32_t interface_index() const { return interface_index_; }
+   std::uint16_t port() const;
+   bool valid() const { return impl_ != nullptr; }
+ 
+@@ -37,6 +43,7 @@ class PeerUdp {
+   struct Impl;
+   std::unique_ptr<Impl> impl_;
+   Address local_;
++  std::uint32_t interface_index_{};
+ };
+ }  // namespace ae
+ #endif
+diff --git a/aether/peer/rendezvous_client.cpp b/aether/peer/rendezvous_client.cpp
+index 12def74b..693f5e57 100644
+--- a/aether/peer/rendezvous_client.cpp
++++ b/aether/peer/rendezvous_client.cpp
+@@ -12,6 +12,7 @@ struct RendezvousClient::Impl : std::enable_shared_from_this<Impl> {
+   struct Registration {
+     Uid token{};
+     std::unique_ptr<PeerRecordCipher> cipher;
++    AddressPort endpoint{};
+     Time enrolled{}, sent{};
+     bool observed{};
+     RxTimingConf timing;
+@@ -76,7 +77,7 @@ struct RendezvousClient::Impl : std::enable_shared_from_this<Impl> {
+         method, challenge, registration.timing, registration.offline_timeout));
+     if (cipher) {
+       transport.SendRendezvous(
+-          socket, settings.rendezvous->endpoint,
++          socket, registration.endpoint,
+           PackRendezvousDatagram(registration.token, std::move(*cipher)));
+     }
+   }
+@@ -85,9 +86,14 @@ struct RendezvousClient::Impl : std::enable_shared_from_this<Impl> {
+     if (!message) {
+       return;
+     }
+-    if (message->method == RendezvousMethod::kGrant) {
++    bool const extended = message->method == RendezvousMethod::kGrantWithEndpoint;
++    if (extended || message->method == RendezvousMethod::kGrant) {
+       RendezvousGrant grant;
+-      if (!PeerDecode(message->body, grant) || grant.token.empty()) {
++      auto endpoint = settings.rendezvous->endpoint;
++      if (extended != settings.rendezvous->DiscoverEndpoint() ||
++          !(extended ? PeerDecode(message->body, grant, endpoint)
++                     : PeerDecode(message->body, grant)) ||
++          grant.token.empty() || !ValidRendezvousEndpoint(endpoint)) {
+         return;
+       }
+       auto found = registrations.find(grant.socket);
+@@ -96,6 +102,7 @@ struct RendezvousClient::Impl : std::enable_shared_from_this<Impl> {
+       }
+       auto& registration = found->second;
+       registration.token = grant.token;
++      registration.endpoint = endpoint;
+       registration.cipher =
+           std::make_unique<PeerRecordCipher>(grant.upstream, grant.downstream);
+       registration.observed = false;
+@@ -136,16 +143,16 @@ struct RendezvousClient::Impl : std::enable_shared_from_this<Impl> {
+     }
+   }
+   void OnDatagram(Uid const& socket, PeerDatagram const& datagram) {
+-    auto const& remote = settings.rendezvous->endpoint;
+-    if (datagram.source.address != remote.address ||
+-        datagram.source.port != remote.port) {
+-      return;
+-    }
+     auto found = registrations.find(socket);
+     if (found == registrations.end() || !found->second.cipher) {
+       return;
+     }
+     auto& registration = found->second;
++    auto const& remote = registration.endpoint;
++    if (datagram.source.address != remote.address ||
++        datagram.source.port != remote.port) {
++      return;
++    }
+     Uid token, challenge;
+     DataBuffer cipher;
+     if (!ParseRendezvousDatagram(datagram.data, token, cipher) ||
+@@ -202,7 +209,10 @@ struct RendezvousClient::Impl : std::enable_shared_from_this<Impl> {
+       if ((!registration.observed || timing.interval > Duration{}) &&
+           now - registration.enrolled > enrollment_interval) {
+         registration.enrolled = now;
+-        Signal(RendezvousMethod::kEnroll,
++        auto const method = settings.rendezvous->DiscoverEndpoint()
++                                ? RendezvousMethod::kEnrollWithEndpoint
++                                : RendezvousMethod::kEnroll;
++        Signal(method,
+                PeerEncode(RendezvousEnrollment{
+                    settings.app_id, instance, kDefaultCryptoLibProfile, socket,
+                    settings.rendezvous->standard,
+@@ -220,14 +230,20 @@ struct RendezvousClient::Impl : std::enable_shared_from_this<Impl> {
+         Udp(socket.id, registration, RendezvousUdpMethod::kRegister);
+       }
+     }
++    bool const full_sweep = settings.rendezvous->DiscoverEndpoint();
+     for (auto& [peer, sent] : peers) {
+       if (now - sent > std::chrono::seconds{3} &&
+-          transport.NeedsHolePunch(peer)) {
++          transport.NeedsHolePunch(peer, full_sweep)) {
+         sent = now;
+-        Signal(RendezvousMethod::kConnect,
+-               PeerEncode(RendezvousConnect{settings.app_id, instance, peer,
+-                                            settings.rendezvous->standard,
+-                                            settings.rendezvous->dual_socket}));
++        RendezvousConnect request{settings.app_id, instance, peer,
++                                  settings.rendezvous->standard,
++                                  settings.rendezvous->dual_socket};
++        if (full_sweep) {
++          Signal(RendezvousMethod::kConnectSweep,
++                 PeerEncode(request, transport.NeedsHolePunch(peer)));
++        } else {
++          Signal(RendezvousMethod::kConnect, PeerEncode(request));
++        }
+         if (stopped) {
+           return;
+         }
+@@ -238,7 +254,7 @@ struct RendezvousClient::Impl : std::enable_shared_from_this<Impl> {
+     });
+     for (auto& [attempt, offer] : offers) {
+       if (!offer.started && now - offer.ack > std::chrono::milliseconds{400} &&
+-          transport.NeedsHolePunch(offer.plan.peer) &&
++          transport.NeedsHolePunch(offer.plan.peer, full_sweep) &&
+           transport.PreparePunch(offer.plan)) {
+         offer.ack = now;
+         Signal(RendezvousMethod::kReady, PeerEncode(attempt));
+diff --git a/aether/peer/rendezvous_protocol.cpp b/aether/peer/rendezvous_protocol.cpp
+index 87b93e05..61e21def 100644
+--- a/aether/peer/rendezvous_protocol.cpp
++++ b/aether/peer/rendezvous_protocol.cpp
+@@ -20,8 +20,9 @@ std::optional<RendezvousSignal> ParseRendezvousSignal(DataBuffer const& wire) {
+   std::uint32_t magic{};
+   RendezvousSignal signal;
+   if (wire.size() > 16000 || !PeerDecode(wire, method, magic, signal.body) ||
+-      magic != rendezvous_protocol_internal::kSignalMagic || method < 3 ||
+-      method > 8) {
++      magic != rendezvous_protocol_internal::kSignalMagic ||
++      method < static_cast<MessageId>(RendezvousMethod::kEnroll) ||
++      method > static_cast<MessageId>(RendezvousMethod::kConnectSweep)) {
+     return {};
+   }
+   signal.method = static_cast<RendezvousMethod>(method);
+diff --git a/aether/peer/rendezvous_protocol.h b/aether/peer/rendezvous_protocol.h
+index 37f47a18..a19f32f8 100644
+--- a/aether/peer/rendezvous_protocol.h
++++ b/aether/peer/rendezvous_protocol.h
+@@ -58,7 +58,11 @@ enum class RendezvousMethod : MessageId {
+   kConnect,
+   kOffer,
+   kReady,
+-  kGo
++  kGo,
++  // An extended grant carries the UDP endpoint after the ordinary grant.
++  kEnrollWithEndpoint,
++  kGrantWithEndpoint,
++  kConnectSweep
+ };
+ enum class RendezvousUdpMethod : std::uint8_t {
+   kRegister = 3,

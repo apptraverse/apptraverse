@@ -8,7 +8,7 @@ before treating a worker response as durable.
 
 ## Package and CLI
 
-Build the Linux gateway:
+Build the Linux client gateway:
 
 ```sh
 cmake -S . -B build-hosting -DCMAKE_BUILD_TYPE=Debug -DAPPTRAVERSE_BUILD_EXAMPLES=OFF -DAPPTRAVERSE_BUILD_AETHER_LINK=ON -DAPPTRAVERSE_BUILD_MANAGED_HOSTING=ON

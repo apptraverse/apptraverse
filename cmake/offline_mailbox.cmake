@@ -2,8 +2,6 @@
 # Aether transport is returned, with no mailbox wrapping or polling.
 set(APPTRAVERSE_MAILBOX_SERVICE_UID "" CACHE STRING "Offline mailbox Aether UID; empty disables the client feature")
 set(APPTRAVERSE_MAILBOX_TTL_SECONDS "86400" CACHE STRING "Lifetime of an offline transport message")
-option(APPTRAVERSE_BUILD_MAILBOX_SERVICE "Build the RocksDB-backed Aether mailbox service" OFF)
-option(APPTRAVERSE_BUILD_MAILBOX_STORE "Build the RocksDB mailbox backend and its tests" ${APPTRAVERSE_BUILD_MAILBOX_SERVICE})
 if(APPTRAVERSE_MAILBOX_SERVICE_UID)
   string(LENGTH "${APPTRAVERSE_MAILBOX_SERVICE_UID}" _mailbox_uid_length)
   if(NOT _mailbox_uid_length EQUAL 36 OR

@@ -1,0 +1,22 @@
+plugins { id 'application' }
+repositories {
+  mavenCentral()
+  maven { url = uri('https://nexus.aethernet.io/maven/releases/') }
+}
+java { sourceCompatibility = JavaVersion.VERSION_25; targetCompatibility = JavaVersion.VERSION_25 }
+application {
+  mainClass = 'io.apptraverse.push.PushCli'
+  applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED', '-Daether.webrtc.disabled=true']
+}
+dependencies {
+  implementation('io.aether:cloud-client:0.0.86') {
+    exclude group: 'dev.onvoid.webrtc', module: 'webrtc-java'
+  }
+  runtimeOnly('io.aether:net-virtual:0.0.101') {
+    exclude group: 'dev.onvoid.webrtc', module: 'webrtc-java'
+  }
+  runtimeOnly 'io.aether.crypto:hydrogen-fast:0.0.99'
+  testImplementation 'org.junit.jupiter:junit-jupiter:5.10.0'
+  testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.0'
+}
+test { useJUnitPlatform() }

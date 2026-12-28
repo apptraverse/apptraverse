@@ -104,14 +104,14 @@ simplenote_cli "$ACCOUNT_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" go
 simplenote_cli "$ACCOUNT_UID" "$PRIVATE_PROFILE" shared-editor "$OWNER_EMAIL" registration-export registration.json
 ```
 
-To push, the owner uploads FCM, APNs, or Web Push credentials to the service. The device separately logs the delivery address received from the provider's SDK. The service verifies the right to do this for the specific application and the sender's UID. The password is requested at the terminal. To automate, both values can be transmitted through private files. The status command returns the configuration information without the keys. [Push operations and examples](../services/push/SCOPED_DEPLOYMENT.md)
+To push, the owner uploads FCM, APNs, or Web Push credentials to the service. The device separately logs the delivery address received from the provider's SDK. The service verifies the right to do this for the specific application and the sender's UID. The password is requested at the terminal. To automate, both values can be transmitted through private files. The status command returns the configuration information without the keys. [Push operations and examples](../services/push/README.md)
 
 ```sh
 shared_editor_push_cli --operation configure --app shared-editor --profile "$ADMIN_PROFILE" --email "$OWNER_EMAIL" --accounts-service "$ACCOUNT_UID" --push-service "$PUSH_UID" --provider fcm --input-file "$FCM_CREDENTIAL_FILE"
 shared_editor_push_cli --operation register --identity gui --app shared-editor --profile "$DEVICE_PROFILE" --email "$USER_EMAIL" --accounts-service "$ACCOUNT_UID" --push-service "$PUSH_UID" --provider fcm --password-file "$PASSWORD_FILE" --input-stdin
 ```
 
-The second call reads the device token from the stdin, and the password takes from the file. Options for entering, rotating, exporting the public key of the account service and setting trust on the push service are described in the instructions. [Push deployment](../services/push/SCOPED_DEPLOYMENT.md) · [Google Setup and Registration](../services/release_diagnostics/README.md)
+The second call reads the device token from the stdin, and the password takes from the file. Options for entering, rotating, exporting the public key of the account service and setting trust on the push service are described in the instructions. [Push protocol](../services/push/README.md) · [Google Setup and Registration](../services/release_diagnostics/README.md)
 
 For `register`, `remove` and `wake` parameter `--identity` mandatory: `gui` select the existing identity of the graphic editor, `headless` — - headless editor, `operator` — - old push CLI. Pass the same root `--profile`, which is used by the editor, and first close it.Native SDK is stored in `PROFILE/sdk`; `PROFILE/ui` — Administrative operations retain the old operator identity by default `--operation check-profile --identity gui --profile PATH` shows the client name and path of the SDK and checks for an exclusive lock without registering a new UID.
 
@@ -126,12 +126,7 @@ simplenote_cli "$RELEASE_SERVICE_UID" "$PRIVATE_PROFILE" shared-editor "$EMAIL" 
 
 When you manually start, the CLI will ask for a password with hidden input `--password-file` or `--password-stdin` it's in front of the UID `SIMPLENOTE_PASSWORD`. The second call binds portions of the response to one photo of the magazine, so if the photo changes during reading, the client will report an error.
 
-For a replica that's always on, run an editor with a separate profile once, log in to the account, and accept a name invitation to the document. After saving and exiting the same profile, you can run it in the background. In email mode, a separate process stores the addressed packets until the device is confirmed `--mailbox`. [Remark by the user](../services/shared_editor_replica/README.md) · [Postal service](../services/shared_editor_mailbox/README.md)
-
-```sh
-shared_editor_headless --profile "$DEVICE_PROFILE" --replica-store "$REPLICA_DIR" --accounts "$ACCOUNTS_UID" --serve
-shared_editor_mailbox_headless --profile "$MAILBOX_PROFILE" --store "$QUEUE_DIR"
-```
+To receive queued editor messages, configure the mailbox UID supplied by your operator with `--mailbox`. The editor sends and acknowledges packets through the configured Æther service.
 
 ## Confirmation matrix
 
