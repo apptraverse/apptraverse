@@ -79,6 +79,42 @@ committed checkpoint available for recovery.
 
 For a local demonstration, pass `--name Alice --join HOST_UID` or `--name Bob --join HOST_UID`. This runs a client over the same byte protocol, with the host connecting each client to the room UID. Add `--send 'Hello'` to submit a message once that invocation joins or restores its room. Client diagnostics report `CHAT_SENT` for a local commit and `CHAT_MESSAGE` with quoted author UID and text for published messages. Omit `--send` on a later invocation that only observes the restored chat. To demonstrate clients with disjoint online periods, save each client's checkpoint after `Q`, keep its packets buffered outside its worker, and provide the checkpoint again in `I` at its next launch.
 
+## Multiple Æther identities in one worker
+
+Use `managed::IpcMultiplexer` instead of the single-channel helpers on a
+trusted host with multiplexing enabled and IPC checkpoint storage. Read the
+same initial `I` using `mux.Read`. The empty key identifies the service.
+Open every stable room UUID from the restored checkpoint using `mux.Open`
+and declare its current members using `mux.SetPeers`. The model keeps the
+room key and its business state. Only the host binds a key to a local UID.
+
+After each `mux.Read`, a nonempty `mux.Endpoint(key)` allows creating the
+room's `mux.Adapters(key)`. A change in membership makes `SetPeers` return
+false until the host confirms the exact list. `Status` distinguishes pending
+assignment or permissions from denied membership. For a `D`, submit its
+packet to `mux.Open(command.channel)` and service that transport. The SDK
+collects each channel's outgoing packets independently. Use
+`mux.WriteCheckpoint` followed by `ReadCommit` for every exchange.
+
+The multiplex protocol uses the same frame sizes and commit receipts as v1:
+
+- The worker replies with `M` instead of `R` at startup and `N` instead of
+  `C` thereafter. Following the checkpoint, a byte counts the rooms. Each
+  record contains the 36-byte room key, a byte counting peers and their UIDs.
+  A one-byte account request flag precedes an optional service peer, four-byte
+  code length and code. Each outgoing record has the room key before its
+  destination, size and bytes. The all-ASCII-zero key denotes the service.
+- The host wraps each subsequent request in `B`. A byte counts room records,
+  each containing the key, the bound UID (all ASCII zeroes while unassigned)
+  and the permission result `P`, `R` or `D`. A byte indicates whether an
+  account result follows as a two-byte profile length and ASCII value. The
+  final field is `T`, `Q`, or `D` followed by the destination channel key,
+  authenticated source UID and bytes.
+- The limits are 64 rooms, 64 peers per room, 4096 bytes per account code
+  and 256 bytes per profile. The optional account exchange starts on a service
+  delivery and is polled once more with the same arguments after the next
+  host command. An empty profile signals rejection.
+
 ## Managed room delivery
 
 Managed chat retains the logical links between room members. The star deployment
