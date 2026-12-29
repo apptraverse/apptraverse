@@ -20,6 +20,7 @@ class Client final : public IByteLink {
   void Request(Command command, std::string address);
   void Queue(std::string request);
   void QueueLeave();
+  void SendControl(std::string const& request);
   void Receive(std::string const& from, Bytes const& data);
   void ConnectRoom(std::string const& host, ae::ObjId id, bool restore);
   void BindLocal();
@@ -35,7 +36,7 @@ class Client final : public IByteLink {
   std::unique_ptr<IConnectionTransport> link_;
   Receiver receiver_;
   std::unique_ptr<SharedSyncRuntime> sync_;
-  std::uint64_t next_progress_{}, retry_{}, deadline_{};
+  std::uint64_t next_progress_{}, retry_{}, deadline_{}, offer_expires_{};
   std::string leave_address_;
   std::uint64_t leave_intent_{};
   bool bound_{};

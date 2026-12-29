@@ -139,7 +139,10 @@ void Client::Tick() {
     // Control messages use the application's raw service. Each room still
     // exchanges SharedNode frames on its own ordinary stream.
     bound_ = link_->ConfigureRawService(service_, receive, [this] { retry_ = 0; });
-    if (bound_) link_->SetReceiver(std::move(receive));
+    if (bound_) {
+      retry_ = 0;
+      link_->SetReceiver(std::move(receive));
+    }
   }
   auto room = app_.ActiveRoom();
   if (sync_ && room.is_valid()) {
@@ -153,7 +156,16 @@ void Client::Tick() {
     Queue("login " + ticket);
   }
 #endif
-  if (request_.empty()) return;
+  if (request_.empty()) {
+    // The inviter can miss the one-time admission reply. Ask for existing
+    // membership without renewing the invitation or changing the local UI.
+    if (bound_ && !sync_ && now.monotonic_us < offer_expires_ &&
+        now.monotonic_us >= retry_) {
+      SendControl("resume");
+      retry_ = now.monotonic_us + 10000000;
+    }
+    return;
+  }
   if (now.monotonic_us >= deadline_ && !app_.sharing.leave_intent) {
     request_.clear();
     app_.UpdateRoom(Status::unavailable);
@@ -165,11 +177,15 @@ void Client::Tick() {
       return;
     }
 #endif
-    auto wire = kProtocol + request_;
-    if (send_control_) send_control_(wire);
-    else Send(service_, Bytes(wire.begin(), wire.end()));
+    SendControl(request_);
     retry_ = now.monotonic_us + 1500000;
   }
+}
+
+void Client::SendControl(std::string const& request) {
+  auto wire = kProtocol + request;
+  if (send_control_) send_control_(wire);
+  else Send(service_, Bytes(wire.begin(), wire.end()));
 }
 
 void Client::BindLocal() {
@@ -210,6 +226,7 @@ void Client::Receive(std::string const& from, Bytes const& data) {
   std::string text(data.begin(), data.end());
   if (text == "GC2 shared" && request_ == "share") {
     request_.clear();
+    offer_expires_ = ReadConnectionTime().monotonic_us + 300000000;
     app_.UpdateRoom(Status::offered, uid_);
   } else if (text.starts_with("GC2 room ") && !app_.ActiveRoom().is_valid() &&
              text.size() > 46 && text[45] == ' ') {
@@ -219,6 +236,7 @@ void Client::Receive(std::string const& from, Bytes const& data) {
     auto parsed = std::from_chars(text.data() + 46, text.data() + text.size(), id);
     if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !id) return;
     request_.clear();
+    offer_expires_ = 0;
     if (!sync_) ConnectRoom(host, ae::ObjId{id}, false);
   } else if (request_.starts_with("prepare-leave ") &&
              text == "GC2 prepared " + leave_address_ + " " + std::to_string(leave_intent_)) {

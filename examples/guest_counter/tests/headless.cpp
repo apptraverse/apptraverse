@@ -118,6 +118,38 @@ class TestTransport final : public IConnectionTransport {
   }
 };
 
+void RecoverInvitation(Supply& supply) {
+  ae::RamDomainStorage user, local;
+  auto& backing = supply.backing;
+  ClientLocalDomainStorage routed{user, local, backing, CollectClientLocalRoots(backing)};
+  OverlayDomainStorage overlay{routed, backing, supply.constants};
+  ae::Domain domain{overlay};
+  auto model = LoadApplication<Application>(domain, ae::ObjId{kApplication});
+  model->Prepare();
+  model->ConfigureSharing(true, false);
+  ApplicationModelRuntime runtime;
+  auto transport = std::make_unique<TestTransport>();
+  auto& mock = *transport;
+  Client client{runtime, *model, backing, std::move(transport), kServiceUid, [] { return true; }};
+  client.Tick();
+  mock.Reply("GC2 denied");
+  model->Request(Command::share);
+  client.Tick();
+  Check(mock.sent == "GC2 share", "open invitation");
+  mock.Reply("GC2 shared");
+  mock.online = false;
+  client.Tick();
+  model->ChangeValue(Operation::increment);
+  mock.online = true;
+  client.Tick();
+  Check(mock.sent == "GC2 resume", "recover admission after a missed reply");
+  mock.Reply("GC2 denied");
+  Check(model->sharing.address->control->text == kDeviceUid && model->counter->value == 1,
+        "pending invitation and local clicks survive a negative lookup");
+  mock.Reply(std::string("GC2 room ") + kRoomUid + " 42");
+  Check(!model->CommandAvailable(Command::join), "recovered admission starts initial sync");
+}
+
 void LeaveAndRestart(Supply& supply) {
   ae::RamDomainStorage user, local;
   auto& backing = supply.backing;
@@ -281,6 +313,7 @@ int main() {
   Exercise(supply, user, other_local, 1, 1500, false);
 #if GUEST_COUNTER_HOSTING
   Replication(supply);
+  RecoverInvitation(supply);
   LeaveAndRestart(supply);
   std::puts("PASS: admission, delivery, removal");
 #endif
