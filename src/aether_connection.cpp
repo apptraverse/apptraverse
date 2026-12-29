@@ -623,6 +623,10 @@ std::unique_ptr<IConnectionTransport> MakeDirectAetherTransport(
     std::shared_ptr<AetherConnection> c) {
   return std::make_unique<Transport>(std::move(c));
 }
+ae::Client* NativeAetherClient(AetherConnection& connection) {
+  if (!connection.client || !connection.link) return nullptr;
+  return &*connection.client;
+}
 bool SendAetherServiceMessage(AetherConnection& connection, std::string_view destination,
                               std::string_view payload, std::function<void(bool)> completion) {
   if (connection.Phase() != TransportPhase::Connected || destination.size() != 36 ||

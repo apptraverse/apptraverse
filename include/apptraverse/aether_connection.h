@@ -10,12 +10,16 @@
 #include <string_view>
 
 #include "apptraverse/connection_runtime.h"
+namespace ae { class Client; }
 namespace apptraverse {
 // A worker-affine SDK identity/connection, shared by data and/or presence
 // adapters. A presence-only connection can accompany an unrelated router link.
 // A nonzero loopback port replaces bootstrap endpoints for a
 // dedicated test profile before selecting or registering the client.
 class AetherConnection;
+// Trusted host adapters only. The borrowed client belongs to the connection
+// and may only be accessed on its service thread.
+ae::Client* NativeAetherClient(AetherConnection&);
 enum class AetherStreamRouting { Automatic, CloudRelay };
 struct AetherLoopbackRegistration {
   std::uint16_t port{};

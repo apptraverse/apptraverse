@@ -85,12 +85,12 @@ Use `managed::IpcMultiplexer` instead of the single-channel helpers on a
 trusted host with multiplexing enabled and IPC checkpoint storage. Read the
 same initial `I` using `mux.Read`. The empty key identifies the service.
 Open every stable room UUID from the restored checkpoint using `mux.Open`
-and declare its current members using `mux.SetPeers`. The model keeps the
+and declare its members and explicit inbox rules using `mux.SetRoom`. The model keeps the
 room key and its business state. Only the host binds a key to a local UID.
 
 After each `mux.Read`, a nonempty `mux.Endpoint(key)` allows creating the
-room's `mux.Adapters(key)`. A change in membership makes `SetPeers` return
-false until the host confirms the exact list. `Status` distinguishes pending
+room's `mux.Adapters(key)`. A change in membership or rights makes `SetRoom` return
+false until the host confirms the exact revision. `Status` distinguishes pending
 assignment or permissions from denied membership. For a `D`, submit its
 packet to `mux.Open(command.channel)` and service that transport. The SDK
 collects each channel's outgoing packets independently. Use
@@ -101,15 +101,28 @@ The multiplex protocol uses the same frame sizes and commit receipts as v1:
 - The worker replies with `M` instead of `R` at startup and `N` instead of
   `C` thereafter. Following the checkpoint, a byte counts the rooms. Each
   record contains the 36-byte room key, a byte counting peers and their UIDs.
+  A byte counts inbox receivers. Each receiver UID is followed by a byte
+  counting the allowed sender UIDs and the sender list. An empty sender list
+  revokes explicit grants. The service has implicit parent rights.
   A one-byte account request flag precedes an optional service peer, four-byte
   code length and code. Each outgoing record has the room key before its
   destination, size and bytes. The all-ASCII-zero key denotes the service.
+  A route of 36 exclamation marks carries an Æther command. The destination
+  field identifies the actor bound by the host. Its payload is ASCII
+  `id method target source limit`, with a dash for an unused source.
 - The host wraps each subsequent request in `B`. A byte counts room records,
   each containing the key, the bound UID (all ASCII zeroes while unassigned)
   and the permission result `P`, `R` or `D`. A byte indicates whether an
   account result follows as a two-byte profile length and ASCII value. The
   final field is `T`, `Q`, or `D` followed by the destination channel key,
   authenticated source UID and bytes.
+- An `E` delivery carries the actor UID and `id name result` as UTF-8.
+  The ID matches `mux.Request`. ID zero denotes a notification, such as
+  `0 child UID`. The worker must keep IDs unique while requests are pending.
+  The host records commands with the checkpoint and atomically enqueues a
+  response when it consumes a command. Network timeouts are explicit results.
+  A write may have succeeded before a timeout. Read back the state before
+  issuing a new mutation.
 - The limits are 64 rooms, 64 peers per room, 4096 bytes per account code
   and 256 bytes per profile. The optional account exchange starts on a service
   delivery and is polled once more with the same arguments after the next

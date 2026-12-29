@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "release": "guest-counter-v1",
+  "release": "guest-counter-v2",
   "files": [
     {
       "name": "counter_managed",
@@ -10,10 +10,10 @@
   ],
   "sharedNode": {
     "executable": "counter_managed",
-    "stateVersion": 1,
+    "stateVersion": 2,
     "stateStorage": "ipc",
     "compatibleStateVersions": [
-      1
+      2
     ],
     "idleSeconds": 30,
     "alwaysOn": true,

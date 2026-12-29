@@ -2,6 +2,7 @@
 
 #include <array>
 #include <algorithm>
+#include <charconv>
 #include <set>
 #include <utility>
 
@@ -73,7 +74,7 @@ ReadResult ReadCommand(std::FILE& input, Command& command) {
 
   char type{};
   if (!Read(input, &type, 1)) return ReadResult::Invalid;
-  Command candidate{static_cast<Operation>(type), {}, {}};
+  Command candidate{static_cast<Operation>(type), {}, {}, {}};
   switch (candidate.operation) {
     case Operation::Initialize:
     case Operation::Deliver: {
@@ -215,6 +216,7 @@ constexpr std::size_t kMaxPeers = 64;
 constexpr std::size_t kMaxCode = 4096;
 constexpr std::size_t kMaxProfile = 256;
 const std::string kServiceKey(kUidSize, '0');
+const std::string kRequestKey(kUidSize, '!');
 
 // Consume exactly one bounded host frame. Do not read into the next exchange
 // when a truncated control record declares more peers than it contains.
@@ -272,14 +274,40 @@ BindingStatus IpcMultiplexer::Status(std::string const& key) const {
   return it == bindings_.end() ? BindingStatus::Pending : it->second.status;
 }
 
-bool IpcMultiplexer::SetPeers(std::string const& key, std::vector<std::string> peers) {
+bool IpcMultiplexer::Request(AetherRequest const& request) {
+  static constexpr std::string_view methods[] = {
+      "parent", "balance", "queue", "time", "activity", "connections", "messages",
+      "create-group", "add-group", "remove-group", "groups", "group", "access",
+      "list", "allow", "clear"};
+  auto index = static_cast<std::size_t>(request.method);
+  auto actor = Endpoint(request.channel);
+  if (!outstanding_ || !request.id || requests_.size() >= kMaxOutputRecords ||
+      index >= std::size(methods) || !ValidUid(actor) || !ValidUid(request.target) ||
+      (!request.source.empty() && !ValidUid(request.source)) || request.limit < 0)
+    return false;
+  auto wire = std::to_string(request.id) + " " + std::string(methods[index]) + " " +
+              request.target + " " + (request.source.empty() ? "-" : request.source) +
+              " " + std::to_string(request.limit);
+  return requests_.emplace(request.id, Packet{actor, {wire.begin(), wire.end()}}).second;
+}
+
+bool IpcMultiplexer::SetRoom(std::string const& key, std::vector<std::string> peers,
+                             InboxRules rules) {
   if (key.empty() || peers.size() > kMaxPeers ||
       !std::all_of(peers.begin(), peers.end(), ValidUid) || !Open(key)) return false;
   std::sort(peers.begin(), peers.end());
   if (std::adjacent_find(peers.begin(), peers.end()) != peers.end()) return false;
   auto& binding = bindings_.at(key);
-  if (binding.peers != peers) {
+  if (rules.size() > kMaxPeers * 2 + 1) return false;
+  for (auto& [receiver, senders] : rules) {
+    if (!ValidUid(receiver) || senders.size() > kMaxPeers + 1 ||
+        !std::all_of(senders.begin(), senders.end(), ValidUid)) return false;
+    std::sort(senders.begin(), senders.end());
+    if (std::adjacent_find(senders.begin(), senders.end()) != senders.end()) return false;
+  }
+  if (binding.peers != peers || binding.rules != rules) {
     binding.peers = std::move(peers);
+    binding.rules = std::move(rules);
     binding.status = BindingStatus::Pending;
   }
   return binding.status == BindingStatus::Ready;
@@ -354,7 +382,20 @@ ReadResult IpcMultiplexer::Read(std::FILE& input, Command& command) {
   Command next;
   next.operation = static_cast<Operation>(frame.Byte());
   service_peer_.clear();
-  if (next.operation == Operation::Deliver) {
+  if (next.operation == Operation::AetherEvent) {
+    if (!frame.String(next.event.actor, kUidSize) || !ValidUid(next.event.actor)) return ReadResult::Invalid;
+    std::vector<std::uint8_t> bytes;
+    if (!frame.Packet(bytes)) return ReadResult::Invalid;
+    std::string_view wire{reinterpret_cast<char const*>(bytes.data()), bytes.size()};
+    auto id = std::from_chars(wire.data(), wire.data() + wire.size(), next.event.id);
+    if (id.ec != std::errc{} || id.ptr == wire.data() + wire.size() || *id.ptr != ' ')
+      return ReadResult::Invalid;
+    wire.remove_prefix(id.ptr - wire.data() + 1);
+    auto split = wire.find(' ');
+    if (!split || split == wire.npos) return ReadResult::Invalid;
+    next.event.name = wire.substr(0, split);
+    next.event.result = wire.substr(split + 1);
+  } else if (next.operation == Operation::Deliver) {
     if (!frame.String(next.channel, kUidSize)) return ReadResult::Invalid;
     if (next.channel == kServiceKey) next.channel.clear();
     if (Endpoint(next.channel).empty() || !frame.String(next.data.uid, kUidSize) ||
@@ -378,13 +419,22 @@ bool IpcMultiplexer::WriteCheckpoint(std::FILE& output, bool ready,
   if (account) size += kUidSize + 4 + account_code_.size();
   std::vector<std::pair<std::string, Packet>> outgoing;
   for (auto& [key, binding] : bindings_) {
-    if (!key.empty()) size += kUidSize + 1 + binding.peers.size() * kUidSize;
+    if (!key.empty()) {
+      size += kUidSize + 2 + binding.peers.size() * kUidSize;
+      for (auto const& [receiver, senders] : binding.rules)
+        size += kUidSize + 1 + senders.size() * kUidSize;
+    }
     if (ready) continue;
     for (auto& packet : binding.channel->TakeOutput()) {
       size += kUidSize + kPacketHeader + packet.bytes.size();
       outgoing.emplace_back(key, std::move(packet));
     }
   }
+  for (auto& [id, packet] : requests_) {
+    size += kUidSize + kPacketHeader + packet.bytes.size();
+    outgoing.emplace_back(kRequestKey, std::move(packet));
+  }
+  requests_.clear();
   if (size > kMaxFrame || outgoing.size() > kMaxOutputRecords ||
       !WriteSize(output, size) || std::fputc(ready ? 'M' : 'N', &output) == EOF ||
       !WriteSize(output, state.size()) || !Write(output, state.data(), state.size()) ||
@@ -395,6 +445,13 @@ bool IpcMultiplexer::WriteCheckpoint(std::FILE& output, bool ready,
         std::fputc(static_cast<int>(binding.peers.size()), &output) == EOF) return false;
     for (auto const& peer : binding.peers)
       if (!Write(output, peer.data(), kUidSize)) return false;
+    if (std::fputc(static_cast<int>(binding.rules.size()), &output) == EOF) return false;
+    for (auto const& [receiver, senders] : binding.rules) {
+      if (!Write(output, receiver.data(), kUidSize) ||
+          std::fputc(static_cast<int>(senders.size()), &output) == EOF) return false;
+      for (auto const& sender : senders)
+        if (!Write(output, sender.data(), kUidSize)) return false;
+    }
   }
   if (std::fputc(account, &output) == EOF) return false;
   if (account && (!Write(output, account_peer_.data(), kUidSize) ||

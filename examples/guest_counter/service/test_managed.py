@@ -46,6 +46,8 @@ class Fixture:
     async def request(self, peer, message):
         self.outgoing.clear()
         await self.turn(b"D", peer.encode() + b"GC2 " + message.encode())
+        # A newly bound UID is followed by explicit inbox rules and a receipt.
+        await self.turn()
         await self.turn()
         await self.turn()
         return [payload.decode()[4:] for key, to, payload in self.outgoing if not key and to == peer]

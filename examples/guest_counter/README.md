@@ -11,8 +11,8 @@ Build from an x64 Native Tools prompt with Ninja, MSVC 2022 and CMake 3.25+
 from this directory. The default profile is local. It includes SharedNode
 and excludes the network stack. The project uses the SDK two directories up
 or the explicit `APPTRAVERSE_SOURCE` path. All targets use MinSizeRel.
-The tested Æther C++ revision is `5208e70beec99a2871fb37ee2ceccf7495937954`.
-For the service, use apptraverse-distribution `eed013a` or later with multiplexed IPC, the
+The native proxy uses Æther C++ revision `2741e6f55d8d9d2e703f40b7c8cc1fd7a30f65ef`.
+For the service, use apptraverse-distribution with the native proxy, multiplexed IPC, the
 workspace service binding and the dedicated `rooms.sock` controller socket.
 
 ```powershell
@@ -56,10 +56,10 @@ checkpoints from Managed Hosting over IPC.
 
 ```sh
 cmake -S service -B worker -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DCOUNTER_SUPPLY_DIR="$SUPPLY"
-cmake --build worker --target counter_managed counter_replica_test
+cmake --build worker --target counter_managed counter_replica_test counter_ipc_probe
 worker/counter_replica_test
 PYTHONPATH="$RUNTIME/services/managed_shared_node" python3 -B service/test_managed.py worker/counter_managed
-python3 -B "$RUNTIME/tools/test_managed_channels.py" worker/counter_managed
+python3 -B "$RUNTIME/tools/test_managed_channels.py" worker/counter_managed worker/counter_ipc_probe
 python3 -B service/release/dry_run.py ../.. "$RUNTIME" worker/counter_managed
 ```
 

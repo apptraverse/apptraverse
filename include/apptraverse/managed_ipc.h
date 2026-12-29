@@ -23,7 +23,27 @@ inline constexpr std::size_t kMaxPacket = 1024 * 1024;
 inline constexpr std::size_t kMaxFrame = 40 * 1024 * 1024;
 inline constexpr std::size_t kMaxOutputRecords = 64;
 
-enum class Operation : char { Initialize = 'I', Deliver = 'D', Tick = 'T', Stop = 'Q' };
+enum class Operation : char { Initialize = 'I', Deliver = 'D', AetherEvent = 'E', Tick = 'T', Stop = 'Q' };
+using InboxRules = std::map<std::string, std::vector<std::string>>;
+enum class AetherMethod {
+  Parent, Balance, QueueLimit, TimeLimit, Activity, Connections, Messages,
+  CreateGroup, AddToGroup, RemoveFromGroup, Groups, Group, Access,
+  Inbox, Allow, Clear
+};
+struct AetherRequest {
+  std::uint64_t id;
+  AetherMethod method;
+  std::string target;
+  std::string source;
+  std::int32_t limit{};
+  std::string channel;
+};
+struct AetherEvent {
+  std::uint64_t id{}; // zero for an unsolicited event
+  std::string actor;
+  std::string name;
+  std::string result;
+};
 enum class ReadResult { Command, End, Invalid };
 
 struct Packet {
@@ -35,6 +55,7 @@ struct Command {
   Operation operation{};
   Packet data;
   std::string channel;
+  AetherEvent event;
 };
 
 bool ValidUid(std::string_view uid);
@@ -89,7 +110,10 @@ class IpcMultiplexer {
   ConnectionAdapters Adapters(std::string const& key);
   BindingStatus Status(std::string const& key) const;
   // Returns true only when the host confirms this exact membership.
-  bool SetPeers(std::string const& key, std::vector<std::string> peers);
+  bool SetRoom(std::string const& key, std::vector<std::string> peers, InboxRules rules);
+  // The host resolves the channel to its own authenticated client. A request
+  // ID belongs to the worker and must be unique until its response arrives.
+  bool Request(AetherRequest const& request);
   // Called on a service delivery. Pending, rejected and verified respectively.
   std::optional<std::string> Account(std::string const& peer, std::string const& code);
   bool WriteCheckpoint(std::FILE& output, bool ready, std::vector<std::uint8_t> const& state);
@@ -99,9 +123,11 @@ class IpcMultiplexer {
     std::shared_ptr<IpcChannel> channel = std::make_shared<IpcChannel>();
     std::string endpoint;
     std::vector<std::string> peers;
+    InboxRules rules;
     BindingStatus status = BindingStatus::Pending;
   };
   std::map<std::string, Binding> bindings_;
+  std::map<std::uint64_t, Packet> requests_;
   std::string account_peer_;
   std::string account_code_;
   std::optional<std::string> profile_;

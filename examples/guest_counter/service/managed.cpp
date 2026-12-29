@@ -37,7 +37,8 @@ struct Directory {
   std::map<std::string, Member> members;
   std::map<std::string, std::int64_t> invites;
   std::map<std::string, std::string> departures;
-  AE_REFLECT_MEMBERS(service, sequence, graphs, members, invites, departures)
+  std::map<std::string, std::string> registrations;
+  AE_REFLECT_MEMBERS(service, sequence, graphs, members, invites, departures, registrations)
 };
 
 bool Number(std::string_view value, std::uint64_t& number) {
@@ -69,6 +70,12 @@ class Worker {
       return invite.second <= now_.utc_us;
     });
     if (login_) FinishLogin();
+    if (command.operation == ipc::Operation::AetherEvent) {
+      auto const& event = command.event;
+      if (event.actor == directory_.service && event.id == 0 && event.name == "child" &&
+          ipc::ValidUid(event.result))
+        directory_.registrations.try_emplace(event.result, event.actor);
+    }
     if (command.operation == ipc::Operation::Deliver) {
       bool delivered = false;
       auto channel = mux_.Open(command.channel);
@@ -87,7 +94,7 @@ class Worker {
       if (!mux_.Open(key)) return false;
       auto* room = Replica(key);
       if (room) room->Tick(now_);
-      auto confirmed = mux_.SetPeers(key, Peers(key));
+      auto confirmed = SetRoom(key);
       if (confirmed && room) Reconcile(key, *room);
       if (mux_.Status(key) == ipc::BindingStatus::Denied) {
         std::erase_if(directory_.members, [&](auto const& entry) {
@@ -95,7 +102,7 @@ class Worker {
           Reply(entry.first, "denied");
           return true;
         });
-        mux_.SetPeers(key, Peers(key));
+        SetRoom(key);
       }
     }
     Bytes state;
@@ -130,6 +137,26 @@ class Worker {
     control_->Send(peer, Bytes(wire.begin(), wire.end()));
   }
 
+  bool SetRoom(std::string const& key) {
+    auto peers = Peers(key);
+    auto host = mux_.Endpoint(key);
+    ipc::InboxRules rules;
+    if (!host.empty()) {
+      rules[host] = peers;
+      for (auto const& peer : peers) {
+        auto& senders = rules[peer];
+        senders.push_back(host);
+        for (auto const& other : peers)
+          if (other != peer) senders.push_back(other);
+      }
+      // A former member gets an empty inbox rule set. The application
+      // service itself has implicit parent access.
+      for (auto const& [peer, member] : directory_.members)
+        if (member.key == key && member.detached) rules[peer] = {};
+    }
+    return mux_.SetRoom(key, std::move(peers), std::move(rules));
+  }
+
   void Reconcile(std::string const& key, Room& room) {
     for (auto it = directory_.members.begin(); it != directory_.members.end();) {
       auto const& peer = it->first;
@@ -152,7 +179,7 @@ class Worker {
       if (member.active && member.intent && room.Leave(peer, member.through)) {
         member.detached = true;
         directory_.invites.erase(peer);
-        mux_.SetPeers(key, Peers(key));
+        SetRoom(key);
       }
       ++it;
     }

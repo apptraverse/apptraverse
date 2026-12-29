@@ -62,7 +62,7 @@ def main():
             gateway = gateway.with_suffix(".cmd")
             gateway.write_text(f'@echo off\n"{sys.executable}" -B "{HERE / "gateway.py"}" %*\n')
         else:
-            shutil.copyfile(HERE / "gateway.py", gateway)
+            gateway.write_text((HERE / "gateway.py").read_text(encoding="utf8"), encoding="utf8")
             gateway.chmod(0o700)
         options = ("--gateway", gateway, "--profile", "offline", "--root-uid",
                    "11111111-1111-1111-1111-111111111111", "--service-uid",

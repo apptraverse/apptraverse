@@ -4,8 +4,9 @@
 предназначены для оператора. Для локальной проверки используйте `dry_run.py`,
 который подменяет сетевой шлюз и не создаёт развёртывание.
 
-1. Зарегистрируйте служебный UID приложения в Æther. Для службы требуется
-   профиль TS SDK. Передайте этот UID в `workspace_services[app].service_uid` в
+1. Зарегистрируйте служебный UID приложения в Æther. Используйте
+   `managed_aether_gateway --provision-service` и приватный профиль C++.
+   Передайте этот UID в `workspace_services[app].service_uid` в
    конфигурации direct Hosting. Приложению нужен один слот.
 2. Для Google-входа задайте одинаковый ID приложения в `ACCOUNTS_GUEST_APP`,
    `settings.guestApp` кабинета и `AT_APPLICATION_ID` клиентского профиля.
@@ -13,11 +14,11 @@
    базе Accounts и `service_uid` с UID приложения. Контроллер
    проверяет одноразовый код и UID устройства. Воркер получает только
    внутренний идентификатор аккаунта.
-3. Запустите доверенные шлюзы по инструкции
+3. Запустите нативный прокси по инструкции
    `services/managed_shared_node/README.md` репозитория apptraverse-distribution.
    Для сборки C++ шлюза используйте `cmake/application_aether_config.h`
-   из SDK. Оба шлюза комнат подключаются к `runtime/rooms.sock`. Рабочий
-   каталог шлюза и профиль TS хранятся на стороне Hosting.
+   из SDK. Прокси подключается к `runtime/rooms.sock`. Рабочий каталог и
+   профили C++ хранятся на стороне Hosting.
 4. Подготовьте пакет и разверните одну копию воркера. Скопируйте
    `service_uid` из ответа `status` в `AT_APPLICATION_SERVICE_UID` для
    Windows-сборки. Выдавайте сетевую сборку через Distribution после проверки
