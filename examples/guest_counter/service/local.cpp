@@ -39,20 +39,14 @@ ae::Uid RequestId() {
   return ae::Uid{bytes};
 }
 
-struct Recipient {
-  std::set<std::string> expected;
-  std::set<std::string> actual;
+struct Binding {
   ae::Uid request{};
   Clock::time_point expiry{};
   unsigned retries{};
-  bool checked{};
+  bool applied{};
   bool denied{};
-};
-
-struct Binding {
   std::unique_ptr<IConnectionTransport> transport;
   std::set<std::string> peers;
-  std::map<std::string, Recipient> rules;
   RuleMap desired;
   std::string uid;
 };
@@ -100,7 +94,7 @@ class LocalService {
     }}, cloud, ae::RequestPolicy::All{}};
     events = ae::CloudEventListener{ae::ApiEventSubscriber{[this](ae::ClientApiSafe& api, auto*) {
       return api.work_reply_event().Subscribe([this](ae::WorkReply const& reply) {
-        if (auto* result = std::get_if<ae::work_reply::Inbox>(&reply)) ApplyReply(*result);
+        if (auto* result = std::get_if<ae::work_reply::RoomInboxResult>(&reply)) ApplyReply(*result);
         if (auto* children = std::get_if<ae::work_reply::NewChildren>(&reply))
           for (auto const& uid : children->uids) registered(Text(uid));
       });
@@ -154,27 +148,37 @@ class LocalService {
     return key.empty() ? control->EndpointId() : rooms.at(key).uid;
   }
   auto Transport(std::string const& key) { return std::move(rooms.at(key).transport); }
-  bool Denied(std::string const& key) const {
-    auto const& rules = rooms.at(key).rules;
-    return std::any_of(rules.begin(), rules.end(), [&](auto const& item) {
-      return item.second.denied || rejected.contains(item.first);
-    });
-  }
+  bool Denied(std::string const& key) const { return rooms.at(key).denied; }
 
   bool SetRoom(std::string const& key, std::vector<std::string> peers, RuleMap rules) {
     auto& room = rooms.at(key);
     if (room.uid.empty()) return false;
+    auto now = Clock::now();
     if (room.desired != rules) {
+      if (!room.request.empty() && now < room.expiry) return false;
       room.desired = std::move(rules);
-      room.rules.clear();
-      for (auto const& [target, sources] : room.desired)
-        room.rules[target].expected = {sources.begin(), sources.end()};
+      room.request = {};
+      room.expiry = {};
+      room.retries = 0;
+      room.applied = room.denied = false;
     }
-    bool complete = !room.rules.empty();
-    for (auto& [target, rule] : room.rules)
-      if (!Child(target) || !Update(target, rule)) complete = false;
-    if (complete) room.peers = {peers.begin(), peers.end()};
-    return complete;
+    if (room.applied) {
+      room.peers = {peers.begin(), peers.end()};
+      return true;
+    }
+    if (room.denied || now < room.expiry || control->Phase() != TransportPhase::Connected)
+      return false;
+    std::vector<ae::RoomInbox> recipients;
+    for (auto const& [target, senders] : room.desired) {
+      auto& row = recipients.emplace_back(ae::RoomInbox{Parse(target), {}});
+      for (auto const& sender : senders) row.senders.push_back(Parse(sender));
+    }
+    room.request = RequestId();
+    room.expiry = now + 35s;
+    client->cloud_connection().CallApi(ae::ApiCall{[&](auto& api, auto*) {
+      api->SetRoomInbox(room.request, recipients);
+    }});
+    return false;
   }
 
   std::optional<std::string> Account(std::string const&, std::string const&) {
@@ -196,61 +200,17 @@ class LocalService {
     return false;
   }
 
-  bool Update(std::string const& target, Recipient& rule) {
-    if (rule.denied) return false;
-    if (rule.checked && rule.actual == rule.expected) return true;
-    auto now = Clock::now();
-    if (rule.expiry > now) return false;
-    if (!rule.request.empty()) rule.checked = false;
-    std::string action = "list";
-    ae::Uid source{};
-    if (rule.checked) {
-      for (auto const& uid : rule.actual)
-        if (!rule.expected.contains(uid)) {
-          action = "clear";
-          source = Parse(uid);
-          break;
-        }
-      if (action == "list") {
-        for (auto const& uid : rule.expected)
-          if (!rule.actual.contains(uid)) {
-            action = "allow";
-            source = Parse(uid);
-            break;
-          }
-      }
-    }
-    rule.request = RequestId();
-    // The service queues inbox changes across receivers. Keep the original
-    // request alive while it is queued, so a late reply is still usable.
-    rule.expiry = now + 35s;
-    client->cloud_connection().CallApi(ae::ApiCall{[&](auto& api, auto*) {
-      api->Inbox(rule.request, Parse(target), action, source.empty() ? "" : "uid", source, -1);
-    }});
-    return false;
-  }
-
-  void ApplyReply(ae::work_reply::Inbox const& result) {
+  void ApplyReply(ae::work_reply::RoomInboxResult const& result) {
     for (auto& [key, room] : rooms) {
-      auto it = room.rules.find(Text(result.receiver));
-      if (it == room.rules.end() || it->second.request.empty() ||
-          it->second.request != result.request) continue;
-      auto& rule = it->second;
-      rule.request = {};
-      rule.expiry = {};
-      if (result.error == "UNAVAILABLE" && rule.retries < 3) {
-        // The write may have reached Æther. Read back the actual rules first.
-        rule.checked = false;
-        rule.expiry = Clock::now() + (1s * (1u << rule.retries++));
+      if (room.request.empty() || room.request != result.request) continue;
+      room.request = {};
+      room.expiry = {};
+      if (result.error == "UNAVAILABLE" && room.retries < 3) {
+        room.expiry = Clock::now() + (1s * (1u << room.retries++));
         return;
       }
-      rule.denied = !result.error.empty() || Text(result.parent) != Endpoint({});
-      rule.actual.clear();
-      for (auto const& grant : result.rules) {
-        if (grant.scope != "uid") rule.denied = true;
-        if (grant.allowed) rule.actual.insert(Text(grant.source));
-      }
-      rule.checked = true;
+      room.denied = !result.error.empty();
+      room.applied = !room.denied;
       return;
     }
   }

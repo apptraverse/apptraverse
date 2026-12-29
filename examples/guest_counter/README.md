@@ -11,7 +11,9 @@ Build from an x64 Native Tools prompt with Ninja, MSVC 2022 and CMake 3.25+
 from this directory. The default profile is local. It includes SharedNode
 and excludes the network stack. The project uses the SDK two directories up
 or the explicit `APPTRAVERSE_SOURCE` path. All targets use MinSizeRel.
-The Sodium profile uses Æther C++ revision `7ef2c0613e5883b1352e98419f6ea796582fca77`.
+The Sodium profile uses Æther C++ revision `3ae9440fd9fa3fb3cb2b14d7f45cf884d9dffb71`.
+The worker needs a WORK server with `setRoomInbox` support. Admission waits for
+the single acknowledgment covering the full set of room permissions.
 For the service, use apptraverse-distribution with the native proxy, multiplexed IPC, the
 workspace service binding and the dedicated `rooms.sock` controller socket.
 
