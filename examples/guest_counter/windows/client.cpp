@@ -218,6 +218,10 @@ void Client::ConnectRoom(std::string const& host, ae::ObjId id, bool restore) {
   if (!BindSupply(*sync_, app_, backing_)) std::abort();
   if (restore) {
     sync_->RegisterNode(app_.ActiveRoom());
+    // The saved membership can lag the authority. Ask all known replicas
+    // for their retained events, starting with the room's own stream.
+    for (auto const& peer : app_.ActiveRoom()->local_state->peers)
+      sync_->RequestResume(id, peer->link->endpoint_uid);
   } else {
     sync_->ExpectInitialState(id, host, Counter::kClassId, [this](SharedNode::ptr node) {
       request_.clear();

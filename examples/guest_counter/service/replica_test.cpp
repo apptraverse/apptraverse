@@ -90,9 +90,16 @@ void GrowingRoom() {
   Host server{state};
   std::map<std::string, std::unique_ptr<Client>> clients;
   std::uint64_t now = 1000000;
+  bool hold_join = false;
+  auto const first = "00000000-0000-4000-8000-000000000010";
   auto step = [&] {
     server.room.Tick({now, static_cast<std::int64_t>(now)});
     for (auto& packet : server.channel->TakeOutput()) {
+      if (hold_join && packet.uid == first) {
+        SharedSyncMessage message;
+        Require(DeserializeSharedSyncMessage(packet.bytes, message), "decode host frame");
+        if (message.kind == SharedSyncKind::Event && message.admission.is_valid()) continue;
+      }
       auto& client = *clients.at(packet.uid);
       Require(client.channel->Submit(ipc::Packet{host, std::move(packet.bytes)}, [](bool) {}), "host frame");
       client.link->Service({now, static_cast<std::int64_t>(now)});
@@ -114,16 +121,32 @@ void GrowingRoom() {
                    "00000000-0000-4000-8000-000000000012",
                    "00000000-0000-4000-8000-000000000013"}) {
     auto& added = clients[uid] = std::make_unique<Client>(server.Id(), uid);
+    hold_join = clients.size() == 4;
     Require(server.room.Admit(uid), "add to existing room");
     for (int tick = 0; tick < 10; ++tick) step();
+    if (hold_join) {
+      // A receives D's event before it has a link for D. The receiver must
+      // reject it, then accept it exactly once after the authority catches up.
+      added->Increment();
+      for (int tick = 0; tick < 4; ++tick) step();
+      auto& lagging = *clients.at(first);
+      Require(lagging.counter->links.size() == 4 && lagging.counter->value == value,
+              "missing admission prevents early delivery");
+      Require(lagging.sync.RequestResume(server.Id(), host), "resume after lost admission");
+      hold_join = false;
+      for (int tick = 0; tick < 10; ++tick) step();
+      ++value;
+    }
     for (auto& [id, client] : clients) {
       Require(client->counter.is_loaded() && client->counter->value == value, "initial value");
       Require(client->counter->links.size() == clients.size() + 1, "all links");
       for (auto const& link : client->counter->links)
         Require(link->endpoint_uid == host || clients.contains(link->endpoint_uid), "member UID");
     }
-    added->Increment();
-    ++value;
+    if (clients.size() < 4) {
+      added->Increment();
+      ++value;
+    }
     for (int tick = 0; tick < 10; ++tick) step();
     for (auto& [id, client] : clients)
       Require(client->counter->value == value, "increment from latest member");

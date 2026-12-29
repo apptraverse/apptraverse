@@ -1408,7 +1408,12 @@ void SharedSyncRuntime::Service(std::uint64_t now_us) {
       // the InitialState that enables its recipient to make progress.
       auto const send_priority = [&](auto const& packet) {
         if (packet.initial) return 0;
-        return next_send_.contains(RetryKey{node_id, endpoint, packet.packet_id}) ? 2 : 1;
+        // A receiver cannot apply a new member's events until the authority's
+        // Join arrives. In particular, a fresh progress report must not take
+        // the only transport slot ahead of a retried Join.
+        if (packet.admission.is_valid() && !packet.coverage_notice) return 1;
+        if (packet.progress) return 4;
+        return next_send_.contains(RetryKey{node_id, endpoint, packet.packet_id}) ? 3 : 2;
       };
       // A slow stream write can outlive the application ACK timeout. Let a
       // fresh Event use the next available slot before retransmitting the one

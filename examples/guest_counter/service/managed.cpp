@@ -19,6 +19,9 @@ class ManagedHost : public ipc::IpcMultiplexer {
   }
   void SetReceiver(IByteLink::Receiver receive) { control->SetReceiver(std::move(receive)); }
   void Service(ConnectionTime) {}
+  bool SetRoom(std::string const& key, std::vector<std::string> peers, ipc::InboxRules rules, bool) {
+    return ipc::IpcMultiplexer::SetRoom(key, std::move(peers), std::move(rules));
+  }
   std::optional<bool> VerifyParticipants(std::string const& peer, std::string const& target,
                                          std::map<std::string, std::string> const& registrations) {
     return registrations.contains(peer) && registrations.contains(target);

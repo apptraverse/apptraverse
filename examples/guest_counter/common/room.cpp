@@ -22,6 +22,8 @@ bool BindSupply(SharedSyncRuntime& sync, Application& app, ae::RamDomainStorage 
 
 void ConfigureRoom(SharedSyncRuntime& sync, std::string const& host) {
   sync.SetMembershipAuthority(host);
+  if (!sync.EnableRecoverableDelivery({.interval = std::chrono::microseconds{0}}))
+    std::abort();
   // An online member can carry an offline member's stamped operation to a
   // third member. Membership events never take this path.
   sync.SetRelayPolicy([](SharedNode const& node, SharedSyncMessage const& message,
@@ -38,7 +40,30 @@ void ServiceRoom(SharedSyncRuntime& sync, SharedNode& room, std::uint64_t time,
                  std::uint64_t& next_progress) {
   sync.Service(time);
   if (!sync.failed() && time >= next_progress) {
-    if (sync.PublishProgress(room.obj_id)) sync.CompactConfirmed(room.obj_id);
+    // An unchanged marker is already persisted and retried by SharedSync.
+    // Replacing it every second makes it a fresh packet on every idle link.
+    auto const& state = *room.local_state;
+    SharedProgressMarker const* previous = nullptr;
+    for (auto const& link : room.links) {
+      if (std::none_of(state.peers.begin(), state.peers.end(), [&](auto const& peer) {
+            return peer->link.id() == link.id();
+          })) {
+        previous = state.FindProgress(link->endpoint_uid);
+        break;
+      }
+    }
+    bool changed = !previous || previous->members.size() != room.links.size() ||
+        (!room.journal.empty() && room.journal.back().order.timestamp_us > previous->through_timestamp_us);
+    if (!changed) {
+      for (auto const& receipt : previous->received) {
+        if (state.ReceivedPrefix(receipt.author_uid) != receipt) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed && !sync.PublishProgress(room.obj_id)) return;
+    if (!room.journal.empty()) sync.CompactConfirmed(room.obj_id);
     next_progress = time + 1000000;
   }
 }

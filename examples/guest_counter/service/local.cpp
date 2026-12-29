@@ -168,9 +168,14 @@ class LocalService {
   auto Transport(std::string const& key) { return std::move(rooms.at(key).transport); }
   bool Denied(std::string const& key) const { return rooms.at(key).denied; }
 
-  bool SetRoom(std::string const& key, std::vector<std::string> peers, RuleMap rules) {
+  bool SetRoom(std::string const& key, std::vector<std::string> peers, RuleMap rules,
+               bool restored) {
     auto& room = rooms.at(key);
     if (room.uid.empty()) return false;
+    if (restored && room.desired.empty()) {
+      room.desired = std::move(rules);
+      room.applied = true;
+    }
     auto now = Clock::now();
     if (room.desired != rules) {
       if (!room.request.empty() && now < room.expiry) return false;

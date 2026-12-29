@@ -144,7 +144,13 @@ class Worker {
       for (auto const& [peer, member] : directory_.members)
         if (member.key == key && member.detached) rules[peer] = {};
     }
-    return mux_.SetRoom(key, std::move(peers), std::move(rules));
+    // An active member was persisted only after the WORK receipt. On restart
+    // reuse the confirmed roster instead of resubmitting every old room.
+    auto const restored = !peers.empty() && std::all_of(peers.begin(), peers.end(),
+        [&](auto const& uid) { return directory_.members.at(uid).active; }) &&
+        std::none_of(directory_.members.begin(), directory_.members.end(),
+        [&](auto const& entry) { return entry.second.key == key && entry.second.detached; });
+    return mux_.SetRoom(key, std::move(peers), std::move(rules), restored);
   }
 
   void Reconcile(std::string const& key, Room& room) {
