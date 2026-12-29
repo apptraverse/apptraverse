@@ -4,6 +4,7 @@
 #include "apptraverse/application_profile.h"
 #if GUEST_COUNTER_HOSTING
 #include "client.h"
+#include "apptraverse/aether_connection.h"
 #include <thread>
 #endif
 
@@ -48,8 +49,12 @@ int RunSession(DesktopProfileDirectories const& profile, ApplicationModelRuntime
     app.ConfigureSharing(apptraverse::profile::kHosting, apptraverse::profile::kAccounts);
 #if GUEST_COUNTER_HOSTING
     auto service = apptraverse::profile::kApplicationServiceUid;
-    client = std::make_unique<Client>(runtime, app, backing, Relay(profile.local / "aether", service),
-        service, [&] { return persist(app) == 0; });
+    auto connection = OpenAetherConnection(profile.local / "aether", "Guest Counter", {},
+        false, true, {}, service, {}, AetherStreamRouting::CloudRelay);
+    client = std::make_unique<Client>(runtime, app, backing, MakeDirectAetherTransport(connection),
+        service, [&] { return persist(app) == 0; }, [connection, service](std::string_view command) {
+          return SendAetherServiceMessage(*connection, service, command, [](bool) {});
+        });
     // Only the transport needs a service clock. It never polls the UI or the count.
     clock = std::jthread([&](std::stop_token stop) {
       while (!stop.stop_requested()) {

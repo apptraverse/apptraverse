@@ -20,7 +20,7 @@
     "resources": {
       "cpuMillis": 500,
       "memoryBytes": 134217728,
-      "diskBytes": 16777216,
+      "diskBytes": 1048576,
       "pids": 64
     }
   }

@@ -14,9 +14,11 @@ using namespace std::chrono_literals;
 
 Client::Client(ApplicationModelRuntime& runtime, Application& app,
                ae::RamDomainStorage& backing, std::unique_ptr<IConnectionTransport> transport,
-               std::string service, std::function<bool()> persist)
+               std::string service, std::function<bool()> persist,
+               std::function<bool(std::string_view)> send_control)
     : runtime_(runtime), app_(app), backing_(backing), service_(std::move(service)),
-      persist_(std::move(persist)), link_(std::move(transport)) {
+      persist_(std::move(persist)), send_control_(std::move(send_control)),
+      link_(std::move(transport)) {
   app_.request = [this](Command command, std::string address) {
     Request(command, std::move(address));
   };
@@ -78,7 +80,11 @@ void Client::Request(Command command, std::string address) {
 void Client::Queue(std::string request) {
   request_ = std::move(request);
   retry_ = 0;
-  deadline_ = ReadConnectionTime().monotonic_us + 30000000;
+  // A room can require registration and several sequential Æther grants.
+  const auto timeout = request_.starts_with("join ") || request_.starts_with("login ")
+      ? 3min : 30s;
+  deadline_ = ReadConnectionTime().monotonic_us +
+      std::chrono::duration_cast<std::chrono::microseconds>(timeout).count();
 }
 
 void Client::QueueLeave() {
@@ -160,7 +166,8 @@ void Client::Tick() {
     }
 #endif
     auto wire = kProtocol + request_;
-    Send(service_, Bytes(wire.begin(), wire.end()));
+    if (send_control_) send_control_(wire);
+    else Send(service_, Bytes(wire.begin(), wire.end()));
     retry_ = now.monotonic_us + 1500000;
   }
 }

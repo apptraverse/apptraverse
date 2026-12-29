@@ -8,7 +8,8 @@ class Client final : public IByteLink {
  public:
   Client(ApplicationModelRuntime& runtime, Application& app, ae::RamDomainStorage& backing,
          std::unique_ptr<IConnectionTransport> transport, std::string service,
-         std::function<bool()> persist);
+         std::function<bool()> persist,
+         std::function<bool(std::string_view)> send_control = {});
   ~Client() override;
   void SetReceiver(Receiver callback) override { receiver_ = std::move(callback); }
   bool Send(std::string const& to, Bytes const& bytes) override;
@@ -30,6 +31,7 @@ class Client final : public IByteLink {
   ae::RamDomainStorage& backing_;
   std::string service_, request_, uid_;
   std::function<bool()> persist_;
+  std::function<bool(std::string_view)> send_control_;
   std::unique_ptr<IConnectionTransport> link_;
   Receiver receiver_;
   std::unique_ptr<SharedSyncRuntime> sync_;

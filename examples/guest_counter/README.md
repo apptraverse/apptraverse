@@ -12,8 +12,8 @@ from this directory. The default profile is local. It includes SharedNode
 and excludes the network stack. The project uses the SDK two directories up
 or the explicit `APPTRAVERSE_SOURCE` path. All targets use MinSizeRel.
 The tested Æther C++ revision is `5208e70beec99a2871fb37ee2ceccf7495937954`.
-For the service, use apptraverse-distribution `74526c1` or a later revision
-that supports multiplexed IPC.
+For the service, use apptraverse-distribution `eed013a` or later with multiplexed IPC, the
+workspace service binding and the dedicated `rooms.sock` controller socket.
 
 ```powershell
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel

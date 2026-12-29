@@ -1,8 +1,5 @@
 #include "room.h"
 
-#ifndef GUEST_COUNTER_IPC_ONLY
-#include "apptraverse/aether_connection.h"
-#endif
 
 namespace guest_counter {
 bool ValidUid(std::string_view text) {
@@ -16,14 +13,6 @@ bool ValidUid(std::string_view text) {
   return true;
 }
 
-#ifndef GUEST_COUNTER_IPC_ONLY
-std::unique_ptr<IConnectionTransport> Relay(std::filesystem::path const& path,
-                                            std::string const& parent) {
-  auto connection = OpenAetherConnection(path, "Guest Counter", {}, false, true, {},
-                                         parent, {}, AetherStreamRouting::CloudRelay);
-  return MakeDirectAetherTransport(std::move(connection));
-}
-#endif
 
 bool BindSupply(SharedSyncRuntime& sync, Application& app, ae::RamDomainStorage const& backing) {
   return sync.BindEventPrefab(app.prefabs.change, backing) &&
