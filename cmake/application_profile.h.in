@@ -1,0 +1,28 @@
+#pragma once
+
+#cmakedefine01 AT_SHARED_NODE
+#cmakedefine01 AT_HOSTING
+#cmakedefine01 AT_ACCOUNTS
+#cmakedefine01 AT_SNAPSHOTS
+#cmakedefine01 AT_AETHER
+#cmakedefine01 AT_UPDATE_LAB
+#cmakedefine01 AT_UPDATE_EXECUTABLE
+
+namespace apptraverse::profile {
+enum class Distribution { off, download, data, data_and_exe };
+
+inline constexpr bool kSharedNode = AT_SHARED_NODE;
+inline constexpr bool kHosting = AT_HOSTING;
+inline constexpr bool kAccounts = AT_ACCOUNTS;
+inline constexpr bool kSnapshots = AT_SNAPSHOTS;
+inline constexpr bool kAether = AT_AETHER;
+inline constexpr bool kUpdateLab = AT_UPDATE_LAB;
+inline constexpr bool kUpdateExecutable = AT_UPDATE_EXECUTABLE;
+inline constexpr Distribution kDistribution = Distribution::@AT_DISTRIBUTION@;
+
+inline constexpr char kApplicationServiceUid[] = "@AT_APPLICATION_SERVICE_UID@";
+inline constexpr char kAccountsUrl[] = "@AT_ACCOUNTS_URL@";
+inline constexpr char kAccountsServiceUid[] = "@AT_ACCOUNTS_SERVICE_UID@";
+inline constexpr char kDistributionProviderUid[] = "@AT_DISTRIBUTION_PROVIDER_UID@";
+inline constexpr char kSnapshotsServiceUid[] = "@AT_SNAPSHOTS_SERVICE_UID@";
+}  // namespace apptraverse::profile

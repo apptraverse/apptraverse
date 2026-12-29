@@ -1,6 +1,12 @@
 option(APPTRAVERSE_BUILD_EVOLUTION_TESTS
   "Build isolated application/state evolution fixtures and their Python matrix" ON)
 
+if(NOT CMAKE_CONFIGURATION_TYPES AND CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+  add_test(NAME apptraverse_application_profile_validation
+    COMMAND "${CMAKE_COMMAND}" "-DGENERATOR=${CMAKE_GENERATOR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/application_profile/validate.cmake")
+endif()
+
 add_executable(apptraverse_push_protocol_test ../services/push/tests/protocol_cpp_test.cpp)
 target_include_directories(apptraverse_push_protocol_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
 target_compile_features(apptraverse_push_protocol_test PRIVATE cxx_std_20)

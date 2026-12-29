@@ -1,0 +1,1 @@
+set(AT_SHARED_NODE ON)
