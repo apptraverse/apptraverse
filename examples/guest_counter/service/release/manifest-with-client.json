@@ -1,0 +1,32 @@
+{
+  "schema": 2,
+  "release": "guest-counter-windows-v1",
+  "files": [
+    {
+      "name": "counter_managed",
+      "kind": "executable",
+      "platform": "linux-x64"
+    },
+    {
+      "name": "GuestCounter.exe",
+      "kind": "client",
+      "platform": "windows-x64"
+    }
+  ],
+  "sharedNode": {
+    "executable": "counter_managed",
+    "stateVersion": 1,
+    "stateStorage": "ipc",
+    "compatibleStateVersions": [
+      1
+    ],
+    "idleSeconds": 30,
+    "alwaysOn": true,
+    "resources": {
+      "cpuMillis": 500,
+      "memoryBytes": 134217728,
+      "diskBytes": 16777216,
+      "pids": 64
+    }
+  }
+}
