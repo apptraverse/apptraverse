@@ -34,6 +34,12 @@ std::shared_ptr<AetherConnection> OpenAetherConnection(
     std::function<bool(std::string const&)> allow_peer = {},
     AetherStreamRouting routing = AetherStreamRouting::Automatic,
     AetherLoopbackRegistration loopback = {});
+#if defined(APPTRAVERSE_LOCAL_AETHER_IDENTITY)
+// Reopen only the assigned identity. Missing or ambiguous profiles fail closed.
+std::shared_ptr<AetherConnection> OpenExistingAetherConnection(
+    std::filesystem::path profile, std::string_view expected_uid,
+    AetherStreamRouting routing = AetherStreamRouting::Automatic);
+#endif
 #if defined(APPTRAVERSE_SERVICE_GATEWAY)
 // Open with connect_client=false, no network_requested and an explicit parent.
 // Use one connection for enrollment and a fresh one for the verified session.

@@ -2,6 +2,7 @@
 
 #cmakedefine01 AT_SHARED_NODE
 #cmakedefine01 AT_HOSTING
+#cmakedefine01 AT_LOCAL_WORKER
 #cmakedefine01 AT_ACCOUNTS
 #cmakedefine01 AT_SNAPSHOTS
 #cmakedefine01 AT_AETHER
@@ -13,6 +14,8 @@ enum class Distribution { off, download, data, data_and_exe };
 
 inline constexpr bool kSharedNode = AT_SHARED_NODE;
 inline constexpr bool kHosting = AT_HOSTING;
+inline constexpr bool kLocalWorker = AT_LOCAL_WORKER;
+inline constexpr bool kApplicationService = kHosting || kLocalWorker;
 inline constexpr bool kAccounts = AT_ACCOUNTS;
 inline constexpr bool kSnapshots = AT_SNAPSHOTS;
 inline constexpr bool kAether = AT_AETHER;

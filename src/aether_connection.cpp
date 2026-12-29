@@ -14,9 +14,9 @@
 #include "aether/crypto.h"
 #include "aether/global_ids.h"
 #include "aether/registration_cloud.h"
+#include "aether-miscpp/format/format.h"
 #if defined(APPTRAVERSE_SERVICE_GATEWAY)
 #  include "aether/connection_manager/work_parent_check.h"
-#  include "aether-miscpp/format/format.h"
 #  if !AE_WSS_ONLY || !AE_NATIVE_WEBSOCKET || !AE_SUPPORT_WEBSOCKET || AE_SUPPORT_TCP || AE_SUPPORT_UDP
 #    error "Service gateways require WSS-only transport"
 #  endif
@@ -533,6 +533,20 @@ std::shared_ptr<AetherConnection> OpenAetherConnection(
       std::move(registration_parent_uid), std::move(allow_peer), routing,
       loopback);
 }
+#if defined(APPTRAVERSE_LOCAL_AETHER_IDENTITY)
+std::shared_ptr<AetherConnection> OpenExistingAetherConnection(
+    std::filesystem::path profile, std::string_view expected_uid, AetherStreamRouting routing) {
+  if (expected_uid.size() != 36) return {};
+  auto uid = ae::Uid::FromString(ae::UidString{expected_uid});
+  if (uid.empty() || ae::Format("{}", uid) != expected_uid) return {};
+  auto connection = OpenAetherConnection(std::move(profile), {}, {}, false, false, {}, {}, {}, routing);
+  if (connection->failed) return {};
+  connection->client = connection->sdk->aether()->SelectExistingClient(uid);
+  if (!connection->client) return {};
+  connection->selected = connection->connect_client = true;
+  return connection;
+}
+#endif
 std::unique_ptr<IConnectionTransport> MakeAetherTransport(
     std::shared_ptr<AetherConnection> c) {
 #ifdef APPTRAVERSE_MAILBOX_SERVICE_UID

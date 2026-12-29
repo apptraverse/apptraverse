@@ -1,5 +1,6 @@
-# For sharing, enable Hosting and supply the public Æther service UID before building.
+# Select one worker and supply its public Æther service UID before building.
 set(AT_SHARED_NODE ON)
+set(AT_LOCAL_WORKER OFF)
 set(AT_HOSTING OFF)
 set(AT_APPLICATION_SERVICE_UID "")
 set(AT_ACCOUNTS OFF)

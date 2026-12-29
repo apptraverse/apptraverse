@@ -3,7 +3,7 @@
 set(APPTRAVERSE_AETHER_CLIENT_GIT_TAG
   "2dc4b9a405d783fe294a148c8d134db11ec014ae")
 if(APPTRAVERSE_SERVICE_GATEWAY OR AE_SODIUM_ONLY)
-  set(APPTRAVERSE_AETHER_CLIENT_GIT_TAG "2741e6f55d8d9d2e703f40b7c8cc1fd7a30f65ef")
+  set(APPTRAVERSE_AETHER_CLIENT_GIT_TAG "7ef2c0613e5883b1352e98419f6ea796582fca77")
 endif()
 if(APPTRAVERSE_CHAT_IPV4_MINIMUM)
   set(APPTRAVERSE_AETHER_CLIENT_GIT_TAG "0eef9b7a46188cfc61fa23f754982c35bdae92b7")
@@ -226,6 +226,9 @@ function(apptraverse_add_shared_aether)
     src/aether_link.cpp src/aether_connection.cpp)
   target_link_libraries(apptraverse_shared_aether PUBLIC
     apptraverse_shared_node aether)
+  if(AT_LOCAL_WORKER)
+    target_compile_definitions(apptraverse_shared_aether PUBLIC APPTRAVERSE_LOCAL_AETHER_IDENTITY)
+  endif()
   if(APPTRAVERSE_SERVICE_GATEWAY)
     target_compile_definitions(apptraverse_shared_aether PUBLIC APPTRAVERSE_SERVICE_GATEWAY=1)
   endif()

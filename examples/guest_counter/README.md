@@ -11,7 +11,7 @@ Build from an x64 Native Tools prompt with Ninja, MSVC 2022 and CMake 3.25+
 from this directory. The default profile is local. It includes SharedNode
 and excludes the network stack. The project uses the SDK two directories up
 or the explicit `APPTRAVERSE_SOURCE` path. All targets use MinSizeRel.
-The native proxy uses Æther C++ revision `2741e6f55d8d9d2e703f40b7c8cc1fd7a30f65ef`.
+The Sodium profile uses Æther C++ revision `7ef2c0613e5883b1352e98419f6ea796582fca77`.
 For the service, use apptraverse-distribution with the native proxy, multiplexed IPC, the
 workspace service binding and the dedicated `rooms.sock` controller socket.
 
@@ -37,6 +37,15 @@ sign-in, set `AT_ACCOUNTS ON` and `AT_ACCOUNTS_URL "https://apptraverse.com"`.
 The application supports `AT_DISTRIBUTION off` and `download`. Its transport is
 TCP through Cloud Relay with Sodium. Telemetry, push, mailbox, Rendezvous,
 Snapshots and UpdateLab are excluded. The client rejects unsupported modes.
+
+For a local application service, set `AT_LOCAL_WORKER ON`, `AT_HOSTING OFF`,
+`AT_ACCOUNTS OFF` and `AT_APPLICATION_SERVICE_UID` to the public service UID.
+Build `counter_local` alongside `GuestCounter`. Place the existing Æther service
+profile in the standard local directory for `GuestCounterWorker`, under
+`<service-uid>/service`. The service must have delegation for its direct children.
+Run `counter_local.exe` and then start the clients. The worker uses the C++ SDK
+directly, keeps the state and room profiles beside the service profile and
+requires exclusive use of that identity. Neither executable takes arguments.
 
 Share displays the device UID and opens a five-minute invitation. The other
 device enters that UID. Sign-in uses Accounts and a one-use device ticket.

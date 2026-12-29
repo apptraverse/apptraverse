@@ -46,7 +46,7 @@ int RunSession(DesktopProfileDirectories const& profile, ApplicationModelRuntime
   hooks.prepare = [&](Application& app) {
     app.Prepare();
     app.window->device_state->ObserveEnvironment(environment, ui::UiEnvironmentReason::kStartup);
-    app.ConfigureSharing(apptraverse::profile::kHosting, apptraverse::profile::kAccounts);
+    app.ConfigureSharing(apptraverse::profile::kApplicationService, apptraverse::profile::kAccounts);
 #if GUEST_COUNTER_HOSTING
     auto service = apptraverse::profile::kApplicationServiceUid;
     auto connection = OpenAetherConnection(profile.local / "aether", "Guest Counter", {},

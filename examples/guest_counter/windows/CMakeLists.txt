@@ -11,7 +11,7 @@ add_custom_command(OUTPUT "${supply}" COMMAND counter_export "${supply}" DEPENDS
 add_library(counter_windows STATIC host.cpp session.cpp "${supply}")
 target_include_directories(counter_windows PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(counter_windows PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
-  GUEST_COUNTER_HOSTING=$<BOOL:${AT_HOSTING}> GUEST_COUNTER_ACCOUNTS=$<BOOL:${AT_ACCOUNTS}>)
+  GUEST_COUNTER_HOSTING=$<BOOL:${GUEST_COUNTER_SERVICE}> GUEST_COUNTER_ACCOUNTS=$<BOOL:${AT_ACCOUNTS}>)
 target_link_libraries(counter_windows PUBLIC counter_model apptraverse_ui_windows
   apptraverse_desktop_profiles apptraverse_compile_policy
   PRIVATE apptraverse_application_profile user32 gdi32)
@@ -26,9 +26,9 @@ add_executable(counter_headless ../tests/headless.cpp graph.cpp)
 target_link_libraries(counter_headless PRIVATE counter_model)
 target_compile_options(counter_headless PRIVATE /utf-8)
 target_compile_definitions(counter_headless PRIVATE GUEST_COUNTER_HEADLESS
-  APPTRAVERSE_ENABLE_DISTILLATION GUEST_COUNTER_HOSTING=$<BOOL:${AT_HOSTING}>)
+  APPTRAVERSE_ENABLE_DISTILLATION GUEST_COUNTER_HOSTING=$<BOOL:${GUEST_COUNTER_SERVICE}>)
 add_test(NAME counter_headless COMMAND counter_headless)
-if(AT_HOSTING)
+if(GUEST_COUNTER_SERVICE)
   add_library(counter_room STATIC ../common/room.cpp)
   target_link_libraries(counter_room PUBLIC counter_model apptraverse_shared_aether)
   target_compile_options(counter_room PRIVATE /utf-8)
@@ -37,6 +37,13 @@ if(AT_HOSTING)
   target_link_libraries(counter_headless PRIVATE counter_room)
   target_sources(counter_headless PRIVATE client.cpp)
   target_compile_definitions(counter_headless PRIVATE GUEST_COUNTER_ACCOUNTS=0)
+endif()
+if(AT_LOCAL_WORKER)
+  add_executable(counter_local ../service/local.cpp "${supply}")
+  target_include_directories(counter_local PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(counter_local PRIVATE counter_room apptraverse_application_profile
+    apptraverse_desktop_profiles)
+  target_compile_options(counter_local PRIVATE /utf-8)
 endif()
 if(AT_ACCOUNTS)
   target_sources(counter_windows PRIVATE login.cpp
