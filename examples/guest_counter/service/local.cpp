@@ -103,13 +103,23 @@ class LocalService {
       return api.work_reply_event().Subscribe([this](ae::WorkReply const& reply) {
         if (auto* result = std::get_if<ae::work_reply::RoomInboxResult>(&reply)) ApplyReply(*result);
         if (auto* children = std::get_if<ae::work_reply::NewChildren>(&reply))
-          for (auto const& uid : children->uids) registered(Text(uid));
+          for (auto const& uid : children->uids) {
+            auto peer = Text(uid);
+            verified[peer] = Clock::now() + 60s;
+            registered(peer);
+          }
       });
     }}, cloud, ae::RequestPolicy::All{}};
     return true;
   }
 
   void SetReceiver(IByteLink::Receiver handler) { receiver = std::move(handler); }
+  std::optional<bool> VerifyParticipants(std::string const& peer, std::string const& target,
+                                         std::map<std::string, std::string> const&) {
+    if (Child(peer) && Child(target)) return true;
+    if (rejected.contains(target) || rejected.contains(peer)) return false;
+    return std::nullopt;
+  }
   void Service(ConnectionTime time) {
     control->Service(time);
     if (control->Phase() != TransportPhase::Connected) return;
@@ -127,9 +137,13 @@ class LocalService {
   void Send(std::string const& peer, Bytes const& bytes) {
     if (control->Phase() != TransportPhase::Connected) return;
     ae::AeMessage message{Parse(peer), bytes};
+    ae::RequestPolicy::Variant policy = ae::RequestPolicy::MainServer{};
+    constexpr std::string_view offer = "GC2 room ";
+    if (bytes.size() >= offer.size() && std::equal(offer.begin(), offer.end(), bytes.begin()))
+      policy = ae::RequestPolicy::All{};
     client->cloud_connection().CallApi(ae::ApiCall{[&](auto& api, auto*) {
       api->SendMessage(message);
-    }});
+    }}, policy);
   }
 
   bool Open(std::string const& key) {

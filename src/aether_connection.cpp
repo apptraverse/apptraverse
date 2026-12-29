@@ -306,6 +306,9 @@ class AetherConnection {
       sdk->aether().Save();
       AetherLinkOptions options;
       options.cloud_relay_only = routing == AetherStreamRouting::CloudRelay;
+#if defined(APPTRAVERSE_LOCAL_AETHER_IDENTITY)
+      options.redundant_relay_delivery = options.cloud_relay_only;
+#endif
       // Only explicitly watched peers are sampled. The transport may be
       // opened before its presence provider is attached.
       options.use_presence = true;

@@ -112,6 +112,8 @@ void Application::UpdateRoom(Status status, std::string detail) {
 
 void Application::Apply(RoomUpdate const& event) {
   status_ = event.status;
+  if ((status_ == Status::local || status_ == Status::shared) && !event.detail.empty())
+    device_uid_ = event.detail;
   ProjectRoom(event.detail);
   NoteMaterializedChange();
 }
@@ -120,12 +122,15 @@ void Application::ProjectRoom(std::string const& detail) {
   auto text = sharing.messages.at(static_cast<unsigned>(status_))->Resolve(0);
   if (status_ == Status::confirmation) text += detail;
   sharing.status->control->Materialize(std::move(text), {}, true, true, true);
+  auto const show_uid = hosting_ && !device_uid_.empty();
+  sharing.identity->control->Materialize(show_uid ? device_uid_ : std::string{}, {},
+                                          show_uid, show_uid, true);
   for (auto const& presenter : sharing.buttons) {
     auto& button = static_cast<RoomButton&>(*presenter->button);
     button.MaterializeEnabled(CommandAvailable(button.command));
   }
   auto& address = *sharing.address->control;
-  auto value = status_ == Status::offered ? detail : address.text;
+  auto value = address.text;
   if (!hosting_ || ActiveRoom().is_valid() || status_ == Status::local) value.clear();
   address.Materialize(std::move(value), {}, CommandAvailable(Command::join), true, false);
 }
@@ -157,6 +162,10 @@ void Application::Prepare() {
   sharing.address.Load();
   sharing.address->control.Load();
   sharing.address->control->MaterializeAccessibleLabel(sharing.messages.at(0)->Resolve(language));
+  sharing.identity.Load();
+  sharing.identity->control.Load();
+  sharing.identity->control->MaterializeAccessibleLabel(
+      sharing.messages.at(static_cast<unsigned>(Status::device_uid))->Resolve(language));
   sharing.status.Load();
   sharing.status->control.Load();
   ConfigureSharing(false, false);

@@ -19,6 +19,10 @@ class ManagedHost : public ipc::IpcMultiplexer {
   }
   void SetReceiver(IByteLink::Receiver receive) { control->SetReceiver(std::move(receive)); }
   void Service(ConnectionTime) {}
+  std::optional<bool> VerifyParticipants(std::string const& peer, std::string const& target,
+                                         std::map<std::string, std::string> const& registrations) {
+    return registrations.contains(peer) && registrations.contains(target);
+  }
   void Send(std::string const& peer, Bytes const& bytes) { control->Send(peer, bytes); }
   bool Denied(std::string const& key) { return Status(key) == ipc::BindingStatus::Denied; }
   auto Transport(std::string const& key) { return Adapters(key).transport; }

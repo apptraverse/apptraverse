@@ -52,6 +52,14 @@ class Fixture:
         await self.turn()
         return [payload.decode()[4:] for key, to, payload in self.outgoing if not key and to == peer]
 
+    async def register(self, *peers):
+        for peer in peers:
+            await self.turn(b"E", self.endpoint.encode() + b"0 child " + peer.encode())
+
+    async def ready(self, peer, room):
+        await self.request(peer, "ready " + room[5:])
+        assert any(key and to == peer for key, to, _ in self.outgoing)
+
     async def stop(self):
         await self.turn(b"Q")
         await self.session.close()
@@ -70,14 +78,31 @@ async def run(f):
     a, b, c, d, e, g = [uid() for _ in range(6)]
     await f.start()
     assert await f.request(b, "join " + a) == ["denied"]
-    assert await f.request(a, "share") == ["shared"]
+    await f.register(a, b, c, d, e, g)
+    assert await f.request(b, "join " + b) == ["denied"]
     first, = await f.request(b, "join " + a)
     assert first.startswith("room ")
-    assert await f.request(a, "resume") == [first]
-    assert await f.request(c, "share") == ["shared"]
+    assert any(not key and to == a and payload == b"GC2 " + first.encode()
+               for key, to, payload in f.outgoing)
+    await f.ready(a, first)
+    await f.ready(b, first)
+    third, fourth = uid(), uid()
+    await f.register(third, fourth)
+    for peer, target in [(third, b), (fourth, a)]:
+        assert await f.request(peer, "join " + target) == [first]
+        await f.ready(peer, first)
+    key, = f.session.channels
+    participants = {a, b, third, fourth, first.split()[1]}
+    assert set(f.session.rules[key]) == participants
+    for receiver, senders in f.session.rules[key].items():
+        assert set(senders) == participants - {receiver}
+    print("PASS four members, one SharedNode and all five inbox rule sets")
     second, = await f.request(d, "join " + c)
     assert second.startswith("room ") and first.split()[1] != second.split()[1]
-    assert {frozenset(m) for m in f.session.channels.values()} == {frozenset((a, b)), frozenset((c, d))}
+    await f.ready(c, second)
+    await f.ready(d, second)
+    assert {frozenset(m) for m in f.session.channels.values()} == {
+        frozenset((a, b, third, fourth)), frozenset((c, d))}
     assert await f.request(d, "prepare-leave " + first[5:] + " 1") == ["denied"]
     await f.stop()
     await f.start()
@@ -90,8 +115,7 @@ async def run(f):
     left = "left " + address + " 24"
     assert await f.request(b, request) == [left]
     assert await f.request(b, request) == [left]
-    assert await f.request(b, "resume") == ["denied"]
-    assert await f.request(b, "share") == ["shared"]
+    assert await f.request(b, "resume") == ["idle"]
     assert await f.request(a, "resume") == [first]
     print("PASS leave, duplicate delivery and revocation")
     code = f.ticket(e, "test-profile")
@@ -99,12 +123,13 @@ async def run(f):
     assert await f.request(g, "login " + f.ticket(g, "test-profile", -1)) == ["denied"]
     room, = await f.request(e, "login " + code)
     assert room.startswith("room ")
+    await f.ready(e, room)
     assert await f.request(g, "login " + f.ticket(g, "test-profile")) == [room]
+    await f.ready(g, room)
     assert await f.request(e, "leave " + room[5:] + " 0 25") == ["left " + room[5:] + " 25"]
     assert await f.request(e, "login " + code) == ["denied"]
     await f.stop()
     print("PASS UID-bound one-use Accounts tickets and automatic room selection")
-
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:

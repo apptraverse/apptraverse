@@ -46,8 +46,7 @@ struct RoomAction {
   char const* text;
 };
 constexpr RoomAction room_actions[] = {
-    {Command::share, 107, "Share"},
-    {Command::join, 108, "Join"},
+    {Command::join, 108, "Connect"},
     {Command::google, 109, "Sign in with Google"},
     {Command::disconnect, 110, "Disconnect"}
 };
@@ -101,17 +100,18 @@ Application::ptr BuildGraph(ae::Domain& domain) {
     row.children.push_back(button);
   }
   root.children.push_back(row);
-  for (auto id : {105u, 106u}) {
+  for (auto id : {107u, 105u, 106u}) {
     ui::UiLayoutNode field;
     field.control_id = id;
     field.min_height = 30;
     root.children.push_back(field);
   }
-  for (auto first : {107u, 109u}) {
+  for (auto first : {108u, 110u}) {
     ui::UiLayoutNode pair;
     pair.flow = ui::UiLayoutFlow::kHorizontal;
     pair.gap = 8;
     for (auto id : {first, first + 1}) {
+      if (id > 110) continue;
       ui::UiLayoutNode button;
       button.control_id = id;
       button.grow = 1;
@@ -124,7 +124,7 @@ Application::ptr BuildGraph(ae::Domain& domain) {
   state->Bootstrap(layout, false, {});
   InitializeRuntimeNode(*state, *application);
   auto window = ui::UiDesktopWindow::ptr::Create(ae::CreateWith{domain});
-  window->BootstrapFrame(120, 80, 550, 330, ui::UiDesktopWindow::InitialPlacement::Explicit);
+  window->BootstrapFrame(120, 80, 550, 372, ui::UiDesktopWindow::InitialPlacement::Explicit);
   auto presenter = WindowPresenter::ptr::Create(ae::CreateWith{domain});
   ui::ComposePresentedWindow(window, presenter, English(*application, "Guest Counter"),
                              locale, state, device);
@@ -156,9 +156,11 @@ Application::ptr BuildGraph(ae::Domain& domain) {
   application->display = text(value.control_id, ui::UiTextControlKind::kLabel, "0");
   application->sharing.status = text(105, ui::UiTextControlKind::kLabel, "");
   application->sharing.address = text(106, ui::UiTextControlKind::kEdit, "");
-  for (auto label : {"Invitation UID", "Enter an invitation UID to join.", "Shared counter",
-                     "Connecting to the application service…", "Share this UID:",
-                     "Invitation unavailable.", "Service unavailable. Try again.",
+  application->sharing.identity = text(107, ui::UiTextControlKind::kEdit, "");
+  application->sharing.identity->control->read_only = true;
+  for (auto label : {"Peer UID", "Your UID is above. Enter a peer UID below.", "Shared counter",
+                     "Connecting to the application service…", "Your UID",
+                     "Cannot connect to this UID.", "Service unavailable. Try again.",
                      "Sign in in your browser.", "Confirm code in your browser: ",
                      "Sign-in failed.", "Enter a valid UID.", "Requesting to leave the shared counter…",
                      "Waiting for the shared counter…", "Sharing is unavailable.",

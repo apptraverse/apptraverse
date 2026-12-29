@@ -61,8 +61,6 @@ LinkAvailability Client::Availability(std::string const& endpoint) const {
 
 void Client::Request(Command command, std::string address) {
   switch (command) {
-    case Command::share:
-      return Queue("share");
     case Command::join:
       if (!ValidUid(address) || address == uid_) return app_.UpdateRoom(Status::invalid_uid);
       return Queue("join " + address);
@@ -142,6 +140,10 @@ void Client::Tick() {
     if (bound_) {
       retry_ = 0;
       link_->SetReceiver(std::move(receive));
+      // Recovery must not gate the device UID or a new Connect request.
+      if (request_ == "resume") app_.UpdateRoom(Status::local, uid_);
+      else if (app_.ActiveRoom().is_valid() && !app_.sharing.leave_intent)
+        app_.UpdateRoom(Status::shared, uid_);
     }
   }
   auto room = app_.ActiveRoom();
@@ -156,17 +158,16 @@ void Client::Tick() {
     Queue("login " + ticket);
   }
 #endif
-  if (request_.empty()) {
-    // The inviter can miss the one-time admission reply. Ask for existing
-    // membership without renewing the invitation or changing the local UI.
-    if (bound_ && !sync_ && now.monotonic_us < offer_expires_ &&
-        now.monotonic_us >= retry_) {
-      SendControl("resume");
-      retry_ = now.monotonic_us + 10000000;
+  if (request_.empty()) return;
+  // The worker may have committed the link already. Keep the receiver
+  // installed until SharedSync delivers the initial graph, even after a
+  // prolonged relay interruption.
+  const bool awaiting_graph = request_.starts_with("ready ");
+  if (now.monotonic_us >= deadline_ && !app_.sharing.leave_intent && !awaiting_graph) {
+    if (request_ == "resume" && bound_) {
+      request_.clear();
+      return;
     }
-    return;
-  }
-  if (now.monotonic_us >= deadline_ && !app_.sharing.leave_intent) {
     if (request_ == "resume" && !bound_) {
       // Registration can finish after the first service timeout. Resume
       // once the transport binds, even if no button has been pressed.
@@ -174,7 +175,6 @@ void Client::Tick() {
       app_.UpdateRoom(Status::unavailable);
       return;
     }
-    if (request_.starts_with("ready ")) sync_.reset();
     request_.clear();
     app_.UpdateRoom(Status::unavailable);
   } else if (bound_ && now.monotonic_us >= retry_) {
@@ -186,7 +186,8 @@ void Client::Tick() {
     }
 #endif
     SendControl(request_);
-    retry_ = now.monotonic_us + 1500000;
+    retry_ = now.monotonic_us + (awaiting_graph && now.monotonic_us >= deadline_
+                                     ? 5000000 : 1500000);
   }
 }
 
@@ -235,11 +236,7 @@ void Client::Receive(std::string const& from, Bytes const& data) {
   }
   if (data.size() > 128) return;
   std::string text(data.begin(), data.end());
-  if (text == "GC2 shared" && request_ == "share") {
-    request_.clear();
-    offer_expires_ = ReadConnectionTime().monotonic_us + 300000000;
-    app_.UpdateRoom(Status::offered, uid_);
-  } else if (text.starts_with("GC2 room ") && !sync_ && !app_.ActiveRoom().is_valid() &&
+  if (text.starts_with("GC2 room ") && !sync_ && !app_.ActiveRoom().is_valid() &&
              text.size() > 46 && text[45] == ' ') {
     auto host = text.substr(9, 36);
     if (!ValidUid(host)) return;
@@ -247,7 +244,6 @@ void Client::Receive(std::string const& from, Bytes const& data) {
     auto parsed = std::from_chars(text.data() + 46, text.data() + text.size(), id);
     if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !id) return;
     request_.clear();
-    offer_expires_ = 0;
     ConnectRoom(host, ae::ObjId{id}, false);
   } else if (request_.starts_with("prepare-leave ") &&
              text == "GC2 prepared " + leave_address_ + " " + std::to_string(leave_intent_)) {
@@ -269,7 +265,7 @@ void Client::Receive(std::string const& from, Bytes const& data) {
               !app_.sharing.leave_intent)) {
     auto resume = request_ == "resume";
     request_.clear();
-    app_.UpdateRoom(resume ? Status::local : Status::denied);
+    if (!resume) app_.UpdateRoom(Status::denied);
   }
 }
 }

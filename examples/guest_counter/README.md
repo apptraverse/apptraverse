@@ -49,8 +49,10 @@ Run `counter_local.exe` and then start the clients. The worker uses the C++ SDK
 directly, keeps the state and room profiles beside the service profile and
 requires exclusive use of that identity. Neither executable takes arguments.
 
-Share displays the device UID and opens a five-minute invitation. The other
-device enters that UID. Sign-in uses Accounts and a one-use device ticket.
+Each device shows its UID. Enter the UID of any member and press Connect.
+Both devices must belong to the application service. The service creates a
+room for the first pair and admits later devices to that same room.
+Sign-in uses Accounts and a one-use device ticket.
 The service assigns a separate SharedNode and UID to each room. On entry the
 room's initial state replaces the previous local value. Direct synchronization
 continues among available peers if the service stops. With Disconnect, clicks

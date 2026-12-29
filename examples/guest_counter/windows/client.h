@@ -36,7 +36,7 @@ class Client final : public IByteLink {
   std::unique_ptr<IConnectionTransport> link_;
   Receiver receiver_;
   std::unique_ptr<SharedSyncRuntime> sync_;
-  std::uint64_t next_progress_{}, retry_{}, deadline_{}, offer_expires_{};
+  std::uint64_t next_progress_{}, retry_{}, deadline_{};
   std::string leave_address_;
   std::uint64_t leave_intent_{};
   bool bound_{};

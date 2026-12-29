@@ -447,9 +447,11 @@ struct AetherByteLink::Impl {
   void Bind(Peer& peer, ae::P2pPortHandle handle) {
     BeginBinding(peer);
     if (IsRawService(peer.uid)) raw_services.Reset(UidText(peer.uid));
+    ae::RequestPolicy::Variant policy = ae::RequestPolicy::MainServer{};
+    if (options.cloud_relay_only && options.redundant_relay_delivery && !IsRawService(peer.uid))
+      policy = ae::RequestPolicy::All{};
     peer.raw = std::make_unique<ae::P2pStream>(context, client.Load(), peer.uid,
-                                               std::move(handle),
-                                               ae::RequestPolicy::MainServer{}, RoutePolicy());
+                                               std::move(handle), policy, RoutePolicy());
     Subscribe(peer);
   }
   void Bind(Peer& peer, ae::ByteIStream& stream) {

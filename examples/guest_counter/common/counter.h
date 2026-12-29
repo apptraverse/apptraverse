@@ -21,9 +21,9 @@ inline constexpr ae::ObjId::Type kJoinPrefab = 0x07C10005;
 inline constexpr ae::ObjId::Type kLeavePrefab = 0x07C10006;
 inline constexpr ae::ObjId::Type kStatusPrefab = 0x07C10007;
 enum class Operation : std::uint8_t { increment, decrement, reset };
-enum class Command : std::uint8_t { share, join, disconnect, google };
+enum class Command : std::uint8_t { join, disconnect, google };
 enum class Status : std::uint8_t {
-  invitation, local, shared, connecting, offered, denied, unavailable,
+  peer_uid, local, shared, connecting, device_uid, denied, unavailable,
   signing_in, confirmation, login_failed, invalid_uid, preparing, joining, disabled, leaving
 };
 class Change;
@@ -119,12 +119,12 @@ struct Prefabs {
 };
 
 struct SharingControls {
-  ui::UiTextControlPresenter::ptr address, status;
+  ui::UiTextControlPresenter::ptr address, status, identity;
   std::vector<ui::UiPushButtonPresenter::ptr> buttons;
   std::vector<ui::UiLocalizationString::ptr> messages;
   Counter::ptr retiring;
   std::uint64_t leave_intent{};
-  AE_REFLECT_MEMBERS(address, status, buttons, messages, retiring, leave_intent)
+  AE_REFLECT_MEMBERS(address, status, identity, buttons, messages, retiring, leave_intent)
 };
 
 class Application final : public NodeFor<Application> {
@@ -166,6 +166,7 @@ class Application final : public NodeFor<Application> {
  private:
   void ProjectRoom(std::string const& detail);
   bool hosting_{}, accounts_{};
+  std::string device_uid_;
   Status status_{Status::disabled};
 };
 

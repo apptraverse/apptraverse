@@ -85,6 +85,52 @@ void Sync(Host& server, Client& client, std::uint64_t start) {
   }
 }
 
+void GrowingRoom() {
+  Bytes state;
+  Host server{state};
+  std::map<std::string, std::unique_ptr<Client>> clients;
+  std::uint64_t now = 1000000;
+  auto step = [&] {
+    server.room.Tick({now, static_cast<std::int64_t>(now)});
+    for (auto& packet : server.channel->TakeOutput()) {
+      auto& client = *clients.at(packet.uid);
+      Require(client.channel->Submit(ipc::Packet{host, std::move(packet.bytes)}, [](bool) {}), "host frame");
+      client.link->Service({now, static_cast<std::int64_t>(now)});
+    }
+    for (auto& [uid, client] : clients) {
+      client->sync.Service(now);
+      for (auto& packet : client->channel->TakeOutput()) {
+        auto receiver = packet.uid == host ? server.channel : clients.at(packet.uid)->channel;
+        Require(receiver->Submit(ipc::Packet{uid, std::move(packet.bytes)}, [](bool) {}), "client frame");
+        auto& link = packet.uid == host ? server.room.Transport() : *clients.at(packet.uid)->link;
+        link.Service({now, static_cast<std::int64_t>(now)});
+      }
+    }
+    now += 1000000;
+  };
+  int value = 0;
+  for (auto uid : {"00000000-0000-4000-8000-000000000010",
+                   "00000000-0000-4000-8000-000000000011",
+                   "00000000-0000-4000-8000-000000000012",
+                   "00000000-0000-4000-8000-000000000013"}) {
+    auto& added = clients[uid] = std::make_unique<Client>(server.Id(), uid);
+    Require(server.room.Admit(uid), "add to existing room");
+    for (int tick = 0; tick < 10; ++tick) step();
+    for (auto& [id, client] : clients) {
+      Require(client->counter.is_loaded() && client->counter->value == value, "initial value");
+      Require(client->counter->links.size() == clients.size() + 1, "all links");
+      for (auto const& link : client->counter->links)
+        Require(link->endpoint_uid == host || clients.contains(link->endpoint_uid), "member UID");
+    }
+    added->Increment();
+    ++value;
+    for (int tick = 0; tick < 10; ++tick) step();
+    for (auto& [id, client] : clients)
+      Require(client->counter->value == value, "increment from latest member");
+  }
+  std::puts("PASS four clients joined sequentially, all links and increments");
+}
+
 void OfflinePairs() {
   Bytes state;
   Host server{state};
@@ -168,4 +214,5 @@ int main() {
   Require(restored.counter.is_loaded() && restored.counter->value == 2, "exactly once after restart");
   std::puts("PASS offline changes, duplicates, restart and rejoin");
   OfflinePairs();
+  GrowingRoom();
 }

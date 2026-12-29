@@ -29,10 +29,11 @@ struct Directory {
   std::uint64_t sequence{};
   std::map<std::string, Bytes> graphs;
   std::map<std::string, Member> members;
-  std::map<std::string, std::int64_t> invites;
+  // Keep the existing checkpoint layout. This slot stays empty.
+  std::map<std::string, std::int64_t> reserved;
   std::map<std::string, std::string> departures;
   std::map<std::string, std::string> registrations;
-  AE_REFLECT_MEMBERS(service, sequence, graphs, members, invites, departures, registrations)
+  AE_REFLECT_MEMBERS(service, sequence, graphs, members, reserved, departures, registrations)
 };
 
 inline bool Number(std::string_view value, std::uint64_t& number) {
@@ -51,6 +52,7 @@ class Worker {
           directory_.service != endpoint) return false;
     }
     directory_.service = endpoint;
+    directory_.reserved.clear();
     if (!mux_.StartControl()) return false;
     mux_.SetReceiver([this](auto const& peer, auto const& bytes) { Request(peer, bytes); });
     return true;
@@ -58,11 +60,20 @@ class Worker {
 
   bool Tick() {
     now_ = ReadConnectionTime();
-    std::erase_if(directory_.invites, [&](auto const& invite) {
-      return invite.second <= now_.utc_us;
-    });
     if (login_) FinishLogin();
     mux_.Service(now_);
+    for (auto it = joining_.begin(); it != joining_.end();) {
+      auto const& [peer, pending] = *it;
+      auto const& [target, deadline] = pending;
+      auto valid = mux_.VerifyParticipants(peer, target, directory_.registrations);
+      if (!valid && now_.monotonic_us < deadline) {
+        ++it;
+        continue;
+      }
+      if (valid.value_or(false)) Join(peer, target, {});
+      else Reply(peer, "denied");
+      it = joining_.erase(it);
+    }
     for (auto& [key, graph] : directory_.graphs) {
       if (!mux_.Open(key)) return false;
       auto* room = Replica(key);
@@ -165,7 +176,6 @@ class Worker {
       }
       if (member.active && member.intent && room.Leave(peer, member.through)) {
         member.detached = true;
-        directory_.invites.erase(peer);
         SetRoom(key);
       }
       ++it;
@@ -185,14 +195,13 @@ class Worker {
     auto& members = directory_.members;
     if (members.contains(peer)) return;
     auto existing = members.find(target);
-    if (existing != members.end() && existing->second.intent) return Reply(peer, "denied");
+    if (existing != members.end() && (existing->second.intent || existing->second.detached))
+      return Reply(peer, "denied");
     if (existing == members.end() && directory_.graphs.size() >= 64) return Reply(peer, "denied");
     auto key = existing == members.end() ? NewRoom() : existing->second.key;
     if (Peers(key).size() >= 64) return Reply(peer, "denied");
     if (!target.empty()) members.try_emplace(target, Member{key});
     members.emplace(peer, Member{key, profile});
-    directory_.invites.erase(peer);
-    directory_.invites.erase(target);
   }
 
   void FinishLogin() {
@@ -256,12 +265,15 @@ class Worker {
       }
       return;
     }
-    if (op == "share" && fields.size() == 1) {
-      directory_.invites[peer] = now_.utc_us + 300000000;
-      return Reply(peer, "shared");
+    if (op == "join" && fields.size() == 2) {
+      auto const& target = fields[1];
+      if (!ValidUid(target) || target == peer || target == directory_.service)
+        return Reply(peer, "denied");
+      for (auto const& [key, room] : rooms_)
+        if (room->Transport().EndpointId() == target) return Reply(peer, "denied");
+      joining_.try_emplace(peer, target, now_.monotonic_us + 8000000);
+      return;
     }
-    if (op == "join" && fields.size() == 2 && fields[1] != peer &&
-        directory_.invites.contains(fields[1])) return Join(peer, fields[1], {});
     if (op == "login" && fields.size() == 2 && fields[1].size() == 64 && !login_) {
       login_.emplace(peer, fields[1]);
       return FinishLogin();
@@ -273,6 +285,7 @@ class Worker {
   Directory directory_;
   std::map<std::string, std::unique_ptr<Room>> rooms_;
   std::set<std::string> ready_;
+  std::map<std::string, std::pair<std::string, std::uint64_t>> joining_;
   std::map<std::string, std::uint64_t> next_offer_;
   ConnectionTime now_{};
   std::optional<std::pair<std::string, std::string>> login_;

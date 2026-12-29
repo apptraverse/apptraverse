@@ -24,6 +24,9 @@ namespace apptraverse {
 struct AetherLinkOptions {
   // Use the SDK's cloud route for default peer message streams.
   bool cloud_relay_only{false};
+  // Selected WORKs may have different receive windows. Use redundant relay
+  // delivery only for applications with durable, deduplicated packets.
+  bool redundant_relay_delivery{false};
   // Optional binary service endpoint; bypasses SharedNode fragmentation. TCP only.
   std::string raw_service_uid;
   // Disabled by default: send without availability observations and let the

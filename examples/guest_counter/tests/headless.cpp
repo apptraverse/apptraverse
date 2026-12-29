@@ -69,7 +69,7 @@ void Exercise(Supply& supply, ae::RamDomainStorage& user, ae::RamDomainStorage& 
   click(2, 0);
   click(1, 1);
   Check(app->counter->journal.size() == 5, "journal size");
-  Check(!app->CommandAvailable(Command::share), "local profile has no sharing");
+  Check(!app->CommandAvailable(Command::join), "local profile has no sharing");
   ae::DomainGraph save{&domain};
   Check(save.SaveRoot(app.cached(), app.id()).IsOk(), "USER");
   Check(save.SaveRoot(device.cached(), device.id()).IsOk(), "LOCAL");
@@ -118,7 +118,7 @@ class TestTransport final : public IConnectionTransport {
   }
 };
 
-void RecoverInvitation(Supply& supply) {
+void ConnectByUid(Supply& supply) {
   ae::RamDomainStorage user, local;
   auto& backing = supply.backing;
   ClientLocalDomainStorage routed{user, local, backing, CollectClientLocalRoots(backing)};
@@ -132,20 +132,19 @@ void RecoverInvitation(Supply& supply) {
   auto& mock = *transport;
   Client client{runtime, *model, backing, std::move(transport), kServiceUid, [] { return true; }};
   client.Tick();
-  mock.Reply("GC2 denied");
-  model->Request(Command::share);
-  client.Tick();
-  Check(mock.sent == "GC2 share", "open invitation");
-  mock.Reply("GC2 shared");
+  Check(model->sharing.identity->control->text == kDeviceUid, "own UID shown without sharing");
+  mock.Reply("GC2 idle");
+  Check(model->sharing.address->control->text.empty(), "separate peer input");
   mock.online = false;
   client.Tick();
   model->ChangeValue(Operation::increment);
   mock.online = true;
   client.Tick();
-  Check(mock.sent == "GC2 resume", "recover admission after a missed reply");
-  mock.Reply("GC2 denied");
-  Check(model->sharing.address->control->text == kDeviceUid && model->counter->value == 1,
-        "pending invitation and local clicks survive a negative lookup");
+  Check(mock.sent == "GC2 resume" && model->counter->value == 1, "local input during reconnect");
+  model->sharing.address->control->text = kRoomUid;
+  model->Request(Command::join);
+  client.Tick();
+  Check(mock.sent == std::string("GC2 join ") + kRoomUid, "direct connect by peer UID");
   mock.Reply(std::string("GC2 room ") + kRoomUid + " 42");
   Check(!model->CommandAvailable(Command::join), "recovered admission starts initial sync");
   mock.Reply(std::string("GC2 room ") + kRoomUid + " 42");
@@ -317,7 +316,7 @@ int main() {
   Exercise(supply, user, other_local, 1, 1500, false);
 #if GUEST_COUNTER_HOSTING
   Replication(supply);
-  RecoverInvitation(supply);
+  ConnectByUid(supply);
   LeaveAndRestart(supply);
   std::puts("PASS: admission, delivery, removal");
 #endif
