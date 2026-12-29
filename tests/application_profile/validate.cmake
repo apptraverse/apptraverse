@@ -29,6 +29,7 @@ check(zero_uid "${hosting}\nset(AT_APPLICATION_SERVICE_UID 00000000-0000-0000-00
 check(bad_uid "${hosting}\nset(AT_APPLICATION_SERVICE_UID 01234567-1234-1234-1234-123456789ab-)" "nonzero")
 check(unused_uid "set(AT_APPLICATION_SERVICE_UID ${uid})" "requires AT_HOSTING")
 check(bad_bool "set(AT_SHARED_NODE yes)" "must be ON or OFF")
+check(bad_application_id "set(AT_APPLICATION_ID \"guest/counter\")" "Invalid AT_APPLICATION_ID")
 check(unknown "set(AT_HOSTNG ON)" "Unknown application profile field")
 check(unavailable "set(AT_TELEMETRY_USER ON)" "unavailable")
 check(accounts_missing "set(AT_ACCOUNTS ON)" "AT_ACCOUNTS_SERVICE_UID")

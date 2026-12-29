@@ -23,7 +23,7 @@ function(apptraverse_application_profile file)
   set(switches AT_SHARED_NODE AT_HOSTING AT_ACCOUNTS AT_SNAPSHOTS)
   set(disabled AT_PUSH AT_OFFLINE_MAILBOX AT_RENDEZVOUS
     AT_TELEMETRY_AETHER AT_TELEMETRY_APPTRAVERSE AT_TELEMETRY_USER)
-  set(addresses AT_APPLICATION_SERVICE_UID AT_ACCOUNTS_SERVICE_UID AT_ACCOUNTS_URL
+  set(addresses AT_APPLICATION_ID AT_APPLICATION_SERVICE_UID AT_ACCOUNTS_SERVICE_UID AT_ACCOUNTS_URL
     AT_DISTRIBUTION_PROVIDER_UID AT_SNAPSHOTS_SERVICE_UID)
   set(fields ${switches} ${disabled} ${addresses} AT_DISTRIBUTION)
   foreach(field IN LISTS switches disabled)
@@ -50,6 +50,12 @@ function(apptraverse_application_profile file)
     endif()
   endforeach()
 
+  if(NOT AT_APPLICATION_ID STREQUAL "")
+    string(LENGTH "${AT_APPLICATION_ID}" length)
+    if(length GREATER 48 OR NOT AT_APPLICATION_ID MATCHES "^[a-z][a-z0-9-]*$")
+      message(FATAL_ERROR "Invalid AT_APPLICATION_ID")
+    endif()
+  endif()
   if(AT_HOSTING AND NOT AT_SHARED_NODE)
     message(FATAL_ERROR "AT_HOSTING requires AT_SHARED_NODE")
   endif()

@@ -10,6 +10,7 @@ static_assert(kSharedNode);
 #error Hosting must link the shared transport
 #endif
 static_assert(kAether && kHosting && kAccounts && kSnapshots);
+static_assert(string_view{kApplicationId} == "guest-counter");
 static_assert(kUpdateLab && kUpdateExecutable && kDistribution == Distribution::data_and_exe);
 static_assert(string_view{kApplicationServiceUid} == "01234567-abcd-1234-9876-abcdef012345");
 static_assert(string_view{kAccountsUrl} == "https://accounts.example");
@@ -20,6 +21,7 @@ static_assert(string_view{kDistributionProviderUid} == "aaaaaaaa-bbbb-cccc-dddd-
 #error Local profile must link only the local shared node
 #endif
 static_assert(!kAether && !kHosting && !kAccounts && !kSnapshots);
+static_assert(!*kApplicationId);
 static_assert(!kUpdateLab && !kUpdateExecutable && kDistribution == Distribution::off);
 static_assert(!*kApplicationServiceUid && !*kAccountsUrl && !*kSnapshotsServiceUid && !*kDistributionProviderUid);
 #endif

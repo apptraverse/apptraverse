@@ -20,6 +20,7 @@ inline constexpr bool kUpdateLab = AT_UPDATE_LAB;
 inline constexpr bool kUpdateExecutable = AT_UPDATE_EXECUTABLE;
 inline constexpr Distribution kDistribution = Distribution::@AT_DISTRIBUTION@;
 
+inline constexpr char kApplicationId[] = "@AT_APPLICATION_ID@";
 inline constexpr char kApplicationServiceUid[] = "@AT_APPLICATION_SERVICE_UID@";
 inline constexpr char kAccountsUrl[] = "@AT_ACCOUNTS_URL@";
 inline constexpr char kAccountsServiceUid[] = "@AT_ACCOUNTS_SERVICE_UID@";

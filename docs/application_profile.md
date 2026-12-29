@@ -18,6 +18,9 @@ for selecting application adapter sources. All switches default to `OFF` and
 distribution defaults to `off`. See the two fixtures in
 [tests/application_profile](../tests/application_profile).
 
+- `AT_APPLICATION_ID` is an optional public application name (up to 48 lowercase
+  letters, digits and hyphens, starting with a letter). It is exposed as
+  `apptraverse::profile::kApplicationId` for service requests.
 - `AT_SHARED_NODE` selects local SharedNode. `AT_HOSTING` requires SharedNode
   and `AT_APPLICATION_SERVICE_UID`. The networked profile selects TCP Relay
   with Sodium. A local SharedNode requires no network SDK.
