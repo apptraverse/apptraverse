@@ -1,6 +1,8 @@
 #include "apptraverse/managed_ipc.h"
 
 #include <array>
+#include <algorithm>
+#include <set>
 #include <utility>
 
 namespace apptraverse::managed {
@@ -71,7 +73,7 @@ ReadResult ReadCommand(std::FILE& input, Command& command) {
 
   char type{};
   if (!Read(input, &type, 1)) return ReadResult::Invalid;
-  Command candidate{static_cast<Operation>(type), {}};
+  Command candidate{static_cast<Operation>(type), {}, {}};
   switch (candidate.operation) {
     case Operation::Initialize:
     case Operation::Deliver: {
@@ -205,6 +207,207 @@ ConnectionAdapters MakeIpcAdapters(std::string endpoint, std::shared_ptr<IpcChan
   if (!ValidUid(endpoint) || !channel) return {};
   return {std::make_unique<IpcTransport>(std::move(endpoint), std::move(channel)),
           std::make_unique<UnknownPresence>()};
+}
+
+namespace {
+constexpr std::size_t kMaxChannels = 64;
+constexpr std::size_t kMaxPeers = 64;
+constexpr std::size_t kMaxCode = 4096;
+constexpr std::size_t kMaxProfile = 256;
+const std::string kServiceKey(kUidSize, '0');
+
+// Consume exactly one bounded host frame. Do not read into the next exchange
+// when a truncated control record declares more peers than it contains.
+class Control {
+ public:
+  explicit Control(std::FILE& file) : file_(file) {}
+  bool Begin() {
+    std::array<std::uint8_t, 4> size{};
+    if (!managed::Read(file_, size.data(), size.size())) return false;
+    remaining_ = DecodeSize(size);
+    return remaining_ <= kMaxFrame && Byte() == 'B';
+  }
+  int Byte() {
+    if (!remaining_) return -1;
+    --remaining_;
+    return std::fgetc(&file_);
+  }
+  bool String(std::string& value, std::size_t size) {
+    if (remaining_ < size) return false;
+    remaining_ -= size;
+    value.resize(size);
+    return managed::Read(file_, value.data(), size);
+  }
+  bool Packet(std::vector<std::uint8_t>& value) {
+    if (!remaining_ || remaining_ > kMaxPacket) return false;
+    value.resize(remaining_);
+    remaining_ = 0;
+    return managed::Read(file_, value.data(), value.size());
+  }
+  bool Done() const { return remaining_ == 0; }
+
+ private:
+  std::FILE& file_;
+  std::size_t remaining_{};
+};
+}  // namespace
+
+std::shared_ptr<IpcChannel> IpcMultiplexer::Open(std::string const& key) {
+  if (!initialized_ || (!key.empty() && !ValidUid(key))) return {};
+  if (!bindings_.contains(key) && bindings_.size() > kMaxChannels) return {};
+  return bindings_[key].channel;
+}
+
+std::string IpcMultiplexer::Endpoint(std::string const& key) const {
+  auto const it = bindings_.find(key);
+  return it == bindings_.end() ? std::string{} : it->second.endpoint;
+}
+
+ConnectionAdapters IpcMultiplexer::Adapters(std::string const& key) {
+  return MakeIpcAdapters(Endpoint(key), Open(key));
+}
+
+BindingStatus IpcMultiplexer::Status(std::string const& key) const {
+  auto const it = bindings_.find(key);
+  return it == bindings_.end() ? BindingStatus::Pending : it->second.status;
+}
+
+bool IpcMultiplexer::SetPeers(std::string const& key, std::vector<std::string> peers) {
+  if (key.empty() || peers.size() > kMaxPeers ||
+      !std::all_of(peers.begin(), peers.end(), ValidUid) || !Open(key)) return false;
+  std::sort(peers.begin(), peers.end());
+  if (std::adjacent_find(peers.begin(), peers.end()) != peers.end()) return false;
+  auto& binding = bindings_.at(key);
+  if (binding.peers != peers) {
+    binding.peers = std::move(peers);
+    binding.status = BindingStatus::Pending;
+  }
+  return binding.status == BindingStatus::Ready;
+}
+
+std::optional<std::string> IpcMultiplexer::Account(std::string const& peer,
+                                                    std::string const& code) {
+  if (!outstanding_ || code.empty() || code.size() > kMaxCode) return std::string{};
+  if (account_peer_ == peer && account_code_ == code) {
+    if (!profile_) return std::nullopt;
+    account_peer_.clear();
+    account_code_.clear();
+    return std::exchange(profile_, std::nullopt);
+  }
+  if (peer != service_peer_ || !account_peer_.empty()) return std::string{};
+  account_peer_ = peer;
+  account_code_ = code;
+  service_peer_.clear();
+  return std::nullopt;
+}
+
+ReadResult IpcMultiplexer::Read(std::FILE& input, Command& command) {
+  if (outstanding_) return ReadResult::Invalid;
+  if (!initialized_) {
+    auto const result = ReadCommand(input, command);
+    if (result != ReadResult::Command) return result;
+    if (command.operation != Operation::Initialize) return ReadResult::Invalid;
+    initialized_ = outstanding_ = true;
+    auto& root = bindings_[""];
+    root.endpoint = command.data.uid;
+    root.status = BindingStatus::Ready;
+    return result;
+  }
+  Control frame{input};
+  if (!frame.Begin()) return ReadResult::Invalid;
+  auto const count = frame.Byte();
+  if (count < 0 || static_cast<std::size_t>(count) != bindings_.size() - 1)
+    return ReadResult::Invalid;
+  std::set<std::string> keys;
+  std::set<std::string> identities{Endpoint("")};
+  for (int i = 0; i < count; ++i) {
+    std::string key, endpoint;
+    if (!frame.String(key, kUidSize) || key.empty() || !bindings_.contains(key) ||
+        !keys.insert(key).second || !frame.String(endpoint, kUidSize))
+      return ReadResult::Invalid;
+    auto& binding = bindings_.at(key);
+    if (endpoint == kServiceKey) endpoint.clear();
+    if ((!binding.endpoint.empty() && endpoint != binding.endpoint) ||
+        (!endpoint.empty() && (!ValidUid(endpoint) || !identities.insert(endpoint).second)))
+      return ReadResult::Invalid;
+    binding.endpoint = std::move(endpoint);
+    switch (frame.Byte()) {
+      case 'P': binding.status = BindingStatus::Pending; break;
+      case 'D': binding.status = BindingStatus::Denied; break;
+      case 'R':
+        if (binding.endpoint.empty()) return ReadResult::Invalid;
+        binding.status = BindingStatus::Ready;
+        break;
+      default: return ReadResult::Invalid;
+    }
+  }
+  auto const account = frame.Byte();
+  if (account != (!account_peer_.empty() && !profile_)) return ReadResult::Invalid;
+  if (account) {
+    auto const lo = frame.Byte();
+    auto const hi = frame.Byte();
+    if (lo < 0 || hi < 0) return ReadResult::Invalid;
+    auto const length = static_cast<std::size_t>(lo + hi * 256);
+    if (length > kMaxProfile || !frame.String(profile_.emplace(), length))
+      return ReadResult::Invalid;
+  }
+  Command next;
+  next.operation = static_cast<Operation>(frame.Byte());
+  service_peer_.clear();
+  if (next.operation == Operation::Deliver) {
+    if (!frame.String(next.channel, kUidSize)) return ReadResult::Invalid;
+    if (next.channel == kServiceKey) next.channel.clear();
+    if (Endpoint(next.channel).empty() || !frame.String(next.data.uid, kUidSize) ||
+        !ValidUid(next.data.uid) || !frame.Packet(next.data.bytes))
+      return ReadResult::Invalid;
+    if (next.channel.empty()) service_peer_ = next.data.uid;
+  } else if (next.operation != Operation::Tick && next.operation != Operation::Stop) {
+    return ReadResult::Invalid;
+  }
+  if (!frame.Done()) return ReadResult::Invalid;
+  outstanding_ = true;
+  command = std::move(next);
+  return ReadResult::Command;
+}
+
+bool IpcMultiplexer::WriteCheckpoint(std::FILE& output, bool ready,
+                                     std::vector<std::uint8_t> const& state) {
+  if (!outstanding_ || state.size() > kMaxState) return false;
+  std::size_t size = kCheckpointHeader + state.size() + 2;
+  bool const account = !account_peer_.empty() && !profile_;
+  if (account) size += kUidSize + 4 + account_code_.size();
+  std::vector<std::pair<std::string, Packet>> outgoing;
+  for (auto& [key, binding] : bindings_) {
+    if (!key.empty()) size += kUidSize + 1 + binding.peers.size() * kUidSize;
+    if (ready) continue;
+    for (auto& packet : binding.channel->TakeOutput()) {
+      size += kUidSize + kPacketHeader + packet.bytes.size();
+      outgoing.emplace_back(key, std::move(packet));
+    }
+  }
+  if (size > kMaxFrame || outgoing.size() > kMaxOutputRecords ||
+      !WriteSize(output, size) || std::fputc(ready ? 'M' : 'N', &output) == EOF ||
+      !WriteSize(output, state.size()) || !Write(output, state.data(), state.size()) ||
+      std::fputc(static_cast<int>(bindings_.size() - 1), &output) == EOF) return false;
+  for (auto const& [key, binding] : bindings_) {
+    if (key.empty()) continue;
+    if (!Write(output, key.data(), kUidSize) ||
+        std::fputc(static_cast<int>(binding.peers.size()), &output) == EOF) return false;
+    for (auto const& peer : binding.peers)
+      if (!Write(output, peer.data(), kUidSize)) return false;
+  }
+  if (std::fputc(account, &output) == EOF) return false;
+  if (account && (!Write(output, account_peer_.data(), kUidSize) ||
+                  !WriteSize(output, account_code_.size()) ||
+                  !Write(output, account_code_.data(), account_code_.size()))) return false;
+  for (auto const& [key, packet] : outgoing) {
+    auto const& route = key.empty() ? kServiceKey : key;
+    if (!Write(output, route.data(), kUidSize) || !Write(output, packet.uid.data(), kUidSize) ||
+        !WriteSize(output, packet.bytes.size()) ||
+        !Write(output, packet.bytes.data(), packet.bytes.size())) return false;
+  }
+  outstanding_ = false;
+  return std::fflush(&output) == 0;
 }
 
 }  // namespace apptraverse::managed

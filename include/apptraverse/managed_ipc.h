@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -33,6 +34,7 @@ struct Packet {
 struct Command {
   Operation operation{};
   Packet data;
+  std::string channel;
 };
 
 bool ValidUid(std::string_view uid);
@@ -74,6 +76,39 @@ class IpcChannel {
 // Services the existing IByteLink receiver on the model worker and supplies
 // unknown peer availability. No Æthernet SDK or identity storage is required.
 ConnectionAdapters MakeIpcAdapters(std::string endpoint, std::shared_ptr<IpcChannel> channel);
+
+// One multiplexer per worker, used on its IPC thread. The empty channel is
+// the service identity assigned in I. All other keys are stable room UUIDs.
+enum class BindingStatus { Pending, Ready, Denied };
+
+class IpcMultiplexer {
+ public:
+  ReadResult Read(std::FILE& input, Command& command);
+  std::shared_ptr<IpcChannel> Open(std::string const& key);
+  std::string Endpoint(std::string const& key) const;
+  ConnectionAdapters Adapters(std::string const& key);
+  BindingStatus Status(std::string const& key) const;
+  // Returns true only when the host confirms this exact membership.
+  bool SetPeers(std::string const& key, std::vector<std::string> peers);
+  // Called on a service delivery. Pending, rejected and verified respectively.
+  std::optional<std::string> Account(std::string const& peer, std::string const& code);
+  bool WriteCheckpoint(std::FILE& output, bool ready, std::vector<std::uint8_t> const& state);
+
+ private:
+  struct Binding {
+    std::shared_ptr<IpcChannel> channel = std::make_shared<IpcChannel>();
+    std::string endpoint;
+    std::vector<std::string> peers;
+    BindingStatus status = BindingStatus::Pending;
+  };
+  std::map<std::string, Binding> bindings_;
+  std::string account_peer_;
+  std::string account_code_;
+  std::optional<std::string> profile_;
+  std::string service_peer_;
+  bool initialized_{};
+  bool outstanding_{};
+};
 
 }  // namespace apptraverse::managed
 
