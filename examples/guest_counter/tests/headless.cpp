@@ -148,6 +148,10 @@ void RecoverInvitation(Supply& supply) {
         "pending invitation and local clicks survive a negative lookup");
   mock.Reply(std::string("GC2 room ") + kRoomUid + " 42");
   Check(!model->CommandAvailable(Command::join), "recovered admission starts initial sync");
+  mock.Reply(std::string("GC2 room ") + kRoomUid + " 42");
+  client.Tick();
+  Check(mock.sent == std::string("GC2 ready ") + kRoomUid + " 42",
+        "announce readiness after binding the initial state receiver");
 }
 
 void LeaveAndRestart(Supply& supply) {

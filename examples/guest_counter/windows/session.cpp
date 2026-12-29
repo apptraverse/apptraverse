@@ -51,7 +51,9 @@ int RunSession(DesktopProfileDirectories const& profile, ApplicationModelRuntime
     auto service = apptraverse::profile::kApplicationServiceUid;
     auto connection = OpenAetherConnection(profile.local / "aether", "Guest Counter", {},
         false, true, {}, service, {}, AetherStreamRouting::CloudRelay);
-    client = std::make_unique<Client>(runtime, app, backing, MakeDirectAetherTransport(connection),
+    auto transport = apptraverse::profile::kLocalWorker
+        ? MakeAetherServiceTransport(connection) : MakeDirectAetherTransport(connection);
+    client = std::make_unique<Client>(runtime, app, backing, std::move(transport),
         service, [&] { return persist(app) == 0; }, [connection, service](std::string_view command) {
           return SendAetherServiceMessage(*connection, service, command, [](bool) {});
         });

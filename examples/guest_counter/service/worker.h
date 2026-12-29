@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -150,9 +151,17 @@ class Worker {
         it = directory_.members.erase(it);
         continue;
       }
-      if (!member.active && room.Admit(peer)) {
-        member.active = true;
-        Reply(peer, "room " + room.Address());
+      if (!member.active) {
+        if (ready_.contains(peer)) {
+          if (room.Admit(peer)) {
+            member.active = true;
+            ready_.erase(peer);
+            next_offer_.erase(peer);
+          }
+        } else if (now_.monotonic_us >= next_offer_[peer]) {
+          Reply(peer, "room " + room.Address());
+          next_offer_[peer] = now_.monotonic_us + 1000000;
+        }
       }
       if (member.active && member.intent && room.Leave(peer, member.through)) {
         member.detached = true;
@@ -210,6 +219,14 @@ class Worker {
     if (fields.empty()) return;
     auto const& op = fields[0];
     auto current = directory_.members.find(peer);
+    if (op == "ready") {
+      if (fields.size() != 3 || current == directory_.members.end()) return;
+      auto const& member = current->second;
+      if (member.active || member.detached || member.intent) return;
+      auto* room = Replica(member.key);
+      if (room && room->Address() == fields[1] + " " + fields[2]) ready_.insert(peer);
+      return;
+    }
     if (op == "prepare-leave" || op == "leave") {
       bool prepare = op == "prepare-leave";
       std::uint64_t intent{}, through{};
@@ -249,12 +266,14 @@ class Worker {
       login_.emplace(peer, fields[1]);
       return FinishLogin();
     }
-    Reply(peer, "denied");
+    Reply(peer, op == "resume" ? "idle" : "denied");
   }
 
   Host mux_;
   Directory directory_;
   std::map<std::string, std::unique_ptr<Room>> rooms_;
+  std::set<std::string> ready_;
+  std::map<std::string, std::uint64_t> next_offer_;
   ConnectionTime now_{};
   std::optional<std::pair<std::string, std::string>> login_;
 };

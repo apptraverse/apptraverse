@@ -61,6 +61,9 @@ std::unique_ptr<IConnectionTransport> MakeAetherTransport(
 // Infrastructure services use the original link to avoid recursive mailboxes.
 std::unique_ptr<IConnectionTransport> MakeDirectAetherTransport(
     std::shared_ptr<AetherConnection>);
+// Use native cloud messages for the service channel and streams for room data.
+std::unique_ptr<IConnectionTransport> MakeAetherServiceTransport(
+    std::shared_ptr<AetherConnection>);
 // One outstanding native cloud message per connection, without P2P stream framing.
 // Completion reports the local write, not a delivery receipt.
 bool SendAetherServiceMessage(AetherConnection&, std::string_view destination,

@@ -10,6 +10,8 @@
 #include "aether/ae_actions/select_client.h"
 #include "aether/aether_app.h"
 #include "aether/cloud_connections/cloud_server_connection.h"
+#include "aether/cloud_connections/cloud_subscription.h"
+#include "aether/work_cloud_api/client_api/client_api_safe.h"
 #include "aether/config.h"
 #include "aether/crypto.h"
 #include "aether/global_ids.h"
@@ -114,6 +116,9 @@ class AetherConnection {
   NetworkObservation network;
   std::string endpoint;
   std::uint64_t started{0}, serviced{0};
+#if defined(APPTRAVERSE_LOCAL_AETHER_IDENTITY)
+  std::uint64_t next_window_{};
+#endif
   struct Confirmation {
     std::uint64_t monotonic{0};
     std::int64_t utc{0};
@@ -323,6 +328,18 @@ class AetherConnection {
             ae::AeContext{*sdk}, client, telemetry_keeper_uid);
     }
     if (link) link->Service(serviced);
+#if defined(APPTRAVERSE_LOCAL_AETHER_IDENTITY)
+    // A reply can arrive on any selected WORK, including one that has not
+    // acknowledged a ping yet. Keep the receive promise open on each relay.
+    if (Phase() != TransportPhase::Connected) {
+      next_window_ = 0;
+    } else if (time.monotonic_us >= next_window_) {
+      client->cloud_connection().CallApi(ae::ApiCall{[](auto& api, auto*) {
+        api->SetReceiveWindow(0, 60000);
+      }}, ae::RequestPolicy::All{});
+      next_window_ = time.monotonic_us + 10000000;
+    }
+#endif
     if (telemetry) (void)telemetry->Tick();
   }
   TransportPhase Phase() const {
@@ -382,10 +399,15 @@ class AetherConnection {
 namespace {
 class Transport final : public IConnectionTransport {
   std::shared_ptr<AetherConnection> connection_;
+  bool native_service_{};
+  ae::Uid service_uid_{};
+  std::string service_id_;
+  Receiver service_receiver_;
+  ae::CloudEventListener service_messages_;
 
  public:
-  explicit Transport(std::shared_ptr<AetherConnection> c)
-      : connection_{std::move(c)} {}
+  explicit Transport(std::shared_ptr<AetherConnection> c, bool native_service = false)
+      : connection_{std::move(c)}, native_service_{native_service} {}
   void Service(ConnectionTime t) override { connection_->Service(t); }
   void NetworkChanged(NetworkObservation n) override {
     connection_->NetworkChanged(n);
@@ -402,6 +424,23 @@ class Transport final : public IConnectionTransport {
   bool ConfigureRawService(std::string const& id, Receiver receiver,
                            std::function<void()> reset) override {
     if (!Ready()) return false;
+    if (native_service_) {
+      if (id.size() != 36 || !receiver) return false;
+      auto uid = ae::Uid::FromString(ae::UidString{id});
+      if (uid.empty() || uid == connection_->client->uid() || ae::Format("{}", uid) != id ||
+          (connection_->allow_peer && !connection_->allow_peer(id))) return false;
+      service_uid_ = uid;
+      service_id_ = id;
+      service_receiver_ = std::move(receiver);
+      service_messages_ = ae::CloudEventListener{ae::ApiEventSubscriber{
+          [this](ae::ClientApiSafe& api, auto*) {
+            return api.send_message_event().Subscribe([this](ae::AeMessage const& message) {
+              if (message.uid == service_uid_ && !message.data.empty() && message.data.size() <= 512)
+                service_receiver_(service_id_, message.data);
+            });
+          }}, connection_->client->cloud_connection(), ae::RequestPolicy::All{}};
+      return true;
+    }
     return connection_->link->ConfigureRawService(id,std::move(receiver),std::move(reset));
   }
   void SetReceiver(Receiver r) override {
@@ -409,6 +448,15 @@ class Transport final : public IConnectionTransport {
   }
   bool Send(std::string const& id,
             std::vector<std::uint8_t> const& data) override {
+    if (native_service_ && id == service_id_) {
+      if (connection_->Phase() != TransportPhase::Connected || data.empty() || data.size() > 512)
+        return false;
+      ae::AeMessage message{service_uid_, data};
+      connection_->client->cloud_connection().CallApi(ae::ApiCall{[&](auto& api, auto*) {
+        api->SendMessage(message);
+      }});
+      return true;
+    }
     return Ready() && connection_->link->Send(id, data);
   }
   LinkAvailability Availability(std::string const&) const override {
@@ -636,6 +684,10 @@ bool CheckAetherWorkParents(AetherConnection& c, AetherWorkMap const& works,
 std::unique_ptr<IConnectionTransport> MakeDirectAetherTransport(
     std::shared_ptr<AetherConnection> c) {
   return std::make_unique<Transport>(std::move(c));
+}
+std::unique_ptr<IConnectionTransport> MakeAetherServiceTransport(
+    std::shared_ptr<AetherConnection> c) {
+  return std::make_unique<Transport>(std::move(c), true);
 }
 ae::Client* NativeAetherClient(AetherConnection& connection) {
   if (!connection.client || !connection.link) return nullptr;

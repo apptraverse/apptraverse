@@ -16,6 +16,7 @@
 #include <thread>
 #ifdef _WIN32
 #include <windows.h>
+#undef SendMessage
 #else
 #include <fcntl.h>
 #include <sys/file.h>
@@ -111,14 +112,7 @@ class LocalService {
   void SetReceiver(IByteLink::Receiver handler) { receiver = std::move(handler); }
   void Service(ConnectionTime time) {
     control->Service(time);
-    auto now = Clock::now();
     if (control->Phase() != TransportPhase::Connected) return;
-    if (now >= refresh) {
-      client->cloud_connection().CallApi(ae::ApiCall{[](auto& api, auto*) {
-        api->SetReceiveWindow(0, 60000);
-      }}, ae::RequestPolicy::All{});
-      refresh = now + 10s;
-    }
     for (auto it = incoming.begin(); it != incoming.end();) {
       auto peer = Text(it->uid);
       if (Child(peer)) receiver(peer, it->data);
@@ -131,7 +125,11 @@ class LocalService {
   }
 
   void Send(std::string const& peer, Bytes const& bytes) {
-    if (control->ConfigureRawService(peer, {}, {})) control->Send(peer, bytes);
+    if (control->Phase() != TransportPhase::Connected) return;
+    ae::AeMessage message{Parse(peer), bytes};
+    client->cloud_connection().CallApi(ae::ApiCall{[&](auto& api, auto*) {
+      api->SendMessage(message);
+    }});
   }
 
   bool Open(std::string const& key) {
@@ -230,7 +228,6 @@ class LocalService {
   std::map<std::string, Clock::time_point> verified, pending;
   std::set<std::string> rejected;
   std::map<std::string, Binding> rooms;
-  Clock::time_point refresh{};
   ae::CloudEventListener messages, parents, events;
 };
 

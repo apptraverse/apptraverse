@@ -80,7 +80,7 @@ void Client::Request(Command command, std::string address) {
 void Client::Queue(std::string request) {
   request_ = std::move(request);
   retry_ = 0;
-  // A room can require registration and several sequential Æther grants.
+  // A new room requires registration and a single batch of Æther rules.
   const auto timeout = request_.starts_with("join ") || request_.starts_with("login ")
       ? 3min : 30s;
   deadline_ = ReadConnectionTime().monotonic_us +
@@ -167,6 +167,14 @@ void Client::Tick() {
     return;
   }
   if (now.monotonic_us >= deadline_ && !app_.sharing.leave_intent) {
+    if (request_ == "resume" && !bound_) {
+      // Registration can finish after the first service timeout. Resume
+      // once the transport binds, even if no button has been pressed.
+      deadline_ = now.monotonic_us + 30000000;
+      app_.UpdateRoom(Status::unavailable);
+      return;
+    }
+    if (request_.starts_with("ready ")) sync_.reset();
     request_.clear();
     app_.UpdateRoom(Status::unavailable);
   } else if (bound_ && now.monotonic_us >= retry_) {
@@ -211,8 +219,11 @@ void Client::ConnectRoom(std::string const& host, ae::ObjId id, bool restore) {
     sync_->RegisterNode(app_.ActiveRoom());
   } else {
     sync_->ExpectInitialState(id, host, Counter::kClassId, [this](SharedNode::ptr node) {
+      request_.clear();
       app_.SwitchCounter(Counter::ptr{node});
     });
+    link_->WatchPeer(host);
+    Queue("ready " + host + " " + std::to_string(id.id()));
     app_.UpdateRoom(Status::joining);
   }
 }
@@ -228,7 +239,7 @@ void Client::Receive(std::string const& from, Bytes const& data) {
     request_.clear();
     offer_expires_ = ReadConnectionTime().monotonic_us + 300000000;
     app_.UpdateRoom(Status::offered, uid_);
-  } else if (text.starts_with("GC2 room ") && !app_.ActiveRoom().is_valid() &&
+  } else if (text.starts_with("GC2 room ") && !sync_ && !app_.ActiveRoom().is_valid() &&
              text.size() > 46 && text[45] == ' ') {
     auto host = text.substr(9, 36);
     if (!ValidUid(host)) return;
@@ -237,7 +248,7 @@ void Client::Receive(std::string const& from, Bytes const& data) {
     if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !id) return;
     request_.clear();
     offer_expires_ = 0;
-    if (!sync_) ConnectRoom(host, ae::ObjId{id}, false);
+    ConnectRoom(host, ae::ObjId{id}, false);
   } else if (request_.starts_with("prepare-leave ") &&
              text == "GC2 prepared " + leave_address_ + " " + std::to_string(leave_intent_)) {
     // Keep the original journal available for retries. Subsequent clicks
@@ -253,7 +264,9 @@ void Client::Receive(std::string const& from, Bytes const& data) {
     app_.SwitchCounter(app_.counter);
     app_.domain->domain_storage().Remove(old);
     if (!persist_()) std::abort();
-  } else if (text == "GC2 denied" && !request_.empty() && !app_.sharing.leave_intent) {
+  } else if ((text == "GC2 idle" && request_ == "resume") ||
+             (text == "GC2 denied" && !request_.empty() && !request_.starts_with("ready ") &&
+              !app_.sharing.leave_intent)) {
     auto resume = request_ == "resume";
     request_.clear();
     app_.UpdateRoom(resume ? Status::local : Status::denied);
