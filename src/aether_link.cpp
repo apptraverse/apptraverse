@@ -226,7 +226,8 @@ struct AetherByteLink::Impl {
             auto const service = UidText(peer->uid);
             raw_services.Reset(service);
             peer->service_inbound = std::make_unique<ae::P2pStream>(
-                context, client.Load(), peer->uid, std::move(handle));
+                context, client.Load(), peer->uid, std::move(handle),
+                ae::RequestPolicy::MainServer{}, RoutePolicy());
             peer->service_inbound_sub = peer->service_inbound->out_data_event().Subscribe(
                 [this, service](ae::DataBuffer const& bytes) {
                   if (!stopped) raw_services.Receive(service, bytes);
@@ -437,16 +438,18 @@ struct AetherByteLink::Impl {
     peer.last_write_progress_us = now_us;
     peer.reset_needed = false;
   }
-  void Bind(Peer& peer, ae::P2pPortHandle handle) {
-    BeginBinding(peer);
-    if (IsRawService(peer.uid)) raw_services.Reset(UidText(peer.uid));
-    auto const route = options.cloud_relay_only && !IsRawService(peer.uid)
+  ae::StreamRoutePolicy RoutePolicy() const {
+    return options.cloud_relay_only
         ? ae::StreamRoutePolicy{.lan = false, .direct_ip = false, .cloud = true,
                                 .keep_backup_channels = true, .hole_punching = false}
         : ae::StreamRoutePolicy{};
+  }
+  void Bind(Peer& peer, ae::P2pPortHandle handle) {
+    BeginBinding(peer);
+    if (IsRawService(peer.uid)) raw_services.Reset(UidText(peer.uid));
     peer.raw = std::make_unique<ae::P2pStream>(context, client.Load(), peer.uid,
                                                std::move(handle),
-                                               ae::RequestPolicy::MainServer{}, route);
+                                               ae::RequestPolicy::MainServer{}, RoutePolicy());
     Subscribe(peer);
   }
   void Bind(Peer& peer, ae::ByteIStream& stream) {

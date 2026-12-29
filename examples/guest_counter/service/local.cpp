@@ -24,6 +24,12 @@
 
 namespace guest_counter::service {
 namespace {
+static_assert(AE_SUPPORT_TCP && !AE_SUPPORT_UDP && !AE_SUPPORT_WEBSOCKET &&
+              !AE_SUPPORT_P2P && !AE_SUPPORT_DIRECT_IP && !AE_SUPPORT_LAN &&
+              !AE_SUPPORT_HOLE_PUNCH && !AE_SUPPORT_PROXY);
+static_assert(AE_CRYPTO_ASYNC == AE_SODIUM_BOX_SEAL && AE_CRYPTO_SYNC == AE_CHACHA20_POLY1305 &&
+              AE_SIGNATURE == AE_ED25519 && AE_KDF == AE_SODIUM_KDF);
+
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 using RuleMap = std::map<std::string, std::vector<std::string>>;
