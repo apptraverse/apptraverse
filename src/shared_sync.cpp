@@ -646,7 +646,10 @@ SharedSyncRuntime::SharedSyncRuntime(ae::Domain& domain,
   });
 }
 
-SharedSyncRuntime::~SharedSyncRuntime() { link_.SetReceiver({}); }
+SharedSyncRuntime::~SharedSyncRuntime() {
+  link_.SetReceiver({});
+  for (auto& [id, node] : nodes_) node->sync_ = nullptr;
+}
 
 bool SharedSyncRuntime::BindEventOrigin(std::uint32_t type, ae::ObjId id,
                                         ae::RamDomainStorage const& backing) {
@@ -716,10 +719,16 @@ void SharedSyncRuntime::RegisterNode(SharedNode::ptr node) {
                                          : CaptureSavedPrefixes(*node);
     saved_prefixes_.emplace(node.id(), std::move(prefixes));
   }
+  assert(!node->sync_ || node->sync_ == this);
+  auto previous = nodes_.find(node.id());
+  if (previous != nodes_.end()) previous->second->sync_ = nullptr;
+  node->sync_ = this;
   nodes_[node.id()] = std::move(node);
 }
 
 void SharedSyncRuntime::UnregisterNode(ae::ObjId node_id) {
+  auto found = nodes_.find(node_id);
+  if (found != nodes_.end()) found->second->sync_ = nullptr;
   nodes_.erase(node_id);
   expected_.erase(node_id);
   std::erase_if(next_send_, [&](auto const& item) {
@@ -1094,12 +1103,29 @@ bool SharedSyncRuntime::QueueCoverageReceipts(SharedNode& node,
   return true;
 }
 
+void SharedSyncRuntime::SetMembershipAuthority(std::string endpoint) {
+  membership_authority_ = std::move(endpoint);
+}
+
+bool SharedSyncRuntime::RemovePeer(ae::ObjId node_id, RemoveSharedLinkEvent::ptr event) {
+  auto node = FindNode(node_id);
+  if (membership_authority_ != local_endpoint_ || !node.is_loaded() ||
+      !event.is_loaded() || event->endpoint_uid == local_endpoint_ ||
+      !FindPeer(*node, event->endpoint_uid).is_loaded()) return false;
+  return CommitLocal(node_id, std::move(event));
+}
+
 bool SharedSyncRuntime::CommitLocal(ae::ObjId node_id, Event::ptr event,
                                     std::uint64_t timestamp_us) {
   auto node = FindNode(node_id);
   if (failed_ || !node.is_valid() || !event.is_valid() ||
       !event.is_loaded() || event.domain() != &domain_ ||
       !IsTargetClass(*event, *node) || FindRecord(*node, event.id()) != nullptr) {
+    return false;
+  }
+  if (event->GetClassId() == RemoveSharedLinkEvent::kClassId &&
+      (membership_authority_ != local_endpoint_ ||
+       static_cast<RemoveSharedLinkEvent&>(*event).endpoint_uid == local_endpoint_)) {
     return false;
   }
   SharedEventStamp stamp;
@@ -1144,6 +1170,7 @@ bool SharedSyncRuntime::AdmitPeer(ae::ObjId node_id, Event::ptr join_event,
                                    std::string joining_endpoint,
                                    std::uint64_t timestamp_us) {
   auto node = FindNode(node_id);
+  if (!membership_authority_.empty() && membership_authority_ != local_endpoint_) return false;
   if (failed_ || !node.is_valid() || !join_event.is_valid() ||
       !join_event.is_loaded() || join_event.domain() != &domain_ ||
       joining_endpoint.empty() || joining_endpoint == local_endpoint_ ||
@@ -1536,6 +1563,12 @@ bool SharedSyncRuntime::OnEvent(std::string const& source,
     return false;
   }
   auto const& author = sequenced ? message.stamp.author_uid : source;
+  auto const& layers = *message.graph.layers.at(message.graph.root_id);
+  if (layers.contains(RemoveSharedLinkEvent::kClassId) &&
+      (membership_authority_ != source || author != source)) return false;
+  if (!membership_authority_.empty() && (HasAdmission(message.admission) ||
+      layers.contains(AddSharedLinkEvent::kClassId)) && membership_authority_ != source)
+    return false;
   bool const relay_allowed = RelayAllowed(*node, message);
   bool const relayed = author != source;
   if (relayed && (!relay_allowed || !FindPeer(*node, author).is_valid())) {

@@ -145,6 +145,10 @@ class SharedSyncRuntime {
   // delivery obligations are frozen/persisted before any transmission.
   bool AdmitPeer(ae::ObjId node_id, Event::ptr join_event,
                  std::string joining_endpoint, std::uint64_t timestamp_us = 0);
+  // The application service authenticates membership changes. Only its
+  // endpoint can introduce a removal. Unconfigured runtimes reject removals.
+  void SetMembershipAuthority(std::string endpoint);
+  bool RemovePeer(ae::ObjId node_id, RemoveSharedLinkEvent::ptr event);
   // Explicit timestamps must strictly increase for this author and exceed the
   // adopted snapshot floor. Zero selects a durable-monotonic automatic time.
   bool CommitLocal(ae::ObjId node_id, Event::ptr event,
@@ -179,6 +183,7 @@ class SharedSyncRuntime {
     std::uint32_t class_id;
     AttachInitial attach;
   };
+  std::string membership_authority_;
   using RetryKey = std::tuple<ae::ObjId, std::string, ae::ObjId>;
   using PeerKey = std::pair<ae::ObjId, std::string>;
 

@@ -1351,6 +1351,38 @@ void TestDisabledCheckpointNeverConfirmsUnsavedEvents() {
   CHECK(pair.h->Peer(id, "B").FindPending(admission));
 }
 
+void TestSharedSubmitAndAuthorizedRemoval() {
+  Pair pair;
+  MemoryLink third{pair.network, "C"};
+  auto const id = pair.AddRoom({"H", "B", "C"});
+  pair.Bootstrap(id);
+  pair.h->runtime->SetMembershipAuthority("H");
+  pair.b->runtime->SetMembershipAuthority("H");
+  auto change = AppendSyncTextEvent::ptr::Create(ae::CreateWith{*pair.h->domain});
+  change->text = "local";
+  change->room_reference = pair.h->runtime->FindNode(id);
+  CHECK(pair.h->Room(id).Submit(change));
+  CHECK(pair.h->Room(id).text == "room:local");
+  CHECK(pair.b->Room(id).text == "room:");
+  pair.Service(0);
+  pair.Drain();
+  CHECK(pair.b->Room(id).text == "room:local");
+  auto denied = RemoveSharedLinkEvent::ptr::Create(ae::CreateWith{*pair.b->domain});
+  denied->endpoint_uid = "C";
+  CHECK(!pair.b->Room(id).Submit(denied));
+  auto remove = RemoveSharedLinkEvent::ptr::Create(ae::CreateWith{*pair.h->domain});
+  remove->endpoint_uid = "C";
+  CHECK(pair.h->runtime->RemovePeer(id, remove));
+  pair.Service(kRetry);
+  pair.Drain();
+  CHECK(pair.h->Room(id).links.size() == 2);
+  CHECK(pair.b->Room(id).links.size() == 2);
+  CHECK(pair.b->Room(id).local_state->peers.size() == 1);
+  pair.RestartB();
+  CHECK(pair.b->Room(id).links.size() == 2);
+  CHECK(pair.b->Room(id).text == "room:local");
+}
+
 void TestCheckpointIntervalAllowsLegacySenderWithoutResume() {
   Pair pair{false, {}, SharedSyncCheckpointPolicy{.interval = std::chrono::microseconds{50}}};
   auto const id = pair.AddRoom();
@@ -1813,6 +1845,7 @@ int main() {
   apptraverse::test::TestZeroCheckpointIntervalSavesBeforeEachReceipt();
   apptraverse::test::TestDisabledCheckpointNeverConfirmsUnsavedEvents();
   apptraverse::test::TestCheckpointIntervalAllowsLegacySenderWithoutResume();
+  apptraverse::test::TestSharedSubmitAndAuthorizedRemoval();
   apptraverse::test::TestResumeReplaysAcknowledgedRetainedEventAfterRollback();
   apptraverse::test::TestFastAckReopensSessionAfterSenderRestart();
   apptraverse::test::TestRefusedSendDoesNotStartAckTimeout();

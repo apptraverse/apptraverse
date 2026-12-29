@@ -54,6 +54,19 @@ CloneCanonicalResult CloneCanonicalRoot(ae::Domain& source, ae::Obj& source_root
                                       ae::Domain& target,
                                       CloneOptions const& options);
 
+// Instantiate an authored event in the same domain. The instance retains the
+// stable supply origin, including when the prefab was initially unloaded.
+template <class T>
+ae::ObjPtr<T> CloneEventPrefab(ae::ObjPtr<T> const& prefab) {
+  auto source = prefab.Load();
+  if (!source || !source->object_scope().is_constant) return {};
+  auto& domain = *source->domain;
+  auto copy = CloneCanonicalRoot(domain, *source, domain,
+      {.stable_origin = prefab.id(), .stable_prefab_ids = {prefab.id()}});
+  if (!copy) return {};
+  return ae::ObjPtr<T>{copy.root};
+}
+
 // Remaps mutable copy-closure ObjIds from captured scratch, re-serializes, and
 // injects layered objects into persistent storage under base_id.
 template <typename ConcreteNode>

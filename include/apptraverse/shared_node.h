@@ -732,6 +732,8 @@ class RemoveSharedPeerStateEvent
 };
 
 class AddSharedLinkEvent;
+class RemoveSharedLinkEvent;
+class SharedSyncRuntime;
 
 // Persistence foundation only. Shared topology is event-sourced, while
 // local_state belongs to this replica and survives historical shared replay.
@@ -773,6 +775,12 @@ class SharedNode : public NodeFor<SharedNode> {
   void AddLink(SharedLinkDescriptor::ptr link);
   bool CanApply(AddSharedLinkEvent const& event) const;
   void Apply(AddSharedLinkEvent const& event);
+  bool CanApply(RemoveSharedLinkEvent const& event) const;
+  void Apply(RemoveSharedLinkEvent const& event);
+
+  // A standalone node has its own journal. Once registered, the same
+  // operation is indexed and queued for delivery even while offline.
+  bool Submit(Event::ptr event);
 
   // Caller supplies the proof-checked closed time. Ordinary compaction remains
   // held; this operation folds only its eligible prefix and reports the actual
@@ -782,6 +790,10 @@ class SharedNode : public NodeFor<SharedNode> {
  protected:
   void StashLocalPersistentAcrossRebuild(void* rebuild_scratch) override;
   void RestoreLocalPersistentAcrossRebuild(void* rebuild_scratch) override;
+
+ private:
+  friend class SharedSyncRuntime;
+  SharedSyncRuntime* sync_{};
 };
 
 class AddSharedLinkEvent : public EventFor<SharedNode, AddSharedLinkEvent> {
@@ -806,6 +818,20 @@ class AddSharedLinkEvent : public EventFor<SharedNode, AddSharedLinkEvent> {
   }
 
   SharedLinkDescriptor::ptr link;
+};
+
+class RemoveSharedLinkEvent : public EventFor<SharedNode, RemoveSharedLinkEvent> {
+  APPTRAVERSE_OBJECT(RemoveSharedLinkEvent, Event, 0)
+ protected:
+  RemoveSharedLinkEvent() = default;
+ public:
+  explicit RemoveSharedLinkEvent(ae::ObjProp prop) : EventFor{prop} {}
+  std::string endpoint_uid;
+  AE_OBJECT_REFLECT(AE_MMBR(endpoint_uid))
+  template <typename Dnv>
+  void Load(ae::Version<0>, Dnv& dnv) { dnv(base_, endpoint_uid); }
+  template <typename Dnv>
+  void Save(ae::Version<0>, Dnv& dnv) const { dnv(base_, endpoint_uid); }
 };
 
 // Explicit opt-in keeps the static-library registration TU out of unrelated

@@ -1,4 +1,5 @@
 #include "apptraverse/shared_node.h"
+#include "apptraverse/shared_sync.h"
 
 #include <algorithm>
 #include <limits>
@@ -26,6 +27,7 @@ APPTRAVERSE_REGISTER(RememberSharedProgressEvent);
 APPTRAVERSE_REGISTER(PruneSharedHistoryEvent);
 APPTRAVERSE_REGISTER(SharedNode);
 APPTRAVERSE_REGISTER(AddSharedLinkEvent);
+APPTRAVERSE_REGISTER(RemoveSharedLinkEvent);
 
 void EnsureSharedNodeRegistration() {
   EnsureCoreObjectRegistration();
@@ -48,6 +50,7 @@ void EnsureSharedNodeRegistration() {
   (void)&g_apptraverse_registrar_PruneSharedHistoryEvent;
   (void)&g_apptraverse_registrar_SharedNode;
   (void)&g_apptraverse_registrar_AddSharedLinkEvent;
+  (void)&g_apptraverse_registrar_RemoveSharedLinkEvent;
 }
 
 bool SharedAdmissionPlan::is_valid() const {
@@ -674,6 +677,28 @@ bool SharedNode::CanApply(AddSharedLinkEvent const& event) const {
 
 void SharedNode::Apply(AddSharedLinkEvent const& event) {
   links.push_back(event.link);
+}
+
+bool SharedNode::CanApply(RemoveSharedLinkEvent const& event) const {
+  return !event.endpoint_uid.empty() && std::any_of(links.begin(), links.end(),
+      [&](auto const& link) { return link->endpoint_uid == event.endpoint_uid; });
+}
+
+void SharedNode::Apply(RemoveSharedLinkEvent const& event) {
+  std::erase_if(links, [&](auto const& link) {
+    return link->endpoint_uid == event.endpoint_uid;
+  });
+  NoteMaterializedChange();
+}
+
+bool SharedNode::Submit(Event::ptr event) {
+  if (!event.is_loaded() || event.domain() != domain) return false;
+  if (sync_) return sync_->CommitLocal(obj_id, std::move(event));
+  if (!links.empty() || local_state.is_valid()) return false;
+  if (ae::Registry::GetRegistry().GenerationDistance(
+          event->TargetClassId(), GetClassId()) < 0 || !event->CanApplyTo(*this)) return false;
+  Commit(std::move(event));
+  return true;
 }
 
 void SharedNode::StashLocalPersistentAcrossRebuild(void* rebuild_scratch) {
