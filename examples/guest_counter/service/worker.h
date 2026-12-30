@@ -291,8 +291,14 @@ class Worker {
     if (current != directory_.members.end()) {
       auto& member = current->second;
       if (member.active && !member.intent) {
-        auto* room = Replica(member.key);
-        if (room) Reply(peer, "room " + room->Address());
+        // A retry can wake a saved room before Open has restored its UID.
+        // Let Reconcile send the address once the room is ready and keep
+        // retrying it until the client acknowledges it.
+        if constexpr (Host::kOnDemandRooms) {
+          next_offer_.try_emplace(peer, 0);
+        } else if (auto* room = Replica(member.key)) {
+          Reply(peer, "room " + room->Address());
+        }
       }
       return;
     }
