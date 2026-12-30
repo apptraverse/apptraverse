@@ -70,7 +70,8 @@ class Worker {
     for (auto it = joining_.begin(); it != joining_.end();) {
       auto const& [peer, pending] = *it;
       auto const& [target, deadline] = pending;
-      auto valid = mux_.VerifyParticipants(peer, target, directory_.registrations);
+      auto valid = mux_.VerifyParticipants(peer, target.empty() ? peer : target,
+                                          directory_.registrations);
       if (!valid && now_.monotonic_us < deadline) {
         ++it;
         continue;
@@ -293,6 +294,10 @@ class Worker {
         auto* room = Replica(member.key);
         if (room) Reply(peer, "room " + room->Address());
       }
+      return;
+    }
+    if (op == "share" && fields.size() == 1) {
+      joining_.try_emplace(peer, std::string{}, now_.monotonic_us + 8000000);
       return;
     }
     if (op == "join" && fields.size() == 2) {

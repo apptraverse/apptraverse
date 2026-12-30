@@ -78,6 +78,7 @@ bool Application::CommandAvailable(Command command) const {
     case Status::confirmation:
     case Status::preparing:
     case Status::joining:
+    case Status::creating:
     case Status::leaving:
       return false;
     default:
@@ -90,7 +91,8 @@ bool Application::CommandAvailable(Command command) const {
 void Application::Request(Command command) {
   if (!request || !CommandAvailable(command)) return;
   auto address = command == Command::join ? sharing.address->control->text : std::string{};
-  UpdateRoom(command == Command::disconnect ? Status::preparing : Status::connecting);
+  if (command == Command::share) UpdateRoom(Status::creating);
+  else UpdateRoom(command == Command::disconnect ? Status::preparing : Status::connecting);
   request(command, std::move(address));
 }
 
@@ -122,7 +124,7 @@ void Application::ProjectRoom(std::string const& detail) {
   auto text = sharing.messages.at(static_cast<unsigned>(status_))->Resolve(0);
   if (status_ == Status::confirmation) text += detail;
   sharing.status->control->Materialize(std::move(text), {}, true, true, true);
-  auto const show_uid = hosting_ && !device_uid_.empty();
+  auto const show_uid = hosting_ && status_ == Status::shared && !device_uid_.empty();
   sharing.identity->control->Materialize(show_uid ? device_uid_ : std::string{}, {},
                                           show_uid, show_uid, true);
   for (auto const& presenter : sharing.buttons) {

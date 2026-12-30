@@ -21,10 +21,11 @@ inline constexpr ae::ObjId::Type kJoinPrefab = 0x07C10005;
 inline constexpr ae::ObjId::Type kLeavePrefab = 0x07C10006;
 inline constexpr ae::ObjId::Type kStatusPrefab = 0x07C10007;
 enum class Operation : std::uint8_t { increment, decrement, reset };
-enum class Command : std::uint8_t { join, disconnect, google };
+enum class Command : std::uint8_t { join, disconnect, google, share };
 enum class Status : std::uint8_t {
   peer_uid, local, shared, connecting, device_uid, denied, unavailable,
-  signing_in, confirmation, login_failed, invalid_uid, preparing, joining, disabled, leaving
+  signing_in, confirmation, login_failed, invalid_uid, preparing, joining, disabled, leaving,
+  creating
 };
 class Change;
 class Application;

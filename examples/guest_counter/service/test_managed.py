@@ -80,11 +80,14 @@ async def run(f):
     assert await f.request(b, "join " + a) == ["denied"]
     await f.register(a, b, c, d, e, g)
     assert await f.request(b, "join " + b) == ["denied"]
-    first, = await f.request(b, "join " + a)
+    first, = await f.request(a, "share")
     assert first.startswith("room ")
+    await f.ready(a, first)
+    assert await f.request(a, "share") == [first]
+    assert len(f.session.channels) == 1
     assert any(not key and to == a and payload == b"GC2 " + first.encode()
                for key, to, payload in f.outgoing)
-    await f.ready(a, first)
+    assert await f.request(b, "join " + a) == [first]
     await f.ready(b, first)
     third, fourth = uid(), uid()
     await f.register(third, fourth)

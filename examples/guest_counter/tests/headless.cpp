@@ -132,7 +132,7 @@ void ConnectByUid(Supply& supply) {
   auto& mock = *transport;
   Client client{runtime, *model, backing, std::move(transport), kServiceUid, [] { return true; }};
   client.Tick();
-  Check(model->sharing.identity->control->text == kDeviceUid, "own UID shown without sharing");
+  Check(model->sharing.identity->control->text.empty(), "UID hidden before sharing");
   mock.Reply("GC2 idle");
   Check(model->sharing.address->control->text.empty(), "separate peer input");
   mock.online = false;
@@ -141,6 +141,11 @@ void ConnectByUid(Supply& supply) {
   mock.online = true;
   client.Tick();
   Check(mock.sent == "GC2 resume" && model->counter->value == 1, "local input during reconnect");
+  model->sharing.buttons.back()->button->NotifyClicked();
+  client.Tick();
+  Check(mock.sent == "GC2 share" && !model->CommandAvailable(Command::share),
+        "one share request while creating a room");
+  mock.Reply("GC2 denied");
   model->sharing.address->control->text = kRoomUid;
   model->Request(Command::join);
   client.Tick();

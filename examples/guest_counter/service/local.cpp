@@ -164,7 +164,10 @@ class LocalService {
   }
 
   std::string Endpoint(std::string const& key) const {
-    return key.empty() ? control->EndpointId() : rooms.at(key).uid;
+    if (key.empty()) return control->EndpointId();
+    // A persisted room can receive a request before the next tick opens it.
+    auto room = rooms.find(key);
+    return room == rooms.end() ? std::string{} : room->second.uid;
   }
   auto Transport(std::string const& key) { return std::move(rooms.at(key).transport); }
   bool Denied(std::string const& key) const { return rooms.at(key).denied; }

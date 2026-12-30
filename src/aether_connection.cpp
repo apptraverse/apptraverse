@@ -116,9 +116,6 @@ class AetherConnection {
   NetworkObservation network;
   std::string endpoint;
   std::uint64_t started{0}, serviced{0};
-#if defined(APPTRAVERSE_LOCAL_AETHER_IDENTITY)
-  std::uint64_t next_window_{};
-#endif
   struct Confirmation {
     std::uint64_t monotonic{0};
     std::int64_t utc{0};
@@ -331,18 +328,6 @@ class AetherConnection {
             ae::AeContext{*sdk}, client, telemetry_keeper_uid);
     }
     if (link) link->Service(serviced);
-#if defined(APPTRAVERSE_LOCAL_AETHER_IDENTITY)
-    // A reply can arrive on any selected WORK, including one that has not
-    // acknowledged a ping yet. Keep the receive promise open on each relay.
-    if (Phase() != TransportPhase::Connected) {
-      next_window_ = 0;
-    } else if (time.monotonic_us >= next_window_) {
-      client->cloud_connection().CallApi(ae::ApiCall{[](auto& api, auto*) {
-        api->SetReceiveWindow(0, 60000);
-      }}, ae::RequestPolicy::All{});
-      next_window_ = time.monotonic_us + 10000000;
-    }
-#endif
     if (telemetry) (void)telemetry->Tick();
   }
   TransportPhase Phase() const {

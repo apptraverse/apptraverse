@@ -48,7 +48,8 @@ struct RoomAction {
 constexpr RoomAction room_actions[] = {
     {Command::join, 108, "Connect"},
     {Command::google, 109, "Sign in with Google"},
-    {Command::disconnect, 110, "Disconnect"}
+    {Command::disconnect, 110, "Disconnect"},
+    {Command::share, 111, "Share"}
 };
 }  // namespace
 
@@ -111,7 +112,6 @@ Application::ptr BuildGraph(ae::Domain& domain) {
     pair.flow = ui::UiLayoutFlow::kHorizontal;
     pair.gap = 8;
     for (auto id : {first, first + 1}) {
-      if (id > 110) continue;
       ui::UiLayoutNode button;
       button.control_id = id;
       button.grow = 1;
@@ -158,13 +158,13 @@ Application::ptr BuildGraph(ae::Domain& domain) {
   application->sharing.address = text(106, ui::UiTextControlKind::kEdit, "");
   application->sharing.identity = text(107, ui::UiTextControlKind::kEdit, "");
   application->sharing.identity->control->read_only = true;
-  for (auto label : {"Peer UID", "Your UID is above. Enter a peer UID below.", "Shared counter",
+  for (auto label : {"Peer UID", "Select Share or enter a peer UID below.", "Shared counter",
                      "Connecting to the application service…", "Your UID",
                      "Cannot connect to this UID.", "Service unavailable. Try again.",
                      "Sign in in your browser.", "Confirm code in your browser: ",
                      "Sign-in failed.", "Enter a valid UID.", "Requesting to leave the shared counter…",
                      "Waiting for the shared counter…", "Sharing is unavailable.",
-                     "Leaving the room. New changes are local."}) {
+                     "Leaving the room. New changes are local.", "Creating your shared counter…"}) {
     application->sharing.messages.push_back(English(*application, label));
   }
 

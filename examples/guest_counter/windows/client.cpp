@@ -61,6 +61,8 @@ LinkAvailability Client::Availability(std::string const& endpoint) const {
 
 void Client::Request(Command command, std::string address) {
   switch (command) {
+    case Command::share:
+      return Queue("share");
     case Command::join:
       if (!ValidUid(address) || address == uid_) return app_.UpdateRoom(Status::invalid_uid);
       return Queue("join " + address);
@@ -79,8 +81,8 @@ void Client::Queue(std::string request) {
   request_ = std::move(request);
   retry_ = 0;
   // A new room requires registration and a single batch of Æther rules.
-  const auto timeout = request_.starts_with("join ") || request_.starts_with("login ")
-      ? 3min : 30s;
+  const auto timeout = request_ == "share" || request_.starts_with("join ") ||
+      request_.starts_with("login ") ? 3min : 30s;
   deadline_ = ReadConnectionTime().monotonic_us +
       std::chrono::duration_cast<std::chrono::microseconds>(timeout).count();
 }
@@ -140,7 +142,7 @@ void Client::Tick() {
     if (bound_) {
       retry_ = 0;
       link_->SetReceiver(std::move(receive));
-      // Recovery must not gate the device UID or a new Connect request.
+      // Allow a new share or join while the service checks for a saved room.
       if (request_ == "resume") app_.UpdateRoom(Status::local, uid_);
       else if (app_.ActiveRoom().is_valid() && !app_.sharing.leave_intent)
         app_.UpdateRoom(Status::shared, uid_);
