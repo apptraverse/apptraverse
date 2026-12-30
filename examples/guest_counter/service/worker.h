@@ -53,6 +53,11 @@ class Worker {
     }
     directory_.service = endpoint;
     directory_.reserved.clear();
+    if constexpr (Host::kOnDemandRooms) {
+      for (auto const& [key, graph] : directory_.graphs) dormant_.insert(key);
+      for (auto const& [uid, member] : directory_.members)
+        if (member.intent || member.detached) dormant_.erase(member.key);
+    }
     if (!mux_.StartControl()) return false;
     mux_.SetReceiver([this](auto const& peer, auto const& bytes) { Request(peer, bytes); });
     return true;
@@ -75,6 +80,7 @@ class Worker {
       it = joining_.erase(it);
     }
     for (auto& [key, graph] : directory_.graphs) {
+      if (dormant_.contains(key)) continue;
       if (!mux_.Open(key)) return false;
       auto* room = Replica(key);
       if (room) room->Tick(now_);
@@ -162,15 +168,17 @@ class Worker {
         continue;
       }
       if (member.detached) {
+        next_offer_.erase(peer);
+        ready_.erase(peer);
         auto receipt = room.Address() + " " + std::to_string(member.intent);
         directory_.departures[peer] = receipt;
         Reply(peer, "left " + receipt);
         it = directory_.members.erase(it);
         continue;
       }
-      if (!member.active) {
+      if (!member.active || next_offer_.contains(peer)) {
         if (ready_.contains(peer)) {
-          if (room.Admit(peer)) {
+          if (member.active || room.Admit(peer)) {
             member.active = true;
             ready_.erase(peer);
             next_offer_.erase(peer);
@@ -178,6 +186,11 @@ class Worker {
         } else if (now_.monotonic_us >= next_offer_[peer]) {
           Reply(peer, "room " + room.Address());
           next_offer_[peer] = now_.monotonic_us + 1000000;
+          // A confirmed inbox already authorizes the peer. Start sending
+          // its durable initial graph while the room offer is in flight.
+          // Until ready, repeat the offer so a lost first frame is harmless.
+          if constexpr (Host::kOnDemandRooms)
+            if (!member.active && room.Admit(peer)) member.active = true;
         }
       }
       if (member.active && member.intent && room.Leave(peer, member.through)) {
@@ -205,6 +218,7 @@ class Worker {
       return Reply(peer, "denied");
     if (existing == members.end() && directory_.graphs.size() >= 64) return Reply(peer, "denied");
     auto key = existing == members.end() ? NewRoom() : existing->second.key;
+    dormant_.erase(key);
     if (Peers(key).size() >= 64) return Reply(peer, "denied");
     if (!target.empty()) members.try_emplace(target, Member{key});
     members.emplace(peer, Member{key, profile});
@@ -234,10 +248,20 @@ class Worker {
     if (fields.empty()) return;
     auto const& op = fields[0];
     auto current = directory_.members.find(peer);
+    if (current != directory_.members.end()) {
+      dormant_.erase(current->second.key);
+      if (op == "wake" && fields.size() == 1) {
+        if (current->second.active) {
+          next_offer_.erase(peer);
+          if (auto* room = Replica(current->second.key)) room->PeerOnline(peer);
+        }
+        return;
+      }
+    }
     if (op == "ready") {
       if (fields.size() != 3 || current == directory_.members.end()) return;
       auto const& member = current->second;
-      if (member.active || member.detached || member.intent) return;
+      if (member.detached || member.intent || (member.active && !next_offer_.contains(peer))) return;
       auto* room = Replica(member.key);
       if (room && room->Address() == fields[1] + " " + fields[2]) ready_.insert(peer);
       return;
@@ -291,6 +315,7 @@ class Worker {
   Directory directory_;
   std::map<std::string, std::unique_ptr<Room>> rooms_;
   std::set<std::string> ready_;
+  std::set<std::string> dormant_;
   std::map<std::string, std::pair<std::string, std::uint64_t>> joining_;
   std::map<std::string, std::uint64_t> next_offer_;
   ConnectionTime now_{};

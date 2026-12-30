@@ -705,10 +705,16 @@ bool SendAetherServiceMessage(AetherConnection& connection, std::string_view des
   if (uid.empty() || uid == connection.client->uid()) return false;
   if (connection.allow_peer && !connection.allow_peer(std::string{destination})) return false;
   const ae::AeMessage message{uid, {payload.begin(), payload.end()}};
+  ae::RequestPolicy::Variant policy = ae::RequestPolicy::MainServer{};
+#if defined(APPTRAVERSE_LOCAL_AETHER_IDENTITY)
+  // Local service commands are idempotent and may arrive on any WORK.
+  if (connection.routing == AetherStreamRouting::CloudRelay)
+    policy = ae::RequestPolicy::All{};
+#endif
   auto& write = connection.client->cloud_connection().CallApi(
       ae::ApiCall{[&](ae::ApiContext<ae::AuthorizedApi>& api, auto*) {
         api->SendMessage(message);
-      }});
+      }}, policy);
   connection.service_completion = std::move(completion);
   connection.service_write = write.status_event().Subscribe(
       [&connection](ae::WriteAction::Status status) {

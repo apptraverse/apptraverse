@@ -60,6 +60,7 @@ struct Binding {
 
 class LocalService {
  public:
+  static constexpr bool kOnDemandRooms = true;
   bool Connect(std::filesystem::path directory) {
     root = std::move(directory);
     auto path = root / "service";
@@ -172,6 +173,7 @@ class LocalService {
                bool restored) {
     auto& room = rooms.at(key);
     if (room.uid.empty()) return false;
+    if (rules.empty()) return true;
     if (restored && room.desired.empty()) {
       room.desired = std::move(rules);
       room.applied = true;

@@ -148,6 +148,10 @@ class SharedSyncRuntime {
   // The application service authenticates membership changes. Only its
   // endpoint can introduce a removal. Unconfigured runtimes reject removals.
   void SetMembershipAuthority(std::string endpoint);
+  // A receiver that has loaded its room can slow down redundant snapshots.
+  // This hint never completes an outstanding delivery or delays events.
+  void SetInitialRetryInterval(ae::ObjId node, std::string const& peer,
+                               std::uint64_t interval_us);
   bool RemovePeer(ae::ObjId node_id, RemoveSharedLinkEvent::ptr event);
   // Explicit timestamps must strictly increase for this author and exceed the
   // adopted snapshot floor. Zero selects a durable-monotonic automatic time.
@@ -197,6 +201,7 @@ class SharedSyncRuntime {
     SessionToken sending;
     SessionToken proposed;
     std::uint64_t next_resume{0};
+    std::uint64_t initial_retry_interval_us{};
     bool receiving_ready{false};
   };
 

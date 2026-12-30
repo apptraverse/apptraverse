@@ -1107,6 +1107,13 @@ void SharedSyncRuntime::SetMembershipAuthority(std::string endpoint) {
   membership_authority_ = std::move(endpoint);
 }
 
+void SharedSyncRuntime::SetInitialRetryInterval(ae::ObjId node_id, std::string const& peer,
+                                                std::uint64_t interval_us) {
+  auto node = FindNode(node_id);
+  if (!node.is_valid() || !FindPeer(*node, peer).is_valid()) return;
+  recovery_peers_[{node_id, peer}].initial_retry_interval_us = interval_us;
+}
+
 bool SharedSyncRuntime::RemovePeer(ae::ObjId node_id, RemoveSharedLinkEvent::ptr event) {
   auto node = FindNode(node_id);
   if (membership_authority_ != local_endpoint_ || !node.is_loaded() ||
@@ -1433,7 +1440,15 @@ void SharedSyncRuntime::Service(std::uint64_t now_us) {
         }
         bool const retry = scheduled != next_send_.end();
         auto const previous = retry ? scheduled->second : 0;
-        next_send_[key] = RetryDeadline(now_us, retry_interval_us_);
+        // A full graph may be in flight while its much smaller durable ACK
+        // is on the way back. Give new membership and events room to pass.
+        auto interval = retry_interval_us_;
+        if (pending.initial && retry) {
+          auto const state = recovery_peers_.find({node_id, endpoint});
+          if (state != recovery_peers_.end())
+            interval = std::max(interval, state->second.initial_retry_interval_us);
+        }
+        next_send_[key] = RetryDeadline(now_us, interval);
         // A local queue refusal transmitted nothing: it must not consume the
         // peer's ACK timeout. Retry admission on the next Service turn. Set
         // the tentative deadline before Send so a synchronous ACK can erase

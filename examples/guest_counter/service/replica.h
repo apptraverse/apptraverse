@@ -58,6 +58,10 @@ class Room {
 
   IConnectionTransport& Transport() { return *link_; }
 
+  void PeerOnline(std::string const& uid) {
+    if (sync_) sync_->SetInitialRetryInterval(node_.id(), uid, 5000000);
+  }
+
   bool Admit(std::string const& uid) {
     if (!sync_ || uid == link_->EndpointId()) return false;
     for (auto const& link : node_->links)

@@ -13,6 +13,7 @@ namespace {
 
 class ManagedHost : public ipc::IpcMultiplexer {
  public:
+  static constexpr bool kOnDemandRooms = false;
   bool StartControl() {
     control = Adapters({}).transport;
     return control != nullptr;

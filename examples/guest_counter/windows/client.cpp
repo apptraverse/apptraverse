@@ -158,7 +158,13 @@ void Client::Tick() {
     Queue("login " + ticket);
   }
 #endif
-  if (request_.empty()) return;
+  if (request_.empty()) {
+    if (bound_ && room.is_valid() && now.monotonic_us >= next_wake_) {
+      SendControl("wake");
+      next_wake_ = now.monotonic_us + 30000000;
+    }
+    return;
+  }
   // The worker may have committed the link already. Keep the receiver
   // installed until SharedSync delivers the initial graph, even after a
   // prolonged relay interruption.

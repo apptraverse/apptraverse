@@ -15,6 +15,8 @@
 #include "aether/client_messages/p2p_stream_write_budget.h"
 #include "aether/connection_manager/peer_presence_query.h"
 #include "aether/cloud_connections/cloud_server_connections.h"
+#include "aether/cloud_connections/cloud_server_connection.h"
+#include "aether/work_cloud_api/work_server_api/authorized_api.h"
 #if AE_ENABLE_STREAM_HIERARCHY
 #  include "aether/streams/stream_hierarchy.h"
 #endif
@@ -479,6 +481,36 @@ struct AetherByteLink::Impl {
           }
         });
   }
+  // For a single durable fragment, use the already connected WORKs. Waiting
+  // for a new peer stream to resolve its destination cloud can take several
+  // retry intervals. The receiver still uses the normal SDK delivery window
+  // and SharedSync retains the packet until the application ACK arrives.
+  bool SendRelayFragment(Peer& peer, std::vector<std::uint8_t> const& bytes) {
+    if (!options.cloud_relay_only || !options.redundant_relay_delivery ||
+        peer.attached || IsRawService(peer.uid) || !peer.jobs.empty() ||
+        bytes.size() > 4096) return false;
+    P2pMessageWriter writer{bytes};
+    auto fragment = writer.Next(8192);
+    if (fragment.empty()) return false;
+    writer.Advance();
+    if (!writer.done()) return false;
+    auto& manager = client->message_stream_manager();
+    ae::AeMessage frame{peer.uid, manager.Frame(0, std::move(fragment))};
+    bool submitted = false;
+    client->cloud_connection().ForServers([&](auto* server) {
+      auto* connection = server->client_connection();
+      if (!connection) return;
+      auto const info = connection->stream_info();
+      if (info.link_state != ae::LinkState::kLinked || !info.is_writable ||
+          info.max_element_size < frame.data.size()) return;
+      connection->AuthorizedApiCall(ae::SubApi<ae::AuthorizedApi>{
+          [&](auto& api) { api->SendMessage(frame); }});
+      submitted = true;
+    }, ae::RequestPolicy::All{});
+    if (submitted)
+      manager.RecordSent(peer.uid, 0, ae::PeerRoute::kCloud, frame.data.size());
+    return submitted;
+  }
   bool Queue(Peer& peer, std::vector<std::uint8_t> const& bytes) {
     if (!peer.jobs.empty()) {
       return false;
@@ -733,7 +765,7 @@ bool AetherByteLink::Send(std::string const& destination,
       (impl_->options.use_presence &&
        impl_->options.gate_delivery_on_presence &&
        impl_->Availability(*peer) != LinkAvailability::Online) ||
-      !impl_->Queue(*peer, bytes)) {
+      (!impl_->SendRelayFragment(*peer, bytes) && !impl_->Queue(*peer, bytes))) {
     return false;
   }
   // Retain one frame even while the SDK is unwritable. Pump can then detect
