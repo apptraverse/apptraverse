@@ -95,7 +95,7 @@ class LocalService {
         if (auto* parent = std::get_if<ae::ServerApiByUidClient::Parent>(&reply)) {
           auto peer = Text(id);
           if (!pending.erase(peer)) return;
-          if (Text(parent->uid) == Endpoint({})) verified[peer] = Clock::now() + 60s;
+          if (Text(parent->uid) == Endpoint({})) verified.insert(peer);
           else rejected.insert(peer);
         }
       });
@@ -106,8 +106,9 @@ class LocalService {
         if (auto* children = std::get_if<ae::work_reply::NewChildren>(&reply))
           for (auto const& uid : children->uids) {
             auto peer = Text(uid);
-            verified[peer] = Clock::now() + 60s;
-            registered(peer);
+            pending.erase(peer);
+            rejected.erase(peer);
+            if (verified.insert(peer).second) registered(peer);
           }
       });
     }}, cloud, ae::RequestPolicy::All{}};
@@ -217,12 +218,14 @@ class LocalService {
   bool Child(std::string const& peer) {
     auto now = Clock::now();
     if (peer == Endpoint({}) || !ValidUid(peer) || rejected.contains(peer)) return false;
-    if (verified[peer] > now) return true;
+    if (verified.contains(peer)) return true;
     if (pending[peer] <= now) {
-      pending[peer] = now + 8s;
+      // A client can predate this worker, or the registration event can be missed.
+      // Ask the connected WORKs together so one slow replica cannot stall admission.
+      pending[peer] = now + 1s;
       client->cloud_connection().CallApi(ae::ApiCall{[&](auto& api, auto*) {
         api->Client(Parse(peer), ae::SubApi<ae::ServerApiByUid>{[](auto& child) { child->GetParent(); }});
-      }});
+      }}, ae::RequestPolicy::All{});
     }
     return false;
   }
@@ -248,8 +251,8 @@ class LocalService {
   ae::Client* client{};
   IByteLink::Receiver receiver;
   std::deque<ae::AeMessage> incoming;
-  std::map<std::string, Clock::time_point> verified, pending;
-  std::set<std::string> rejected;
+  std::map<std::string, Clock::time_point> pending;
+  std::set<std::string> verified, rejected;
   std::map<std::string, Binding> rooms;
   ae::CloudEventListener messages, parents, events;
 };
