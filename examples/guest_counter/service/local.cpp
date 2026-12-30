@@ -180,10 +180,8 @@ class LocalService {
     if (restored && room.desired.empty()) {
       room.desired = std::move(rules);
       room.applied = true;
-    }
-    auto now = Clock::now();
-    if (room.desired != rules) {
-      if (!room.request.empty() && now < room.expiry) return false;
+    } else if (room.desired != rules) {
+      if (!room.request.empty() && Clock::now() < room.expiry) return false;
       room.desired = std::move(rules);
       room.request = {};
       room.expiry = {};
@@ -194,6 +192,7 @@ class LocalService {
       room.peers = {peers.begin(), peers.end()};
       return true;
     }
+    auto now = Clock::now();
     if (room.denied || now < room.expiry || control->Phase() != TransportPhase::Connected)
       return false;
     std::vector<ae::RoomInbox> recipients;
