@@ -80,6 +80,15 @@ class IpcChannel {
 
  private:
   friend class IpcTransport;
+  friend class IpcMultiplexer;
+  struct OutputBudget {
+    bool Reserve(std::size_t bytes);
+    void Release(std::size_t records, std::size_t bytes);
+    std::mutex mutex;
+    std::size_t records{};
+    std::size_t bytes{};
+  };
+  std::shared_ptr<OutputBudget> budget_;
   struct Work {
     std::optional<Packet> packet;
     Completion completion;
@@ -126,6 +135,8 @@ class IpcMultiplexer {
     InboxRules rules;
     BindingStatus status = BindingStatus::Pending;
   };
+  std::shared_ptr<IpcChannel::OutputBudget> output_budget_ =
+      std::make_shared<IpcChannel::OutputBudget>();
   std::map<std::string, Binding> bindings_;
   std::map<std::uint64_t, Packet> requests_;
   std::string account_peer_;

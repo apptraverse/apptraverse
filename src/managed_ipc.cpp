@@ -147,8 +147,23 @@ bool IpcChannel::Submit(std::optional<Packet> packet, Completion completion) {
   return true;
 }
 
+bool IpcChannel::OutputBudget::Reserve(std::size_t size) {
+  std::lock_guard lock{mutex};
+  if (records >= kMaxOutputRecords || size > kMaxOutputBytes - bytes) return false;
+  ++records;
+  bytes += size;
+  return true;
+}
+
+void IpcChannel::OutputBudget::Release(std::size_t count, std::size_t size) {
+  std::lock_guard lock{mutex};
+  records -= count;
+  bytes -= size;
+}
+
 std::vector<Packet> IpcChannel::TakeOutput() {
   std::lock_guard lock{mutex_};
+  if (budget_) budget_->Release(output_.size(), output_bytes_ + output_.size() * kUidSize);
   output_bytes_ = 0;
   return std::exchange(output_, {});
 }
@@ -164,6 +179,7 @@ bool IpcChannel::Send(std::string const& destination,
   std::lock_guard lock{mutex_};
   auto const size = kPacketHeader + bytes.size();
   if (output_.size() >= kMaxOutputRecords || size > kMaxOutputBytes - output_bytes_) return false;
+  if (budget_ && !budget_->Reserve(kUidSize + size)) return false;
   output_.push_back({destination, bytes});
   output_bytes_ += size;
   return true;
@@ -257,7 +273,9 @@ class Control {
 std::shared_ptr<IpcChannel> IpcMultiplexer::Open(std::string const& key) {
   if (!initialized_ || (!key.empty() && !ValidUid(key))) return {};
   if (!bindings_.contains(key) && bindings_.size() > kMaxChannels) return {};
-  return bindings_[key].channel;
+  auto [binding, inserted] = bindings_.try_emplace(key);
+  if (inserted) binding->second.channel->budget_ = output_budget_;
+  return binding->second.channel;
 }
 
 std::string IpcMultiplexer::Endpoint(std::string const& key) const {
@@ -288,6 +306,8 @@ bool IpcMultiplexer::Request(AetherRequest const& request) {
   auto wire = std::to_string(request.id) + " " + std::string(methods[index]) + " " +
               request.target + " " + (request.source.empty() ? "-" : request.source) +
               " " + std::to_string(request.limit);
+  if (requests_.contains(request.id) ||
+      !output_budget_->Reserve(kUidSize + kPacketHeader + wire.size())) return false;
   return requests_.emplace(request.id, Packet{actor, {wire.begin(), wire.end()}}).second;
 }
 
@@ -336,7 +356,8 @@ ReadResult IpcMultiplexer::Read(std::FILE& input, Command& command) {
     if (result != ReadResult::Command) return result;
     if (command.operation != Operation::Initialize) return ReadResult::Invalid;
     initialized_ = outstanding_ = true;
-    auto& root = bindings_[""];
+    Open("");
+    auto& root = bindings_.at("");
     root.endpoint = command.data.uid;
     root.status = BindingStatus::Ready;
     return result;
@@ -432,6 +453,7 @@ bool IpcMultiplexer::WriteCheckpoint(std::FILE& output, bool ready,
   }
   for (auto& [id, packet] : requests_) {
     size += kUidSize + kPacketHeader + packet.bytes.size();
+    output_budget_->Release(1, kUidSize + kPacketHeader + packet.bytes.size());
     outgoing.emplace_back(kRequestKey, std::move(packet));
   }
   requests_.clear();
